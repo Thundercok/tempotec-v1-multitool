@@ -25,3 +25,10 @@ get gcc-9.5.0       gcc-mirror/gcc          releases/gcc-9.5.0
 get glibc-2.22      bminor/glibc            glibc-2.22
 get linux-4.4.94    gregkh/linux            v4.4.94
 get alsa-lib-1.0.26 alsa-project/alsa-lib   v1.0.26
+if [ ! -d binutils-2.26 ]; then
+    # Release tarball from sourceware.org (no GitHub mirror used here).
+    wget -qO- https://sourceware.org/pub/binutils/releases/binutils-2.26.tar.gz | tar xz
+    echo "binutils-2.26: unpacked release tarball"
+else
+    echo "binutils-2.26: present"
+fi
