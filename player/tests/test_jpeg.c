@@ -244,14 +244,18 @@ int main(void)
     static const struct {
         const char *file;
         int w, h, grey, maxerr;
+        double maxmean;
     } pics[] = {
-        {"tests/jpeg/s444.jpg", 64, 48, 0, 8},
-        {"tests/jpeg/s422.jpg", 50, 30, 0, 12},
-        {"tests/jpeg/s420.jpg", 61, 37, 0, 12},
-        {"tests/jpeg/s440.jpg", 40, 36, 0, 12},
-        {"tests/jpeg/grey.jpg", 33, 17, 1, 8},
-        {"tests/jpeg/restart.jpg", 72, 40, 0, 12},
-        {"tests/jpeg/big444.jpg", 500, 500, 0, 8},
+        {"tests/jpeg/s444.jpg", 64, 48, 0, 8, 2.0},
+        {"tests/jpeg/s422.jpg", 50, 30, 0, 12, 2.0},
+        {"tests/jpeg/s420.jpg", 61, 37, 0, 12, 2.0},
+        {"tests/jpeg/s440.jpg", 40, 36, 0, 12, 2.0},
+        {"tests/jpeg/grey.jpg", 33, 17, 1, 8, 2.0},
+        {"tests/jpeg/restart.jpg", 72, 40, 0, 12, 2.0},
+        {"tests/jpeg/big444.jpg", 500, 500, 0, 8, 2.0},
+        {"tests/jpeg/progressive.jpg", 32, 32, 0, 12, 2.5},
+        {"tests/jpeg/progressive_rst.jpg", 61, 37, 0, 12, 2.0},
+        {"tests/jpeg/progressive_grey.jpg", 33, 17, 1, 8, 2.0},
     };
     for (size_t i = 0; i < sizeof pics / sizeof pics[0]; i++) {
         cover_img_t img;
@@ -262,10 +266,29 @@ int main(void)
             int mx;
             double mean;
             compare(&img, pics[i].grey, &mx, &mean);
-            CHECK(mx <= pics[i].maxerr && mean < 2.0, "%s matches the pattern: largest error %d, mean %.2f",
-                  pics[i].file, mx, mean);
+            CHECK(mx <= pics[i].maxerr && mean < pics[i].maxmean,
+                  "%s matches the pattern: largest error %d, mean %.2f", pics[i].file, mx, mean);
         }
         cover_free(&img);
+    }
+
+    /* Progressive output must match baseline pixel-for-pixel at the same settings. */
+    {
+        cover_img_t base = {0, 0, NULL}, prog = {0, 0, NULL};
+        int r1 = jpeg_decode_file("tests/jpeg/s420.jpg", 0, 0, &base);
+        int r2 = jpeg_decode_file("tests/jpeg/progressive_rst.jpg", 0, 0, &prog);
+        CHECK(r1 == 0 && r2 == 0 && base.w == prog.w && base.h == prog.h &&
+                  memcmp(base.px, prog.px, (size_t)base.w * base.h * sizeof *base.px) == 0,
+              "progressive_rst.jpg matches baseline s420.jpg pixel-for-pixel");
+        cover_free(&base);
+        cover_free(&prog);
+        r1 = jpeg_decode_file("tests/jpeg/grey.jpg", 0, 0, &base);
+        r2 = jpeg_decode_file("tests/jpeg/progressive_grey.jpg", 0, 0, &prog);
+        CHECK(r1 == 0 && r2 == 0 && base.w == prog.w && base.h == prog.h &&
+                  memcmp(base.px, prog.px, (size_t)base.w * base.h * sizeof *base.px) == 0,
+              "progressive_grey.jpg matches baseline grey.jpg pixel-for-pixel");
+        cover_free(&base);
+        cover_free(&prog);
     }
 
     /* Shrink: the largest of 1/2, 1/4, 1/8 that keeps at least the size asked. */
@@ -299,37 +322,46 @@ int main(void)
     }
 
     cover_img_t img;
-    CHECK(jpeg_decode_file("tests/jpeg/progressive.jpg", 0, 0, &img) == -1 && jpeg_last_error() == JPEG_EUNSUPPORTED &&
-              img.px == NULL,
-          "a progressive JPEG is refused as unsupported");
+    {
+        /* Arithmetic-coded JPEG (SOF9) is refused as unsupported. */
+        static const uint8_t arith_jpg[] = {
+            0xFF, 0xD8, 0xFF, 0xC9, 0x00, 0x0B, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9
+        };
+        CHECK(jpeg_decode(arith_jpg, sizeof arith_jpg, 0, 0, &img) == JPEG_EUNSUPPORTED && img.px == NULL,
+              "an arithmetic JPEG (SOF9) is refused as unsupported");
+    }
     CHECK(jpeg_decode_file("tests/jpeg/make_fixtures.py", 0, 0, &img) == -1 && jpeg_last_error() == JPEG_EBADDATA,
           "a file that is not a JPEG is refused as bad data");
     CHECK(jpeg_decode_file("tests/jpeg/missing.jpg", 0, 0, &img) == -1, "a missing file fails");
 
     /* Broken files: every cut of a picture, and flipped bytes, must not crash. */
     {
-        size_t n;
-        uint8_t *d = slurp("tests/jpeg/s420.jpg", &n);
-        int ok = 0, bad = 0;
-        for (size_t cut = 0; d && cut < n; cut += 7) {
-            int rc = jpeg_decode(d, cut, 0, 0, &img);
-            rc == 0 ? ok++ : bad++;
-            cover_free(&img);
-        }
-        uint8_t *m = d ? malloc(n) : NULL;
-        unsigned seed = 1;
-        for (int t = 0; m && t < 400; t++) {
-            memcpy(m, d, n);
-            for (int k = 0; k < 4; k++) {
-                seed = seed * 1103515245u + 12345u;
-                m[(seed >> 8) % n] ^= (uint8_t)(1u << ((seed >> 4) & 7));
+        static const char *fuzz_files[] = {"tests/jpeg/s420.jpg", "tests/jpeg/progressive_rst.jpg"};
+        for (size_t fi = 0; fi < 2; fi++) {
+            size_t n;
+            uint8_t *d = slurp(fuzz_files[fi], &n);
+            int ok = 0, bad = 0;
+            for (size_t cut = 0; d && cut < n; cut += 7) {
+                int rc = jpeg_decode(d, cut, 0, 0, &img);
+                rc == 0 ? ok++ : bad++;
+                cover_free(&img);
             }
-            jpeg_decode(m, n, 0, 0, &img);
-            cover_free(&img);
+            uint8_t *m = d ? malloc(n) : NULL;
+            unsigned seed = 1u + (unsigned)fi * 97u;
+            for (int t = 0; m && t < 400; t++) {
+                memcpy(m, d, n);
+                for (int k = 0; k < 4; k++) {
+                    seed = seed * 1103515245u + 12345u;
+                    m[(seed >> 8) % n] ^= (uint8_t)(1u << ((seed >> 4) & 7));
+                }
+                jpeg_decode(m, n, 0, 0, &img);
+                cover_free(&img);
+            }
+            CHECK(d && bad > 0, "cut and flipped %s return without crashing (%d cuts refused, %d decoded)",
+                  fuzz_files[fi], bad, ok);
+            free(m);
+            free(d);
         }
-        CHECK(d && bad > 0, "cut and flipped files return without crashing (%d cuts refused, %d decoded)", bad, ok);
-        free(m);
-        free(d);
     }
 
     /* cover_fit */
@@ -381,12 +413,26 @@ int main(void)
         cover_set_mem_decoder(test_mem_decode);
         cover_want(track, 122, 122);
         cover_wait();
-        CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
-              "a progressive Folder.jpg shows as unreadable");
+        const cover_img_t *c = cover_current();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 122,
+              "a progressive Folder.jpg (32x32) loads fitted to 122x122");
         unlink(p);
+        {
+            char badc[512];
+            snprintf(badc, sizeof badc, "%s/cover.jpg", dir);
+            FILE *bf = fopen(badc, "wb");
+            if (bf) {
+                fputs("not a jpeg", bf);
+                fclose(bf);
+            }
+            cover_want(track, 122, 122);
+            cover_wait();
+            CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
+                  "a corrupt cover.jpg shows as unreadable");
+            unlink(badc);
+        }
         cover_want(track, 122, 122);
         cover_wait();
-        const cover_img_t *c = cover_current();
         CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 92,
               "Front.JPEG (64x48) loads fitted to 122x92");
         char track2[512];
@@ -431,8 +477,8 @@ int main(void)
 
         cover_want(ebad, 122, 122);
         cover_wait();
-        CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
-              "MP3 progressive embedded cover shows as unreadable");
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 122,
+              "MP3 progressive embedded cover (32x32) loads fitted to 122x122");
 
         /* PNG decoding + embedded PNG in FLAC */
         uint8_t png_rgb[128], png_rgba[128];
@@ -477,7 +523,13 @@ int main(void)
 
         /* Broken folder cover falls back to embedded cover */
         snprintf(p, sizeof p, "%s/Folder.jpg", dir);
-        CHECK(copy("tests/jpeg/progressive.jpg", p), "made unreadable Folder.jpg for fallback");
+        {
+            FILE *bf = fopen(p, "wb");
+            if (bf) {
+                fputs("corrupt jpeg", bf);
+                fclose(bf);
+            }
+        }
         cover_want(eflac, 122, 122);
         cover_wait();
         CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 92,
