@@ -8,6 +8,7 @@
 #include <strings.h>
 
 #include "library.h"
+#include "tags.h"
 
 static const char *const cover_names[] = {"cover", "folder", "front", "album", "albumart", "albumartsmall"};
 
@@ -111,6 +112,7 @@ static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static pthread_t thread;
 static int running, stopping;
 static cover_decoder_t decoder;
+static cover_mem_decoder_t mem_decoder;
 
 static char want_path[LIB_PATH];
 static int want_w, want_h;
@@ -137,26 +139,61 @@ void cover_set_decoder(cover_decoder_t d)
     pthread_mutex_unlock(&mu);
 }
 
-static int load(const char *track, int bw, int bh, cover_decoder_t dec, const char *file, cover_img_t *out)
+void cover_set_mem_decoder(cover_mem_decoder_t d)
 {
-    (void)track;
-    cover_img_t big = {0, 0, NULL};
-    if (!dec || dec(file, bw, bh, &big) != 0 || big.w <= 0 || big.h <= 0 || !big.px) {
-        cover_free(&big);
+    pthread_mutex_lock(&mu);
+    mem_decoder = d;
+    last_valid = 0;
+    pthread_mutex_unlock(&mu);
+}
+
+static int fit_and_scale(cover_img_t *big, int bw, int bh, cover_img_t *out)
+{
+    if (big->w <= 0 || big->h <= 0 || !big->px) {
+        cover_free(big);
         return COVER_BAD;
     }
     int w, h;
-    cover_fit(big.w, big.h, bw, bh, &w, &h);
+    cover_fit(big->w, big->h, bw, bh, &w, &h);
     out->px = malloc((size_t)w * h * sizeof *out->px);
     if (!out->px) {
-        cover_free(&big);
+        cover_free(big);
         return COVER_BAD;
     }
     out->w = w;
     out->h = h;
-    cover_scale(big.px, big.w, big.h, out->px, w, h);
-    cover_free(&big);
+    cover_scale(big->px, big->w, big->h, out->px, w, h);
+    cover_free(big);
     return COVER_OK;
+}
+
+static int load_file(int bw, int bh, cover_decoder_t dec, const char *file, cover_img_t *out)
+{
+    cover_img_t big = {0, 0, NULL};
+    if (!dec || dec(file, bw, bh, &big) != 0) {
+        cover_free(&big);
+        return COVER_BAD;
+    }
+    return fit_and_scale(&big, bw, bh, out);
+}
+
+static int load_embedded(const char *track, int bw, int bh, cover_mem_decoder_t mdec,
+                         cover_img_t *out)
+{
+    unsigned char *data = NULL;
+    unsigned dsize = 0;
+    if (tags_cover(track, &data, &dsize) != 1 || !data || !dsize) {
+        free(data);
+        return COVER_NONE;
+    }
+    cover_img_t big = {0, 0, NULL};
+    int rc = mdec(data, dsize, bw, bh, &big);
+    free(data);
+    if (rc != 0) {
+        cover_free(&big);
+        return COVER_BAD;
+    }
+    return fit_and_scale(&big, bw, bh, out);
 }
 
 static void *run(void *arg)
@@ -173,6 +210,7 @@ static void *run(void *arg)
         snprintf(track, sizeof track, "%s", want_path);
         int bw = want_w, bh = want_h;
         cover_decoder_t dec = decoder;
+        cover_mem_decoder_t mdec = mem_decoder;
         char prev[LIB_PATH];
         snprintf(prev, sizeof prev, "%s", last_file);
         int prev_ok = last_valid && bw == last_w && bh == last_h;
@@ -180,11 +218,16 @@ static void *run(void *arg)
 
         char file[LIB_PATH] = "";
         int found = cover_find(track, file, sizeof file);
-        int same = prev_ok && strcmp(file, prev) == 0;
+        const char *key = found ? file : track;
+        int same = prev_ok && strcmp(key, prev) == 0;
         cover_img_t img = {0, 0, NULL};
         int status = COVER_NONE;
-        if (!same && found)
-            status = load(track, bw, bh, dec, file, &img);
+        if (!same) {
+            if (found)
+                status = load_file(bw, bh, dec, file, &img);
+            else if (mdec && track[0])
+                status = load_embedded(track, bw, bh, mdec, &img);
+        }
 
         pthread_mutex_lock(&mu);
         if (gen == want_gen && !same) {
@@ -192,7 +235,7 @@ static void *run(void *arg)
             result = img;
             result_status = status;
             have_result = 1;
-            snprintf(last_file, sizeof last_file, "%s", file);
+            snprintf(last_file, sizeof last_file, "%s", key);
             last_w = bw;
             last_h = bh;
             last_valid = 1;

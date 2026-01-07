@@ -30,6 +30,11 @@ int tags_read(const char *path, tags_t *t);
  * -1 if the file cannot be read. */
 int tags_lyrics(const char *path, char *out, unsigned size);
 
+/* Embedded cover picture (FLAC PICTURE block or MP3 ID3v2 APIC frame; prefers
+ * front cover type 3). Allocates *out_data (caller frees). Returns 1 if found,
+ * 0 if none, -1 if the file cannot be read. */
+int tags_cover(const char *path, unsigned char **out_data, unsigned *out_size);
+
 /* ID3v1 genre number 0..79 to its name, NULL outside. */
 const char *id3_genre_name(int n);
 

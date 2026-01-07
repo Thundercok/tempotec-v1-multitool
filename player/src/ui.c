@@ -3893,6 +3893,7 @@ void ui_init(const char *r)
     if (opt_view < 0 || opt_view >= N_VIEWS)
         opt_view = VIEW_SPECTRUM;
     cover_set_decoder(jpeg_decode_file);
+    cover_set_mem_decoder(jpeg_decode);
     opt_aa_list = settings_load_int("aa_list", 0) != 0;
     if (opt_fade < 0 || opt_fade >= N_FADE)
         opt_fade = 0;
