@@ -188,10 +188,6 @@ static int16_t spec_buf[VIS_N];      /* the ring's copy, for the FFT */
 /* Meters, tenths of dBFS: RMS and peak hold as drawn, per channel. */
 static int met_rms[2] = {-1000, -1000}, met_hold[2] = {-1000, -1000};
 static long met_hold_at[2], met_over_until[2];
-#define WAVE_N 48                       /* points of level history per channel, one per spec_step */
-static int wave_h[2][WAVE_N];           /* RMS in tenths of dBFS, oldest at wave_pos */
-static int wave_pos;
-static unsigned wave_tick;              /* counts every history step, so beats can scroll */
 
 /* Lists slide by one row when they scroll by one. */
 #define SLIDE_MS 110
@@ -8109,10 +8105,7 @@ static void spec_step(void)
         for (int c = 0; c < 2; c++) {
             met_rms[c] = met_hold[c] = -1000;
             met_over_until[c] = 0;
-            wave_h[c][wave_pos] = -1000;
         }
-        wave_pos = (wave_pos + 1) % WAVE_N;
-    wave_tick++;
         return;
     }
 
@@ -8164,10 +8157,7 @@ static void spec_step(void)
         }
         if (m.over[c])
             met_over_until[c] = now_cache + MET_HOLD_MS;
-        wave_h[c][wave_pos] = met_rms[c];
     }
-    wave_pos = (wave_pos + 1) % WAVE_N;
-    wave_tick++;
 }
 
 int ui_spec_level(int band)
@@ -8841,7 +8831,6 @@ static void draw_home(void)
         gfx_rect(hx, hy, hw, 2, C_FG);
         gfx_rect(hx, hy, 4, hh, C_FG);
     } else {
-        outline(hx, hy, hw, hh, C_BORDER);
     }
 
     /* Cursors 1..4: Sharp 90-degree 2x2 Architectural P3R x P4 Instrument Cards.
@@ -9432,7 +9421,6 @@ static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
         gfx_blit(bx + (bs - c->w) / 2, by + (bs - c->h) / 2, c->w, c->h, c->px);
     } else if (!cov_wait) {
         int bad = cover_status() == COVER_BAD;
-        outline(bx + 6, by + 6, bs - 12, bs - 12, C_HAIR);
         text_mid_center(&font_g9, bx, bs, by + 34, 16, bad ? "Can't show" : "No cover", C_SOFT);
         text_mid_center(&font_g9, bx, bs, by + 50, 16, bad ? "this cover" : "", C_SOFT);
         text_mid_center(&font_g7, bx, bs, by + 72, 13, bad ? "Save it as a" : "Put cover.jpg", C_DIM);
@@ -9479,94 +9467,80 @@ static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
     text_mid(&font_g7, tx, sy + sh - 20, 13, line, C_DIM, tw);
 }
 
-static int met_x(int db10, int x0, int w)
-{
-    if (db10 <= MET_FLOOR_DB10)
-        return x0;
-    if (db10 >= 0)
-        return x0 + w;
-    return x0 + (db10 - MET_FLOOR_DB10) * w / -MET_FLOOR_DB10;
-}
-
-/* Thick line as one quad. */
-static void lr_stroke(float x0, float y0, float x1, float y1, float w, uint32_t rgb)
-{
-    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
-    if (len < 0.01f)
-        return;
-    float nx = -dy / len * w / 2, ny = dx / len * w / 2;
-    gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, rgb);
-}
-
-/* White slanted tag (dark text goes on it) with an accent slash after it. */
+/* White tag (dark text goes on it) with an accent bar after it. */
 static void strip_tag(int sx, int sy, int strip_h)
 {
     gfx_rect(sx + 1, sy + 2, 58, strip_h - 2, C_FG);
     gfx_rect(sx + 63, sy + 2, 4, strip_h - 2, C_CYAN);
 }
 
-/* A monitor trace of the sound: one thin glowing line on a flat baseline.
- * Every WAVE_BEAT history steps there is one heartbeat (P bump, tall R spike,
- * Q and S dips, T bump) whose height follows the level at that moment, so a
- * quiet passage stays flat and a loud one beats. Beats scroll left with the
- * history. `ch` is 0 or 1 (L / R), or -1 for the louder of the two. */
-#define WAVE_BEAT 12
-static void draw_ecg(int x0, int y0, int x1, int y1, int ch, uint32_t line)
+/* The real wave: the last samples of one channel as the DAC got them, drawn
+ * as a scope. It starts at a rising zero crossing so a steady tone holds
+ * still. Each pixel column spans the samples it covers (min to max), so
+ * nothing is invented and nothing is skipped. */
+#define SCOPE_W 960
+static int16_t scope_buf[2][VIS_N];
+static int scope_n;
+
+static void draw_scope(int x0, int y0, int x1, int y1, int ch, uint32_t line, int gain_q4)
 {
-    static const float tpl[5][3] = {   /* height, centre px, width px */
-        {0.14f, -14.0f, 3.5f}, {-0.18f, -5.0f, 1.6f}, {1.00f, 0.0f, 2.0f},
-        {-0.38f, 5.5f, 2.0f}, {0.30f, 17.0f, 4.5f}};
-    float cy = (float)(y0 + y1) / 2.0f, amp = (float)(y1 - y0) / 2.0f - 3.0f;
-    float step = (float)(x1 - x0) / (float)WAVE_N;
-    int w = x1 - x0;
-    float bx[WAVE_N / WAVE_BEAT + 2], ba[WAVE_N / WAVE_BEAT + 2];
-    int nb = 0;
-    for (int i = 0; i < WAVE_N && nb < (int)(sizeof bx / sizeof bx[0]); i++) {
-        if ((wave_tick - (unsigned)(WAVE_N - 1 - i)) % WAVE_BEAT != 0)
-            continue;
-        int j = (wave_pos + i) % WAVE_N, db = ch < 0 ? wave_h[0][j] : wave_h[ch][j];
-        if (ch < 0 && wave_h[1][j] > db)
-            db = wave_h[1][j];
-        float a = (float)met_x(db, 0, 200) / 200.0f;
-        bx[nb] = (float)x0 + ((float)i + 0.5f) * step;
-        ba[nb++] = a * a;
-    }
-    float py = cy;
-    for (int x = 0; x <= w; x++) {
-        float h = 0.0f, fx = (float)(x0 + x);
-        for (int k = 0; k < nb; k++)
-            for (int t = 0; t < 5; t++) {
-                float d = (fx - bx[k] - tpl[t][1]) / tpl[t][2];
-                if (d > -3.0f && d < 3.0f)
-                    h += tpl[t][0] * ba[k] * expf(-d * d);
-            }
-        float ny = cy - h * amp;
-        if (x > 0) {
-            lr_stroke((float)(x0 + x - 1), py, fx, ny, 4.0f, C_BLUE_DARK);   /* glow */
-            lr_stroke((float)(x0 + x - 1), py, fx, ny, 1.7f, line);
+    int cy = (y0 + y1) / 2, amp = (y1 - y0) / 2 - 2, w = x1 - x0;
+    gfx_rect(x0, cy, w, 1, C_HAIR);
+    if (scope_n < VIS_N / 2 || w <= 0)
+        return;
+    const int16_t *s = scope_buf[ch];
+    int start = VIS_N - SCOPE_W;
+    for (int i = VIS_N - SCOPE_W - 1; i > 0; i--)
+        if (s[i - 1] < 0 && s[i] >= 0) {
+            start = i;
+            break;
         }
-        py = ny;
+    int prev = cy;
+    for (int x = 0; x < w; x++) {
+        int a = start + (int)((long)x * SCOPE_W / w), b = start + (int)((long)(x + 1) * SCOPE_W / w);
+        if (b <= a)
+            b = a + 1;
+        int lo = 32767, hi = -32768;
+        for (int i = a; i < b && i < VIS_N; i++) {
+            if (s[i] < lo)
+                lo = s[i];
+            if (s[i] > hi)
+                hi = s[i];
+        }
+        int ylo = cy - (int)((long)hi * gain_q4 * amp / (32768 * 16)), yhi = cy - (int)((long)lo * gain_q4 * amp / (32768 * 16));
+        if (prev < ylo)
+            ylo = prev;
+        if (prev > yhi)
+            yhi = prev;
+        gfx_rect(x0 + x, ylo, 1, yhi - ylo + 1, line);
+        prev = cy - (int)((long)((lo + hi) / 2) * gain_q4 * amp / (32768 * 16));
     }
 }
 
-/* Graph paper behind the trace. */
-static void draw_ecg_grid(int x0, int y0, int x1, int y1)
-{
-    for (int x = x0; x <= x1; x += 12)
-        gfx_rect(x, y0, 1, y1 - y0, C_HAIR);
-    for (int y = y0; y <= y1; y += 12)
-        gfx_rect(x0, y, x1 - x0, 1, C_HAIR);
-}
-
-/* Waves view: L and R, one trace each. */
+/* Waves view: L and R, one scope each. */
 static void draw_waves(int sx, int sy, int sw, int strip_h)
 {
+    unsigned rate;
+    scope_n = engine_state() == ENG_PLAYING ? vis_scope(scope_buf[0], scope_buf[1], &rate) : 0;
+    /* One gain for both channels (so L against R stays true): the loudest
+     * sample in view fills 90% of a lane, at most x64. */
+    int pk = 0;
+    for (int c = 0; c < 2 && scope_n; c++)
+        for (int i = VIS_N - SCOPE_W; i < VIS_N; i++) {
+            int v = scope_buf[c][i] < 0 ? -scope_buf[c][i] : scope_buf[c][i];
+            if (v > pk)
+                pk = v;
+        }
+    int gain_q4 = pk > 32 ? (int)(32768L * 16 * 9 / 10 / pk) : 16;
+    if (gain_q4 > 64 * 16)
+        gain_q4 = 64 * 16;
+    if (gain_q4 < 16)
+        gain_q4 = 16;
     int top = sy + strip_h + 4, mid = sy + strip_h + 4 + (124 - strip_h - 8) / 2;
     for (int c = 0; c < 2; c++) {
         int y0 = c ? mid + 2 : top, y1 = c ? sy + 120 : mid - 2;
-        draw_ecg_grid(sx + 22, y0, sx + sw - 4, y1);
         text_mid_center(&font_g11b, sx + 2, 18, (y0 + y1) / 2 - 8, 16, c ? "R" : "L", C_FG);
-        draw_ecg(sx + 22, y0, sx + sw - 4, y1, c, ui_meter_over(c) ? C_GOLD : C_CYAN);
+        draw_scope(sx + 22, y0, sx + sw - 4, y1, c, ui_meter_over(c) ? C_GOLD : C_CYAN, gain_q4);
     }
 }
 
@@ -9671,23 +9645,31 @@ static void draw_now(void)
     else
         line[0] = '\0';
     text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
-    if (opt_view != VIEW_SPECTRUM)
-        gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
 
     if (opt_view == VIEW_WAVE) {
         draw_waves(sx, sy, sw, strip_h);
     } else {
-    /* Open stage: one monitor trace of the level on graph paper. */
-    draw_ecg_grid(sx, sy + strip_h + 2, sx + sw, sy + sh);
-    draw_ecg(sx, sy + strip_h + 2, sx + sw, sy + sh, -1, C_CYAN);
+    int plot_y = sy + 24;
+    int plot_h = 80;
+    int plot_b = plot_y + plot_h;
+    int bx0 = sx + 7;
+    for (int b = 0; b < SPEC_BANDS; b++) {
+        int bx = bx0 + b * 10;
+        int bh = (spec_cur[b] * (plot_h - 6)) / 100;
+        if (bh < 3)
+            bh = 3;
+        int ph = (spec_peak[b] * (plot_h - 4)) / 100;
+        if (ph < bh + 2)
+            ph = bh + 2;
+        if (ph > plot_h - 2)
+            ph = plot_h - 2;
+        gfx_rect(bx, plot_b - bh, 7, bh, b >= 13 ? C_CYAN : C_BLUE);
+        gfx_rect(bx, plot_b - ph, 7, 2, C_FG);
     }
+    static const char *const axis[5] = {"63", "250", "1k", "4k", "16k"};
+    for (int a = 0; a < 5; a++)
+        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 10 + 3 - 15, 30, plot_b + 3, 14, axis[a], C_DIM);
     }
-
-    if (opt_view != VIEW_SPECTRUM) {
-        outline(sx, sy, sw, sh, C_BORDER);
-        /* accent corner bracket, lower left */
-        gfx_rect(sx - 3, sy + sh - 16, 2, 19, C_CYAN);
-        gfx_rect(sx - 3, sy + sh + 1, 17, 2, C_CYAN);
     }
 
     /* Track title (bold stark white) + surgical P4 gold favourite star ★ */
@@ -9871,7 +9853,6 @@ static void draw_search(void)
     /* Sharp-cornered query input bar with crisp ice-cyan caret. */
     int qy = LIST_Y + 10;
     gfx_rect(14, qy, 212, 30, C_SURF);
-    ui_outline(14, qy, 212, 30, C_BORDER);
     int cx = sq_len ? text_mid_bold(&font_g11, 20, qy, 30, sq, C_FG, 192) + 3 : 20;
     if (!sq_len)
         text_mid(&font_g11, 25, qy, 30, "Artist, title, album…", C_DIM, 186);
@@ -9928,7 +9909,6 @@ static void draw_jump(int letter)
     int w = 76, x = (SCREEN_W - w) / 2, y = LIST_Y + 56;
     gfx_rect(x + 4, y + 4, w, w, C_BG);
     gfx_rect(x, y, w, w, C_SURF);
-    ui_outline(x, y, w, w, C_BORDER);
     gfx_rect(x, y, w, 3, C_BLUE);
     gfx_rect(x, y + 3, w, 1, C_CYAN);
     int nw = gfx_text_width(&font_g11b, s) * 4 - 4;
@@ -9973,7 +9953,6 @@ static void draw_menu(void)
     int x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2;
     gfx_rect(x + 4, y + 4, w, h, C_BG);
     gfx_rect(x, y, w, h, C_SURF);
-    ui_outline(x, y, w, h, C_BORDER);
     gfx_rect(x, y, w, 3, menu_confirm ? C_GOLD : C_BLUE);
     if (!menu_confirm)
         gfx_rect(x, y + 3, w, 1, C_CYAN);
@@ -10065,7 +10044,6 @@ static void draw_toast(void)
     int x = (SCREEN_W - w) / 2, y = 244;
     gfx_rect(x + 3, y + 3, w, 28, C_BG);
     gfx_rect(x, y, w, 28, C_SURF);
-    ui_outline(x, y, w, 28, C_BORDER);
     gfx_rect(x, y, 3, 28, C_GOLD);
     text_mid_center(&font_g9, x + 8, w - 12, y, 28, toast, C_FG);
 }
@@ -10630,7 +10608,6 @@ static void draw_hex(void)
     /* 6 rows x 8 bytes = 48 bytes hex/ASCII window (y = 62..196) */
     int bx = 8, by = 62, bw = 224, bh = 132;
     gfx_rect(bx, by, bw, bh, C_WELL);
-    ui_outline(bx, by, bw, bh, C_BORDER);
     if (hex_n == 0) {
         text_mid_center(&font_g9, bx, bw, by + 54, 18, "No card files found", C_MUTED);
     } else {
@@ -10815,7 +10792,6 @@ static void draw_netdiag(void)
         y += 18;
         if (net_snap.n_arp == 0) {
             gfx_rect(10, y + 18, 220, 56, C_WELL);
-            ui_outline(10, y + 18, 220, 56, C_BORDER);
             text_mid_center(&font_g9, 10, 220, y + 26, 20, "ARP table empty", C_SOFT);
             text_mid_center(&font_g7, 10, 220, y + 48, 16, "Run Ping or TCP probe first", C_DIM);
         } else {
@@ -10823,7 +10799,6 @@ static void draw_netdiag(void)
             for (int i = 0; i < max_arp; i++) {
                 const v1_net_arp_t *a = &net_snap.arp[i];
                 gfx_rect(10, y, 220, 38, C_WELL);
-                ui_outline(10, y, 220, 38, C_HAIR);
                 text_mid_bold(&font_g9, 16, y + 3, 16, a->ip, C_FG, 144);
                 text_mid_right(&font_g7, 224, y + 3, 16, a->state,
                                strcmp(a->state, "REACH") == 0 ? C_GOLD : C_MUTED);
@@ -10916,7 +10891,6 @@ static void draw_iso(void)
 
     if (iso_n == 0) {
         gfx_rect(10, y + 10, 220, 68, C_WELL);
-        ui_outline(10, y + 10, 220, 68, C_BORDER);
         text_mid_center(&font_g9, 10, 220, y + 22, 20, "No .iso / .img found", C_SOFT);
         text_mid_center(&font_g7, 10, 220, y + 46, 16, "Copy images into /card/iso/", C_DIM);
     } else {
@@ -11083,7 +11057,6 @@ static void draw_duck(void)
 
     int x = 12, w = 216, y = LIST_Y + 14;
     gfx_rect(x, y, w, 150, C_WELL);
-    ui_outline(x, y, w, 150, C_BORDER);
     if (duck_n == 0) {
         text_mid_center(&font_g9, x, w, y + 48, 20, "No scripts found", C_FG);
         text_mid_center(&font_g7, x, w, y + 76, 14, "Put .txt files in", C_SOFT);
@@ -11137,7 +11110,6 @@ static void draw_smart(void)
     const idx_t *idx = index_get();
     if (smart_n == 0 || !idx) {
         gfx_rect(12, LIST_Y + 24, 216, 72, C_WELL);
-        ui_outline(12, LIST_Y + 24, 216, 72, C_BORDER);
         text_mid_center(&font_g9, 12, 216, LIST_Y + 38, 18, "No matching tracks yet", C_SOFT);
         text_mid_center(&font_g7, 12, 216, LIST_Y + 62, 14, "VOL+ cycles Smart Playlists", C_DIM);
     } else {
