@@ -113,18 +113,8 @@ static inline void ui_slash_i(int x, int y, int thick, int h, int snum, int sden
 /* Clean 1:4 slanted horizontal accent rule (reserved for splash & dialog titles). */
 static inline void ui_slant_bar(int x, int y, int w, int h, uint32_t c)
 {
-    if (w <= 8 || h <= 0)
-        return;
-    int lean = (h - 1) / 2;
-    int span = w - lean;
-    if (span <= 0)
-        return;
-    for (int r = 0; r < h; r++) {
-        int sx = x + lean - r / 2;
-        if (sx < x)
-            sx = x;
-        gfx_rect(sx, y + r, span, 1, c);
-    }
+    if (w > 0 && h > 0)
+        gfx_rect(x, y, w, h, c);
 }
 
 /* Iconic P3R Reload section header on pure jet black:
@@ -144,20 +134,14 @@ static inline void ui_stroke(float x0, float y0, float x1, float y1, float w, ui
     gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
 }
 
-/* Section header on jet black: a white slanted tag (dark title text goes on
- * it), an accent slash after it, and a torn white line along the bottom. */
+/* Section header on jet black: a straight white tag (dark title text goes on
+ * it), a thin accent rule after it, and a plain hairline along the bottom. */
 static inline void ui_header_reload(int w, int h, int ribbon_w)
 {
     gfx_rect(0, 0, w, h, C_BG);
-    gfx_quad(0.0f, 0.0f, (float)ribbon_w, 0.0f, (float)(ribbon_w - 9), (float)(h - 2), 0.0f, (float)(h - 2), C_FG);
-    gfx_quad((float)(ribbon_w + 5), 0.0f, (float)(ribbon_w + 10), 0.0f,
-             (float)(ribbon_w - 4), (float)(h - 2), (float)(ribbon_w - 9), (float)(h - 2), C_CYAN);
-    for (int x = ribbon_w + 12; x < w; x += 4) {
-        float y0 = (float)(h - 2) + (float)((x % 8) < 4 ? x % 8 : 8 - x % 8) * 0.5f - 1.0f;
-        int x1 = x + 4;
-        float y1 = (float)(h - 2) + (float)((x1 % 8) < 4 ? x1 % 8 : 8 - x1 % 8) * 0.5f - 1.0f;
-        ui_stroke((float)x, y0, (float)x1, y1, 1.4f, C_MUTED);
-    }
+    gfx_rect(0, 0, ribbon_w, h - 2, C_FG);
+    gfx_rect(ribbon_w + 4, 0, 3, h - 2, C_CYAN);
+    gfx_rect(0, h - 1, w, 1, C_HAIR);
 }
 
 /* Refined physical-button focus bar:
@@ -168,14 +152,9 @@ static inline void ui_focus_bar(int x, int y, int w, int h)
 {
     if (w <= 16 || h <= 2)
         return;
-    float lean = (float)h / 5.0f;
-    float x0 = (float)x, y0 = (float)y, x1 = (float)(x + w - 3), y1 = (float)(y + h);
-    /* dark slanted body, offset accent edge under it, white edge on top */
-    gfx_quad(x0 + lean + 2.0f, y0 + 2.0f, x1 + 3.0f, y0 + 2.0f, x1 + 3.0f - lean, y1 + 2.0f, x0 + 2.0f, y1 + 2.0f, C_CYAN);
-    gfx_quad(x0 + lean, y0, x1, y0, x1 - lean, y1, x0, y1, C_SURFHI);
-    ui_stroke(x0 + lean, y0, x1, y0, 1.4f, C_FG);
-    /* white slanted block at the left, the tag of the row */
-    gfx_quad(x0 + lean, y0, x0 + lean + 7.0f, y0, x0 + 7.0f, y1, x0, y1, C_FG);
+    gfx_rect(x, y, w, h, C_SURFHI);
+    gfx_rect(x, y, w, 1, C_FG);
+    gfx_rect(x, y, 4, h, C_FG);
 }
 
 /* Sharp 90-degree obsidian hardware instrument card for the Main Menu deck:
@@ -189,7 +168,7 @@ static inline void ui_tile_card(int x, int y, int w, int h, int sel)
         gfx_rect(x + 3, y + 3, w, h, C_CYAN);       /* offset accent layer */
         gfx_rect(x, y, w, h, C_SURFHI);
         gfx_rect(x, y, w, 2, C_FG);
-        gfx_quad((float)x, (float)y, (float)(x + 9), (float)y, (float)(x + 3), (float)(y + h), (float)x, (float)(y + h), C_FG);
+        gfx_rect(x, y, 4, h, C_FG);
     } else {
         gfx_rect(x, y, w, h, C_CARD);
         ui_outline(x, y, w, h, C_HAIR);

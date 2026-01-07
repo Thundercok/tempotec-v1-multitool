@@ -17,6 +17,8 @@ void gfx_close(void);
 /* Shows the drawn frame on the panel. The panel only updates on a pan (as
  * Rockbox does); drawing alone leaves the old picture on screen. */
 void gfx_present(void);
+/* Forget what the panel shows, so the next present repaints every row. */
+void gfx_invalidate(void);
 
 int gfx_width(void);
 int gfx_height(void);
