@@ -9,6 +9,7 @@
 
 #include "cover.h"
 #include "jpeg.h"
+#include "tags.h"
 
 static int fails;
 
@@ -88,6 +89,79 @@ static int copy(const char *from, const char *to)
         fclose(f);
     free(d);
     return ok;
+}
+
+static void put_be32(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+static int write_flac_with_cover(const char *path, const char *jpg_path, unsigned pic_type)
+{
+    size_t jsz = 0;
+    uint8_t *jpg = slurp(jpg_path, &jsz);
+    if (!jpg)
+        return 0;
+    const char *mime = "image/jpeg";
+    unsigned mlen = (unsigned)strlen(mime);
+    unsigned blen = 4 + 4 + mlen + 4 + 16 + 4 + (unsigned)jsz;
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        free(jpg);
+        return 0;
+    }
+    unsigned char hdr[4] = {0x80 | 6, (unsigned char)(blen >> 16), (unsigned char)(blen >> 8),
+                            (unsigned char)blen};
+    unsigned char u[4];
+    fwrite("fLaC", 1, 4, f);
+    fwrite(hdr, 1, 4, f);
+    put_be32(u, pic_type); fwrite(u, 1, 4, f);
+    put_be32(u, mlen); fwrite(u, 1, 4, f);
+    fwrite(mime, 1, mlen, f);
+    put_be32(u, 0); fwrite(u, 1, 4, f); /* description len */
+    unsigned char zeros[16] = {0};
+    fwrite(zeros, 1, 16, f);
+    put_be32(u, (unsigned)jsz); fwrite(u, 1, 4, f);
+    fwrite(jpg, 1, jsz, f);
+    fclose(f);
+    free(jpg);
+    return 1;
+}
+
+static int write_mp3_with_cover(const char *path, const char *jpg_path, unsigned pic_type)
+{
+    size_t jsz = 0;
+    uint8_t *jpg = slurp(jpg_path, &jsz);
+    if (!jpg)
+        return 0;
+    const char *mime = "image/jpeg";
+    unsigned fsz = 1 + (unsigned)strlen(mime) + 1 + 1 + 1 + (unsigned)jsz;
+    unsigned tsz = 10 + fsz;
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        free(jpg);
+        return 0;
+    }
+    unsigned char id3[10] = {'I', 'D', '3', 3, 0, 0,
+                             (unsigned char)((tsz >> 21) & 0x7F),
+                             (unsigned char)((tsz >> 14) & 0x7F),
+                             (unsigned char)((tsz >> 7) & 0x7F),
+                             (unsigned char)(tsz & 0x7F)};
+    unsigned char fh[10] = {'A', 'P', 'I', 'C', 0, 0, 0, 0, 0, 0};
+    put_be32(fh + 4, fsz);
+    fwrite(id3, 1, 10, f);
+    fwrite(fh, 1, 10, f);
+    fputc(0, f); /* latin1 */
+    fwrite(mime, 1, strlen(mime) + 1, f);
+    fputc((int)pic_type, f);
+    fputc(0, f); /* empty description */
+    fwrite(jpg, 1, jsz, f);
+    fclose(f);
+    free(jpg);
+    return 1;
 }
 
 int main(void)
@@ -229,6 +303,7 @@ int main(void)
               found);
 
         cover_set_decoder(jpeg_decode_file);
+        cover_set_mem_decoder(jpeg_decode);
         cover_want(track, 122, 122);
         cover_wait();
         CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
@@ -251,8 +326,44 @@ int main(void)
         cover_want(track, 122, 122);
         cover_wait();
         CHECK(cover_poll() && cover_status() == COVER_NONE && !cover_current(), "cover removed: none shown");
+
+        /* Embedded FLAC PICTURE and MP3 ID3v2 APIC */
+        char eflac[512], emp3[512], ebad[512];
+        snprintf(eflac, sizeof eflac, "%s/03 Embedded.flac", dir);
+        snprintf(emp3, sizeof emp3, "%s/04 Embedded.mp3", dir);
+        snprintf(ebad, sizeof ebad, "%s/05 Prog.mp3", dir);
+        CHECK(write_flac_with_cover(eflac, "tests/jpeg/s444.jpg", 3), "wrote FLAC with PICTURE");
+        CHECK(write_mp3_with_cover(emp3, "tests/jpeg/s420.jpg", 3), "wrote MP3 with APIC");
+        CHECK(write_mp3_with_cover(ebad, "tests/jpeg/progressive.jpg", 3), "wrote MP3 with progressive APIC");
+
+        unsigned char *edata = NULL;
+        unsigned esize = 0;
+        CHECK(tags_cover(eflac, &edata, &esize) == 1 && edata && esize > 0, "tags_cover extracts FLAC PICTURE");
+        free(edata);
+        edata = NULL;
+        CHECK(tags_cover(emp3, &edata, &esize) == 1 && edata && esize > 0, "tags_cover extracts MP3 APIC");
+        free(edata);
+
+        cover_want(eflac, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 92,
+              "FLAC embedded cover (64x48) loads fitted to 122x92");
+
+        cover_want(emp3, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 74,
+              "MP3 embedded cover (61x37) loads fitted to 122x74");
+
+        cover_want(ebad, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
+              "MP3 progressive embedded cover shows as unreadable");
+
         cover_stop();
 
+        unlink(eflac);
+        unlink(emp3);
+        unlink(ebad);
         unlink(track);
         unlink(track2);
         snprintf(p, sizeof p, "%s/._cover.jpg", dir);
