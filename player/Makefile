@@ -61,8 +61,8 @@ tests/test_modem: tests/test_modem.c src/modem.c src/vis.c src/eq.c src/modem.h
 tests/test_cue: tests/test_cue.c src/cue.c src/cue.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_cue.c src/cue.c
 
-tests/test_cast: tests/test_cast.c src/cast.c src/cast.h
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_cast.c src/cast.c -lpthread
+tests/test_cast: tests/test_cast.c src/cast.c src/cast.h src/remote.c src/remote.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_cast.c src/cast.c src/remote.c -lpthread
 
 tests/test_remote: tests/test_remote.c src/remote.c src/remote.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_remote.c src/remote.c

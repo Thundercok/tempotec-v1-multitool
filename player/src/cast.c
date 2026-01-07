@@ -1,4 +1,5 @@
 #include "cast.h"
+#include "remote.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -20,12 +22,35 @@
 
 static const char PAGE[] =
     "<!doctype html><meta name=viewport content=\"width=device-width,initial-scale=1\">"
-    "<title>V1</title><body style=\"font:16px sans-serif;text-align:center;margin-top:3em\">"
-    "<h2>V1 live</h2><audio id=a src=/live controls autoplay></audio><p id=s>connecting...</p>"
-    "<script>var a=document.getElementById('a'),s=document.getElementById('s');"
+    "<title>V1</title><body style=\"font:16px sans-serif;text-align:center;margin:1.5em\">"
+    "<h2 id=t>V1</h2><p id=m></p>"
+    "<div id=c style=\"display:none\">"
+    "<input id=p type=range min=0 max=0 value=0 style=\"width:90%\"><p id=e></p>"
+    "<p><button onclick=\"g('prev')\">&#9198;</button> "
+    "<button onclick=\"g('toggle')\">&#9199;</button> "
+    "<button onclick=\"g('next')\">&#9197;</button></p>"
+    "<p><button onclick=\"g('vol -')\">vol -</button> <span id=v></span> "
+    "<button onclick=\"g('vol +')\">vol +</button></p></div>"
+    "<audio id=a src=/live controls autoplay></audio><p id=s>connecting...</p>"
+    "<script>var $=function(i){return document.getElementById(i)},a=$('a'),s=$('s'),"
+    "k=new URLSearchParams(location.search).get('k'),st={},at=0,dr=0;"
     "function r(){s.textContent='reconnecting...';"
     "setTimeout(function(){a.src='/live?'+Date.now();a.play()},700)}"
-    "a.onerror=r;a.onended=r;a.onplaying=function(){s.textContent='playing'}</script>";
+    "a.onerror=r;a.onended=r;a.onplaying=function(){s.textContent='playing'};"
+    "function f(x){return Math.floor(x/60)+':'+('0'+x%60).slice(-2)}"
+    "function u(){var d=st,n=+d.pos_ms||0;if(d.state=='playing')n+=Date.now()-at;"
+    "var l=+d.len_ms||0;if(l&&n>l)n=l;$('e').textContent=f(n/1000|0)+(l?' / '+f(l/1000|0):'');"
+    "if(!dr){$('p').max=l/1000|0;$('p').value=n/1000|0}}"
+    "function h(x){var d={};x.split('\\n').forEach(function(l){var i=l.indexOf('=');"
+    "if(i>0)d[l.slice(0,i)]=l.slice(i+1)});if(!d.state)return;st=d;at=Date.now();"
+    "$('t').textContent=d.title||d.track.split('/').pop()||'V1';"
+    "$('m').textContent=[d.artist,d.album].filter(Boolean).join(' - ');"
+    "$('v').textContent=d.vol+'/'+d.vol_max;u()}"
+    "function g(c){fetch('/api?k='+encodeURIComponent(k)+'&c='+encodeURIComponent(c))"
+    ".then(function(x){return x.text()}).then(function(x){h(x)})}"
+    "if(k){$('c').style.display='block';g('status');setInterval(function(){g('status')},3000);"
+    "setInterval(u,500);$('p').onmousedown=$('p').ontouchstart=function(){dr=1};"
+    "$('p').onchange=function(){dr=0;g('seek '+this.value)}}</script>";
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int16_t ring[RING_VALUES];
@@ -53,7 +78,106 @@ cast_req_t cast_parse_request(const char *line)
         return CAST_REQ_PAGE;
     if (n == 5 && strncmp(p, "/live", 5) == 0)
         return CAST_REQ_LIVE;
+    if (n == 4 && strncmp(p, "/api", 4) == 0)
+        return CAST_REQ_API;
     return CAST_REQ_BAD;
+}
+
+static int hexv(int ch)
+{
+    return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+           : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+}
+
+/* Value of "name=" in the query of a request line, percent-decoded. */
+static int query_value(const char *line, const char *name, char *out, size_t cap)
+{
+    const char *q = strchr(line, '?');
+    size_t nl = strlen(name);
+    if (!q || !cap)
+        return -1;
+    for (q++; *q && *q != ' ' && *q != '\r' && *q != '\n';) {
+        int hit = strncmp(q, name, nl) == 0 && q[nl] == '=';
+        const char *v = hit ? q + nl + 1 : q;
+        size_t at = 0;
+        while (*v && *v != '&' && *v != ' ' && *v != '\r' && *v != '\n') {
+            int ch = *v;
+            if (ch == '+') {
+                ch = ' ';
+            } else if (ch == '%') {
+                int a = hexv(v[1]), b = a < 0 ? -1 : hexv(v[2]);
+                if (b < 0)
+                    return -1;
+                ch = a * 16 + b;
+                v += 2;
+            }
+            if (hit) {
+                if (at + 1 >= cap)
+                    return -1;
+                out[at++] = (char)ch;
+            }
+            v++;
+        }
+        if (hit) {
+            out[at] = '\0';
+            return 0;
+        }
+        q = *v == '&' ? v + 1 : v;
+    }
+    return -1;
+}
+
+int cast_parse_api(const char *line, char *key, size_t kcap, char *cmd, size_t ccap)
+{
+    return query_value(line, "k", key, kcap) == 0 && query_value(line, "c", cmd, ccap) == 0 ? 0 : -1;
+}
+
+int cast_cmd_allowed(const char *cmd)
+{
+    rc_cmd_t c;
+    char err[RC_NAME_MAX];
+    if (rc_parse(cmd, &c, err, sizeof err) != 0 || c.token[0] || strchr(cmd, '#'))
+        return 0;
+    switch (c.verb) {
+    case RC_TOGGLE: case RC_PLAY: case RC_PAUSE: case RC_NEXT: case RC_PREV:
+    case RC_VOL_UP: case RC_VOL_DOWN: case RC_VOL_SET: case RC_SEEK: case RC_STATUS:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static char ctl_key[17];
+static const char *ctl_fifo_path = RC_FIFO_PATH;
+static const char *ctl_state_path = RC_STATE_PATH;
+
+const char *cast_key(void)
+{
+    return ctl_key;
+}
+
+void cast_set_ctl_paths(const char *fifo, const char *state)
+{
+    ctl_fifo_path = fifo;
+    ctl_state_path = state;
+}
+
+static void new_key(void)
+{
+    unsigned char rnd[8] = {0};
+    int fd = open("/dev/urandom", O_RDONLY);
+    ssize_t got = fd >= 0 ? read(fd, rnd, sizeof rnd) : -1;
+    if (fd >= 0)
+        close(fd);
+    if (got != (ssize_t)sizeof rnd) {   /* no entropy device: still unguessable enough for a LAN */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        srand((unsigned)(ts.tv_nsec ^ (unsigned)ts.tv_sec ^ (unsigned)getpid()));
+        for (size_t i = 0; i < sizeof rnd; i++)
+            rnd[i] = (unsigned char)(rand() >> 7);
+    }
+    for (size_t i = 0; i < sizeof rnd; i++)
+        snprintf(ctl_key + 2 * i, 3, "%02x", rnd[i]);
 }
 
 static void put32(uint8_t *p, uint32_t v)
@@ -107,7 +231,11 @@ int cast_url_iface(const char *iface, char *out, size_t cap)
 
 int cast_url(char *out, size_t cap)
 {
-    return cast_url_iface(CAST_IFACE, out, cap);
+    if (cast_url_iface(CAST_IFACE, out, cap) != 0)
+        return -1;
+    size_t n = strlen(out);
+    int w = snprintf(out + n, cap - n, "?k=%s", ctl_key);
+    return w > 0 && (size_t)w < cap - n ? 0 : -1;
 }
 
 /* ---- engine side ---- */
@@ -195,6 +323,36 @@ static void reply(int fd, const char *status, const char *type, const char *body
     send_all_small(fd, body, strlen(body));
 }
 
+/* Browser command: checks the key and the command, hands the line to the
+ * player like `player --ctl` does, and answers with the state text. */
+static void handle_api(int fd, const char *line)
+{
+    char key[32], cmd[RC_LINE_MAX];
+    if (cast_parse_api(line, key, sizeof key, cmd, sizeof cmd) != 0 || !ctl_key[0] ||
+        strcmp(key, ctl_key) != 0) {
+        reply(fd, "403 Forbidden", "text/plain", "bad key\n");
+        return;
+    }
+    if (!cast_cmd_allowed(cmd)) {
+        reply(fd, "400 Bad Request", "text/plain", "command not allowed\n");
+        return;
+    }
+    FILE *tmp = tmpfile();
+    if (!tmp) {
+        reply(fd, "500 Error", "text/plain", "no temp file\n");
+        return;
+    }
+    int rc = rc_client(ctl_fifo_path, ctl_state_path, cmd, 500, tmp);
+    char body[8192];
+    size_t n;
+    rewind(tmp);
+    n = fread(body, 1, sizeof body - 1, tmp);
+    fclose(tmp);
+    body[n] = '\0';
+    reply(fd, rc == RC_EXIT_OK || rc == RC_EXIT_REFUSED ? "200 OK" : "503 Unavailable",
+          "text/plain; charset=utf-8", body);
+}
+
 /* Reads the request line, waiting at most 200 ms. */
 static int read_request(int fd, char *line, size_t cap)
 {
@@ -250,6 +408,9 @@ static void *serve(void *arg)
                                                                           : CAST_REQ_BAD;
                 if (req == CAST_REQ_PAGE) {
                     reply(fd, "200 OK", "text/html", PAGE);
+                    close(fd);
+                } else if (req == CAST_REQ_API) {
+                    handle_api(fd, line);
                     close(fd);
                 } else if (req == CAST_REQ_LIVE && cfd >= 0) {
                     reply(fd, "503 Busy", "text/plain", "one listener at a time\n");
@@ -377,6 +538,7 @@ int cast_set_enabled(int on)
     }
     if (running)
         return 0;
+    new_key();
     lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0)
         return -1;
