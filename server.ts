@@ -523,12 +523,9 @@ async function startServer() {
   });
 
   const VALID_TOOLS = new Set([
-    'badusb',
     'modem',
     'ir',
     'siggen',
-    'vault',
-    'usbnet',
     'hex',
     'autoeq',
     'cue',
@@ -542,16 +539,7 @@ async function startServer() {
     }
     try {
       const st = await playerSim.openTool(
-        body.tool as
-          | 'badusb'
-          | 'modem'
-          | 'ir'
-          | 'siggen'
-          | 'vault'
-          | 'usbnet'
-          | 'hex'
-          | 'autoeq'
-          | 'cue',
+        body.tool as 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json(st);
@@ -685,96 +673,6 @@ async function startServer() {
       res.json(st);
     } catch {
       res.status(500).json({ error: 'Failed to control SigGen' });
-    }
-  });
-
-  app.post('/api/sim/vault', async (req, res) => {
-    const body = req.body as { open?: unknown; index?: unknown; qr?: unknown } | undefined;
-    if (!body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid Vault payload' });
-      return;
-    }
-    const opts: { open?: boolean; index?: number; qr?: boolean } = {};
-    if (typeof body.open === 'boolean') opts.open = body.open;
-    if (typeof body.qr === 'boolean') opts.qr = body.qr;
-    if (body.index !== undefined) {
-      if (typeof body.index !== 'number' || !Number.isInteger(body.index) || body.index < 0 || body.index > 2) {
-        res.status(400).json({ error: 'Vault index must be 0..2' });
-        return;
-      }
-      opts.index = body.index;
-    }
-    try {
-      const st = await playerSim.vaultControl(opts);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json(st);
-    } catch {
-      res.status(500).json({ error: 'Failed to control 2FA Vault' });
-    }
-  });
-
-  app.post('/api/sim/usbnet', async (req, res) => {
-    const body = req.body as {
-      open?: unknown;
-      active?: unknown;
-      http?: unknown;
-      diag?: unknown;
-    } | undefined;
-    if (!body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid USB Net payload' });
-      return;
-    }
-    const opts: { open?: boolean; active?: boolean; http?: boolean; diag?: boolean } = {};
-    if (typeof body.open === 'boolean') opts.open = body.open;
-    if (typeof body.active === 'boolean') opts.active = body.active;
-    if (typeof body.http === 'boolean') opts.http = body.http;
-    if (typeof body.diag === 'boolean') opts.diag = body.diag;
-    try {
-      const st = await playerSim.usbnetControl(opts);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json(st);
-    } catch {
-      res.status(500).json({ error: 'Failed to control USB Net gadget' });
-    }
-  });
-
-  const VALID_DROP_FOLDERS = new Set(['', 'ir', 'AutoEQ', 'ducky-examples']);
-  const VALID_DROP_FILENAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-
-  app.post('/api/sim/drop', async (req, res) => {
-    const body = req.body as {
-      folder?: unknown;
-      filename?: unknown;
-      content?: unknown;
-    } | undefined;
-    if (!body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid file drop payload' });
-      return;
-    }
-    const folder = typeof body.folder === 'string' ? body.folder : '';
-    if (!VALID_DROP_FOLDERS.has(folder)) {
-      res.status(400).json({ error: 'Target folder must be card root, ir, AutoEQ, or ducky-examples' });
-      return;
-    }
-    if (typeof body.filename !== 'string' || !VALID_DROP_FILENAME.test(body.filename) || body.filename.includes('..')) {
-      res.status(400).json({ error: 'Filename must be 1..64 safe ASCII characters (letters, digits, ., _, -)' });
-      return;
-    }
-    if (typeof body.content !== 'string' || body.content.length === 0 || Buffer.byteLength(body.content, 'utf8') > 65536) {
-      res.status(400).json({ error: 'File content must be 1..65536 bytes' });
-      return;
-    }
-    try {
-      const result = await playerSim.dropCardFile({
-        folder: folder as '' | 'ir' | 'AutoEQ' | 'ducky-examples',
-        filename: body.filename,
-        content: body.content,
-      });
-      res.setHeader('Cache-Control', 'no-store');
-      res.json(result);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to drop file onto simulated microSD';
-      res.status(400).json({ error: msg });
     }
   });
 

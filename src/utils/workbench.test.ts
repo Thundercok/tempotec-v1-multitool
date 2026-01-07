@@ -23,7 +23,6 @@ import {
   formatReplayGainLabel,
   formatScreenLabel,
   formatSigGenSummary,
-  formatTotpCode,
   formatUsbStorageState,
   getCompileBuildSteps,
   groupDiagnosticsByFile,
@@ -59,12 +58,9 @@ describe('workbench utilities', () => {
     assert.equal(formatScreenLabel('dac'), 'USB DAC');
     assert.equal(formatScreenLabel('genres'), 'Genres');
     assert.equal(formatScreenLabel('playlists'), 'Playlists');
-    assert.equal(formatScreenLabel('badusb'), 'BadUSB (HID)');
     assert.equal(formatScreenLabel('modem'), 'Audio Modem');
     assert.equal(formatScreenLabel('ir'), 'IR Blaster');
     assert.equal(formatScreenLabel('siggen'), 'SigGen Lab');
-    assert.equal(formatScreenLabel('vault'), '2FA Vault & QR');
-    assert.equal(formatScreenLabel('usbnet'), 'USB Net & Drop');
     assert.equal(formatScreenLabel('hex'), 'Hex / SHA-256');
     assert.equal(formatScreenLabel('cue'), 'CUE Album');
     assert.equal(formatScreenLabel('autoeq'), 'AutoEQ');
@@ -78,8 +74,6 @@ describe('workbench utilities', () => {
     assert.equal(formatIrCarrierSummary(8, 48000), '20 kHz L/-R → 40 kHz SIRC12 · 48k PCM');
     assert.equal(formatIrCarrierSummary(13, 48000), '18 kHz L/-R → 36 kHz RC5 · 48k PCM');
     assert.equal(formatIrCarrierSummary(24, 48000), '19 kHz L/-R → 38 kHz /card/ir .ir #1 · 48k PCM');
-    assert.equal(formatTotpCode(81804), '081 804');
-    assert.equal(formatTotpCode(287082), '287 082');
     assert.equal(formatSigGenSummary(3, 1000, 1, 2), '20Hz–20kHz Log Sweep · L=-R Inv · -3 dBFS');
     assert.equal(formatSigGenSummary(0, 1000, 0, 1), 'Sine · 1 kHz · L=R In-Phase · -6 dBFS');
     assert.equal(formatReplayGainLabel(0), 'Off');
@@ -209,18 +203,6 @@ describe('workbench utilities', () => {
     const msc = resolveUsbGadgetBusState({ running: true, usb_state: 2, usb_ro: 1, dac_mode: 0, dac_rate: 44100 });
     assert.equal(msc.mode, 'msc');
     assert.equal(msc.label, 'MSC · V1 U-DISK (RO)');
-
-    const net = resolveUsbGadgetBusState({
-      running: true,
-      usb_state: 0,
-      usb_ro: 0,
-      usbnet_active: 1,
-      usbnet_http: 1,
-      dac_mode: 0,
-      dac_rate: 44100,
-    });
-    assert.equal(net.mode, 'usbnet');
-    assert.equal(net.label, 'USB Net · RNDIS + HTTP');
 
     const uac = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000 });
     assert.equal(uac.mode, 'uac2');

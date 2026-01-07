@@ -3,12 +3,8 @@ import {
   Activity,
   Disc3,
   FileCode2,
-  KeyRound,
-  Keyboard,
-  Network,
   Radio,
   RefreshCw,
-  Upload,
   Zap,
 } from 'lucide-react';
 import {
@@ -17,7 +13,6 @@ import {
   formatIrCarrierSummary,
   formatReplayGainLabel,
   formatSigGenSummary,
-  formatTotpCode,
   IR_CATEGORY_OPTIONS,
   IR_REMOTE_PRESETS,
   IR_SWEEP_SCOPES,
@@ -26,36 +21,17 @@ import {
   SIGGEN_LEVELS,
   SIGGEN_ROUTES,
   SIGGEN_WAVES,
-  VAULT_ACCOUNTS,
   type IrCategoryId,
   type SimStatus,
 } from '../utils/workbench';
 
-export type ToolkitPanelId =
-  | 'ir'
-  | 'siggen'
-  | 'vault'
-  | 'usbnet'
-  | 'hex'
-  | 'audio'
-  | 'badusb'
-  | 'modem';
+export type ToolkitPanelId = 'ir' | 'siggen' | 'hex' | 'audio' | 'modem';
 
 interface V1ToolkitPanelsProps {
   status: SimStatus | null;
   onStatusUpdate: (st: SimStatus) => Promise<void>;
   onError: (msg: string) => void;
 }
-
-const SAMPLE_FLIPPER_IR = `Filetype: IR signals file
-Version: 1
-#
-name: Lab_Monitor_Power
-type: parsed
-protocol: NEC
-address: 04 00 00 00
-command: 08 00 00 00
-`;
 
 export function V1ToolkitPanels({
   status,
@@ -65,23 +41,17 @@ export function V1ToolkitPanels({
   const [selectedPanel, setSelectedPanel] = useState<ToolkitPanelId>('ir');
   const [irQuery, setIrQuery] = useState<string>('');
   const [autoEqProfiles, setAutoEqProfiles] = useState<string[]>([]);
-  const [dropFolder, setDropFolder] = useState<'' | 'ir' | 'AutoEQ' | 'ducky-examples'>('ir');
-  const [dropFilename, setDropFilename] = useState<string>('custom_tv.ir');
-  const [dropContent, setDropContent] = useState<string>(SAMPLE_FLIPPER_IR);
-  const [dropNotice, setDropNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [dropBusy, setDropBusy] = useState<boolean>(false);
-  const [activeAction, setActiveAction] = useState<'ir-blast' | 'ir-sweep' | 'siggen-burst' | null>(null);
+  const [activeAction, setActiveAction] = useState<
+    'ir-blast' | 'ir-sweep' | 'siggen-burst' | null
+  >(null);
 
   // Sync the active sub-panel when the user navigates on the V1 LCD itself
   useEffect(() => {
     const scr = status?.screen;
     if (scr === 'ir') setSelectedPanel('ir');
     else if (scr === 'siggen') setSelectedPanel('siggen');
-    else if (scr === 'vault') setSelectedPanel('vault');
-    else if (scr === 'usbnet') setSelectedPanel('usbnet');
     else if (scr === 'hex') setSelectedPanel('hex');
     else if (scr === 'cue' || scr === 'autoeq') setSelectedPanel('audio');
-    else if (scr === 'badusb') setSelectedPanel('badusb');
     else if (scr === 'modem') setSelectedPanel('modem');
   }, [status?.screen]);
 
@@ -98,7 +68,7 @@ export function V1ToolkitPanels({
 
   useEffect(() => {
     void fetchAutoEqProfiles();
-  }, [status?.autoeq_count, status?.usbnet_drops]);
+  }, [status?.autoeq_count]);
 
   const postSim = async (
     url: string,
@@ -128,59 +98,11 @@ export function V1ToolkitPanels({
   };
 
   const openTool = async (
-    tool: 'badusb' | 'modem' | 'ir' | 'siggen' | 'vault' | 'usbnet' | 'hex' | 'autoeq' | 'cue',
+    tool: 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
     panel: ToolkitPanelId,
   ) => {
     setSelectedPanel(panel);
     await postSim('/api/sim/tool', { tool }, 'Failed to open V1 hardware tool screen.');
-  };
-
-  const handleDropSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedName = dropFilename.trim();
-    if (!trimmedName || !dropContent.trim()) {
-      setDropNotice({ ok: false, text: 'Enter both filename and file content.' });
-      return;
-    }
-    setDropBusy(true);
-    setDropNotice(null);
-    try {
-      const resp = await fetch('/api/sim/drop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          folder: dropFolder,
-          filename: trimmedName,
-          content: dropContent,
-        }),
-      });
-      const data = (await resp.json()) as {
-        savedPath?: string;
-        bytes?: number;
-        status?: SimStatus;
-        error?: string;
-      };
-      if (!resp.ok) {
-        setDropNotice({ ok: false, text: data.error || 'Drop rejected.' });
-        return;
-      }
-      setDropNotice({
-        ok: true,
-        text: `Saved /card/${data.savedPath} (${data.bytes ?? 0} B)`,
-      });
-      if (data.status) {
-        await onStatusUpdate(data.status);
-      }
-      if (dropFolder === 'ir') {
-        await postSim('/api/sim/ir', { reload: true }, 'Failed to reload custom .ir library.');
-      } else if (dropFolder === 'AutoEQ') {
-        void fetchAutoEqProfiles();
-      }
-    } catch {
-      setDropNotice({ ok: false, text: 'Network error dropping file.' });
-    } finally {
-      setDropBusy(false);
-    }
   };
 
   const irCat: IrCategoryId = status?.ir_cat === 1 ? 1 : status?.ir_cat === 2 ? 2 : 0;
@@ -207,17 +129,6 @@ export function V1ToolkitPanels({
   const sigLevel = status?.sig_level ?? 1;
   const sigTxCount = status?.sig_tx_count ?? 0;
 
-  const vaultIdx = status?.vault_idx ?? 0;
-  const vaultQr = Boolean(status?.vault_qr);
-  const vaultCode = status?.vault_code ?? 0;
-  const vaultRem = status?.vault_rem ?? 30;
-  const vaultLabel = status?.vault_label || VAULT_ACCOUNTS[vaultIdx]?.label || 'GitHub Ops';
-
-  const usbnetActive = Boolean(status?.usbnet_active);
-  const usbnetHttp = Boolean(status?.usbnet_http);
-  const usbnetDrops = status?.usbnet_drops ?? 0;
-  const usbnetDiag = status?.usbnet_diag || 'Idle (run check)';
-
   const hexIdx = status?.hex_idx ?? 0;
   const hexCount = status?.hex_count ?? 0;
   const hexOffset = status?.hex_offset ?? 0;
@@ -235,18 +146,16 @@ export function V1ToolkitPanels({
 
   const toolButtons: Array<{
     id: ToolkitPanelId;
-    tool: 'ir' | 'siggen' | 'vault' | 'usbnet' | 'hex' | 'cue' | 'badusb' | 'modem';
+    tool: 'ir' | 'siggen' | 'hex' | 'cue' | 'modem';
     label: string;
-    hotkey?: string;
     testId: string;
     lcdActive: boolean;
-    icon: typeof Zap;
+    icon: typeof Activity;
   }> = [
     {
       id: 'ir',
       tool: 'ir',
       label: 'IR Blaster',
-      hotkey: '1',
       testId: 'tool-open-ir',
       lcdActive: status?.screen === 'ir',
       icon: Zap,
@@ -255,34 +164,14 @@ export function V1ToolkitPanels({
       id: 'siggen',
       tool: 'siggen',
       label: 'SigGen',
-      hotkey: '2',
       testId: 'tool-open-siggen',
       lcdActive: status?.screen === 'siggen',
       icon: Activity,
     },
     {
-      id: 'vault',
-      tool: 'vault',
-      label: '2FA Vault',
-      hotkey: '3',
-      testId: 'tool-open-vault',
-      lcdActive: status?.screen === 'vault',
-      icon: KeyRound,
-    },
-    {
-      id: 'usbnet',
-      tool: 'usbnet',
-      label: 'USB Net',
-      hotkey: '4',
-      testId: 'tool-open-usbnet',
-      lcdActive: status?.screen === 'usbnet',
-      icon: Network,
-    },
-    {
       id: 'hex',
       tool: 'hex',
       label: 'Hex / SHA',
-      hotkey: '5',
       testId: 'tool-open-hex',
       lcdActive: status?.screen === 'hex',
       icon: FileCode2,
@@ -291,23 +180,14 @@ export function V1ToolkitPanels({
       id: 'audio',
       tool: 'cue',
       label: 'Audio Lab',
-      hotkey: '6',
       testId: 'tool-open-audio',
       lcdActive: status?.screen === 'cue' || status?.screen === 'autoeq',
       icon: Disc3,
     },
     {
-      id: 'badusb',
-      tool: 'badusb',
-      label: 'BadUSB',
-      testId: 'tool-open-badusb',
-      lcdActive: status?.screen === 'badusb',
-      icon: Keyboard,
-    },
-    {
       id: 'modem',
       tool: 'modem',
-      label: 'Modem',
+      label: 'Audio Modem',
       testId: 'tool-open-modem',
       lcdActive: status?.screen === 'modem',
       icon: Radio,
@@ -319,12 +199,12 @@ export function V1ToolkitPanels({
       <div className="flex items-center justify-between text-[11px]">
         <span className="font-semibold text-[#CBD5E1]">Device Tools (LCD)</span>
         <span className="font-code text-[10px] text-[#64748B]">
-          Keys 1–6 · instant open
+          Audio &amp; 3.5mm lab utilities
         </span>
       </div>
 
-      {/* Compact 2x4 Hardware Tool Selector Grid */}
-      <div className="grid grid-cols-4 gap-1">
+      {/* Compact Hardware Tool Selector Grid */}
+      <div className="grid grid-cols-3 gap-1">
         {toolButtons.map((btn) => {
           const Icon = btn.icon;
           const highlighted = btn.lcdActive || selectedPanel === btn.id;
@@ -334,7 +214,7 @@ export function V1ToolkitPanels({
               type="button"
               data-testid={btn.testId}
               aria-pressed={highlighted}
-              title={btn.hotkey ? `${btn.label} (Key ${btn.hotkey})` : btn.label}
+              title={btn.label}
               onClick={() => void openTool(btn.tool, btn.id)}
               className={`relative flex items-center justify-center gap-1 h-7 px-1 rounded border text-[10px] font-semibold transition-colors duration-100 whitespace-nowrap ${
                 btn.lcdActive
@@ -346,14 +226,6 @@ export function V1ToolkitPanels({
             >
               <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{btn.label}</span>
-              {btn.hotkey && (
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:inline font-code text-[8px] text-[#64748B] ml-0.5"
-                >
-                  {btn.hotkey}
-                </span>
-              )}
             </button>
           );
         })}
@@ -720,215 +592,7 @@ export function V1ToolkitPanels({
         </div>
       )}
 
-      {/* 3. Offline TOTP 2FA Vault & QR Renderer */}
-      {selectedPanel === 'vault' && (
-        <div
-          data-testid="vault-card"
-          className="p-3 rounded-lg border bg-[#070A10] border-[#1A2233] space-y-2"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-white">
-              Offline TOTP Vault · QR
-            </span>
-            <span data-testid="vault-rem-badge" className="font-code text-[10px] text-[#38BDF8]">
-              RFC 6238 · {vaultRem}s
-            </span>
-          </div>
-
-          <div role="group" aria-label="Vault account" className="grid grid-cols-3 gap-1">
-            {VAULT_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.id}
-                type="button"
-                data-testid={`vault-acc-${acc.id}`}
-                aria-pressed={vaultIdx === acc.id}
-                onClick={() =>
-                  void postSim('/api/sim/vault', { open: true, index: acc.id }, 'Vault select failed.')
-                }
-                className={`h-7 px-1 rounded border text-[10px] font-semibold truncate ${
-                  vaultIdx === acc.id
-                    ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
-                    : 'border-[#1C2537] bg-[#06090F] text-[#CBD5E1] hover:text-white'
-                }`}
-              >
-                {acc.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between px-2.5 py-2 rounded border border-[#1A2233] bg-[#05070B]">
-            <div>
-              <div className="text-[10px] text-[#94A3B8]">{vaultLabel}</div>
-              <div
-                data-testid="vault-totp-code"
-                className="font-code text-base font-bold tracking-[0.14em] text-[#FFD400]"
-              >
-                {formatTotpCode(vaultCode)}
-              </div>
-            </div>
-            <button
-              type="button"
-              data-testid="vault-qr-toggle"
-              aria-pressed={vaultQr}
-              onClick={() =>
-                void postSim('/api/sim/vault', { open: true, qr: !vaultQr }, 'Vault QR toggle failed.')
-              }
-              className={`h-7 px-2.5 rounded border font-code text-[10px] font-bold ${
-                vaultQr
-                  ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
-                  : 'border-[#38BDF8]/60 bg-[#071422] text-[#38BDF8] hover:border-[#38BDF8]'
-              }`}
-            >
-              {vaultQr ? 'Showing QR' : 'Show QR on LCD'}
-            </button>
-          </div>
-          {status?.vault_qr_text && (
-            <p className="font-code text-[10px] text-[#64748B] truncate">
-              QR v3-L (29×29): {status.vault_qr_text}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* 4. USB Ethernet (RNDIS/ECM) + Pocket HTTP File Drop */}
-      {selectedPanel === 'usbnet' && (
-        <div
-          data-testid="usbnet-card"
-          className="p-3 rounded-lg border bg-[#070A10] border-[#1A2233] space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-white">
-              USB Net · RNDIS / Drop
-            </span>
-            <span
-              data-testid="usbnet-state-badge"
-              className={`font-code text-[10px] font-semibold ${
-                usbnetActive ? 'text-[#38BDF8]' : 'text-[#94A3B8]'
-              }`}
-            >
-              {usbnetActive ? 'usb0 10.66.0.1' : 'Standby'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              data-testid="usbnet-nic-toggle"
-              aria-pressed={usbnetActive}
-              onClick={() =>
-                void postSim(
-                  '/api/sim/usbnet',
-                  { open: true, active: !usbnetActive },
-                  'USB Net toggle failed.',
-                )
-              }
-              className={`h-7 rounded border font-code text-[10px] font-semibold ${
-                usbnetActive
-                  ? 'border-[#38BDF8] bg-[#071422] text-[#38BDF8]'
-                  : 'border-[#1C2537] bg-[#06090F] text-[#CBD5E1] hover:text-white'
-              }`}
-            >
-              {usbnetActive ? 'NIC: UP' : 'NIC: DOWN'}
-            </button>
-            <button
-              type="button"
-              data-testid="usbnet-http-toggle"
-              aria-pressed={usbnetHttp}
-              onClick={() =>
-                void postSim(
-                  '/api/sim/usbnet',
-                  { open: true, http: !usbnetHttp },
-                  'HTTP drop toggle failed.',
-                )
-              }
-              className={`h-7 rounded border font-code text-[10px] font-semibold ${
-                usbnetHttp
-                  ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
-                  : 'border-[#1C2537] bg-[#06090F] text-[#CBD5E1] hover:text-white'
-              }`}
-            >
-              {usbnetHttp ? 'Drop :8080 ON' : 'Drop :8080'}
-            </button>
-            <button
-              type="button"
-              data-testid="usbnet-diag-btn"
-              onClick={() =>
-                void postSim('/api/sim/usbnet', { open: true, diag: true }, 'Net probe failed.')
-              }
-              className="h-7 rounded border border-[#1C2537] bg-[#06090F] hover:border-[#FFD400]/65 font-code text-[10px] font-semibold text-[#E2E8F0]"
-            >
-              Net Probe
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between text-[10px] font-code text-[#94A3B8]">
-            <span data-testid="usbnet-diag-text" className="truncate">
-              {usbnetDiag}
-            </span>
-            <span data-testid="usbnet-drops-count" className="shrink-0 text-[#FFD400]">
-              Drops: {usbnetDrops}
-            </span>
-          </div>
-
-          {/* Pocket HTTP Drop Uploader -> writes real file into simulated /card */}
-          <form onSubmit={(e) => void handleDropSubmit(e)} className="space-y-1.5 pt-1.5 border-t border-[#151D2B]">
-            <div className="flex items-center gap-1.5">
-              <select
-                aria-label="Drop target folder on microSD"
-                data-testid="usbnet-drop-folder"
-                value={dropFolder}
-                onChange={(e) =>
-                  setDropFolder(e.target.value as '' | 'ir' | 'AutoEQ' | 'ducky-examples')
-                }
-                className="h-7 px-1.5 rounded border border-[#1C2537] bg-[#05070B] font-code text-[10px] text-[#F1F5F9]"
-              >
-                <option value="ir">/card/ir/</option>
-                <option value="AutoEQ">/card/AutoEQ/</option>
-                <option value="ducky-examples">/card/ducky/</option>
-                <option value="">/card/</option>
-              </select>
-              <input
-                type="text"
-                aria-label="Filename to drop onto microSD"
-                data-testid="usbnet-drop-filename"
-                value={dropFilename}
-                onChange={(e) => setDropFilename(e.target.value)}
-                placeholder="custom_tv.ir"
-                className="flex-1 min-w-0 h-7 px-2 rounded border border-[#1C2537] bg-[#05070B] font-code text-[10px] text-[#F1F5F9] focus:outline-none focus:border-[#FFD400]/75"
-              />
-            </div>
-            <textarea
-              rows={3}
-              aria-label="File payload to drop onto microSD"
-              data-testid="usbnet-drop-content"
-              value={dropContent}
-              onChange={(e) => setDropContent(e.target.value)}
-              className="w-full p-2 rounded border border-[#1C2537] bg-[#05070B] font-code text-[10px] text-[#CBD5E1] focus:outline-none focus:border-[#FFD400]/75"
-            />
-            <button
-              type="submit"
-              disabled={dropBusy}
-              data-testid="usbnet-drop-submit"
-              className="w-full h-7 inline-flex items-center justify-center gap-1.5 rounded border border-[#FFD400]/70 bg-[#1B1503] hover:bg-[#271E04] text-[#FFD400] text-[10px] font-bold disabled:opacity-50"
-            >
-              <Upload className="w-3 h-3" aria-hidden="true" />
-              <span>{dropBusy ? 'Dropping…' : 'Drop File to Simulated /card'}</span>
-            </button>
-            {dropNotice && (
-              <p
-                data-testid="usbnet-drop-notice"
-                className={`font-code text-[10px] ${
-                  dropNotice.ok ? 'text-[#34D399]' : 'text-[#F87171]'
-                }`}
-              >
-                {dropNotice.text}
-              </p>
-            )}
-          </form>
-        </div>
-      )}
-
-      {/* 5. MicroSD Hex Viewer & SHA-256 Verifier */}
+      {/* 2. MicroSD Hex Viewer & SHA-256 Verifier */}
       {selectedPanel === 'hex' && (
         <div
           data-testid="hex-card"
@@ -1016,7 +680,7 @@ export function V1ToolkitPanels({
         </div>
       )}
 
-      {/* 6. Playback Lab: ReplayGain, Gapless CUE Splitting & Parametric AutoEQ */}
+      {/* 3. Playback Lab: ReplayGain, Gapless CUE Splitting & Parametric AutoEQ */}
       {selectedPanel === 'audio' && (
         <div
           data-testid="audio-lab-card"
@@ -1165,12 +829,6 @@ export function V1ToolkitPanels({
         </div>
       )}
 
-      {/* Compact info cards for BadUSB & Audio Modem */}
-      {selectedPanel === 'badusb' && (
-        <div className="p-2.5 rounded-lg border bg-[#070A10] border-[#1A2233] text-[10px] font-code text-[#94A3B8]">
-          BadUSB HID active on LCD. Use Up/Down + Play on the V1 to preview or dry-run Ducky scripts from /card/ducky/.
-        </div>
-      )}
       {selectedPanel === 'modem' && (
         <div className="p-2.5 rounded-lg border bg-[#070A10] border-[#1A2233] text-[10px] font-code text-[#94A3B8]">
           Audio FSK Modem active on LCD (1200/2200 Hz). Use V1 keys to emit or decode acoustic key drops.

@@ -30,7 +30,6 @@ void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
 int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) */
 int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
-void ui_badusb_open(void);           /* opens the BadUSB (HID keyboard) screen (tests) */
 void ui_modem_open(void);            /* opens the audio modem screen (tests) */
 #include <stddef.h>
 
@@ -55,21 +54,6 @@ int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx);
 int ui_siggen_burst(void);
 void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
                       int *level_idx, unsigned *tx_count, unsigned *last_frames);
-
-/* Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) */
-void ui_vault_open(void);
-int ui_vault_select(int idx);
-int ui_vault_set_qr(int on);
-void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
-                     char *label, size_t lcap, char *qr_text, size_t qcap);
-
-/* USB Ethernet (RNDIS/ECM) + Pocket HTTP File Drop (Tools > USB Net) */
-void ui_usbnet_open(void);
-int ui_usbnet_set(int active, int http_on);
-int ui_usbnet_diag(void);
-void ui_usbnet_note_drop(const char *filename);
-void ui_usbnet_status(int *active, int *http_on, unsigned *drop_count,
-                      char *diag, size_t dcap);
 
 /* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) */
 void ui_hex_open(void);

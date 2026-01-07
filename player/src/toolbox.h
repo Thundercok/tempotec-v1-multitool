@@ -1,10 +1,9 @@
-/* Pocket Security & Hardware-Research Toolkit Core Primitives (C99).
+/* Audio & Storage Lab Core Primitives (C99).
  *
  * Zero-dependency, host-testable engines sized for Ingenic X1600 (64 MB RAM):
  *   1. SHA-256 + Hex/ASCII line formatter   (Hex Viewer & Hash Verifier)
- *   2. RFC 6238 TOTP 6-digit generator      (Offline 2FA Vault, HMAC-SHA1 + Base32)
- *   3. 19 kHz Audio-to-IR NEC modulator     (Passive 3.5mm Dual-IR LED Remote Blaster)
- *   4. Audio Signal Generator               (Sine / Square / Pink Noise for amp/cable lab) */
+ *   2. 19 kHz Audio-to-IR modulator         (Passive 3.5mm Dual-IR LED Remote Blaster)
+ *   3. Audio Signal Generator               (Sine / Square / Pink / Log Sweep) */
 #ifndef PLAYER_TOOLBOX_H
 #define PLAYER_TOOLBOX_H
 
@@ -19,17 +18,6 @@ void v1_sha256_hex(const uint8_t *data, size_t len, char out_hex[65]);
 /* Formats up to 8 bytes (fits 240px LCD cleanly) as: "00000000  46 4C ...  |FL...|" */
 void v1_hex_format_line(uint32_t offset, const uint8_t *bytes, size_t n,
                         char *out, size_t out_cap);
-
-/* ---- 2. Offline RFC 6238 TOTP (6-digit, 30s default step) ---- */
-
-/* Decodes RFC 4648 Base32 (ignores spaces/hyphens, case-insensitive).
- * Returns decoded byte count, or -1 on invalid input/overflow. */
-int v1_base32_decode(const char *b32, uint8_t *out, size_t out_cap);
-
-/* Generates a 6-digit TOTP code for `unix_sec` (step_sec typically 30).
- * Returns 0..999999 on success, or -1 on error. */
-int v1_totp_generate(const uint8_t *secret, size_t secret_len,
-                     uint64_t unix_sec, uint32_t step_sec);
 
 /* ---- 3. Audio-to-IR Stereo Half-Carrier Modulator & Preset Library ---- */
 
@@ -145,14 +133,5 @@ void v1_siggen_set_phase_invert(v1_siggen_t *g, int channel_mode);
 void v1_siggen_set_sweep(v1_siggen_t *g, unsigned f_start_hz, unsigned f_end_hz,
                          unsigned sweep_ms);
 void v1_siggen_fill(v1_siggen_t *g, int16_t *stereo_out, unsigned frames);
-
-/* ---- 5. Zero-Dependency QR Code Version 3-L (29x29, up to 53 UTF-8 bytes) ---- */
-
-#define V1_QR_SIZE 29
-#define V1_QR_MAX_BYTES 53
-
-/* Encodes `text` into a 29x29 binary matrix (1 = dark module, 0 = light module).
- * Returns V1_QR_SIZE (29) on success, or 0 if text is NULL, empty, or > 53 bytes. */
-int v1_qr_encode(const char *text, uint8_t out_modules[V1_QR_SIZE * V1_QR_SIZE]);
 
 #endif
