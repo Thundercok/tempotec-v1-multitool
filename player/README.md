@@ -679,7 +679,7 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 
 ## Layout
 
-- `src/decode.c`, `src/vendor_impl.c`: FLAC and MP3 (`third_party/`, see its README)
+- `src/decode.c`, `src/vendor_impl.c`: FLAC, MP3, WAV and AIFF (`third_party/`, see its README)
 - `src/engine.c`: playback thread; `src/audio.c`: ALSA (device) or paced stub (host)
 - `src/gfx.c`, `src/font_data.c`: framebuffer (`/dev/fb0`, RGB565) and bitmap fonts
 - `src/input.c`: evdev keys on `event0`, `event2`, `event3` (`docs/hardware.md`)
