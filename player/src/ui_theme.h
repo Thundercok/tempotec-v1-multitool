@@ -130,12 +130,34 @@ static inline void ui_slant_bar(int x, int y, int w, int h, uint32_t c)
 /* Iconic P3R Reload section header on pure jet black:
  * sleek royal-blue slanted title ribbon chased by ONE razor-clean ice-cyan
  * diagonal slash, grounded by a crisp 1px structural hairline. */
+static inline void ui_stroke(float x0, float y0, float x1, float y1, float w, uint32_t c)
+{
+    float dx = x1 - x0, dy = y1 - y0;
+    float len2 = dx * dx + dy * dy;
+    if (len2 < 0.0001f)
+        return;
+    /* one Newton step is plenty for a half width */
+    float len = len2 > 1.0f ? (len2 + 1.0f) / 2.0f : 1.0f;
+    for (int i = 0; i < 4; i++)
+        len = (len + len2 / len) / 2.0f;
+    float nx = -dy / len * w / 2, ny = dx / len * w / 2;
+    gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
+}
+
+/* Section header on jet black: a white slanted tag (dark title text goes on
+ * it), an accent slash after it, and a torn white line along the bottom. */
 static inline void ui_header_reload(int w, int h, int ribbon_w)
 {
     gfx_rect(0, 0, w, h, C_BG);
-    ui_ribbon_i(0, 0, ribbon_w, h - 1, 3, 10, C_BLUE);
-    ui_slash_i(ribbon_w + 3, 0, 2, h - 1, 3, 10, C_CYAN);
-    gfx_rect(0, h - 1, w, 1, C_HAIR);
+    gfx_quad(0.0f, 0.0f, (float)ribbon_w, 0.0f, (float)(ribbon_w - 9), (float)(h - 2), 0.0f, (float)(h - 2), C_FG);
+    gfx_quad((float)(ribbon_w + 5), 0.0f, (float)(ribbon_w + 10), 0.0f,
+             (float)(ribbon_w - 4), (float)(h - 2), (float)(ribbon_w - 9), (float)(h - 2), C_CYAN);
+    for (int x = ribbon_w + 12; x < w; x += 4) {
+        float y0 = (float)(h - 2) + (float)((x % 8) < 4 ? x % 8 : 8 - x % 8) * 0.5f - 1.0f;
+        int x1 = x + 4;
+        float y1 = (float)(h - 2) + (float)((x1 % 8) < 4 ? x1 % 8 : 8 - x1 % 8) * 0.5f - 1.0f;
+        ui_stroke((float)x, y0, (float)x1, y1, 1.4f, C_MUTED);
+    }
 }
 
 /* Refined physical-button focus bar:
@@ -146,21 +168,14 @@ static inline void ui_focus_bar(int x, int y, int w, int h)
 {
     if (w <= 16 || h <= 2)
         return;
-    for (int r = 0; r < h; r++) {
-        int cut = (r + 2) / 4;
-        int rw = w - cut;
-        if (rw <= 0)
-            continue;
-        if (r == 0 || r == h - 1)
-            gfx_rect(x, y + r, rw, 1, C_BLUE);
-        else
-            gfx_rect(x, y + r, rw, 1, C_SURFHI);
-    }
-    gfx_rect(x, y, 4, h, C_GOLD);
-    gfx_rect(x + 4, y + 1, 1, h - 2, C_GOLD_GLOW);
-    gfx_rect(x, y, 26, 2, C_GOLD);
-    gfx_rect(x + 26, y, 12, 1, C_GOLD_GLOW);
-    gfx_rect(x, y + h - 1, 18, 1, C_GOLD);
+    float lean = (float)h / 5.0f;
+    float x0 = (float)x, y0 = (float)y, x1 = (float)(x + w - 3), y1 = (float)(y + h);
+    /* dark slanted body, offset accent edge under it, white edge on top */
+    gfx_quad(x0 + lean + 2.0f, y0 + 2.0f, x1 + 3.0f, y0 + 2.0f, x1 + 3.0f - lean, y1 + 2.0f, x0 + 2.0f, y1 + 2.0f, C_CYAN);
+    gfx_quad(x0 + lean, y0, x1, y0, x1 - lean, y1, x0, y1, C_SURFHI);
+    ui_stroke(x0 + lean, y0, x1, y0, 1.4f, C_FG);
+    /* white slanted block at the left, the tag of the row */
+    gfx_quad(x0 + lean, y0, x0 + lean + 7.0f, y0, x0 + 7.0f, y1, x0, y1, C_FG);
 }
 
 /* Sharp 90-degree obsidian hardware instrument card for the Main Menu deck:
@@ -171,15 +186,10 @@ static inline void ui_tile_card(int x, int y, int w, int h, int sel)
     if (w <= 12 || h <= 8)
         return;
     if (sel) {
+        gfx_rect(x + 3, y + 3, w, h, C_CYAN);       /* offset accent layer */
         gfx_rect(x, y, w, h, C_SURFHI);
-        ui_outline(x, y, w, h, C_BLUE);
-        /* Luminous P4 yellow leading rail + warm gold edge halo + top/bottom anchors */
-        gfx_rect(x, y, 4, h, C_GOLD);
-        gfx_rect(x + 4, y + 1, 1, h - 2, C_GOLD_GLOW);
-        gfx_rect(x, y, 32, 2, C_GOLD);
-        gfx_rect(x + 32, y, 14, 1, C_GOLD_GLOW);
-        gfx_rect(x, y + h - 2, 20, 2, C_GOLD);
-        gfx_rect(x + w - 12, y + h - 1, 12, 1, C_GOLD_GLOW);
+        gfx_rect(x, y, w, 2, C_FG);
+        gfx_quad((float)x, (float)y, (float)(x + 9), (float)y, (float)(x + 3), (float)(y + h), (float)x, (float)(y + h), C_FG);
     } else {
         gfx_rect(x, y, w, h, C_CARD);
         ui_outline(x, y, w, h, C_HAIR);
