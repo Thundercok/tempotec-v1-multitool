@@ -191,6 +191,7 @@ static long met_hold_at[2], met_over_until[2];
 #define WAVE_N 48                       /* points of level history per channel, one per spec_step */
 static int wave_h[2][WAVE_N];           /* RMS in tenths of dBFS, oldest at wave_pos */
 static int wave_pos;
+static unsigned wave_tick;              /* counts every history step, so beats can scroll */
 
 /* Lists slide by one row when they scroll by one. */
 #define SLIDE_MS 110
@@ -8111,6 +8112,7 @@ static void spec_step(void)
             wave_h[c][wave_pos] = -1000;
         }
         wave_pos = (wave_pos + 1) % WAVE_N;
+    wave_tick++;
         return;
     }
 
@@ -8165,6 +8167,7 @@ static void spec_step(void)
         wave_h[c][wave_pos] = met_rms[c];
     }
     wave_pos = (wave_pos + 1) % WAVE_N;
+    wave_tick++;
 }
 
 int ui_spec_level(int band)
@@ -8792,11 +8795,9 @@ static void draw_home(void)
         }
         uint32_t bc = (b == 4) ? C_CYAN : C_FG;
         int bx = eq_x + b * 7;
-        gfx_quad((float)(bx + 3), (float)(eq_base - bh), (float)(bx + 7), (float)(eq_base - bh),
-                 (float)(bx + 4), (float)eq_base, (float)(bx), (float)eq_base, bc);
+        gfx_rect(bx, eq_base - bh, 5, bh, bc);
     }
-    /* torn double line under the bars */
-    ui_stroke((float)(eq_x - 3), (float)(eq_base + 3), (float)(eq_x + 38), (float)(eq_base + 1), 1.4f, C_MUTED);
+    gfx_rect(eq_x - 3, eq_base + 2, 42, 1, C_MUTED);
 
     const char *tag = "NOW PLAYING";
     char np_title[LIB_PATH];
@@ -8819,9 +8820,7 @@ static void draw_home(void)
     }
 
     int tx0 = hx + 11;
-    gfx_quad((float)(tx0 - 2), (float)(hy + 5), (float)(tx0 + 78), (float)(hy + 5),
-             (float)(tx0 + 74), (float)(hy + 18), (float)(tx0 - 6), (float)(hy + 18),
-             st == ENG_PAUSED ? C_GOLD : C_FG);
+    gfx_rect(tx0 - 4, hy + 5, 82, 13, st == ENG_PAUSED ? C_GOLD : C_FG);
     text_mid(&font_g7, tx0 + 2, hy + 6, 12, tag, C_INK_DARK, 72);
     marquee_mid_bold(MQ_HOME, &font_g11, tx0, hy + 20, 17, np_title, C_FG, 126);
     text_mid(&font_g9, tx0, hy + 39, 13, np_sub, np_sel ? C_FG : C_MUTED, 118);
@@ -8840,7 +8839,7 @@ static void draw_home(void)
     }
     if (np_sel) {
         gfx_rect(hx, hy, hw, 2, C_FG);
-        gfx_quad((float)hx, (float)hy, (float)(hx + 10), (float)hy, (float)(hx + 3), (float)(hy + hh), (float)hx, (float)(hy + hh), C_FG);
+        gfx_rect(hx, hy, 4, hh, C_FG);
     } else {
         outline(hx, hy, hw, hh, C_BORDER);
     }
@@ -9499,87 +9498,75 @@ static void lr_stroke(float x0, float y0, float x1, float y1, float w, uint32_t 
     gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, rgb);
 }
 
-/* The L / R badge of the meters: a small slanted bold letter, white with a
- * black outline. (x, y) is the top left of a w x h box. */
-static void draw_lr_badge(int x, int y, int w, int h, int right)
-{
-    static const float L_seg[][4] = {{0, 0, 0, 1}, {0, 1, 0.75f, 1}};
-    static const float R_seg[][4] = {{0, 0, 0, 1}, {0, 0, 0.7f, 0}, {0.7f, 0, 0.7f, 0.5f},
-                                     {0.7f, 0.5f, 0, 0.5f}, {0.3f, 0.5f, 0.78f, 1}};
-    const float (*seg)[4] = right ? R_seg : L_seg;
-    int n = right ? 5 : 2;
-    float skew = 0.28f;                    /* lean: top moves right */
-    float lx = (float)x + 2.5f, lw = (float)w - 6.0f, ly = (float)y + 2.0f, lh = (float)h - 4.0f;
-    for (int pass = 0; pass < 2; pass++) {
-        float th = pass == 0 ? 4.4f : 2.2f;
-        uint32_t col = pass == 0 ? C_BG : C_FG;
-        for (int i = 0; i < n; i++) {
-            float xs[2], ys[2];
-            for (int e = 0; e < 2; e++) {
-                float u = seg[i][e * 2], v = seg[i][e * 2 + 1];
-                ys[e] = ly + v * lh;
-                xs[e] = lx + u * lw + (1.0f - v) * lh * skew;
-            }
-            lr_stroke(xs[0], ys[0], xs[1], ys[1], th, col);
-        }
-    }
-}
-
-/* Y of the torn scrubber line at x: a small triangle wave around row 234. */
-static float scrub_y(int x)
-{
-    int p = x % 8;
-    return 234.0f + (float)(p < 4 ? p : 8 - p) * 0.5f - 1.0f;
-}
-
 /* White slanted tag (dark text goes on it) with an accent slash after it. */
 static void strip_tag(int sx, int sy, int strip_h)
 {
-    gfx_quad((float)(sx + 7), (float)(sy + 2), (float)(sx + 61), (float)(sy + 2),
-             (float)(sx + 55), (float)(sy + strip_h), (float)(sx + 1), (float)(sy + strip_h), C_FG);
-    gfx_quad((float)(sx + 66), (float)(sy + 2), (float)(sx + 70), (float)(sy + 2),
-             (float)(sx + 64), (float)(sy + strip_h), (float)(sx + 60), (float)(sy + strip_h), C_CYAN);
+    gfx_rect(sx + 1, sy + 2, 58, strip_h - 2, C_FG);
+    gfx_rect(sx + 63, sy + 2, 4, strip_h - 2, C_CYAN);
 }
 
-/* Top edge of the ripped ribbon at x (0..w): a slope that rises to the right
- * plus a small triangle-wave jag, so the edge looks torn. */
-static float rip_y(int x, int w, int by, int bh)
+/* A monitor trace of the sound: one thin glowing line on a flat baseline.
+ * Every WAVE_BEAT history steps there is one heartbeat (P bump, tall R spike,
+ * Q and S dips, T bump) whose height follows the level at that moment, so a
+ * quiet passage stays flat and a loud one beats. Beats scroll left with the
+ * history. `ch` is 0 or 1 (L / R), or -1 for the louder of the two. */
+#define WAVE_BEAT 12
+static void draw_ecg(int x0, int y0, int x1, int y1, int ch, uint32_t line)
 {
-    int p = x % 12;
-    float jag = (float)(p < 6 ? p : 12 - p) * 0.55f - 1.6f;
-    (void)bh;
-    return (float)by + 7.0f - 7.0f * (float)x / (float)(w > 0 ? w : 1) + jag;
+    static const float tpl[5][3] = {   /* height, centre px, width px */
+        {0.14f, -14.0f, 3.5f}, {-0.18f, -5.0f, 1.6f}, {1.00f, 0.0f, 2.0f},
+        {-0.38f, 5.5f, 2.0f}, {0.30f, 17.0f, 4.5f}};
+    float cy = (float)(y0 + y1) / 2.0f, amp = (float)(y1 - y0) / 2.0f - 3.0f;
+    float step = (float)(x1 - x0) / (float)WAVE_N;
+    int w = x1 - x0;
+    float bx[WAVE_N / WAVE_BEAT + 2], ba[WAVE_N / WAVE_BEAT + 2];
+    int nb = 0;
+    for (int i = 0; i < WAVE_N && nb < (int)(sizeof bx / sizeof bx[0]); i++) {
+        if ((wave_tick - (unsigned)(WAVE_N - 1 - i)) % WAVE_BEAT != 0)
+            continue;
+        int j = (wave_pos + i) % WAVE_N, db = ch < 0 ? wave_h[0][j] : wave_h[ch][j];
+        if (ch < 0 && wave_h[1][j] > db)
+            db = wave_h[1][j];
+        float a = (float)met_x(db, 0, 200) / 200.0f;
+        bx[nb] = (float)x0 + ((float)i + 0.5f) * step;
+        ba[nb++] = a * a;
+    }
+    float py = cy;
+    for (int x = 0; x <= w; x++) {
+        float h = 0.0f, fx = (float)(x0 + x);
+        for (int k = 0; k < nb; k++)
+            for (int t = 0; t < 5; t++) {
+                float d = (fx - bx[k] - tpl[t][1]) / tpl[t][2];
+                if (d > -3.0f && d < 3.0f)
+                    h += tpl[t][0] * ba[k] * expf(-d * d);
+            }
+        float ny = cy - h * amp;
+        if (x > 0) {
+            lr_stroke((float)(x0 + x - 1), py, fx, ny, 4.0f, C_BLUE_DARK);   /* glow */
+            lr_stroke((float)(x0 + x - 1), py, fx, ny, 1.7f, line);
+        }
+        py = ny;
+    }
 }
 
-/* Waves view: the level of L and of R over the last few seconds, each as a
- * torn ribbon that swells with the sound (newest on the right), a cyan core
- * inside a blue body, white torn edges, gold edges after a clip. */
+/* Graph paper behind the trace. */
+static void draw_ecg_grid(int x0, int y0, int x1, int y1)
+{
+    for (int x = x0; x <= x1; x += 12)
+        gfx_rect(x, y0, 1, y1 - y0, C_HAIR);
+    for (int y = y0; y <= y1; y += 12)
+        gfx_rect(x0, y, x1 - x0, 1, C_HAIR);
+}
+
+/* Waves view: L and R, one trace each. */
 static void draw_waves(int sx, int sy, int sw, int strip_h)
 {
-    int mx = sx + 22;
-    (void)sw;
+    int top = sy + strip_h + 4, mid = sy + strip_h + 4 + (124 - strip_h - 8) / 2;
     for (int c = 0; c < 2; c++) {
-        float cy = (float)(sy + strip_h + 30 + c * 46);
-        draw_lr_badge(sx + 2, (int)cy - 8, 16, 16, c);
-        uint32_t edge = ui_meter_over(c) ? C_GOLD : C_FG;
-        float prev_a = 0, prev_j = 0;
-        for (int i = 0; i < WAVE_N; i++) {
-            float a = (float)met_x(wave_h[c][(wave_pos + i) % WAVE_N], 0, 200) / 10.0f;
-            if (a < 1.2f)
-                a = 1.2f;
-            int p = (i * 4) % 12;
-            float j = (float)(p < 6 ? p : 12 - p) * 0.3f - 0.9f;
-            if (i > 0) {
-                float x0 = (float)(mx + (i - 1) * 4), x1 = x0 + 4.0f;
-                gfx_quad(x0, cy - prev_a + prev_j, x1, cy - a + j, x1, cy + a + j, x0, cy + prev_a + prev_j, C_BLUE);
-                gfx_quad(x0, cy - prev_a * 0.45f + prev_j, x1, cy - a * 0.45f + j, x1, cy + a * 0.45f + j,
-                         x0, cy + prev_a * 0.45f + prev_j, C_CYAN);
-                lr_stroke(x0, cy - prev_a + prev_j, x1, cy - a + j, 1.8f, edge);
-                lr_stroke(x0, cy + prev_a + prev_j, x1, cy + a + j, 1.8f, edge);
-            }
-            prev_a = a;
-            prev_j = j;
-        }
+        int y0 = c ? mid + 2 : top, y1 = c ? sy + 120 : mid - 2;
+        draw_ecg_grid(sx + 22, y0, sx + sw - 4, y1);
+        text_mid_center(&font_g11b, sx + 2, 18, (y0 + y1) / 2 - 8, 16, c ? "R" : "L", C_FG);
+        draw_ecg(sx + 22, y0, sx + sw - 4, y1, c, ui_meter_over(c) ? C_GOLD : C_CYAN);
     }
 }
 
@@ -9637,12 +9624,6 @@ static void draw_now(void)
     int sx = 14, sy = 32, sw = 212, sh = 124;
     if (opt_view != VIEW_SPECTRUM) {
         gfx_rect(sx, sy, sw, sh, C_WELL);
-    } else {
-        /* Open stage: a few faint torn slashes across the canvas. */
-        for (int k = 0; k < 4; k++) {
-            float x0 = -30.0f + (float)k * 78.0f;
-            lr_stroke(x0 + 70.0f, 34.0f, x0, 156.0f, 9.0f, C_WELL);
-        }
     }
     if (cue_playing)
         cue_sync_live();
@@ -9696,26 +9677,9 @@ static void draw_now(void)
     if (opt_view == VIEW_WAVE) {
         draw_waves(sx, sy, sw, strip_h);
     } else {
-    /* Open stage: 20 leaning bars standing on a torn double line that rises to
-     * the right, the same edge as the meter ribbons. */
-    for (int b = 0; b < SPEC_BANDS; b++) {
-        int bx = 10 + b * 11;
-        int bh = (spec_cur[b] * 80) / 100;
-        if (bh < 3)
-            bh = 3;
-        int ph = (spec_peak[b] * 84) / 100;
-        if (ph < bh + 3)
-            ph = bh + 3;
-        float yl = rip_y(bx, SCREEN_W, 141, 0), yr = rip_y(bx + 8, SCREEN_W, 141, 0);
-        gfx_quad((float)bx + 3.0f, yl - (float)bh, (float)bx + 11.0f, yr - (float)bh, (float)bx + 8.0f, yr, (float)bx, yl, C_FG);
-        gfx_quad((float)bx + 3.0f, yl - (float)ph, (float)bx + 11.0f, yr - (float)ph, (float)bx + 10.5f, yr - (float)ph + 2.0f,
-                 (float)bx + 2.5f, yl - (float)ph + 2.0f, C_CYAN);
-    }
-    for (int x = 0; x < SCREEN_W; x += 4) {
-        float ya = rip_y(x, SCREEN_W, 141, 0), yb = rip_y(x + 4, SCREEN_W, 141, 0);
-        lr_stroke((float)x, ya + 2.0f, (float)(x + 4), yb + 2.0f, 2.0f, C_FG);
-        lr_stroke((float)x, ya + 7.0f, (float)(x + 4), yb + 7.0f, 2.4f, C_CYAN);
-    }
+    /* Open stage: one monitor trace of the level on graph paper. */
+    draw_ecg_grid(sx, sy + strip_h + 2, sx + sw, sy + sh);
+    draw_ecg(sx, sy + strip_h + 2, sx + sw, sy + sh, -1, C_CYAN);
     }
     }
 
@@ -9730,13 +9694,13 @@ static void draw_now(void)
     char title[LIB_PATH];
     track_title(title, sizeof title);
     int is_fav = cur_path[0] && fav_index(cur_path) >= 0;
-    gfx_quad(22.0f, 167.0f, 211.0f, 167.0f, 204.0f, 189.0f, 15.0f, 189.0f, C_CYAN);   /* offset accent layer */
-    gfx_quad(17.0f, 164.0f, 206.0f, 164.0f, 199.0f, 186.0f, 10.0f, 186.0f, C_FG);
+    gfx_rect(10, 164, 196, 22, C_FG);
+    gfx_rect(10, 164, 4, 22, C_CYAN);
     marquee_mid_bold(MQ_NOW, &font_g11, 18, 165, 20, title, C_INK_DARK, 176);
     icon_star(220, 176, is_fav, is_fav ? C_GOLD : C_DIM);
 
     const char *art_s = track_artist();
-    gfx_quad(17.0f, 194.0f, 21.0f, 194.0f, 17.0f, 205.0f, 13.0f, 205.0f, C_CYAN);
+    gfx_rect(14, 194, 3, 11, C_CYAN);
     text_mid(&font_g9, 26, 192, 16, art_s, C_SOFT, 200);
     if (cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0)
         text_mid(&font_g7, 14, 210, 13, cur_tags.album, C_DIM, 212);
@@ -9744,17 +9708,13 @@ static void draw_now(void)
     /* Precision royal-blue scrubber + crisp stark-white playhead needle */
     char e[32];
     mmss(e, sizeof e, disp_el);
-    for (int x = 0; x < 212; x += 4)
-        lr_stroke(14.0f + (float)x, scrub_y(x), 18.0f + (float)x, scrub_y(x + 4), 1.4f, C_MUTED);
+    gfx_rect(14, 233, 212, 2, C_TRACK);
     if (disp_len) {
         int fw = (int)(disp_el * 212ULL / disp_len);
         if (fw > 212)
             fw = 212;
         if (fw > 0)
-            for (int x = 0; x < fw; x += 4) {
-                int x1 = x + 4 > fw ? fw : x + 4;
-                lr_stroke(14.0f + (float)x, scrub_y(x), 14.0f + (float)x1, scrub_y(x1), 3.6f, C_CYAN);
-            }
+            gfx_rect(14, 232, fw, 4, C_CYAN);
         if (ab_a >= 0 && len > 0) {
             int ax = 14 + (int)((unsigned long long)ab_a * 212ULL / len);
             if (ax > 224) ax = 224;
@@ -9771,8 +9731,7 @@ static void draw_now(void)
         int nx = 14 + fw - 1;
         if (nx > 223)
             nx = 223;
-        lr_stroke((float)nx + 6.0f, 229.0f, (float)nx + 1.0f, 240.0f, 4.6f, C_BG);
-        lr_stroke((float)nx + 6.0f, 229.0f, (float)nx + 1.0f, 240.0f, 2.4f, C_FG);
+        gfx_rect(nx, 229, 2, 11, C_FG);
 
         char rem[24], r[32];
         mmss(rem, sizeof rem, disp_len > disp_el ? disp_len - disp_el : 0);
@@ -9798,9 +9757,9 @@ static void draw_now(void)
     }
 
     /* Grounded editorial footer: cyan NEXT kicker + upcoming title + VOL right */
-    gfx_quad(0.0f, 281.0f, (float)SCREEN_W, 276.0f, (float)SCREEN_W, (float)SCREEN_H, 0.0f, (float)SCREEN_H, C_WELL);
-    lr_stroke(0.0f, 281.0f, (float)SCREEN_W, 276.0f, 1.8f, C_FG);
-    gfx_quad(14.0f, 292.0f, 54.0f, 292.0f, 50.0f, 308.0f, 10.0f, 308.0f, C_CYAN);
+    gfx_rect(0, 280, SCREEN_W, SCREEN_H - 280, C_WELL);
+    gfx_rect(0, 280, SCREEN_W, 1, C_FG);
+    gfx_rect(10, 292, 44, 16, C_CYAN);
     text_mid(&font_g7, 17, 292, 16, nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT", C_INK_DARK, 34);
     volume_text(line, sizeof line);
     int vx = text_mid_right(&font_g9, 226, 280, 40, line, vol_shown ? C_GOLD : C_FG);
