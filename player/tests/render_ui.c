@@ -1725,6 +1725,14 @@ int main(int argc, char **argv)
         shot(out, "62-meters");
         ui_action(ACT_PLAY_HOLD);
         for (int i = 0; i < 3; i++)
+            ui_action(ACT_PREV);              /* Show stylized meters */
+        ui_action(ACT_PLAYPAUSE);
+        check(settings_load_int("np_view", 0) == 4, "Show stylized meters saved");
+        ui_tick(vt += 150);
+        ui_draw();
+        shot(out, "62b-meters-styled");
+        ui_action(ACT_PLAY_HOLD);
+        for (int i = 0; i < 3; i++)
             ui_action(ACT_PREV);              /* Show spectrum */
         ui_action(ACT_PLAYPAUSE);
         check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
