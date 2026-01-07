@@ -156,11 +156,15 @@ int audio_write(const int16_t *buf, unsigned frames)
     for (int c = 0; c < 2; c++)
         peak_ch[c] = pc[c] > peak_ch[c] ? pc[c] : peak_ch[c];
     pthread_mutex_unlock(&peak_mu);
-    /* Pace to real time so host tests behave like the device. */
+    /* Pace to real time so host tests behave like the device (cap single-call
+     * burst sleep so valid tv_nsec is always passed and long one-shots stay responsive). */
     if (cur_rate) {
+        unsigned long long ns = (unsigned long long)frames * 1000000000ull / cur_rate;
+        if (ns > 250000000ull)
+            ns = 250000000ull;
         struct timespec ts;
         ts.tv_sec = 0;
-        ts.tv_nsec = (long)((unsigned long long)frames * 1000000000ull / cur_rate);
+        ts.tv_nsec = (long)ns;
         nanosleep(&ts, NULL);
     }
     return 0;

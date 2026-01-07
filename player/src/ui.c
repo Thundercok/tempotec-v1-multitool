@@ -45,7 +45,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
-               MODE_SIGGEN, MODE_HEX, MODE_CUE } mode_t_;
+               MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -61,18 +61,18 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 19  /* screens reached from Home, numbered 1-19 (open_tile) */
+#define N_TILES 20  /* screens reached from Home, numbered 1-20 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_SHUFFLE 3
 #define HOME_TOOLS 5
 
-/* Home cards 1, 2, 4 and 5 open a scrollable list (a group) of screens 1-19. */
+/* Home cards 1, 2, 4 and 5 open a scrollable list (a group) of screens 1-20. */
 typedef struct { const char *name; int n; int tiles[12]; } hgroup_t;
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},              /* Folders, Artists, Albums, Genres, Search */
     {"LISTS", 5, {5, 6, 8, 15, 7, 0, 0, 0, 0, 0, 0, 0}},                /* Recent, Top plays, Favourites, Playlists, Queue */
     {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},             /* Playback, Settings */
-    {"TOOLS", 7, {11, 12, 13, 16, 17, 18, 19, 0, 0, 0, 0, 0}},          /* USB DAC, USB storage, Wi-Fi, Modem, IR, SigGen, Hex/SHA */
+    {"TOOLS", 8, {11, 12, 13, 16, 17, 18, 19, 20, 0, 0, 0, 0}},         /* USB DAC, USB storage, Wi-Fi, Modem, IR, SigGen, Vault, Hex/SHA */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -290,6 +290,7 @@ static int key_map[N_KEYS] = {0, 1, 2, 3, 4};
 #define AALIST_ROW 5   /* Settings: Artists list (track or album artist) */
 #define ACCENT_ROW 6   /* Settings: OLED accent colorway */
 #define DEVNAME_ROW 7  /* Settings: Device name */
+#define USB_RO_ROW 8   /* Settings: USB mass-storage access mode (RW / RO) */
 static const char *const accent_names[UI_ACCENT_COUNT] = {
     "Ice Blue", "Amber Pager", "Monochrome"
 };
@@ -1027,9 +1028,18 @@ static void queue_next(void)
     engine_set_next(next_kind != NX_NONE ? next_ui_path : NULL);
 }
 
+static int cue_playing = 0;
+static int cue_track_idx = -1;
+static char cue_audio_path[LIB_PATH];
+static void cue_sync_live(void);
+static int cue_jump_track(int track_idx, int show_msg);
+static int cue_skip(int dir);
+
 /* Loads and plays `path`; show: switch to Now Playing. */
 static void start_track(const char *path, int show)
 {
+    cue_playing = 0;
+    cue_track_idx = -1;
     char p[LIB_PATH];
     snprintf(p, sizeof p, "%s", path);   /* path may point into the queue */
     track_info(p);
@@ -2123,6 +2133,10 @@ static void seek_by(int dir_sign)
 
 static void do_skip(int d)
 {
+    if (cue_playing) {
+        (void)cue_skip(d);
+        return;
+    }
     if (d > 0) {
         char path[LIB_PATH];
         int pos, kind = decide_next(0, path, sizeof path, &pos);
@@ -2151,7 +2165,9 @@ static void now_action(action_t a)
     switch (a) {
     case ACT_PLAYPAUSE:
         if (s == ENG_STOPPED) {
-            if (from_queue || pidx < 0)
+            if (cue_playing)
+                (void)ui_cue_play_track(cue_track_idx >= 0 ? cue_track_idx : 0);
+            else if (from_queue || pidx < 0)
                 start_track(cur_path, 0);
             else
                 play_pos(pidx);
@@ -2382,51 +2398,197 @@ static void dac_action(action_t a)
 static void usb_begin(void);
 
 /* ---- Audio modem page ----
- * Sends a short fixed text as FSK out the 3.5 mm jack. Receiving is not
- * offered: the V1 has no audio input (docs/hardware.md), so there is nothing
- * to decode from on this device. */
+ * Loads custom TX messages from <root>/modem.txt (falling back to a built-in
+ * default) and streams FSK audio out the 3.5 mm jack using an 8 KB symbol
+ * buffer so even 240-byte payloads never pressure the V1's 64 MB RAM.
+ * Receiving is not offered: the V1 has no audio input (docs/hardware.md). */
 #define MODEM_TX_TEXT "Hello V1"
-static int mo_cursor;
+static modem_msg_t modem_msgs[MODEM_MAX_MSGS];
+static int modem_n = 0;
+static int modem_idx = 0;
+static int modem_top = 0;
+static int modem_from_card = 0;
+static unsigned modem_tx_count = 0;
+static unsigned modem_last_frames = 0;
+
+static void modem_sync_scroll(void)
+{
+    int vis = 4;
+    if (modem_idx < modem_top)
+        modem_top = modem_idx;
+    if (modem_idx >= modem_top + vis)
+        modem_top = modem_idx - vis + 1;
+    if (modem_top < 0)
+        modem_top = 0;
+}
+
+static void modem_load_messages(void)
+{
+    int n = modem_load_card(root, modem_msgs, MODEM_MAX_MSGS);
+    if (n > 0) {
+        modem_n = n;
+        modem_from_card = 1;
+    } else {
+        memset(&modem_msgs[0], 0, sizeof modem_msgs[0]);
+        snprintf(modem_msgs[0].label, sizeof modem_msgs[0].label, "Default");
+        snprintf(modem_msgs[0].text, sizeof modem_msgs[0].text, "%s", MODEM_TX_TEXT);
+        modem_n = 1;
+        modem_from_card = 0;
+    }
+    if (modem_idx < 0 || modem_idx >= modem_n)
+        modem_idx = 0;
+    modem_sync_scroll();
+}
 
 static void open_modem(void)
 {
-    mo_cursor = 0;
+    modem_load_messages();
     mode = MODE_MODEM;
     dirty = 1;
 }
 
-static void modem_tx(void)
+typedef struct {
+    unsigned syms_written;
+} modem_sink_ctx_t;
+
+static int modem_audio_sink(const int16_t *stereo, unsigned frames, void *ctx)
 {
-    if (engine_state() != ENG_STOPPED) { show_toast("Stop playback first"); return; }
+    modem_sink_ctx_t *sc = (modem_sink_ctx_t *)ctx;
+#ifdef PLAYER_ALSA
+    (void)sc;
+    return audio_write(stereo, frames);
+#else
+    /* Host build: emit the first two symbols to audio_write so host peak
+     * checks see real FSK output without sleeping 10+ s on long frames. */
+    if (sc->syms_written < 2u) {
+        sc->syms_written++;
+        return audio_write(stereo, frames);
+    }
+    return 0;
+#endif
+}
+
+static int modem_tx(void)
+{
+    if (modem_n <= 0)
+        modem_load_messages();
+    if (engine_state() != ENG_STOPPED) {
+        show_toast("Stop playback first");
+        return -1;
+    }
+    const modem_msg_t *m = &modem_msgs[modem_idx];
+    unsigned len = (unsigned)strlen(m->text);
+    if (len == 0 || len > MODEM_MAX_PAYLOAD) {
+        show_toast("Empty modem payload");
+        return -1;
+    }
     modem_cfg_t c;
     modem_default_cfg(&c);
-    unsigned len = (unsigned)strlen(MODEM_TX_TEXT);
-    unsigned frames = modem_frame_frames(len);
-    int16_t *st = malloc((size_t)frames * 2 * sizeof *st);
-    if (!st) { show_toast("Out of memory"); return; }
-    if (modem_modulate(&c, (const uint8_t *)MODEM_TX_TEXT, len, st, frames) != frames) {
-        free(st); show_toast("Encode failed"); return;
+    if (audio_open(c.rate, 2) != 0) {
+        show_toast("Audio busy");
+        return -1;
     }
-    if (audio_open(c.rate, 2) != 0) { free(st); show_toast("Audio busy"); return; }
-    show_toast("Sending over the jack…");
-    audio_write(st, frames);
+    modem_sink_ctx_t sctx = {0};
+    unsigned written = modem_modulate_stream(&c, (const uint8_t *)m->text, len,
+                                             modem_audio_sink, &sctx);
     audio_close();
-    free(st);
-    show_toast("Sent over the jack");
+    if (written == 0) {
+        show_toast("Modem TX failed");
+        return -1;
+    }
+    modem_tx_count++;
+    modem_last_frames = written;
+    {
+        char msg[48];
+        snprintf(msg, sizeof msg, "FSK sent: %.24s (%uB)", m->label, len);
+        show_toast(msg);
+    }
+    dirty = 1;
+    return 0;
 }
 
 static void modem_action(action_t a)
 {
+    if (modem_n <= 0)
+        modem_load_messages();
     switch (a) {
     case ACT_NEXT:
-    case ACT_PREV: mo_cursor ^= 1; dirty = 1; break;
-    case ACT_PLAYPAUSE: if (mo_cursor == 0) modem_tx(); dirty = 1; break;
-    case ACT_BACK: mode = (home_group == 3) ? MODE_GROUP : MODE_HOME; dirty = 1; break;
-    default: break;
+        if (modem_n > 1) {
+            modem_idx = (modem_idx + 1) % modem_n;
+            modem_sync_scroll();
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+        if (modem_n > 1) {
+            modem_idx = (modem_idx + modem_n - 1) % modem_n;
+            modem_sync_scroll();
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        (void)modem_tx();
+        break;
+    case ACT_BACK:
+        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
     }
 }
 
 void ui_modem_open(void) { home_group = -1; open_modem(); }
+
+int ui_modem_reload(void)
+{
+    modem_load_messages();
+    dirty = 1;
+    return modem_n;
+}
+
+int ui_modem_count(void)
+{
+    if (modem_n <= 0)
+        modem_load_messages();
+    return modem_n;
+}
+
+int ui_modem_from_card(void)
+{
+    if (modem_n <= 0)
+        modem_load_messages();
+    return modem_from_card;
+}
+
+int ui_modem_select(int idx)
+{
+    if (modem_n <= 0)
+        modem_load_messages();
+    if (idx < 0 || idx >= modem_n)
+        return -1;
+    modem_idx = idx;
+    modem_sync_scroll();
+    dirty = 1;
+    return 0;
+}
+
+int ui_modem_tx(void) { return modem_tx(); }
+
+void ui_modem_status(int *idx, int *count, int *from_card,
+                     unsigned *tx_count, unsigned *last_frames,
+                     char *label, size_t lcap, char *text, size_t tcap)
+{
+    if (modem_n <= 0)
+        modem_load_messages();
+    if (idx) *idx = modem_idx;
+    if (count) *count = modem_n;
+    if (from_card) *from_card = modem_from_card;
+    if (tx_count) *tx_count = modem_tx_count;
+    if (last_frames) *last_frames = modem_last_frames;
+    if (label && lcap) snprintf(label, lcap, "%s", modem_msgs[modem_idx].label);
+    if (text && tcap) snprintf(text, tcap, "%s", modem_msgs[modem_idx].text);
+}
 
 /* ---- Audio-to-IR Remote Blaster page ----
  * Drives a passive anti-parallel dual-IR LED 3.5 mm plug using inverted-phase
@@ -2932,6 +3094,182 @@ void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
     if (last_frames) *last_frames = sig_last_frames;
 }
 
+/* ---- Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) ---- */
+static const v1_vault_entry_t vault_demo_entries[] = {
+    { "GitHub Ops",   "Demo · RFC 6238", "JBSWY3DPEHPK3PXP",
+      "Lab Wi-Fi QR", "WIFI:T:WPA;S:V1-AudioLab;P:CS43131-V1;;" },
+    { "Lab SSH Root", "Demo · RFC 6238", "GEZDGNBVGY3TQOJQ",
+      "V1 SSH Key QR", "ssh-ed25519 V1-THUNDERCOCK@10.66.0.1" },
+    { "HomeLab VPN",  "Demo · RFC 6238", "MFRGGZDFMZTWQ2LK",
+      "TOTP Provision", "otpauth://totp/V1:Ops?secret=JBSWY3DPEHPK3PXP" },
+};
+#define N_VAULT_DEMO ((int)(sizeof vault_demo_entries / sizeof vault_demo_entries[0]))
+
+static v1_vault_entry_t vault_entries[V1_VAULT_MAX_ENTRIES];
+static int vault_n = 0;
+static int vault_from_card = 0;
+static int vault_idx = 0;
+static int vault_qr = 0;
+static int64_t vault_drawn_sec = 0;
+static int vault_clock_override_on = 0;
+static int64_t vault_clock_override_sec = 0;
+
+static void vault_load_entries(void)
+{
+    int loaded = root[0] ? v1_vault_load_card(root, vault_entries, V1_VAULT_MAX_ENTRIES) : -1;
+    if (loaded > 0) {
+        vault_n = loaded;
+        vault_from_card = 1;
+    } else {
+        for (int i = 0; i < N_VAULT_DEMO; i++)
+            vault_entries[i] = vault_demo_entries[i];
+        vault_n = N_VAULT_DEMO;
+        vault_from_card = 0;
+    }
+    if (vault_idx < 0 || vault_idx >= vault_n)
+        vault_idx = 0;
+}
+
+static int64_t vault_now_sec(void)
+{
+    if (vault_clock_override_on)
+        return vault_clock_override_sec;
+    return (int64_t)time(NULL);
+}
+
+static void vault_compute(int idx, int *out_code, int *out_rem, int *out_synced)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    if (idx < 0 || idx >= vault_n) idx = 0;
+    int64_t now = vault_now_sec();
+    int synced = v1_totp_clock_valid(now);
+    if (out_synced) *out_synced = synced;
+    if (!synced) {
+        if (out_code) *out_code = -1;
+        if (out_rem) *out_rem = 0;
+        return;
+    }
+    uint8_t sec[40];
+    int slen = v1_base32_decode(vault_entries[idx].b32_secret, sec, sizeof sec);
+    int code = (slen > 0) ? v1_totp_generate(sec, (size_t)slen, (uint64_t)now, 30u) : 0;
+    int rem = 30 - (int)((uint64_t)now % 30u);
+    if (out_code) *out_code = code < 0 ? 0 : code;
+    if (out_rem) *out_rem = rem;
+}
+
+static void open_vault(void)
+{
+    vault_load_entries();
+    mode = MODE_VAULT;
+    dirty = 1;
+}
+
+static void vault_action(action_t a)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    switch (a) {
+    case ACT_NEXT:
+        vault_idx = (vault_idx + 1) % vault_n;
+        dirty = 1;
+        break;
+    case ACT_PREV:
+        vault_idx = (vault_idx + vault_n - 1) % vault_n;
+        dirty = 1;
+        break;
+    case ACT_PLAYPAUSE:
+        vault_qr = !vault_qr;
+        show_toast(vault_qr ? "QR display active" : "TOTP token view");
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+void ui_vault_open(void) { home_group = -1; open_vault(); }
+
+int ui_vault_reload(void)
+{
+    vault_load_entries();
+    dirty = 1;
+    return vault_n;
+}
+
+int ui_vault_count(void)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    return vault_n;
+}
+
+int ui_vault_from_card(void)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    return vault_from_card;
+}
+
+int ui_vault_clock_synced(void)
+{
+    return v1_totp_clock_valid(vault_now_sec());
+}
+
+void ui_vault_set_clock_override(int enabled, int64_t unix_sec)
+{
+    vault_clock_override_on = enabled ? 1 : 0;
+    vault_clock_override_sec = unix_sec;
+    dirty = 1;
+}
+
+int ui_vault_select(int idx)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    if (idx < 0 || idx >= vault_n)
+        return -1;
+    vault_idx = idx;
+    dirty = 1;
+    return 0;
+}
+
+int ui_vault_set_qr(int on)
+{
+    vault_qr = on ? 1 : 0;
+    dirty = 1;
+    return 0;
+}
+
+int ui_vault_entry_label(int idx, char *out, size_t cap)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    if (!out || cap == 0 || idx < 0 || idx >= vault_n)
+        return -1;
+    snprintf(out, cap, "%s", vault_entries[idx].label);
+    return 0;
+}
+
+void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
+                     char *label, size_t lcap, char *qr_text, size_t qcap)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    int c = 0, r = 30, synced = 1;
+    vault_compute(vault_idx, &c, &r, &synced);
+    if (idx) *idx = vault_idx;
+    if (qr_mode) *qr_mode = vault_qr;
+    if (code) *code = c;
+    if (rem_sec) *rem_sec = r;
+    if (label && lcap) snprintf(label, lcap, "%s", vault_entries[vault_idx].label);
+    if (qr_text && qcap) snprintf(qr_text, qcap, "%s", vault_entries[vault_idx].qr_payload);
+}
+
 /* ---- MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) ---- */
 #define HEX_FILES_MAX 32
 #define HEX_PAGE_BYTES 48u
@@ -3027,24 +3365,8 @@ int ui_hex_hash(void)
     hex_sha256[0] = '\0';
     if (hex_n == 0 || hex_idx < 0 || hex_idx >= hex_n)
         return -1;
-    FILE *f = fopen(hex_paths[hex_idx], "rb");
-    if (!f)
+    if (v1_sha256_file_hex(hex_paths[hex_idx], hex_sha256) != 0)
         return -1;
-    struct stat st;
-    size_t sz = 0;
-    if (fstat(fileno(f), &st) == 0 && st.st_size > 0)
-        sz = (size_t)st.st_size;
-    if (sz > 4u * 1024u * 1024u)
-        sz = 4u * 1024u * 1024u;
-    uint8_t *buf = malloc(sz ? sz : 1u);
-    if (!buf) {
-        fclose(f);
-        return -1;
-    }
-    size_t rd = sz ? fread(buf, 1, sz, f) : 0;
-    fclose(f);
-    v1_sha256_hex(buf, rd, hex_sha256);
-    free(buf);
     dirty = 1;
     return 0;
 }
@@ -3220,7 +3542,67 @@ int ui_cue_open_first(void)
     return ui_cue_open_path(found);
 }
 
-int ui_cue_play_track(int track_idx)
+static void cue_apply_track_tags(int track_idx)
+{
+    if (!cue_loaded || track_idx < 0 || track_idx >= active_cue.ntracks)
+        return;
+    const cue_track_t *tr = &active_cue.tracks[track_idx];
+    cue_track_idx = track_idx;
+    cue_cursor = track_idx;
+    int vis = rows();
+    if (cue_cursor < cue_top)
+        cue_top = cue_cursor;
+    if (cue_cursor >= cue_top + vis)
+        cue_top = cue_cursor - vis + 1;
+    if (cue_top < 0)
+        cue_top = 0;
+
+    if (tr->title[0])
+        snprintf(cur_tags.title, sizeof cur_tags.title, "%02d. %s", tr->number, tr->title);
+    else
+        snprintf(cur_tags.title, sizeof cur_tags.title, "Track %02d", tr->number);
+    if (tr->performer[0])
+        snprintf(cur_tags.artist, sizeof cur_tags.artist, "%s", tr->performer);
+    else if (active_cue.performer[0])
+        snprintf(cur_tags.artist, sizeof cur_tags.artist, "%s", active_cue.performer);
+    if (active_cue.title[0])
+        snprintf(cur_tags.album, sizeof cur_tags.album, "%s", active_cue.title);
+}
+
+static void cue_sync_live(void)
+{
+    if (!cue_playing || !cue_loaded || active_cue.ntracks <= 0)
+        return;
+    if (!cur_path[0] || strcmp(cur_path, cue_audio_path) != 0) {
+        cue_playing = 0;
+        cue_track_idx = -1;
+        return;
+    }
+    eng_state_t st = engine_state();
+    if (st == ENG_STOPPED)
+        return;
+    unsigned long long total = engine_length_ms();
+    cue_track_t *last = &active_cue.tracks[active_cue.ntracks - 1];
+    if (total > last->start_ms && last->end_ms == 0)
+        last->end_ms = total;
+
+    unsigned long long el = engine_elapsed_ms();
+    if (opt_repeat == REP_ONE && cue_track_idx >= 0 && cue_track_idx < active_cue.ntracks) {
+        const cue_track_t *cur = &active_cue.tracks[cue_track_idx];
+        if (cur->end_ms > cur->start_ms && el >= cur->end_ms) {
+            engine_seek((unsigned long long)cur->start_ms);
+            dirty = 1;
+            return;
+        }
+    }
+    int live_idx = cue_track_at_ms(&active_cue, el);
+    if (live_idx >= 0 && live_idx != cue_track_idx) {
+        cue_apply_track_tags(live_idx);
+        dirty = 1;
+    }
+}
+
+static int cue_jump_track(int track_idx, int show_msg)
 {
     if (!cue_loaded || track_idx < 0 || track_idx >= active_cue.ntracks)
         return -1;
@@ -3228,25 +3610,67 @@ int ui_cue_play_track(int track_idx)
     char audio_path[LIB_PATH];
     if (lib_join(audio_path, sizeof audio_path, active_cue_dir, active_cue.file) != 0)
         return -1;
-    cue_cursor = track_idx;
-    if (engine_play_at(audio_path, (unsigned long long)tr->start_ms) != 0) {
-        show_toast("CUE backing file missing");
-        return -1;
+
+    int same_live = cue_playing && cur_path[0] &&
+                    strcmp(cur_path, audio_path) == 0 &&
+                    engine_state() != ENG_STOPPED;
+    if (same_live) {
+        engine_seek((unsigned long long)tr->start_ms);
+    } else {
+        if (engine_play_at(audio_path, (unsigned long long)tr->start_ms) != 0) {
+            show_toast("CUE backing file missing");
+            return -1;
+        }
+        track_info(audio_path);
+        pidx = -1;
+        from_queue = 0;
+        engine_set_next(NULL);
+        pos_save_at = now_cache + POS_SAVE_MS;
     }
-    track_info(audio_path);
-    if (tr->title[0])
-        snprintf(cur_tags.title, sizeof cur_tags.title, "%02d. %s", tr->number, tr->title);
-    if (tr->performer[0])
-        snprintf(cur_tags.artist, sizeof cur_tags.artist, "%s", tr->performer);
-    if (active_cue.title[0])
-        snprintf(cur_tags.album, sizeof cur_tags.album, "%s", active_cue.title);
-    now_back = MODE_CUE;
-    mode = MODE_NOW;
-    {
+    cue_playing = 1;
+    snprintf(cue_audio_path, sizeof cue_audio_path, "%s", audio_path);
+    cue_apply_track_tags(track_idx);
+    if (show_msg) {
         char msg[48];
         snprintf(msg, sizeof msg, "CUE #%02d: %.32s", tr->number, tr->title);
         show_toast(msg);
     }
+    dirty = 1;
+    return 0;
+}
+
+static int cue_skip(int dir)
+{
+    if (!cue_playing || !cue_loaded || active_cue.ntracks <= 0)
+        return -1;
+    cue_sync_live();
+    int cur = cue_track_idx >= 0 ? cue_track_idx : 0;
+    if (dir > 0) {
+        if (cur + 1 < active_cue.ntracks)
+            return cue_jump_track(cur + 1, 1);
+        if (opt_repeat == REP_ALL)
+            return cue_jump_track(0, 1);
+        show_toast("End of CUE sheet");
+        return 0;
+    }
+    unsigned long long el = engine_elapsed_ms();
+    uint64_t start = active_cue.tracks[cur].start_ms;
+    unsigned long long in_tr = el > start ? el - start : 0;
+    if (in_tr > 3000ULL)
+        return cue_jump_track(cur, 0);
+    if (cur > 0)
+        return cue_jump_track(cur - 1, 1);
+    if (opt_repeat != REP_OFF)
+        return cue_jump_track(active_cue.ntracks - 1, 1);
+    return cue_jump_track(0, 0);
+}
+
+int ui_cue_play_track(int track_idx)
+{
+    if (cue_jump_track(track_idx, 1) != 0)
+        return -1;
+    now_back = MODE_CUE;
+    mode = MODE_NOW;
     dirty = 1;
     return 0;
 }
@@ -3273,13 +3697,16 @@ static void cue_action(action_t a)
 void ui_cue_status(int *active, int *ntracks, int *cursor_idx,
                    char *album, size_t acap, char *track_title, size_t tcap)
 {
+    if (cue_playing)
+        cue_sync_live();
+    int cur = (cue_playing && cue_track_idx >= 0) ? cue_track_idx : cue_cursor;
     if (active) *active = cue_loaded;
     if (ntracks) *ntracks = cue_loaded ? active_cue.ntracks : 0;
-    if (cursor_idx) *cursor_idx = cue_cursor;
+    if (cursor_idx) *cursor_idx = cur;
     if (album && acap) snprintf(album, acap, "%s", cue_loaded ? active_cue.title : "");
     if (track_title && tcap) {
-        const char *tt = (cue_loaded && cue_cursor >= 0 && cue_cursor < active_cue.ntracks)
-                             ? active_cue.tracks[cue_cursor].title : "";
+        const char *tt = (cue_loaded && cur >= 0 && cur < active_cue.ntracks)
+                             ? active_cue.tracks[cur].title : "";
         snprintf(track_title, tcap, "%s", tt);
     }
 }
@@ -3366,7 +3793,8 @@ static void open_tile(int t)
     case 16: open_modem(); return;
     case 17: open_ir(); return;
     case 18: open_siggen(); return;
-    case 19: open_hex(); return;
+    case 19: open_vault(); return;
+    case 20: open_hex(); return;
     case 12: usb_begin(); return;
     case 13:
         wifi_back = MODE_GROUP;
@@ -4059,7 +4487,7 @@ static int set_count(void)
            : page == PAGE_KEYS   ? N_KEYS + 1
            : page == PAGE_EQ     ? N_EQ_ROWS
            : page == PAGE_AUTOEQ ? (aeq_n ? aeq_n : 1)
-                                 : 11;
+                                 : 12;
 }
 
 /* ---- Equalizer ---- */
@@ -4439,6 +4867,8 @@ static void set_change(void)
             }
         }
         (void)ui_set_device_name(preset_device_names[next]);
+    } else if (set_cursor == USB_RO_ROW) {
+        (void)ui_usb_set_ro(!usb_ro);
     }
     dirty = 1;
 }
@@ -4611,7 +5041,14 @@ int ui_usb_get_ro(void)
 
 int ui_usb_set_ro(int ro)
 {
-    usb_ro = ro ? 1 : 0;
+    int want = ro ? 1 : 0;
+    if (usb_state != USB_OFF) {
+        if (want == usb_ro)
+            return 0;
+        show_toast("Eject USB first");
+        return -1;
+    }
+    usb_ro = want;
     settings_save_int("usb_ro", usb_ro);
     usb_apply_ro_sysfs(usb_ro);
     dirty = 1;
@@ -4639,7 +5076,8 @@ static void usb_tick(long now_ms)
     switch (usb_state) {
     case USB_STARTING:
         index_wait();
-        if (run_tool(tool, "on --detached") == 0 && usb_exported()) {
+        if (run_tool(tool, usb_ro ? "on --detached --ro" : "on --detached --rw") == 0 &&
+            usb_exported()) {
             usb_state = USB_ON;
             snprintf(usb_msg, sizeof usb_msg, "Eject it there when done");
             usb_poll_at = now_ms + 1000;
@@ -4886,6 +5324,7 @@ void ui_init(const char *r)
     last_uac2_draw_ms = 0;
     usb_ro = settings_load_int("usb_ro", 0) != 0;
     usb_apply_ro_sysfs(usb_ro);
+    vault_load_entries();
     favs_load();
     recent_load();
     plays_load();
@@ -4964,6 +5403,9 @@ const char *ui_cursor_name(void)
         return wifi_cursor_name();
     case MODE_DAC:
         return dac_cursor >= 0 && dac_cursor < N_DAC_ROWS ? dac_rows[dac_cursor] : "";
+    case MODE_MODEM:
+        return (modem_n > 0 && modem_idx >= 0 && modem_idx < modem_n)
+                   ? modem_msgs[modem_idx].label : "";
     case MODE_IR: {
         if (ir_cursor == 0)
             return "Library";
@@ -4979,6 +5421,8 @@ const char *ui_cursor_name(void)
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
     }
+    case MODE_VAULT:
+        return (vault_n > 0 && vault_idx < vault_n) ? vault_entries[vault_idx].label : "";
     case MODE_HEX:
         return (hex_n > 0 && hex_idx < hex_n) ? hex_labels[hex_idx] : "";
     case MODE_CUE:
@@ -4997,13 +5441,29 @@ const char *ui_screen(void)
                                         "artists", "albums", "tracks", "search", "recent",
                                         "top", "usb", "group", "wifi", "dac", "genres",
                                         "playlists", "playlist", "modem", "ir",
-                                        "siggen", "hex", "cue"};
+                                        "siggen", "vault", "hex", "cue"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
 const char *ui_now_path(void)
 {
     return cur_path;
+}
+
+static void strip_ext(char *out, unsigned size, const char *name);
+
+const char *ui_now_title(void)
+{
+    static char buf[LIB_PATH];
+    if (cue_playing)
+        cue_sync_live();
+    if (cur_tags.title[0])
+        snprintf(buf, sizeof buf, "%s", cur_tags.title);
+    else if (cur_path[0])
+        strip_ext(buf, sizeof buf, base_name(cur_path));
+    else
+        buf[0] = '\0';
+    return buf;
 }
 
 int ui_playlist_len(void)
@@ -5199,6 +5659,7 @@ static void ui_action_(action_t a)
     case MODE_MODEM: modem_action(a); break;
     case MODE_IR: ir_action(a); break;
     case MODE_SIGGEN: siggen_action(a); break;
+    case MODE_VAULT: vault_action(a); break;
     case MODE_HEX: hex_action(a); break;
     case MODE_CUE: cue_action(a); break;
     default: settings_action(a); break;
@@ -5242,6 +5703,17 @@ static int fail_streak;   /* tracks in a row that ended at once (unreadable) */
 void ui_track_finished(void)
 {
     fail_streak = engine_elapsed_ms() < 500 ? fail_streak + 1 : 0;
+    if (cue_playing && cue_loaded && active_cue.ntracks > 0) {
+        if (opt_repeat == REP_ONE && cue_track_idx >= 0) {
+            (void)cue_jump_track(cue_track_idx, 0);
+        } else if (opt_repeat == REP_ALL) {
+            (void)cue_jump_track(0, 0);
+        } else {
+            fail_streak = 0;
+            dirty = 1;
+        }
+        return;
+    }
     char path[LIB_PATH];
     int pos, kind = decide_next(1, path, sizeof path, &pos);
     if (fail_streak <= 20 && play_next_of(kind, path, pos)) {
@@ -5342,6 +5814,13 @@ void ui_tick(long now_ms)
     }
     if (screen_on && mode == MODE_WIFI && wifi_tick(now_ms))
         dirty = 1;
+    if (screen_on && mode == MODE_VAULT && !vault_qr) {
+        int64_t sec = vault_now_sec();
+        if (sec != vault_drawn_sec) {
+            vault_drawn_sec = sec;
+            dirty = 1;
+        }
+    }
     if (q_dirty)
         q_save();
     if (index_poll()) {
@@ -5404,6 +5883,8 @@ void ui_tick(long now_ms)
     if (ab_b >= 0 && engine_state() == ENG_PLAYING &&
         engine_elapsed_ms() >= (unsigned long long)ab_b)
         engine_seek((unsigned long long)ab_a);
+    if (cue_playing)
+        cue_sync_live();
     if (cur_path[0] && !counted && engine_state() == ENG_PLAYING) {
         unsigned long long need = PLAY_COUNT_MS, len = engine_length_ms();
         if (len && len / 2 < need)
@@ -6389,7 +6870,15 @@ static void home_subs(void)
     snprintf(subs[15], sizeof subs[15], "FSK over the jack");
     snprintf(subs[16], sizeof subs[16], "24+%d IR · sweep", ir_custom_n);
     snprintf(subs[17], sizeof subs[17], "%s · %s", sig_wave_names[sig_wave], sig_invert_r ? "L=-R" : "L=R");
-    snprintf(subs[18], sizeof subs[18], "8B hex · SHA-256");
+    if (!ui_vault_clock_synced())
+        snprintf(subs[18], sizeof subs[18], "Clock unsynced");
+    else if (vault_qr)
+        snprintf(subs[18], sizeof subs[18], "QR display");
+    else if (vault_from_card)
+        snprintf(subs[18], sizeof subs[18], "%d card keys", vault_n);
+    else
+        snprintf(subs[18], sizeof subs[18], "Demo 30s TOTP");
+    snprintf(subs[19], sizeof subs[19], "8B hex · SHA-256");
 }
 
 static void draw_home(void)
@@ -6571,7 +7060,7 @@ static void draw_home(void)
         snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
                  dac_vol_s, dac_filter_name((int)uac2.filter));
     } else {
-        snprintf(tools_sub, sizeof tools_sub, "USB DAC · IR · Modem · Wi-Fi");
+        snprintf(tools_sub, sizeof tools_sub, "USB DAC · IR · Vault · Wi-Fi");
     }
 
     if (dac_live) {
@@ -6582,7 +7071,7 @@ static void draw_home(void)
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
         text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
     } else {
-        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "6 TOOLS",
+        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "8 TOOLS",
                                   tools_sel ? C_CYAN : C_MUTED);
         if (tools_sel) {
             gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
@@ -6633,7 +7122,7 @@ static void draw_group(void)
                                                    "Playback", "Settings", "USB DAC",
                                                    "USB storage", "Wi-Fi", "Genres",
                                                    "Playlists", "Modem", "IR Blaster",
-                                                   "Signal Gen", "Hex / SHA-256"};
+                                                   "Signal Gen", "2FA Vault", "Hex / SHA-256"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -6839,11 +7328,14 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     } else if (i == DEVNAME_ROW) {
         *label = "Device name";
         snprintf(val, size, "%s", opt_device_name);
+    } else if (i == USB_RO_ROW) {
+        *label = "USB storage";
+        snprintf(val, size, "%s", usb_ro ? "Read-only" : "Read/write");
     } else {
         static const char *const l[] = {"Battery", "Card", "Build"};
-        *label = l[i - DEVNAME_ROW - 1];
+        *label = l[i - USB_RO_ROW - 1];
         *editable = 0;
-        switch (i - DEVNAME_ROW - 1) {
+        switch (i - USB_RO_ROW - 1) {
         case 0:
             if (batt_pct >= 0)
                 snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
@@ -6948,6 +7440,25 @@ static void draw_settings(void)
 
 static void next_title(char *out, unsigned size)
 {
+    if (cue_playing && cue_loaded && active_cue.ntracks > 0 && cue_track_idx >= 0) {
+        int nxt = -1;
+        if (opt_repeat == REP_ONE)
+            nxt = cue_track_idx;
+        else if (cue_track_idx + 1 < active_cue.ntracks)
+            nxt = cue_track_idx + 1;
+        else if (opt_repeat == REP_ALL)
+            nxt = 0;
+        if (nxt >= 0) {
+            const cue_track_t *nt = &active_cue.tracks[nxt];
+            if (nt->title[0])
+                snprintf(out, size, "%02d. %s", nt->number, nt->title);
+            else
+                snprintf(out, size, "Track %02d", nt->number);
+        } else {
+            snprintf(out, size, "End of CUE");
+        }
+        return;
+    }
     char path[LIB_PATH];
     int pos, kind = decide_next(1, path, sizeof path, &pos);
     if (kind != NX_NONE)
@@ -7191,7 +7702,20 @@ static void draw_now(void)
      * slash, subtle measurement gridlines, blue-to-cyan bars + white peak caps. */
     int sx = 14, sy = 32, sw = 212, sh = 124;
     gfx_rect(sx, sy, sw, sh, C_WELL);
+    if (cue_playing)
+        cue_sync_live();
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
+    unsigned long long disp_el = el, disp_len = len;
+    if (cue_playing && cue_loaded && cue_track_idx >= 0 && cue_track_idx < active_cue.ntracks) {
+        const cue_track_t *ct = &active_cue.tracks[cue_track_idx];
+        unsigned long long cend = ct->end_ms > ct->start_ms ? (unsigned long long)ct->end_ms : len;
+        if (cend > ct->start_ms) {
+            disp_el = el > ct->start_ms ? el - ct->start_ms : 0;
+            disp_len = cend - ct->start_ms;
+            if (disp_el > disp_len)
+                disp_el = disp_len;
+        }
+    }
     char line[TAG_MAX + 64];
     if (opt_view == VIEW_LYRICS) {
         lyr_sync();
@@ -7205,7 +7729,9 @@ static void draw_now(void)
     int strip_h = 19;
     ui_ribbon_i(sx + 1, sy + 1, 68, strip_h, 3, 10, C_BLUE);
     ui_slash_i(sx + 71, sy + 1, 2, strip_h, 3, 10, C_CYAN);
-    if (from_queue || pidx < 0)
+    if (cue_playing && cue_loaded && cue_track_idx >= 0)
+        snprintf(line, sizeof line, "C%02d/%02d", cue_track_idx + 1, active_cue.ntracks);
+    else if (from_queue || pidx < 0)
         snprintf(line, sizeof line, "QUEUE");
     else
         snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
@@ -7277,10 +7803,10 @@ static void draw_now(void)
 
     /* Precision royal-blue scrubber + crisp stark-white playhead needle */
     char e[32];
-    mmss(e, sizeof e, el);
+    mmss(e, sizeof e, disp_el);
     gfx_rect(14, 233, 212, 3, C_TRACK);
-    if (len) {
-        int fw = (int)(el * 212ULL / len);
+    if (disp_len) {
+        int fw = (int)(disp_el * 212ULL / disp_len);
         if (fw > 212)
             fw = 212;
         if (fw > 0)
@@ -7291,7 +7817,7 @@ static void draw_now(void)
         gfx_rect(nx, 229, 3, 11, C_FG);
 
         char rem[24], r[32];
-        mmss(rem, sizeof rem, len > el ? len - el : 0);
+        mmss(rem, sizeof rem, disp_len > disp_el ? disp_len - disp_el : 0);
         snprintf(r, sizeof r, "-%s", rem);
         text_mid_right(&font_g9, 226, 248, 16, r, C_MUTED);
     }
@@ -7307,9 +7833,9 @@ static void draw_now(void)
         snprintf(flags, sizeof flags, "%s", opt_repeat == REP_ONE ? "REP1" : "REP");
     if (flags[0]) {
         text_mid_center(&font_g7, 68, 104, 248, 16, flags, C_GOLD);
-    } else if (len) {
+    } else if (disp_len) {
         char tot[24];
-        mmss(tot, sizeof tot, len);
+        mmss(tot, sizeof tot, disp_len);
         text_mid_center(&font_g7, 68, 104, 248, 16, tot, C_DIM);
     }
 
@@ -7719,36 +8245,74 @@ static void draw_dac(void)
 
 static void draw_modem(void)
 {
+    if (modem_n <= 0)
+        modem_load_messages();
     gfx_clear(C_BG);
-    draw_header("Modem");
+    draw_header("MODEM");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "FSK · 3.5MM JACK", C_DIM, 212);
 
-    static const char *const names[2] = {"Send \"" MODEM_TX_TEXT "\"", "Receive"};
-    static const char *const vals[2] = {"TX", "No audio in"};
-    for (int i = 0; i < 2; i++) {
-        int y = LIST_Y + 4 + i * 36;
-        int sel = (i == mo_cursor);
-        uint32_t vc = (i == 0) ? C_CYAN : C_MUTED;
+    char src_badge[24];
+    if (modem_from_card)
+        snprintf(src_badge, sizeof src_badge, "%d /card", modem_n);
+    else
+        snprintf(src_badge, sizeof src_badge, "BUILTIN");
+    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, src_badge,
+                            modem_from_card ? C_GOLD : C_MUTED);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "FSK 1008/1500HZ · TX ONLY", C_DIM, rx - 18);
+
+    /* Active payload telemetry & preview box (y = 62..126) */
+    const modem_msg_t *cur = &modem_msgs[modem_idx];
+    unsigned plen = (unsigned)strlen(cur->text);
+    unsigned pframes = modem_frame_frames(plen);
+    unsigned dur10 = (pframes * 10u + 24000u) / 48000u;
+
+    int bx = 12, by = 62, bw = 216, bh = 64;
+    gfx_rect(bx, by, bw, bh, C_WELL);
+    ui_outline(bx, by, bw, bh, modem_tx_count > 0 ? C_GOLD : C_BORDER);
+
+    char meta[32];
+    snprintf(meta, sizeof meta, "%uB · %u.%us", plen, dur10 / 10u, dur10 % 10u);
+    int mx = text_mid_right(&font_g7, bx + bw - 8, by + 6, 13, meta, C_GOLD);
+    text_mid_bold(&font_g9, bx + 8, by + 5, 15, cur->label, C_FG, mx - (bx + 14));
+
+    text_mid(&font_g9, bx + 8, by + 24, 15, cur->text, C_CYAN, bw - 16);
+
+    char tx_s[56];
+    if (modem_tx_count > 0) {
+        unsigned ld10 = (modem_last_frames * 10u + 24000u) / 48000u;
+        snprintf(tx_s, sizeof tx_s, "TX #%u · %u.%us · 3.5MM JACK",
+                 modem_tx_count, ld10 / 10u, ld10 % 10u);
+    } else if (modem_from_card) {
+        snprintf(tx_s, sizeof tx_s, "LOADED /card/modem.txt (%d)", modem_n);
+    } else {
+        snprintf(tx_s, sizeof tx_s, "ADD /card/modem.txt FOR CUSTOM TX");
+    }
+    text_mid(&font_g7, bx + 8, by + 46, 13, tx_s,
+             modem_tx_count > 0 ? C_GOLD : C_DIM, bw - 16);
+
+    /* Scrollable 4-row message picker (y = 132..284) */
+    int vis = 4;
+    for (int k = 0; k < vis && modem_top + k < modem_n; k++) {
+        int i = modem_top + k;
+        int y = 132 + k * 38;
+        int sel = (i == modem_idx);
+        char bstr[16];
+        snprintf(bstr, sizeof bstr, "%uB · TX", (unsigned)strlen(modem_msgs[i].text));
         if (sel) {
             ui_focus_bar(8, y + 2, 224, 34);
-            int vx = text_mid_right(&font_g9, 214, y + 2, 34, vals[i], vc);
-            text_mid_bold(&font_g11, 18, y + 2, 34, names[i], C_FG, vx - 26);
+            int vx = text_mid_right(&font_g9, 214, y + 2, 34, bstr, C_CYAN);
+            text_mid_bold(&font_g11, 18, y + 2, 34, modem_msgs[i].label, C_FG, vx - 26);
         } else {
             gfx_rect(14, y + 37, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 2, 34, vals[i], C_DIM);
-            text_mid(&font_g11, 18, y + 2, 34, names[i], C_SOFT, vx - 26);
+            int vx = text_mid_right(&font_g9, 224, y + 2, 34, bstr, C_DIM);
+            text_mid(&font_g11, 18, y + 2, 34, modem_msgs[i].label, C_SOFT, vx - 26);
         }
     }
-    text_mid(&font_g7, 18, LIST_Y + 84, 14, "Device-to-device over a cable or",
-             C_MUTED, 204);
-    text_mid(&font_g7, 18, LIST_Y + 100, 14, "speaker. RX needs a mic/line-in.",
-             C_MUTED, 204);
 
     gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
     gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: send", C_MUTED, 174);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: send FSK · NO MIC RX", C_MUTED, 174);
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
@@ -7942,6 +8506,147 @@ static void draw_siggen(void)
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
+static void draw_vault(void)
+{
+    if (vault_n <= 0)
+        vault_load_entries();
+    int code = 0, rem = 30, synced = 1;
+    vault_compute(vault_idx, &code, &rem, &synced);
+
+    gfx_clear(C_BG);
+    draw_header("2FA VAULT");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    if (!synced && !vault_qr) {
+        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "CLOCK UNSYNC", C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "SYNC VIA WIFI OR ADB", C_GOLD, rx - 18);
+    } else if (vault_qr) {
+        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "QR V3-L", C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+                 vault_from_card ? "/card/vault.txt · QR" : "DEMO · SCANNABLE QR", C_DIM, rx - 18);
+    } else {
+        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1,
+                                vault_from_card ? "vault.txt" : "DEMO", C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "RFC 6238 · 30S STEP", C_DIM, rx - 18);
+    }
+
+    const v1_vault_entry_t *e = &vault_entries[vault_idx];
+    if (vault_qr) {
+        uint8_t mods[V1_QR_SIZE * V1_QR_SIZE];
+        int sz = v1_qr_encode(e->qr_payload, mods);
+        int cell = 4;
+        int quiet = 20; /* 5-module pure-white quiet zone (>= ISO/IEC 18004 4-module spec) */
+        int box = V1_QR_SIZE * cell + quiet * 2; /* 156x156 px */
+        int ox = (SCREEN_W - box) / 2;           /* x = 42..198 */
+        int oy = 62;                             /* y = 62..218 */
+        gfx_rect(ox, oy, box, box, 0xFFFFFFu);
+        ui_outline(ox - 1, oy - 1, box + 2, box + 2, C_GOLD);
+        if (sz == V1_QR_SIZE) {
+            for (int y = 0; y < V1_QR_SIZE; y++) {
+                for (int x = 0; x < V1_QR_SIZE; x++) {
+                    if (mods[y * V1_QR_SIZE + x])
+                        gfx_rect(ox + quiet + x * cell, oy + quiet + y * cell, cell, cell, 0x000000u);
+                }
+            }
+        } else {
+            text_mid_center(&font_g9, ox + 8, box - 16, oy + box / 2 - 8, 16,
+                            "QR >53B LIMIT", C_INK_DARK);
+        }
+        text_mid_center(&font_g11b, 12, 216, 224, 18, e->qr_title, C_FG);
+        text_mid_center(&font_g7, 10, 220, 244, 14, e->qr_payload, C_CYAN);
+        {
+            char pg[44];
+            snprintf(pg, sizeof pg, "CARD %d/%d · %s",
+                     vault_idx + 1, vault_n, vault_from_card ? "vault.txt" : "DEMO");
+            text_mid_center(&font_g7, 12, 216, 264, 14, pg, C_DIM);
+        }
+    } else {
+        vault_drawn_sec = vault_now_sec();
+
+        /* Hero TOTP Token Box (y = 64..152) */
+        int bx = 12, by = 64, bw = 216, bh = 88;
+        if (!synced) {
+            gfx_rect(bx, by, bw, bh, C_GOLD_WELL);
+            ui_outline(bx, by, bw, bh, C_GOLD);
+            text_mid(&font_g9, bx + 10, by + 6, 16, e->label, C_FG, bw - 72);
+            text_mid_right(&font_g9, bx + bw - 10, by + 6, 16, "UNSYNC", C_GOLD);
+            {
+                const char *tok = "--- ---";
+                int tw = gfx_text_width(&font_g11b, tok) * 2;
+                int tx = bx + (bw - tw) / 2;
+                gfx_text_scaled(&font_g11b, tx, by + 54, tok, C_GOLD, 2);
+            }
+            gfx_rect(bx + 10, by + 64, bw - 20, 18, C_BG);
+            ui_outline(bx + 10, by + 64, bw - 20, 18, C_GOLD_GLOW);
+            text_mid_center(&font_g7, bx + 12, bw - 24, by + 64, 18,
+                            "CLOCK NOT SET · SYNC WIFI/ADB", C_GOLD);
+        } else {
+            gfx_rect(bx, by, bw, bh, C_WELL);
+            ui_outline(bx, by, bw, bh, rem <= 5 ? C_GOLD : C_BORDER);
+            text_mid(&font_g9, bx + 10, by + 6, 16, e->label, C_CYAN, bw - 60);
+            {
+                char rs[12];
+                snprintf(rs, sizeof rs, "%02ds", rem);
+                text_mid_right(&font_g9, bx + bw - 10, by + 6, 16, rs, rem <= 5 ? C_GOLD : C_MUTED);
+            }
+            {
+                char tok[16];
+                snprintf(tok, sizeof tok, "%03d %03d", code / 1000, code % 1000);
+                int tw = gfx_text_width(&font_g11b, tok) * 2;
+                int tx = bx + (bw - tw) / 2;
+                gfx_text_scaled(&font_g11b, tx, by + 54, tok, C_FG, 2);
+            }
+            /* 30-second countdown bar */
+            int bar_x = bx + 12, bar_y = by + 68, bar_w = bw - 24;
+            int fill_w = (bar_w * rem) / 30;
+            gfx_rect(bar_x, bar_y, bar_w, 6, C_HAIR);
+            gfx_rect(bar_x, bar_y, fill_w, 6, rem <= 5 ? C_GOLD : C_BLUE);
+            if (vault_n > 3) {
+                char pg[16];
+                snprintf(pg, sizeof pg, "%d/%d", vault_idx + 1, vault_n);
+                int px = text_mid_right(&font_g7, bx + bw - 12, by + 76, 10, pg, C_MUTED);
+                text_mid(&font_g7, bx + 12, by + 76, 10, e->issuer, C_DIM, px - (bx + 18));
+            } else {
+                text_mid(&font_g7, bx + 12, by + 76, 10, e->issuer, C_DIM, bw - 24);
+            }
+        }
+
+        /* Account selector rows (3-row sliding window, y = 162..276) */
+        int vis = vault_n < 3 ? vault_n : 3;
+        int top = vault_idx - 1;
+        if (top > vault_n - vis) top = vault_n - vis;
+        if (top < 0) top = 0;
+        for (int row = 0; row < vis; row++) {
+            int i = top + row;
+            int y = 162 + row * 38;
+            int sel = (i == vault_idx);
+            char ct[16];
+            if (synced) {
+                int c_i = 0;
+                vault_compute(i, &c_i, NULL, NULL);
+                snprintf(ct, sizeof ct, "%03d %03d", c_i / 1000, c_i % 1000);
+            } else {
+                snprintf(ct, sizeof ct, "UNSYNC");
+            }
+            if (sel) {
+                ui_focus_bar(8, y + 2, 224, 34);
+                int vx = text_mid_right(&font_g9, 214, y + 2, 34, ct, C_GOLD);
+                text_mid_bold(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_FG, vx - 26);
+            } else {
+                gfx_rect(14, y + 37, 212, 1, C_HAIR);
+                int vx = text_mid_right(&font_g9, 224, y + 2, 34, ct, synced ? C_DIM : C_GOLD_GLOW);
+                text_mid(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_SOFT, vx - 26);
+            }
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, vault_qr ? "PLAY: TOTP view" : "PLAY: show QR", C_MUTED, 174);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+}
+
 static void draw_hex(void)
 {
     gfx_clear(C_BG);
@@ -8121,6 +8826,7 @@ void ui_draw(void)
     case MODE_MODEM: draw_modem(); break;
     case MODE_IR: draw_ir(); break;
     case MODE_SIGGEN: draw_siggen(); break;
+    case MODE_VAULT: draw_vault(); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     default: draw_settings(); break;

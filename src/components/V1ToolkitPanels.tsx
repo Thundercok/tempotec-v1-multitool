@@ -3,6 +3,7 @@ import {
   Activity,
   Disc3,
   FileCode2,
+  KeyRound,
   Radio,
   RefreshCw,
   Zap,
@@ -13,6 +14,7 @@ import {
   formatIrCarrierSummary,
   formatReplayGainLabel,
   formatSigGenSummary,
+  formatTotpCode,
   IR_CATEGORY_OPTIONS,
   IR_REMOTE_PRESETS,
   IR_SWEEP_SCOPES,
@@ -21,11 +23,12 @@ import {
   SIGGEN_LEVELS,
   SIGGEN_ROUTES,
   SIGGEN_WAVES,
+  VAULT_ACCOUNTS,
   type IrCategoryId,
   type SimStatus,
 } from '../utils/workbench';
 
-export type ToolkitPanelId = 'ir' | 'siggen' | 'hex' | 'audio' | 'modem';
+export type ToolkitPanelId = 'ir' | 'siggen' | 'vault' | 'hex' | 'audio' | 'modem';
 
 interface V1ToolkitPanelsProps {
   status: SimStatus | null;
@@ -50,6 +53,7 @@ export function V1ToolkitPanels({
     const scr = status?.screen;
     if (scr === 'ir') setSelectedPanel('ir');
     else if (scr === 'siggen') setSelectedPanel('siggen');
+    else if (scr === 'vault') setSelectedPanel('vault');
     else if (scr === 'hex') setSelectedPanel('hex');
     else if (scr === 'cue' || scr === 'autoeq') setSelectedPanel('audio');
     else if (scr === 'modem') setSelectedPanel('modem');
@@ -98,7 +102,7 @@ export function V1ToolkitPanels({
   };
 
   const openTool = async (
-    tool: 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
+    tool: 'modem' | 'ir' | 'siggen' | 'vault' | 'hex' | 'autoeq' | 'cue',
     panel: ToolkitPanelId,
   ) => {
     setSelectedPanel(panel);
@@ -129,6 +133,14 @@ export function V1ToolkitPanels({
   const sigLevel = status?.sig_level ?? 1;
   const sigTxCount = status?.sig_tx_count ?? 0;
 
+  const vaultIdx = status?.vault_idx ?? 0;
+  const vaultQr = Boolean(status?.vault_qr);
+  const vaultCode = status?.vault_code ?? 0;
+  const vaultRem = status?.vault_rem ?? 30;
+  const vaultFromCard = Boolean(status?.vault_from_card);
+  const vaultClockSynced = status?.vault_clock_synced !== 0;
+  const vaultLabel = status?.vault_label || VAULT_ACCOUNTS[vaultIdx]?.label || 'GitHub Ops';
+
   const hexIdx = status?.hex_idx ?? 0;
   const hexCount = status?.hex_count ?? 0;
   const hexOffset = status?.hex_offset ?? 0;
@@ -146,7 +158,7 @@ export function V1ToolkitPanels({
 
   const toolButtons: Array<{
     id: ToolkitPanelId;
-    tool: 'ir' | 'siggen' | 'hex' | 'cue' | 'modem';
+    tool: 'ir' | 'siggen' | 'vault' | 'hex' | 'cue' | 'modem';
     label: string;
     testId: string;
     lcdActive: boolean;
@@ -167,6 +179,14 @@ export function V1ToolkitPanels({
       testId: 'tool-open-siggen',
       lcdActive: status?.screen === 'siggen',
       icon: Activity,
+    },
+    {
+      id: 'vault',
+      tool: 'vault',
+      label: '2FA Vault',
+      testId: 'tool-open-vault',
+      lcdActive: status?.screen === 'vault',
+      icon: KeyRound,
     },
     {
       id: 'hex',
@@ -592,7 +612,88 @@ export function V1ToolkitPanels({
         </div>
       )}
 
-      {/* 2. MicroSD Hex Viewer & SHA-256 Verifier */}
+      {/* 2. Offline TOTP 2FA Vault & QR Renderer */}
+      {selectedPanel === 'vault' && (
+        <div
+          data-testid="vault-card"
+          className="p-3 rounded-lg border bg-[#070A10] border-[#1A2233] space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-white">
+              Offline TOTP Vault · QR
+            </span>
+            <span
+              data-testid="vault-rem-badge"
+              className={`font-code text-[10px] ${vaultClockSynced ? 'text-[#38BDF8]' : 'text-[#FFD400]'}`}
+            >
+              {vaultClockSynced
+                ? `${vaultFromCard ? '/card/vault.txt' : 'Demo'} · ${vaultRem}s`
+                : 'CLOCK UNSYNCED'}
+            </span>
+          </div>
+
+          {!vaultClockSynced && (
+            <div className="px-2 py-1 rounded border border-[#FFD400]/50 bg-[#1F1803] text-[10px] text-[#FFD400]">
+              Clock not set — sync via Wi-Fi or ADB for valid TOTP codes.
+            </div>
+          )}
+
+          <div role="group" aria-label="Vault account" className="grid grid-cols-3 gap-1">
+            {VAULT_ACCOUNTS.map((acc) => (
+              <button
+                key={acc.id}
+                type="button"
+                data-testid={`vault-acc-${acc.id}`}
+                aria-pressed={vaultIdx === acc.id}
+                onClick={() =>
+                  void postSim('/api/sim/vault', { open: true, index: acc.id }, 'Vault select failed.')
+                }
+                className={`h-7 px-1 rounded border text-[10px] font-semibold truncate ${
+                  vaultIdx === acc.id
+                    ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                    : 'border-[#1C2537] bg-[#06090F] text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                {acc.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between px-2.5 py-2 rounded border border-[#1A2233] bg-[#05070B]">
+            <div>
+              <div className="text-[10px] text-[#94A3B8]">{vaultLabel}</div>
+              <div
+                data-testid="vault-totp-code"
+                className="font-code text-base font-bold tracking-[0.14em] text-[#FFD400]"
+              >
+                {formatTotpCode(vaultCode)}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="vault-qr-toggle"
+              aria-pressed={vaultQr}
+              onClick={() =>
+                void postSim('/api/sim/vault', { open: true, qr: !vaultQr }, 'Vault QR toggle failed.')
+              }
+              className={`h-7 px-2.5 rounded border font-code text-[10px] font-bold ${
+                vaultQr
+                  ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                  : 'border-[#38BDF8]/60 bg-[#071422] text-[#38BDF8] hover:border-[#38BDF8]'
+              }`}
+            >
+              {vaultQr ? 'Showing QR' : 'Show QR on LCD'}
+            </button>
+          </div>
+          {status?.vault_qr_text && (
+            <p className="font-code text-[10px] text-[#64748B] truncate">
+              QR v3-L (29×29): {status.vault_qr_text}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 3. MicroSD Hex Viewer & SHA-256 Verifier */}
       {selectedPanel === 'hex' && (
         <div
           data-testid="hex-card"
@@ -831,7 +932,7 @@ export function V1ToolkitPanels({
 
       {selectedPanel === 'modem' && (
         <div className="p-2.5 rounded-lg border bg-[#070A10] border-[#1A2233] text-[10px] font-code text-[#94A3B8]">
-          Audio FSK Modem active on LCD (1200/2200 Hz). Use V1 keys to emit or decode acoustic key drops.
+          Audio FSK Modem TX on LCD (1008/1500 Hz, 3.5 mm jack). Loads custom payloads from /card/modem.txt; use Prev/Next + Play to transmit (TX only — V1 has no audio input).
         </div>
       )}
     </div>

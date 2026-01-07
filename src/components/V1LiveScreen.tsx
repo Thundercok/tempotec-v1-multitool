@@ -518,6 +518,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
     status?.screen === 'modem' ||
     status?.screen === 'ir' ||
     status?.screen === 'siggen' ||
+    status?.screen === 'vault' ||
     status?.screen === 'hex' ||
     status?.screen === 'cue' ||
     status?.screen === 'autoeq';
@@ -1258,8 +1259,10 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     type="button"
                     data-testid="usb-ro-btn"
                     aria-pressed={usbRo}
+                    disabled={usbActive}
+                    title={usbActive ? 'Eject USB storage before changing RO/RW mode' : 'Export microSD read-only (lun.0/ro=1)'}
                     onClick={() => void sendUsb({ readOnly: true })}
-                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap ${
+                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
                       usbRo
                         ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
                         : 'border-[#1C2537] bg-[#06090F] text-[#94A3B8] hover:border-[#FFD400]/55 hover:text-white'
@@ -1271,8 +1274,10 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     type="button"
                     data-testid="usb-rw-btn"
                     aria-pressed={!usbRo}
+                    disabled={usbActive}
+                    title={usbActive ? 'Eject USB storage before changing RO/RW mode' : 'Export microSD read/write (lun.0/ro=0)'}
                     onClick={() => void sendUsb({ readOnly: false })}
-                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap ${
+                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
                       !usbRo
                         ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
                         : 'border-[#1C2537] bg-[#06090F] text-[#94A3B8] hover:border-[#FFD400]/55 hover:text-white'
@@ -1526,7 +1531,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
               </div>
             </div>
 
-            {/* Audio & Hardware-Lab C Tools (IR Blaster, Audio Modem, SigGen, Hex/SHA, Audio Lab) */}
+            {/* Audio & Hardware-Lab C Tools (IR Blaster, Audio Modem, SigGen, 2FA Vault & QR, Hex/SHA, Audio Lab) */}
             <V1ToolkitPanels
               status={status}
               onStatusUpdate={handleToolStatusUpdate}

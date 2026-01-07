@@ -1,9 +1,10 @@
-/* Audio & Storage Lab Core Primitives (C99).
+/* Pocket Security & Hardware-Research Toolkit Core Primitives (C99).
  *
  * Zero-dependency, host-testable engines sized for Ingenic X1600 (64 MB RAM):
  *   1. SHA-256 + Hex/ASCII line formatter   (Hex Viewer & Hash Verifier)
- *   2. 19 kHz Audio-to-IR modulator         (Passive 3.5mm Dual-IR LED Remote Blaster)
- *   3. Audio Signal Generator               (Sine / Square / Pink / Log Sweep) */
+ *   2. RFC 6238 TOTP 6-digit generator      (Offline 2FA Vault, HMAC-SHA1 + Base32)
+ *   3. 19 kHz Audio-to-IR NEC modulator     (Passive 3.5mm Dual-IR LED Remote Blaster)
+ *   4. Audio Signal Generator               (Sine / Square / Pink Noise for amp/cable lab) */
 #ifndef PLAYER_TOOLBOX_H
 #define PLAYER_TOOLBOX_H
 
@@ -12,12 +13,62 @@
 
 /* ---- 1. SHA-256 & Hex Viewer ---- */
 
+typedef struct {
+    uint32_t state[8];
+    uint64_t total_len;
+    uint8_t buf[64];
+    size_t buf_len;
+} v1_sha256_ctx_t;
+
+void v1_sha256_init(v1_sha256_ctx_t *ctx);
+void v1_sha256_update(v1_sha256_ctx_t *ctx, const uint8_t *data, size_t len);
+void v1_sha256_final(v1_sha256_ctx_t *ctx, uint8_t out[32]);
+void v1_sha256_final_hex(v1_sha256_ctx_t *ctx, char out_hex[65]);
+int  v1_sha256_file_hex(const char *path, char out_hex[65]);
+
 void v1_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 void v1_sha256_hex(const uint8_t *data, size_t len, char out_hex[65]);
 
 /* Formats up to 8 bytes (fits 240px LCD cleanly) as: "00000000  46 4C ...  |FL...|" */
 void v1_hex_format_line(uint32_t offset, const uint8_t *bytes, size_t n,
                         char *out, size_t out_cap);
+
+/* ---- 2. Offline RFC 6238 TOTP (6-digit, 30s default step) ---- */
+
+/* Decodes RFC 4648 Base32 (ignores spaces/hyphens, case-insensitive).
+ * Returns decoded byte count, or -1 on invalid input/overflow. */
+int v1_base32_decode(const char *b32, uint8_t *out, size_t out_cap);
+
+/* Generates a 6-digit TOTP code for `unix_sec` (step_sec typically 30).
+ * Returns 0..999999 on success, or -1 on error. */
+int v1_totp_generate(const uint8_t *secret, size_t secret_len,
+                     uint64_t unix_sec, uint32_t step_sec);
+
+/* Minimum Unix timestamp considered a synced real-world clock (2023-11-14).
+ * X1600E has no battery-backed RTC, so boot time defaults to 1970 until
+ * synced over Wi-Fi/NTP or ADB. */
+#define V1_TOTP_MIN_VALID_EPOCH 1700000000LL
+int v1_totp_clock_valid(int64_t unix_sec);
+
+/* Offline 2FA Vault entries loaded from /card/vault.txt.
+ * Accepted line formats (blank lines and '#' comments ignored):
+ *   1. Pipe or tab delimited:
+ *        Label | BASE32SECRET [| Issuer [| QR Payload [| QR Title]]]
+ *   2. Standard otpauth://totp/ URI:
+ *        otpauth://totp/Label?secret=BASE32SECRET[&issuer=Issuer] */
+#define V1_VAULT_MAX_ENTRIES 16
+
+typedef struct {
+    char label[32];
+    char issuer[24];
+    char b32_secret[64];
+    char qr_title[28];
+    char qr_payload[64]; /* QR v3-L supports up to V1_QR_MAX_BYTES (53) bytes */
+} v1_vault_entry_t;
+
+int v1_vault_parse(const char *text, v1_vault_entry_t *out, int max_out);
+/* Loads <card_root>/vault.txt. Returns parsed entry count (>= 0), or -1 if file cannot be opened. */
+int v1_vault_load_card(const char *card_root, v1_vault_entry_t *out, int max_out);
 
 /* ---- 3. Audio-to-IR Stereo Half-Carrier Modulator & Preset Library ---- */
 
@@ -133,5 +184,14 @@ void v1_siggen_set_phase_invert(v1_siggen_t *g, int channel_mode);
 void v1_siggen_set_sweep(v1_siggen_t *g, unsigned f_start_hz, unsigned f_end_hz,
                          unsigned sweep_ms);
 void v1_siggen_fill(v1_siggen_t *g, int16_t *stereo_out, unsigned frames);
+
+/* ---- 5. Zero-Dependency QR Code Version 3-L (29x29, up to 53 UTF-8 bytes) ---- */
+
+#define V1_QR_SIZE 29
+#define V1_QR_MAX_BYTES 53
+
+/* Encodes `text` into a 29x29 binary matrix (1 = dark module, 0 = light module).
+ * Returns V1_QR_SIZE (29) on success, or 0 if text is NULL, empty, or > 53 bytes. */
+int v1_qr_encode(const char *text, uint8_t out_modules[V1_QR_SIZE * V1_QR_SIZE]);
 
 #endif

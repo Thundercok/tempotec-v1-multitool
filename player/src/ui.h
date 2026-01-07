@@ -30,8 +30,18 @@ void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
 int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) */
 int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
-void ui_modem_open(void);            /* opens the audio modem screen (tests) */
 #include <stddef.h>
+
+/* Audio FSK Modem TX (Tools > Modem, loads /card/modem.txt or built-in default) */
+void ui_modem_open(void);            /* opens the audio modem screen (tests) */
+int ui_modem_reload(void);           /* rescans <root>/modem.txt; returns count */
+int ui_modem_count(void);            /* number of available modem messages */
+int ui_modem_from_card(void);        /* 1 if loaded from /card/modem.txt, 0 built-in */
+int ui_modem_select(int idx);        /* selects active modem message index */
+int ui_modem_tx(void);               /* transmits active message as 48 kHz FSK */
+void ui_modem_status(int *idx, int *count, int *from_card,
+                     unsigned *tx_count, unsigned *last_frames,
+                     char *label, size_t lcap, char *text, size_t tcap);
 
 void ui_ir_open(void);               /* opens the stereo Audio-to-IR Blaster screen */
 int ui_ir_set_cat(int cat);          /* filters IR preset library (0=All, 1=TV, 2=Proj) */
@@ -54,6 +64,19 @@ int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx);
 int ui_siggen_burst(void);
 void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
                       int *level_idx, unsigned *tx_count, unsigned *last_frames);
+
+/* Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) */
+void ui_vault_open(void);
+int ui_vault_reload(void);
+int ui_vault_count(void);
+int ui_vault_from_card(void);
+int ui_vault_clock_synced(void);
+void ui_vault_set_clock_override(int enabled, int64_t unix_sec);
+int ui_vault_select(int idx);
+int ui_vault_set_qr(int on);
+int ui_vault_entry_label(int idx, char *out, size_t cap);
+void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
+                     char *label, size_t lcap, char *qr_text, size_t qcap);
 
 /* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) */
 void ui_hex_open(void);
@@ -84,6 +107,7 @@ int ui_powering_off(void);           /* 1 once auto power off has started */
 const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
+const char *ui_now_title(void);      /* active Now Playing title (includes CUE chapter) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */
 void ui_browse(const char *folder);  /* opens a folder in the library (tests) */
 void ui_search(const char *q);         /* opens Search with this text (tests) */
