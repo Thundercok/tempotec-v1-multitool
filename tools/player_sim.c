@@ -95,6 +95,8 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
 
     v1_uac2_state_t dac;
     ui_dac_get_state(&dac);
+    v1_dac_probe_t dac_probe;
+    ui_dac_get_probe(&dac_probe);
     int ir_preset = 0;
     unsigned ir_rate = 48000u, ir_tx_count = 0u, ir_last_frames = 0u;
     ui_ir_status(&ir_preset, &ir_rate, &ir_tx_count, &ir_last_frames);
@@ -141,7 +143,7 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
     json_print_escaped(cue_alb);
     printf(",\"cue_track\":");
     json_print_escaped(cue_trk);
-    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"usb_state\":%d,\"usb_ro\":%d,\"accent\":%d,\"ir_cat\":%d,\"ir_preset\":%d,\"ir_rate\":%u,\"ir_tx_count\":%u,\"ir_last_frames\":%u,\"ir_custom_count\":%d,\"ir_total_count\":%d,\"sig_wave\":%d,\"sig_freq\":%u,\"sig_invert\":%d,\"sig_level\":%d,\"sig_tx_count\":%u,\"vault_idx\":%d,\"vault_count\":%d,\"vault_from_card\":%d,\"vault_clock_synced\":%d,\"vault_qr\":%d,\"vault_code\":%d,\"vault_rem\":%d,\"hex_idx\":%d,\"hex_count\":%d,\"hex_offset\":%u,\"hex_size\":%u,\"rg_mode\":%d,\"autoeq_count\":%d,\"autoeq_on\":%d,\"cue_active\":%d,\"cue_tracks\":%d,\"cue_cursor\":%d}\n",
+    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"dac_simulated\":%d,\"dac_hw_i2c\":%d,\"dac_probe_ok\":%d,\"dac_probe_sim\":%d,\"usb_state\":%d,\"usb_ro\":%d,\"accent\":%d,\"ir_cat\":%d,\"ir_preset\":%d,\"ir_rate\":%u,\"ir_tx_count\":%u,\"ir_last_frames\":%u,\"ir_custom_count\":%d,\"ir_total_count\":%d,\"sig_wave\":%d,\"sig_freq\":%u,\"sig_invert\":%d,\"sig_level\":%d,\"sig_tx_count\":%u,\"sig_running\":%d,\"sig_last_frames\":%u,\"vault_idx\":%d,\"vault_count\":%d,\"vault_from_card\":%d,\"vault_clock_synced\":%d,\"vault_qr\":%d,\"vault_code\":%d,\"vault_rem\":%d,\"hex_idx\":%d,\"hex_count\":%d,\"hex_offset\":%u,\"hex_size\":%u,\"rg_mode\":%d,\"autoeq_count\":%d,\"autoeq_on\":%d,\"cue_active\":%d,\"cue_tracks\":%d,\"cue_cursor\":%d}\n",
            engine_volume(),
            (int)engine_state(),
            engine_elapsed_ms(),
@@ -164,6 +166,10 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
            (unsigned)dac.packet_count,
            (unsigned)dac.last_clk_reg,
            (unsigned)dac.last_sig_reg,
+           dac.simulated,
+           dac.hw_i2c_applied,
+           dac_probe.bus_ok,
+           dac_probe.simulated,
            ui_usb_state(),
            ui_usb_get_ro(),
            ui_accent(),
@@ -179,6 +185,8 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
            sig_invert,
            sig_level,
            sig_tx,
+           ui_siggen_running(),
+           sig_frames,
            v_idx,
            ui_vault_count(),
            ui_vault_from_card(),
@@ -502,6 +510,22 @@ int main(int argc, char **argv)
                                     engine_halt();
                                 ui_siggen_open();
                                 (void)ui_siggen_burst();
+                            } else if (strcmp(sub, "START") == 0) {
+                                if (engine_state() != ENG_STOPPED)
+                                    engine_halt();
+                                ui_siggen_open();
+                                (void)ui_siggen_start();
+                            } else if (strcmp(sub, "STOP") == 0) {
+                                ui_siggen_stop();
+                            } else if (strcmp(sub, "TOGGLE") == 0) {
+                                if (ui_siggen_running()) {
+                                    ui_siggen_stop();
+                                } else {
+                                    if (engine_state() != ENG_STOPPED)
+                                        engine_halt();
+                                    ui_siggen_open();
+                                    (void)ui_siggen_start();
+                                }
                             }
                             ui_draw();
                             emit_frame_and_status(frame_path, tmp_path, 1, NULL);
@@ -695,8 +719,9 @@ int main(int argc, char **argv)
             ui_dac_get_state(&dac_now);
             int uac_live = (dac_now.mode == V1_UAC2_STREAMING || dac_now.mode == V1_UAC2_MUTED);
             int usb_busy = (ui_usb_state() != 0);
-            if ((engine_state() == ENG_PLAYING || uac_live || usb_busy) && (t - last_emit) >= 200) {
-                emit_frame_and_status(frame_path, tmp_path, usb_busy ? 1 : 0, NULL);
+            int sig_live = ui_siggen_running();
+            if ((engine_state() == ENG_PLAYING || uac_live || usb_busy || sig_live) && (t - last_emit) >= 200) {
+                emit_frame_and_status(frame_path, tmp_path, (usb_busy || sig_live) ? 1 : 0, NULL);
                 last_emit = t;
             }
         }

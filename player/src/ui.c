@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1034,10 +1035,12 @@ static char cue_audio_path[LIB_PATH];
 static void cue_sync_live(void);
 static int cue_jump_track(int track_idx, int show_msg);
 static int cue_skip(int dir);
+static void siggen_stop(void);
 
 /* Loads and plays `path`; show: switch to Now Playing. */
 static void start_track(const char *path, int show)
 {
+    siggen_stop();
     cue_playing = 0;
     cue_track_idx = -1;
     char p[LIB_PATH];
@@ -2266,6 +2269,8 @@ static const char *env_or(const char *name, const char *def);
 
 int ui_dac_set_streaming(int on)
 {
+    if (on)
+        siggen_stop();
     if (!dac_probed) {
         v1_dac_probe_dual(&dac_probe);
         dac_probed = 1;
@@ -2340,6 +2345,16 @@ void ui_dac_get_state(v1_uac2_state_t *out)
         *out = uac2;
 }
 
+void ui_dac_get_probe(v1_dac_probe_t *out)
+{
+    if (!dac_probed) {
+        v1_dac_probe_dual(&dac_probe);
+        dac_probed = 1;
+    }
+    if (out)
+        *out = dac_probe;
+}
+
 static void dac_action(action_t a)
 {
     switch (a) {
@@ -2357,10 +2372,14 @@ static void dac_action(action_t a)
             if (ui_dac_set_streaming(next_on) == 0) {
                 char rbuf[16], msg[64];
                 uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
-                if (next_on)
-                    snprintf(msg, sizeof msg, "UAC2 async live · %s", rbuf);
-                else
+                if (next_on) {
+                    if (uac2.simulated)
+                        snprintf(msg, sizeof msg, "USB DAC: simulated (no uac_sa)");
+                    else
+                        snprintf(msg, sizeof msg, "UAC2 async live · %s", rbuf);
+                } else {
                     snprintf(msg, sizeof msg, "USB DAC standby");
+                }
                 show_toast(msg);
             }
         } else if (dac_cursor == 1) {
@@ -2368,21 +2387,30 @@ static void dac_action(action_t a)
             if (ui_dac_set_rate(next_hz) == 0) {
                 char rbuf[16], msg[64];
                 uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
-                snprintf(msg, sizeof msg, "PCM sample rate: %s", rbuf);
+                snprintf(msg, sizeof msg, uac2.hw_i2c_applied
+                         ? "PCM sample rate: %s"
+                         : "Staged rate: %s (dry-run)", rbuf);
                 show_toast(msg);
             }
         } else if (dac_cursor == 2) {
             int nf = ((int)uac2.filter + 1) % 3;
             if (ui_dac_set_filter(nf) == 0) {
-                char msg[48];
-                snprintf(msg, sizeof msg, "CS43131 filter: %s", dac_filter_name(nf));
+                char msg[56];
+                snprintf(msg, sizeof msg, uac2.hw_i2c_applied
+                         ? "CS43131 filter: %s"
+                         : "Staged filter: %s (dry-run)", dac_filter_name(nf));
                 show_toast(msg);
             }
         } else {
             int ng = !uac2.gain_high;
-            if (ui_dac_set_gain(ng) == 0)
-                show_toast(ng ? "CS43131 gain: High (2.0 Vrms)"
-                              : "CS43131 gain: Low (1.0 Vrms)");
+            if (ui_dac_set_gain(ng) == 0) {
+                if (uac2.hw_i2c_applied)
+                    show_toast(ng ? "CS43131 gain: High (2.0 Vrms)"
+                                  : "CS43131 gain: Low (1.0 Vrms)");
+                else
+                    show_toast(ng ? "Staged gain: High (dry-run)"
+                                  : "Staged gain: Low (dry-run)");
+            }
         }
         dirty = 1;
         break;
@@ -2470,6 +2498,7 @@ static int modem_audio_sink(const int16_t *stereo, unsigned frames, void *ctx)
 
 static int modem_tx(void)
 {
+    siggen_stop();
     if (modem_n <= 0)
         modem_load_messages();
     if (engine_state() != ENG_STOPPED) {
@@ -2711,6 +2740,7 @@ static void open_ir(void)
 
 static int ir_tx_one(const v1_ir_preset_t *p, int global_idx, int show_msg)
 {
+    siggen_stop();
     if (!p)
         return -1;
     unsigned cap = v1_ir_preset_frames(p, ir_rate);
@@ -2964,9 +2994,139 @@ static v1_sig_wave_t sig_wave = V1_SIG_SINE;
 static int sig_freq_idx = 2;    /* 1000 Hz default */
 static int sig_invert_r = 0;    /* 0 = In-Phase (L=R), 1 = Inverted (L=-R) */
 static int sig_level_idx = 0;   /* -12 dBFS */
-static int sig_cursor = 0;      /* 0=Wave, 1=Freq, 2=Phase, 3=Level, 4=Emit */
+static int sig_cursor = 0;      /* 0=Wave, 1=Freq, 2=Phase, 3=Level, 4=Tone Output */
 static unsigned sig_tx_count = 0;
 static unsigned sig_last_frames = 0;
+static pthread_mutex_t sig_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t sig_thread;
+static int sig_thread_alive = 0;
+static int sig_running = 0;
+static int sig_stop_req = 0;
+static unsigned sig_gen_ver = 0;
+static long sig_last_draw_ms = 0;
+
+static void *siggen_thread_fn(void *arg)
+{
+    (void)arg;
+    const unsigned rate = 48000u;
+    const unsigned chunk_frames = 1024u;
+    int16_t chunk[1024 * 2];
+
+    v1_siggen_t g;
+    unsigned seen_ver;
+    v1_sig_wave_t cur_wave;
+
+    pthread_mutex_lock(&sig_mu);
+    cur_wave = sig_wave;
+    v1_siggen_init(&g, sig_wave, rate, sig_freqs[sig_freq_idx], sig_amps[sig_level_idx]);
+    v1_siggen_set_phase_invert(&g, sig_invert_r);
+    if (sig_wave == V1_SIG_SWEEP)
+        v1_siggen_set_sweep(&g, 20u, 20000u, 2000u);
+    seen_ver = sig_gen_ver;
+    pthread_mutex_unlock(&sig_mu);
+
+    for (;;) {
+        pthread_mutex_lock(&sig_mu);
+        if (sig_stop_req) {
+            pthread_mutex_unlock(&sig_mu);
+            break;
+        }
+        if (sig_gen_ver != seen_ver) {
+            v1_sig_wave_t nw = sig_wave;
+            unsigned nf = sig_freqs[sig_freq_idx];
+            int na = sig_amps[sig_level_idx];
+            int ni = sig_invert_r;
+            seen_ver = sig_gen_ver;
+            pthread_mutex_unlock(&sig_mu);
+
+            g.wave = nw;
+            g.freq_hz = nf;
+            g.amp = na;
+            v1_siggen_set_phase_invert(&g, ni);
+            if (nw == V1_SIG_SWEEP && cur_wave != V1_SIG_SWEEP)
+                v1_siggen_set_sweep(&g, 20u, 20000u, 2000u);
+            cur_wave = nw;
+        } else {
+            pthread_mutex_unlock(&sig_mu);
+        }
+
+        v1_siggen_fill(&g, chunk, chunk_frames);
+        if (audio_write(chunk, chunk_frames) != 0)
+            break;
+
+        pthread_mutex_lock(&sig_mu);
+        sig_last_frames += chunk_frames;
+        pthread_mutex_unlock(&sig_mu);
+    }
+
+    audio_close();
+    pthread_mutex_lock(&sig_mu);
+    sig_running = 0;
+    pthread_mutex_unlock(&sig_mu);
+    return NULL;
+}
+
+static void siggen_stop(void)
+{
+    if (!sig_thread_alive)
+        return;
+    pthread_mutex_lock(&sig_mu);
+    sig_stop_req = 1;
+    pthread_mutex_unlock(&sig_mu);
+    (void)pthread_join(sig_thread, NULL);
+    sig_thread_alive = 0;
+    pthread_mutex_lock(&sig_mu);
+    sig_running = 0;
+    sig_stop_req = 0;
+    pthread_mutex_unlock(&sig_mu);
+    dirty = 1;
+}
+
+static int siggen_start(void)
+{
+    if (sig_thread_alive) {
+        pthread_mutex_lock(&sig_mu);
+        int alive = sig_running;
+        pthread_mutex_unlock(&sig_mu);
+        if (alive)
+            return 0;
+        siggen_stop();
+    }
+    if (engine_state() != ENG_STOPPED) {
+        show_toast("Stop playback first");
+        return -1;
+    }
+    if (audio_open(48000u, 2) != 0) {
+        show_toast("Audio busy");
+        return -1;
+    }
+    pthread_mutex_lock(&sig_mu);
+    sig_stop_req = 0;
+    sig_last_frames = 0;
+    sig_tx_count++;
+    sig_running = 1;
+    pthread_mutex_unlock(&sig_mu);
+
+    if (pthread_create(&sig_thread, NULL, siggen_thread_fn, NULL) != 0) {
+        pthread_mutex_lock(&sig_mu);
+        sig_running = 0;
+        pthread_mutex_unlock(&sig_mu);
+        audio_close();
+        show_toast("SigGen thread failed");
+        return -1;
+    }
+    sig_thread_alive = 1;
+    sig_last_draw_ms = now_cache;
+    {
+        static const char *const ch_short[4] = { "L=R", "L=-R", "L-Only", "R-Only" };
+        char msg[48];
+        snprintf(msg, sizeof msg, "SigGen LIVE: %s %s",
+                 sig_wave_names[sig_wave], ch_short[sig_invert_r & 3]);
+        show_toast(msg);
+    }
+    dirty = 1;
+    return 0;
+}
 
 static void open_siggen(void)
 {
@@ -2976,6 +3136,7 @@ static void open_siggen(void)
 
 static int siggen_emit_burst(void)
 {
+    siggen_stop();
     if (engine_state() != ENG_STOPPED) {
         show_toast("Stop playback first");
         return -1;
@@ -3001,8 +3162,10 @@ static int siggen_emit_burst(void)
     audio_write(st, frames);
     audio_close();
     free(st);
+    pthread_mutex_lock(&sig_mu);
     sig_tx_count++;
     sig_last_frames = frames;
+    pthread_mutex_unlock(&sig_mu);
     {
         static const char *const ch_short[4] = { "L=R", "L=-R", "L-Only", "R-Only" };
         char msg[48];
@@ -3027,10 +3190,16 @@ static void siggen_action(action_t a)
         break;
     case ACT_PLAYPAUSE:
         if (sig_cursor == 0) {
+            pthread_mutex_lock(&sig_mu);
             sig_wave = (v1_sig_wave_t)(((int)sig_wave + 1) % 4);
+            sig_gen_ver++;
+            pthread_mutex_unlock(&sig_mu);
             dirty = 1;
         } else if (sig_cursor == 1) {
+            pthread_mutex_lock(&sig_mu);
             sig_freq_idx = (sig_freq_idx + 1) % (int)(sizeof sig_freqs / sizeof sig_freqs[0]);
+            sig_gen_ver++;
+            pthread_mutex_unlock(&sig_mu);
             dirty = 1;
         } else if (sig_cursor == 2) {
             static const char *const ch_toast[4] = {
@@ -3039,17 +3208,30 @@ static void siggen_action(action_t a)
                 "Channel: Left Driver Only",
                 "Channel: Right Driver Only"
             };
+            pthread_mutex_lock(&sig_mu);
             sig_invert_r = (sig_invert_r + 1) % 4;
-            show_toast(ch_toast[sig_invert_r]);
+            sig_gen_ver++;
+            int ir = sig_invert_r;
+            pthread_mutex_unlock(&sig_mu);
+            show_toast(ch_toast[ir]);
             dirty = 1;
         } else if (sig_cursor == 3) {
+            pthread_mutex_lock(&sig_mu);
             sig_level_idx = (sig_level_idx + 1) % 3;
+            sig_gen_ver++;
+            pthread_mutex_unlock(&sig_mu);
             dirty = 1;
         } else {
-            (void)siggen_emit_burst();
+            if (ui_siggen_running()) {
+                siggen_stop();
+                show_toast("SigGen stopped");
+            } else {
+                (void)siggen_start();
+            }
         }
         break;
     case ACT_BACK:
+        siggen_stop();
         mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
@@ -3062,6 +3244,7 @@ void ui_siggen_open(void) { home_group = -1; open_siggen(); }
 
 int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx)
 {
+    pthread_mutex_lock(&sig_mu);
     if (wave >= 0 && wave <= 3)
         sig_wave = (v1_sig_wave_t)wave;
     if (freq_hz > 0) {
@@ -3077,8 +3260,22 @@ int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx)
         sig_invert_r = invert_r;
     if (level_idx >= 0 && level_idx < 3)
         sig_level_idx = level_idx;
+    sig_gen_ver++;
+    pthread_mutex_unlock(&sig_mu);
     dirty = 1;
     return 0;
+}
+
+int ui_siggen_start(void) { return siggen_start(); }
+
+void ui_siggen_stop(void) { siggen_stop(); }
+
+int ui_siggen_running(void)
+{
+    pthread_mutex_lock(&sig_mu);
+    int r = sig_running;
+    pthread_mutex_unlock(&sig_mu);
+    return r;
 }
 
 int ui_siggen_burst(void) { return siggen_emit_burst(); }
@@ -3086,12 +3283,14 @@ int ui_siggen_burst(void) { return siggen_emit_burst(); }
 void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
                       int *level_idx, unsigned *tx_count, unsigned *last_frames)
 {
+    pthread_mutex_lock(&sig_mu);
     if (wave) *wave = (int)sig_wave;
     if (freq_hz) *freq_hz = sig_freqs[sig_freq_idx];
     if (invert_r) *invert_r = sig_invert_r;
     if (level_idx) *level_idx = sig_level_idx;
     if (tx_count) *tx_count = sig_tx_count;
     if (last_frames) *last_frames = sig_last_frames;
+    pthread_mutex_unlock(&sig_mu);
 }
 
 /* ---- Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) ---- */
@@ -3617,6 +3816,7 @@ static int cue_jump_track(int track_idx, int show_msg)
     if (same_live) {
         engine_seek((unsigned long long)tr->start_ms);
     } else {
+        siggen_stop();
         if (engine_play_at(audio_path, (unsigned long long)tr->start_ms) != 0) {
             show_toast("CUE backing file missing");
             return -1;
@@ -4988,6 +5188,7 @@ static void usb_begin(void)
         return;
     }
     /* Single UDC exclusivity: release UAC2 audio streaming before exporting card */
+    siggen_stop();
     if (uac2_active())
         (void)v1_uac2_set_mode(&uac2, 0, 0);
     usb_apply_ro_sysfs(usb_ro);
@@ -5368,6 +5569,7 @@ void ui_init(const char *r)
 
 void ui_shutdown(void)
 {
+    siggen_stop();
     cover_stop();
     cov_dir[0] = cov_track[0] = '\0';
     cov_wait = 0;
@@ -5791,6 +5993,10 @@ int ui_wait_ms(long now_ms)
         if (tw < w)
             w = tw;
     }
+    if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
+        if (w > 250)
+            w = 250;
+    }
     if (ab_b >= 0 && engine_state() == ENG_PLAYING) {
         long long d = ab_b - (long long)engine_elapsed_ms();
         if (d < w)
@@ -5809,6 +6015,12 @@ void ui_tick(long now_ms)
         if (screen_on && (mode == MODE_DAC || mode == MODE_HOME) &&
             now_ms - last_uac2_draw_ms >= 250) {
             last_uac2_draw_ms = now_ms;
+            dirty = 1;
+        }
+    }
+    if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
+        if (now_ms - sig_last_draw_ms >= 250) {
+            sig_last_draw_ms = now_ms;
             dirty = 1;
         }
     }
@@ -6854,9 +7066,15 @@ static void home_subs(void)
     {
         char rs[16];
         uac2_rate_short(uac2.sample_rate_hz, rs, sizeof rs);
-        snprintf(subs[10], sizeof subs[10], "%s · %s",
-                 uac2.mode == V1_UAC2_STREAMING ? "Live"
-                 : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby", rs);
+        if (uac2.simulated) {
+            snprintf(subs[10], sizeof subs[10], "%s · %s",
+                     uac2.mode == V1_UAC2_STREAMING ? "Sim"
+                     : uac2.mode == V1_UAC2_MUTED ? "Sim mute" : "Dry-run", rs);
+        } else {
+            snprintf(subs[10], sizeof subs[10], "%s · %s",
+                     uac2.mode == V1_UAC2_STREAMING ? "Live"
+                     : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby", rs);
+        }
     }
     snprintf(subs[11], sizeof subs[11], "%s · %s",
              usb_state == USB_ON ? "Mounted" : "Connect",
@@ -6869,7 +7087,14 @@ static void home_subs(void)
     snprintf(subs[14], sizeof subs[14], ".m3u files");
     snprintf(subs[15], sizeof subs[15], "FSK over the jack");
     snprintf(subs[16], sizeof subs[16], "24+%d IR · sweep", ir_custom_n);
-    snprintf(subs[17], sizeof subs[17], "%s · %s", sig_wave_names[sig_wave], sig_invert_r ? "L=-R" : "L=R");
+    {
+        static const char *const sg_ch[4] = { "L=R", "L=-R", "L-Only", "R-Only" };
+        if (ui_siggen_running())
+            snprintf(subs[17], sizeof subs[17], "LIVE · %s", sig_wave_names[sig_wave]);
+        else
+            snprintf(subs[17], sizeof subs[17], "%s · %s",
+                     sig_wave_names[sig_wave], sg_ch[sig_invert_r & 3]);
+    }
     if (!ui_vault_clock_synced())
         snprintf(subs[18], sizeof subs[18], "Clock unsynced");
     else if (vault_qr)
@@ -6888,10 +7113,10 @@ static void draw_home(void)
     if (uac2.mode == V1_UAC2_STREAMING) {
         char rs[16];
         uac2_rate_short(uac2.sample_rate_hz, rs, sizeof rs);
-        snprintf(top_label, sizeof top_label, "UAC2 · %s", rs);
+        snprintf(top_label, sizeof top_label, uac2.simulated ? "DAC SIM · %s" : "UAC2 · %s", rs);
         draw_status_row(top_label, C_GOLD);
     } else if (uac2.mode == V1_UAC2_MUTED) {
-        draw_status_row("UAC2 · MUTED", C_GOLD);
+        draw_status_row(uac2.simulated ? "DAC SIM · MUTED" : "UAC2 · MUTED", C_GOLD);
     } else {
         draw_status_row(opt_device_name, C_GOLD);
     }
@@ -6901,7 +7126,8 @@ static void draw_home(void)
      * Royal-blue slanted stage + single ice-cyan slash + 5-bar mini spectrum.
      * Gains luminous Persona 4 yellow leading glow edge when focused. */
     eng_state_t st = engine_state();
-    int live_audio = (st == ENG_PLAYING || uac2.mode == V1_UAC2_STREAMING);
+    int dac_real_stream = (!uac2.simulated && uac2.mode == V1_UAC2_STREAMING);
+    int live_audio = (st == ENG_PLAYING || dac_real_stream);
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     int np_sel = (home_cursor == 0);
     int hx = 12, hy = 28, hw = 216, hh = 60;
@@ -7057,15 +7283,20 @@ static void draw_home(void)
     uac2_rate_short(uac2.sample_rate_hz, dac_rate_s, sizeof dac_rate_s);
     uac2_vol_text(uac2.hw_vol_steps, dac_vol_s, sizeof dac_vol_s);
     if (dac_live) {
-        snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
-                 dac_vol_s, dac_filter_name((int)uac2.filter));
+        if (uac2.simulated)
+            snprintf(tools_sub, sizeof tools_sub, "Sim DAC · Staged %s", dac_vol_s);
+        else
+            snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
+                     dac_vol_s, dac_filter_name((int)uac2.filter));
     } else {
         snprintf(tools_sub, sizeof tools_sub, "USB DAC · IR · Vault · Wi-Fi");
     }
 
     if (dac_live) {
-        const char *st_lbl = (uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "UAC2 LIVE";
-        int bw = (uac2.mode == V1_UAC2_MUTED) ? 44 : 58;
+        const char *st_lbl = uac2.simulated
+            ? ((uac2.mode == V1_UAC2_MUTED) ? "SIM MUTE" : "DAC SIM")
+            : ((uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "UAC2 LIVE");
+        int bw = (uac2.mode == V1_UAC2_MUTED && !uac2.simulated) ? 44 : 58;
         int bx = dx + dw - bw - 8;
         gfx_rect(bx, dy + 7, bw, 14, C_GOLD_WELL);
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
@@ -7099,8 +7330,10 @@ static void draw_home(void)
     char khz[16];
     rate_text(khz, sizeof khz);
     if (dac_live) {
-        snprintf(left_info, sizeof left_info, "UAC2 %s · CS43131", dac_rate_s);
-        snprintf(vol_info, sizeof vol_info, "HW %s", dac_vol_s);
+        snprintf(left_info, sizeof left_info,
+                 uac2.simulated ? "SIM DAC %s · DRY-RUN" : "UAC2 %s · CS43131",
+                 dac_rate_s);
+        snprintf(vol_info, sizeof vol_info, uac2.hw_i2c_applied ? "HW %s" : "STG %s", dac_vol_s);
     } else if (cur_path[0] && khz[0]) {
         snprintf(left_info, sizeof left_info, "%s %s", cur_codec, khz);
         volume_text(vol_info, sizeof vol_info);
@@ -8159,20 +8392,25 @@ static void draw_dac(void)
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int dac_live = uac2_active();
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "DUAL CS43131 · UAC2 ASYNC",
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+             uac2.simulated ? "CS43131 · SIMULATED UAC2" : "DUAL CS43131 · UAC2 ASYNC",
              dac_live ? C_SOFT : C_MUTED, 158);
     if (dac_live) {
-        const char *badge = (uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "LIVE";
-        int bw = (uac2.mode == V1_UAC2_MUTED) ? 44 : 38;
+        const char *badge = uac2.simulated
+            ? ((uac2.mode == V1_UAC2_MUTED) ? "SIM MUTE" : "SIM")
+            : ((uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "LIVE");
+        int bw = (uac2.simulated && uac2.mode == V1_UAC2_MUTED) ? 54
+               : (uac2.mode == V1_UAC2_MUTED) ? 44 : 38;
         int bx = 226 - bw;
         gfx_rect(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD_WELL);
         ui_outline(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD);
         text_mid_center(&font_g7, bx, bw, HDR_H + 3, BAR_H - 7, badge, C_GOLD);
     } else {
-        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "STANDBY", C_MUTED);
+        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1,
+                       uac2.simulated ? "DRY-RUN" : "STANDBY", C_MUTED);
     }
 
-    /* Dual-CS43131 UAC2 async hardware telemetry card. */
+    /* Dual-CS43131 UAC2 telemetry card (honestly distinguishes real I2C probe vs dry-run). */
     int tx = 12, ty = LIST_Y + 6, tw = 216, th = 72;
     gfx_rect(tx, ty, tw, th, C_WELL);
     ui_outline(tx, ty, tw, th, dac_live ? C_GOLD : C_BORDER);
@@ -8185,7 +8423,10 @@ static void draw_dac(void)
     uac2_rate_khz(uac2.sample_rate_hz, rate_full, sizeof rate_full);
     uac2_vol_text(uac2.hw_vol_steps, vol_str, sizeof vol_str);
 
-    text_mid_bold(&font_g11, tx + 11, ty + 7, 16, "CS43131 · 0x30/33", C_FG, 146);
+    const char *probe_hdr = dac_probe.simulated
+        ? "CS43131 · HOST PROBE"
+        : (dac_probe.bus_ok ? "CS43131 · I2C-3 OK" : "CS43131 · NO I2C-3");
+    text_mid_bold(&font_g11, tx + 11, ty + 7, 16, probe_hdr, C_FG, 146);
     char fmt_s[20];
     snprintf(fmt_s, sizeof fmt_s, "32B/%s", rate_short);
     text_mid_right(&font_g7, tx + tw - 8, ty + 7, 16, fmt_s, dac_live ? C_GOLD : C_CYAN);
@@ -8194,13 +8435,19 @@ static void draw_dac(void)
     uint32_t fb_int = uac2.async_feedback_q16 >> 16;
     uint32_t fb_frac = (uint32_t)((((uint64_t)(uac2.async_feedback_q16 & 0xFFFFu)) * 10000u) >> 16);
     char fb_line[64];
-    snprintf(fb_line, sizeof fb_line, "FB %u.%04u · %s",
-             (unsigned)fb_int, (unsigned)fb_frac,
-             dac_live ? "ASYNC LOCK" : (dac_probe.simulated ? "HOST SIM" : "I2C-3 OK"));
-    text_mid(&font_g7, tx + 11, ty + 28, 13, fb_line, C_MUTED, tw - 18);
+    if (uac2.simulated) {
+        snprintf(fb_line, sizeof fb_line, "%s",
+                 dac_live ? "SIM ONLY · NO UAC2 GADGET" : "DRY-RUN · READ-ONLY I2C");
+    } else {
+        snprintf(fb_line, sizeof fb_line, "FB %u.%04u · %s",
+                 (unsigned)fb_int, (unsigned)fb_frac,
+                 dac_live ? "ASYNC LOCK" : "I2C-3 OK");
+    }
+    text_mid(&font_g7, tx + 11, ty + 28, 13, fb_line, uac2.simulated && dac_live ? C_GOLD : C_MUTED, tw - 18);
 
     char hw_line[64];
-    snprintf(hw_line, sizeof hw_line, "HW PASS %s · REG 0x%02X",
+    snprintf(hw_line, sizeof hw_line, "%s %s · REG 0x%02X",
+             uac2.hw_i2c_applied ? "HW REG" : "STAGED",
              vol_str, (unsigned)uac2.hw_vol_steps);
     text_mid(&font_g7, tx + 11, ty + 48, 14, hw_line,
              dac_live ? C_GOLD : C_CYAN, tw - 18);
@@ -8210,9 +8457,15 @@ static void draw_dac(void)
         "USB DAC Stream", "PCM Rate", "DAC Filter", "HW Vol · Gain"
     };
     char vals[N_DAC_ROWS][32];
-    snprintf(vals[0], sizeof vals[0], "%s",
-             uac2.mode == V1_UAC2_STREAMING ? "UAC2 Async"
-             : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby");
+    if (uac2.simulated) {
+        snprintf(vals[0], sizeof vals[0], "%s",
+                 uac2.mode == V1_UAC2_STREAMING ? "Sim Only"
+                 : uac2.mode == V1_UAC2_MUTED ? "Sim Muted" : "Standby");
+    } else {
+        snprintf(vals[0], sizeof vals[0], "%s",
+                 uac2.mode == V1_UAC2_STREAMING ? "UAC2 Async"
+                 : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby");
+    }
     snprintf(vals[1], sizeof vals[1], "%s", rate_full);
     snprintf(vals[2], sizeof vals[2], "%s", dac_filter_name((int)uac2.filter));
     snprintf(vals[3], sizeof vals[3], "%s · %s", vol_str, uac2.gain_high ? "Hi" : "Lo");
@@ -8239,7 +8492,9 @@ static void draw_dac(void)
     /* Grounded button-only hint strip. */
     gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
     gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "VOL+/-: HW PASS · PLAY", C_MUTED, 174);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26,
+             uac2.simulated ? "SIMULATED · NO UAC2 GADGET" : "VOL+/-: HW PASS · PLAY",
+             C_MUTED, 174);
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
@@ -8431,25 +8686,48 @@ static void draw_ir(void)
 
 static void draw_siggen(void)
 {
+    int running = 0;
+    v1_sig_wave_t w;
+    int f_idx, inv, lv_idx;
+    unsigned txc, lfr;
+    pthread_mutex_lock(&sig_mu);
+    running = sig_running;
+    w = sig_wave;
+    f_idx = sig_freq_idx;
+    inv = sig_invert_r;
+    lv_idx = sig_level_idx;
+    txc = sig_tx_count;
+    lfr = sig_last_frames;
+    pthread_mutex_unlock(&sig_mu);
+
     gfx_clear(C_BG);
     draw_header("SIGNAL GEN");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     static const char *const ch_tag[4] = { "L=R", "L=-R", "L-ONLY", "R-ONLY" };
     static const char *const ch_row[4] = { "In-Phase L=R", "Invert L=-R", "Left Only", "Right Only" };
-    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, ch_tag[sig_invert_r & 3], C_GOLD);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "DUAL CS43131 LAB · 48KHZ", C_DIM, rx - 18);
+    if (running) {
+        int bw = 38;
+        int bx = 226 - bw;
+        gfx_rect(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD_WELL);
+        ui_outline(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD);
+        text_mid_center(&font_g7, bx, bw, HDR_H + 3, BAR_H - 7, "LIVE", C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "CONTINUOUS 48KHZ · JACK", C_SOFT, bx - 18);
+    } else {
+        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, ch_tag[inv & 3], C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "DUAL CS43131 LAB · 48KHZ", C_DIM, rx - 18);
+    }
 
     /* Live waveform preview box (y = 62..126) */
     int bx = 12, by = 62, bw = 216, bh = 62;
     gfx_rect(bx, by, bw, bh, C_WELL);
-    ui_outline(bx, by, bw, bh, sig_tx_count > 0 ? C_GOLD : C_BORDER);
+    ui_outline(bx, by, bw, bh, (running || txc > 0) ? C_GOLD : C_BORDER);
     {
         v1_siggen_t g;
-        unsigned vis_hz = sig_wave == V1_SIG_SWEEP ? 440u : 1500u;
-        v1_siggen_init(&g, sig_wave, 48000u, vis_hz, 24000);
-        v1_siggen_set_phase_invert(&g, sig_invert_r);
-        if (sig_wave == V1_SIG_SWEEP)
+        unsigned vis_hz = w == V1_SIG_SWEEP ? 440u : 1500u;
+        v1_siggen_init(&g, w, 48000u, vis_hz, 24000);
+        v1_siggen_set_phase_invert(&g, inv);
+        if (w == V1_SIG_SWEEP)
             v1_siggen_set_sweep(&g, 400u, 10000u, 2u);
         int16_t buf[96 * 2];
         v1_siggen_fill(&g, buf, 96u);
@@ -8459,32 +8737,34 @@ static void draw_siggen(void)
             int x = bx + 12 + i * 2;
             int yl = mid_y - (buf[i * 2] * 16) / 24000;
             int yr = mid_y - (buf[i * 2 + 1] * 16) / 24000;
-            if (sig_invert_r != 3)
+            if (inv != 3)
                 gfx_rect(x, yl, 2, 2, C_CYAN);
-            if (sig_invert_r == 1 || sig_invert_r == 3)
+            if (inv == 1 || inv == 3)
                 gfx_rect(x, yr, 2, 2, C_GOLD);
         }
-        char st[48];
-        if (sig_tx_count > 0)
-            snprintf(st, sizeof st, "TX #%u · %u FR · %s", sig_tx_count, sig_last_frames, sig_level_names[sig_level_idx]);
+        char st[56];
+        if (running)
+            snprintf(st, sizeof st, "LIVE · %s · %u FR", ch_tag[inv & 3], lfr);
+        else if (txc > 0)
+            snprintf(st, sizeof st, "TX #%u · %u FR · %s", txc, lfr, sig_level_names[lv_idx]);
         else
-            snprintf(st, sizeof st, "READY · %s · %s", sig_wave_names[sig_wave], ch_tag[sig_invert_r & 3]);
-        text_mid(&font_g7, bx + 8, by + 45, 13, st, sig_tx_count > 0 ? C_GOLD : C_DIM, bw - 16);
+            snprintf(st, sizeof st, "READY · %s · %s", sig_wave_names[w], ch_tag[inv & 3]);
+        text_mid(&font_g7, bx + 8, by + 45, 13, st, (running || txc > 0) ? C_GOLD : C_DIM, bw - 16);
     }
 
     /* 5 control rows (y = 130..285) */
-    const char *labels[5] = { "Waveform", "Frequency", "L/R Route", "Output Level", "Emit Burst" };
+    const char *labels[5] = { "Waveform", "Frequency", "L/R Route", "Output Level", "Tone Output" };
     char vals[5][24];
-    snprintf(vals[0], sizeof vals[0], "%s", sig_wave_names[sig_wave]);
-    if (sig_wave == V1_SIG_SWEEP)
+    snprintf(vals[0], sizeof vals[0], "%s", sig_wave_names[w]);
+    if (w == V1_SIG_SWEEP)
         snprintf(vals[1], sizeof vals[1], "20-20k Hz");
-    else if (sig_wave == V1_SIG_PINK)
+    else if (w == V1_SIG_PINK)
         snprintf(vals[1], sizeof vals[1], "Wideband");
     else
-        snprintf(vals[1], sizeof vals[1], "%u Hz", sig_freqs[sig_freq_idx]);
-    snprintf(vals[2], sizeof vals[2], "%s", ch_row[sig_invert_r & 3]);
-    snprintf(vals[3], sizeof vals[3], "%s", sig_level_names[sig_level_idx]);
-    snprintf(vals[4], sizeof vals[4], sig_wave == V1_SIG_SWEEP ? "500ms Sweep" : "250ms Out");
+        snprintf(vals[1], sizeof vals[1], "%u Hz", sig_freqs[f_idx]);
+    snprintf(vals[2], sizeof vals[2], "%s", ch_row[inv & 3]);
+    snprintf(vals[3], sizeof vals[3], "%s", sig_level_names[lv_idx]);
+    snprintf(vals[4], sizeof vals[4], running ? "ON · Stop" : "OFF · Start");
 
     for (int i = 0; i < 5; i++) {
         int y = 130 + i * 31;
@@ -8495,15 +8775,16 @@ static void draw_siggen(void)
             text_mid_bold(&font_g9, 18, y + 1, 28, labels[i], C_FG, vx - 24);
         } else {
             gfx_rect(14, y + 30, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 1, 28, vals[i], C_DIM);
+            uint32_t vc = (i == 4 && running) ? C_GOLD : C_DIM;
+            int vx = text_mid_right(&font_g9, 224, y + 1, 28, vals[i], vc);
             text_mid(&font_g9, 18, y + 1, 28, labels[i], C_SOFT, vx - 24);
         }
     }
 
     gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
     gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: cycle / emit", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: edit / start-stop", C_MUTED, 170);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, running ? "BACK:STOP" : "BACK", C_GOLD);
 }
 
 static void draw_vault(void)
