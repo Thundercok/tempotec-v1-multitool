@@ -1501,34 +1501,22 @@ int main(int argc, char **argv)
         check(strcmp(ui_screen(), "home") == 0, "Back leaves IR Blaster to Home");
     }
 
-    /* New Toolkit Screens: SigGen, 2FA Vault + QR, USB Net, Hex/SHA-256, CUE + ReplayGain */
+    /* Hardware-Lab Screens: Audio Modem, SigGen, Hex/SHA-256, CUE + ReplayGain */
     {
+        ui_modem_open();
+        check(strcmp(ui_screen(), "modem") == 0, "Audio Modem screen opens");
+        ui_draw();
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "home") == 0, "Back leaves Audio Modem to Home");
+
         ui_siggen_open();
         check(strcmp(ui_screen(), "siggen") == 0, "SigGen screen opens");
         check(ui_siggen_config(3, 1000u, 1, 2) == 0 && ui_siggen_burst() == 0,
               "SigGen emits 20Hz-20kHz inverted-phase stereo sweep burst");
         ui_draw();
         shot(out, "66-siggen");
-
-        ui_vault_open();
-        check(strcmp(ui_screen(), "vault") == 0, "2FA Vault screen opens");
-        int v_idx = -1, v_qr = -1, v_code = -1, v_rem = -1;
-        ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, NULL, 0, NULL, 0);
-        check(v_code >= 0 && v_code < 1000000 && v_rem >= 1 && v_rem <= 30,
-              "2FA Vault computes valid 6-digit RFC 6238 TOTP and countdown");
-        ui_draw();
-        shot(out, "67-vault-totp");
-        check(ui_vault_set_qr(1) == 0, "2FA Vault toggles 29x29 QR mode");
-        ui_draw();
-        shot(out, "68-vault-qr");
-
-        ui_usbnet_open();
-        check(strcmp(ui_screen(), "usbnet") == 0, "USB Net screen opens");
-        check(ui_usbnet_set(1, 1) == 0 && ui_usbnet_diag() == 0,
-              "USB Net activates RNDIS + HTTP Drop and runs POSIX net check");
-        ui_draw();
-        shot(out, "69-usbnet");
-        ui_usbnet_set(0, 0);
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "home") == 0, "Back leaves SigGen to Home");
 
         ui_hex_open();
         check(strcmp(ui_screen(), "hex") == 0, "Hex Viewer screen opens");

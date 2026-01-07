@@ -32,13 +32,8 @@
 #include <dirent.h>
 #include "audio.h"
 #include "cue.h"
-#include "ducky.h"
-#include "hidkbd.h"
 #include "modem.h"
 #include "toolbox.h"
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
 
 #define SCREEN_W 240
 #define SCREEN_H 320
@@ -49,8 +44,8 @@
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
-               MODE_PLAYLISTS, MODE_PLTRACKS, MODE_BADUSB, MODE_MODEM, MODE_IR,
-               MODE_SIGGEN, MODE_VAULT, MODE_USBNET, MODE_HEX, MODE_CUE } mode_t_;
+               MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
+               MODE_SIGGEN, MODE_HEX, MODE_CUE } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -66,18 +61,18 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 22  /* screens reached from Home, numbered 1-22 (open_tile) */
+#define N_TILES 19  /* screens reached from Home, numbered 1-19 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_SHUFFLE 3
 #define HOME_TOOLS 5
 
-/* Home cards 1, 2, 4 and 5 open a scrollable list (a group) of screens 1-22. */
+/* Home cards 1, 2, 4 and 5 open a scrollable list (a group) of screens 1-19. */
 typedef struct { const char *name; int n; int tiles[12]; } hgroup_t;
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},              /* Folders, Artists, Albums, Genres, Search */
     {"LISTS", 5, {5, 6, 8, 15, 7, 0, 0, 0, 0, 0, 0, 0}},                /* Recent, Top plays, Favourites, Playlists, Queue */
     {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},             /* Playback, Settings */
-    {"TOOLS", 10, {11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 0, 0}},      /* USB DAC, USB storage, Wi-Fi, BadUSB, Modem, IR, SigGen, Vault, USB Net, Hex/SHA */
+    {"TOOLS", 7, {11, 12, 13, 16, 17, 18, 19, 0, 0, 0, 0, 0}},          /* USB DAC, USB storage, Wi-Fi, Modem, IR, SigGen, Hex/SHA */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -2386,120 +2381,6 @@ static void dac_action(action_t a)
 
 static void usb_begin(void);
 
-/* ---- BadUSB (HID keyboard) page ----
- * Lists the Ducky scripts on the card under ducky-examples/ and runs the
- * chosen one through the pure ducky engine into the HID gadget. Carries no
- * payload of its own: it only runs the text the user put on the card. */
-#define BADUSB_MAX 16
-static char du_names[BADUSB_MAX][64];
-static int du_n;
-static int du_cursor;       /* 0 = HID arm/status row, 1..du_n = scripts */
-
-static int hid_present(void)
-{
-    return access(HIDKBD_DEFAULT_DEV, W_OK) == 0;   /* host: no such node */
-}
-
-static void badusb_scan(void)
-{
-    du_n = 0;
-    char dir[LIB_PATH + 32];
-    snprintf(dir, sizeof dir, "%s/ducky-examples", root);
-    DIR *d = opendir(dir);
-    if (!d)
-        return;
-    struct dirent *e;
-    while ((e = readdir(d)) && du_n < BADUSB_MAX) {
-        const char *nm = e->d_name;
-        size_t L = strlen(nm);
-        if (L > 4 && strcasecmp(nm + L - 4, ".txt") == 0) {
-            snprintf(du_names[du_n], sizeof du_names[0], "%.63s", nm);
-            du_n++;
-        }
-    }
-    closedir(d);
-}
-
-static void open_badusb(void)
-{
-    badusb_scan();
-    du_cursor = 0;
-    mode = MODE_BADUSB;
-    dirty = 1;
-}
-
-/* Sink: each chord -> a press/release on the gadget; honour DELAY as a real
- * wait (this blocks the UI for the script's duration, by design). */
-static int du_sink(void *ctx, const ducky_event_t *ev)
-{
-    if (ev->kind == DUCKY_EV_KEYS)
-        return hidkbd_press((hidkbd_t *)ctx, &ev->rep);
-    if (ev->kind == DUCKY_EV_DELAY) {
-        struct timespec ts = { ev->ms / 1000, (long)(ev->ms % 1000) * 1000000L };
-        nanosleep(&ts, NULL);
-    }
-    return 0;
-}
-
-static void badusb_run(int idx)
-{
-    char path[LIB_PATH + 96];
-    snprintf(path, sizeof path, "%s/ducky-examples/%s", root, du_names[idx]);
-    FILE *f = fopen(path, "rb");
-    if (!f) { show_toast("Can't open script"); return; }
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); show_toast("Can't read script"); return; }
-    long sz = ftell(f);
-    if (sz < 0 || sz > 65536) { fclose(f); show_toast("Script too big"); return; }
-    rewind(f);
-    char *buf = malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); show_toast("Out of memory"); return; }
-    size_t rd = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    buf[rd] = 0;
-    hidkbd_t *k = hidkbd_open(NULL);
-    if (!k) { free(buf); show_toast("HID off — Arm it first"); return; }
-    ducky_status_t st;
-    int rc = ducky_run(buf, du_sink, k, &st);
-    hidkbd_close(k);
-    free(buf);
-    if (rc == 0)
-        show_toast("Script done");
-    else if (rc < 0) {
-        char m[64];
-        snprintf(m, sizeof m, "Line %d: %.40s", st.line, st.msg);
-        show_toast(m);
-    } else
-        show_toast("Stopped: HID write failed");
-}
-
-static const char *env_or(const char *name, const char *def);
-
-static void badusb_action(action_t a)
-{
-    int rows = du_n + 1;
-    switch (a) {
-    case ACT_NEXT: du_cursor = (du_cursor + 1) % rows; dirty = 1; break;
-    case ACT_PREV: du_cursor = (du_cursor + rows - 1) % rows; dirty = 1; break;
-    case ACT_PLAYPAUSE:
-        if (du_cursor == 0) {
-            const char *tool = env_or("PLAYER_HID", "/usr/data/bin/v1-hid");
-            if (hid_present()) {
-                run_tool(tool, "off --detached");
-                show_toast("Disarming HID…");
-            } else {
-                run_tool(tool, "on --detached");
-                show_toast("Arming HID… (needs usb_f_hid)");
-            }
-        } else if (du_cursor - 1 < du_n) {
-            badusb_run(du_cursor - 1);
-        }
-        dirty = 1;
-        break;
-    case ACT_BACK: mode = MODE_HOME; dirty = 1; break;
-    default: break;
-    }
-}
-
 /* ---- Audio modem page ----
  * Sends a short fixed text as FSK out the 3.5 mm jack. Receiving is not
  * offered: the V1 has no audio input (docs/hardware.md), so there is nothing
@@ -2540,13 +2421,12 @@ static void modem_action(action_t a)
     case ACT_NEXT:
     case ACT_PREV: mo_cursor ^= 1; dirty = 1; break;
     case ACT_PLAYPAUSE: if (mo_cursor == 0) modem_tx(); dirty = 1; break;
-    case ACT_BACK: mode = MODE_HOME; dirty = 1; break;
+    case ACT_BACK: mode = (home_group == 3) ? MODE_GROUP : MODE_HOME; dirty = 1; break;
     default: break;
     }
 }
 
-void ui_badusb_open(void) { open_badusb(); }
-void ui_modem_open(void) { open_modem(); }
+void ui_modem_open(void) { home_group = -1; open_modem(); }
 
 /* ---- Audio-to-IR Remote Blaster page ----
  * Drives a passive anti-parallel dual-IR LED 3.5 mm plug using inverted-phase
@@ -3052,218 +2932,6 @@ void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
     if (last_frames) *last_frames = sig_last_frames;
 }
 
-/* ---- Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) ---- */
-typedef struct {
-    const char *label;
-    const char *issuer;
-    const char *b32_secret;
-    const char *qr_title;
-    const char *qr_payload; /* <= 53 bytes for QR Version 3-L */
-} vault_entry_t;
-
-static const vault_entry_t vault_entries[] = {
-    { "GitHub Ops",   "RFC 6238 · SHA1", "JBSWY3DPEHPK3PXP",
-      "Lab Wi-Fi QR", "WIFI:T:WPA;S:V1-AudioLab;P:CS43131-V1;;" },
-    { "Lab SSH Root", "RFC 6238 · SHA1", "GEZDGNBVGY3TQOJQ",
-      "V1 SSH Key QR", "ssh-ed25519 V1-THUNDERCOCK@10.66.0.1" },
-    { "HomeLab VPN",  "RFC 6238 · SHA1", "MFRGGZDFMZTWQ2LK",
-      "TOTP Provision", "otpauth://totp/V1:Ops?secret=JBSWY3DPEHPK3PXP" },
-};
-#define N_VAULT ((int)(sizeof vault_entries / sizeof vault_entries[0]))
-static int vault_idx = 0;
-static int vault_qr = 0;
-static time_t vault_drawn_sec = 0;
-
-static void vault_compute(int idx, int *out_code, int *out_rem)
-{
-    if (idx < 0 || idx >= N_VAULT) idx = 0;
-    uint8_t sec[32];
-    int slen = v1_base32_decode(vault_entries[idx].b32_secret, sec, sizeof sec);
-    time_t now = time(NULL);
-    if (now < 1700000000) now = 1700000000;
-    int code = (slen > 0) ? v1_totp_generate(sec, (size_t)slen, (uint64_t)now, 30u) : 0;
-    int rem = 30 - (int)((uint64_t)now % 30u);
-    if (out_code) *out_code = code < 0 ? 0 : code;
-    if (out_rem) *out_rem = rem;
-}
-
-static void open_vault(void)
-{
-    mode = MODE_VAULT;
-    dirty = 1;
-}
-
-static void vault_action(action_t a)
-{
-    switch (a) {
-    case ACT_NEXT:
-        vault_idx = (vault_idx + 1) % N_VAULT;
-        dirty = 1;
-        break;
-    case ACT_PREV:
-        vault_idx = (vault_idx + N_VAULT - 1) % N_VAULT;
-        dirty = 1;
-        break;
-    case ACT_PLAYPAUSE:
-        vault_qr = !vault_qr;
-        show_toast(vault_qr ? "QR display active" : "TOTP token view");
-        dirty = 1;
-        break;
-    case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
-        dirty = 1;
-        break;
-    default:
-        break;
-    }
-}
-
-void ui_vault_open(void) { home_group = -1; open_vault(); }
-
-int ui_vault_select(int idx)
-{
-    if (idx < 0 || idx >= N_VAULT)
-        return -1;
-    vault_idx = idx;
-    dirty = 1;
-    return 0;
-}
-
-int ui_vault_set_qr(int on)
-{
-    vault_qr = on ? 1 : 0;
-    dirty = 1;
-    return 0;
-}
-
-void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
-                     char *label, size_t lcap, char *qr_text, size_t qcap)
-{
-    int c = 0, r = 30;
-    vault_compute(vault_idx, &c, &r);
-    if (idx) *idx = vault_idx;
-    if (qr_mode) *qr_mode = vault_qr;
-    if (code) *code = c;
-    if (rem_sec) *rem_sec = r;
-    if (label && lcap) snprintf(label, lcap, "%s", vault_entries[vault_idx].label);
-    if (qr_text && qcap) snprintf(qr_text, qcap, "%s", vault_entries[vault_idx].qr_payload);
-}
-
-/* ---- USB Ethernet (RNDIS/ECM) + Pocket HTTP File Drop (Tools > USB Net) ---- */
-static int usbnet_active = 0;
-static int usbnet_http = 0;
-static int usbnet_cursor = 0;
-static unsigned usbnet_drop_count = 0;
-static char usbnet_diag_msg[64] = "IDLE · usb0 10.66.0.1/24";
-
-static void open_usbnet(void)
-{
-    mode = MODE_USBNET;
-    dirty = 1;
-}
-
-int ui_usbnet_diag(void)
-{
-    /* Lightweight non-blocking TCP loopback socket check (no shell exec). */
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd >= 0) {
-        close(fd);
-        snprintf(usbnet_diag_msg, sizeof usbnet_diag_msg,
-                 usbnet_active ? "OK · usb0 10.66.0.1 · TCP/ARP UP"
-                               : "READY · TCP STACK OK · NIC OFF");
-    } else {
-        snprintf(usbnet_diag_msg, sizeof usbnet_diag_msg, "SOCKET CHECK UNAVAILABLE");
-    }
-    show_toast(usbnet_active ? "Net check: usb0 + HTTP ok" : "Net stack ready (NIC off)");
-    dirty = 1;
-    return 0;
-}
-
-int ui_usbnet_set(int active, int http_on)
-{
-    if (active >= 0) {
-        int want = active ? 1 : 0;
-        if (want && usb_state != USB_OFF) {
-            show_toast("Eject USB storage first");
-            return -1;
-        }
-        if (want) {
-            if (engine_state() != ENG_STOPPED)
-                engine_halt();
-            if (uac2_active())
-                (void)v1_uac2_set_mode(&uac2, 0, 0);
-        }
-        usbnet_active = want;
-        if (!usbnet_active)
-            usbnet_http = 0;
-    }
-    if (http_on >= 0) {
-        usbnet_http = (usbnet_active && http_on) ? 1 : 0;
-    }
-    snprintf(usbnet_diag_msg, sizeof usbnet_diag_msg,
-             usbnet_active
-                 ? (usbnet_http ? "UP · 10.66.0.1 · DROP :8080" : "UP · 10.66.0.1/24 · RNDIS")
-                 : "IDLE · usb0 10.66.0.1/24");
-    dirty = 1;
-    return 0;
-}
-
-void ui_usbnet_note_drop(const char *filename)
-{
-    usbnet_drop_count++;
-    snprintf(usbnet_diag_msg, sizeof usbnet_diag_msg, "RX DROP: %.44s",
-             filename ? filename : "file");
-    ir_reload_custom();
-    show_toast("File saved to /card");
-    dirty = 1;
-}
-
-static void usbnet_action(action_t a)
-{
-    switch (a) {
-    case ACT_NEXT:
-        usbnet_cursor = (usbnet_cursor + 1) % 3;
-        dirty = 1;
-        break;
-    case ACT_PREV:
-        usbnet_cursor = (usbnet_cursor + 2) % 3;
-        dirty = 1;
-        break;
-    case ACT_PLAYPAUSE:
-        if (usbnet_cursor == 0) {
-            if (ui_usbnet_set(!usbnet_active, usbnet_active ? 0 : 1) == 0)
-                show_toast(usbnet_active ? "USB NIC up: 10.66.0.1" : "USB NIC stopped");
-        } else if (usbnet_cursor == 1) {
-            if (!usbnet_active) {
-                show_toast("Enable USB NIC first");
-            } else {
-                (void)ui_usbnet_set(1, !usbnet_http);
-                show_toast(usbnet_http ? "HTTP Drop listening :8080" : "HTTP Drop stopped");
-            }
-        } else {
-            (void)ui_usbnet_diag();
-        }
-        break;
-    case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
-        dirty = 1;
-        break;
-    default:
-        break;
-    }
-}
-
-void ui_usbnet_open(void) { home_group = -1; open_usbnet(); }
-
-void ui_usbnet_status(int *active, int *http_on, unsigned *drop_count,
-                      char *diag, size_t dcap)
-{
-    if (active) *active = usbnet_active;
-    if (http_on) *http_on = usbnet_http;
-    if (drop_count) *drop_count = usbnet_drop_count;
-    if (diag && dcap) snprintf(diag, dcap, "%s", usbnet_diag_msg);
-}
-
 /* ---- MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) ---- */
 #define HEX_FILES_MAX 32
 #define HEX_PAGE_BYTES 48u
@@ -3313,15 +2981,13 @@ static void hex_scan_card(void)
     hex_add_dir("");
     hex_add_dir("ir");
     hex_add_dir("AutoEQ");
-    hex_add_dir("ducky");
     /* Also include first-level music album folders */
     DIR *d = opendir(root);
     if (d) {
         struct dirent *de;
         while ((de = readdir(d)) != NULL && hex_n < HEX_FILES_MAX) {
             if (de->d_name[0] == '.') continue;
-            if (strcmp(de->d_name, "ir") == 0 || strcmp(de->d_name, "AutoEQ") == 0 ||
-                strcmp(de->d_name, "ducky") == 0)
+            if (strcmp(de->d_name, "ir") == 0 || strcmp(de->d_name, "AutoEQ") == 0)
                 continue;
             char sub[LIB_PATH];
             if (lib_join(sub, sizeof sub, root, de->d_name) != 0)
@@ -3697,13 +3363,10 @@ static void open_tile(int t)
     case 8: mode = MODE_FAVS; break;
     case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     case 11: open_dac(); return;
-    case 16: open_badusb(); return;
-    case 17: open_modem(); return;
-    case 18: open_ir(); return;
-    case 19: open_siggen(); return;
-    case 20: open_vault(); return;
-    case 21: open_usbnet(); return;
-    case 22: open_hex(); return;
+    case 16: open_modem(); return;
+    case 17: open_ir(); return;
+    case 18: open_siggen(); return;
+    case 19: open_hex(); return;
     case 12: usb_begin(); return;
     case 13:
         wifi_back = MODE_GROUP;
@@ -5316,12 +4979,6 @@ const char *ui_cursor_name(void)
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
     }
-    case MODE_VAULT:
-        return vault_entries[vault_idx].label;
-    case MODE_USBNET: {
-        static const char *const nr[3] = { "USB NIC", "HTTP Drop", "Net Check" };
-        return usbnet_cursor >= 0 && usbnet_cursor < 3 ? nr[usbnet_cursor] : "";
-    }
     case MODE_HEX:
         return (hex_n > 0 && hex_idx < hex_n) ? hex_labels[hex_idx] : "";
     case MODE_CUE:
@@ -5339,8 +4996,8 @@ const char *ui_screen(void)
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
                                         "top", "usb", "group", "wifi", "dac", "genres",
-                                        "playlists", "playlist", "badusb", "modem", "ir",
-                                        "siggen", "vault", "usbnet", "hex", "cue"};
+                                        "playlists", "playlist", "modem", "ir",
+                                        "siggen", "hex", "cue"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -5539,12 +5196,9 @@ static void ui_action_(action_t a)
     case MODE_GENRES: genres_action(a); break;
     case MODE_PLAYLISTS: playlists_action(a); break;
     case MODE_PLTRACKS: pltracks_action(a); break;
-    case MODE_BADUSB: badusb_action(a); break;
     case MODE_MODEM: modem_action(a); break;
     case MODE_IR: ir_action(a); break;
     case MODE_SIGGEN: siggen_action(a); break;
-    case MODE_VAULT: vault_action(a); break;
-    case MODE_USBNET: usbnet_action(a); break;
     case MODE_HEX: hex_action(a); break;
     case MODE_CUE: cue_action(a); break;
     default: settings_action(a); break;
@@ -5688,13 +5342,6 @@ void ui_tick(long now_ms)
     }
     if (screen_on && mode == MODE_WIFI && wifi_tick(now_ms))
         dirty = 1;
-    if (screen_on && mode == MODE_VAULT && !vault_qr) {
-        time_t sec = time(NULL);
-        if (sec != vault_drawn_sec) {
-            vault_drawn_sec = sec;
-            dirty = 1;
-        }
-    }
     if (q_dirty)
         q_save();
     if (index_poll()) {
@@ -6739,13 +6386,10 @@ static void home_subs(void)
     else
         snprintf(subs[13], sizeof subs[13], "%s", index_busy() ? "Reading tags…" : "None");
     snprintf(subs[14], sizeof subs[14], ".m3u files");
-    snprintf(subs[15], sizeof subs[15], "%s", hid_present() ? "HID armed" : "HID off");
-    snprintf(subs[16], sizeof subs[16], "FSK over the jack");
-    snprintf(subs[17], sizeof subs[17], "24+%d IR · sweep", ir_custom_n);
-    snprintf(subs[18], sizeof subs[18], "%s · %s", sig_wave_names[sig_wave], sig_invert_r ? "L=-R" : "L=R");
-    snprintf(subs[19], sizeof subs[19], "%s", vault_qr ? "QR display" : "Live 30s TOTP");
-    snprintf(subs[20], sizeof subs[20], "%s", usbnet_active ? "usb0 :8080" : "RNDIS / Drop");
-    snprintf(subs[21], sizeof subs[21], "8B hex · SHA-256");
+    snprintf(subs[15], sizeof subs[15], "FSK over the jack");
+    snprintf(subs[16], sizeof subs[16], "24+%d IR · sweep", ir_custom_n);
+    snprintf(subs[17], sizeof subs[17], "%s · %s", sig_wave_names[sig_wave], sig_invert_r ? "L=-R" : "L=R");
+    snprintf(subs[18], sizeof subs[18], "8B hex · SHA-256");
 }
 
 static void draw_home(void)
@@ -6927,7 +6571,7 @@ static void draw_home(void)
         snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
                  dac_vol_s, dac_filter_name((int)uac2.filter));
     } else {
-        snprintf(tools_sub, sizeof tools_sub, "USB DAC · BadUSB · IR · Wi-Fi");
+        snprintf(tools_sub, sizeof tools_sub, "USB DAC · IR · Modem · Wi-Fi");
     }
 
     if (dac_live) {
@@ -6988,9 +6632,8 @@ static void draw_group(void)
                                                    "Recent", "Top plays", "Favourites", "Queue",
                                                    "Playback", "Settings", "USB DAC",
                                                    "USB storage", "Wi-Fi", "Genres",
-                                                   "Playlists", "BadUSB", "Modem", "IR Blaster",
-                                                   "Signal Gen", "2FA Vault", "USB Net",
-                                                   "Hex / SHA-256"};
+                                                   "Playlists", "Modem", "IR Blaster",
+                                                   "Signal Gen", "Hex / SHA-256"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -7015,12 +6658,12 @@ static void draw_group(void)
         if (sel) {
             ui_focus_bar(8, y + 2, 222, row_h);
             int vx = text_mid_right(&font_g9, 212, y + 2, row_h, subs[t - 1],
-                                    ((t == 11 && uac2_active()) || (t == 21 && usbnet_active)) ? C_GOLD : C_CYAN);
+                                    (t == 11 && uac2_active()) ? C_GOLD : C_CYAN);
             text_mid_bold(&font_g11, 18, y + 2, row_h, names[t], C_FG, vx - 26);
         } else {
             gfx_rect(14, y + row_step - 1, 210, 1, C_HAIR);
             int vx = text_mid_right(&font_g9, 222, y + 2, row_h, subs[t - 1],
-                                    ((t == 11 && uac2_active()) || (t == 21 && usbnet_active)) ? C_GOLD : C_DIM);
+                                    (t == 11 && uac2_active()) ? C_GOLD : C_DIM);
             text_mid(&font_g11, 18, y + 2, row_h, names[t], C_SOFT, vx - 26);
         }
     }
@@ -8074,44 +7717,6 @@ static void draw_dac(void)
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
-static void draw_badusb(void)
-{
-    gfx_clear(C_BG);
-    draw_header("BadUSB");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    int armed = hid_present();
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "HID KEYBOARD", C_DIM, 150);
-    text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, armed ? "ARMED" : "OFF",
-                   armed ? C_GOLD : C_MUTED);
-
-    int rows = du_n + 1;
-    for (int i = 0; i < rows; i++) {
-        int y = LIST_Y + 4 + i * 36;
-        int sel = (i == du_cursor);
-        const char *name = (i == 0) ? "Arm / disarm HID" : du_names[i - 1];
-        const char *val = (i == 0) ? (armed ? "On" : "Off") : "Run";
-        uint32_t vc = (i == 0) ? (armed ? C_GOLD : C_MUTED) : C_CYAN;
-        if (sel) {
-            ui_focus_bar(8, y + 2, 224, 34);
-            int vx = text_mid_right(&font_g9, 214, y + 2, 34, val, vc);
-            text_mid_bold(&font_g11, 18, y + 2, 34, name, C_FG, vx - 26);
-        } else {
-            gfx_rect(14, y + 37, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 2, 34, val, C_DIM);
-            text_mid(&font_g11, 18, y + 2, 34, name, C_SOFT, vx - 26);
-        }
-    }
-    if (du_n == 0)
-        text_mid(&font_g7, 18, LIST_Y + 44, 14, "No .txt scripts in ducky-examples/",
-                 C_MUTED, 204);
-
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: arm / run", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
-}
-
 static void draw_modem(void)
 {
     gfx_clear(C_BG);
@@ -8337,149 +7942,6 @@ static void draw_siggen(void)
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
-static void draw_vault(void)
-{
-    gfx_clear(C_BG);
-    draw_header("2FA VAULT");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, vault_qr ? "QR V3-L" : "RFC 6238", C_GOLD);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
-             vault_qr ? "OFFLINE SCANNABLE QR" : "OFFLINE TOTP · 30S STEP", C_DIM, rx - 18);
-
-    const vault_entry_t *e = &vault_entries[vault_idx];
-    if (vault_qr) {
-        uint8_t mods[V1_QR_SIZE * V1_QR_SIZE];
-        int sz = v1_qr_encode(e->qr_payload, mods);
-        int cell = 4;
-        int quiet = 8;
-        int box = V1_QR_SIZE * cell + quiet * 2; /* 132x132 px */
-        int ox = (SCREEN_W - box) / 2;
-        int oy = 66;
-        gfx_rect(ox, oy, box, box, 0xFFFFFFu);
-        ui_outline(ox - 1, oy - 1, box + 2, box + 2, C_GOLD);
-        if (sz == V1_QR_SIZE) {
-            for (int y = 0; y < V1_QR_SIZE; y++) {
-                for (int x = 0; x < V1_QR_SIZE; x++) {
-                    if (mods[y * V1_QR_SIZE + x])
-                        gfx_rect(ox + quiet + x * cell, oy + quiet + y * cell, cell, cell, 0x000000u);
-                }
-            }
-        }
-        text_mid_center(&font_g11b, 12, 216, 208, 18, e->qr_title, C_FG);
-        text_mid_center(&font_g7, 10, 220, 230, 14, e->qr_payload, C_CYAN);
-        {
-            char pg[40];
-            snprintf(pg, sizeof pg, "CARD %d/%d · PREV/NEXT", vault_idx + 1, N_VAULT);
-            text_mid_center(&font_g7, 12, 216, 254, 14, pg, C_DIM);
-        }
-    } else {
-        int code = 0, rem = 30;
-        vault_compute(vault_idx, &code, &rem);
-        vault_drawn_sec = time(NULL);
-
-        /* Hero TOTP Token Box (y = 64..152) */
-        int bx = 12, by = 64, bw = 216, bh = 88;
-        gfx_rect(bx, by, bw, bh, C_WELL);
-        ui_outline(bx, by, bw, bh, rem <= 5 ? C_GOLD : C_BORDER);
-        text_mid(&font_g9, bx + 10, by + 6, 16, e->label, C_CYAN, bw - 60);
-        {
-            char rs[12];
-            snprintf(rs, sizeof rs, "%02ds", rem);
-            text_mid_right(&font_g9, bx + bw - 10, by + 6, 16, rs, rem <= 5 ? C_GOLD : C_MUTED);
-        }
-        {
-            char tok[16];
-            snprintf(tok, sizeof tok, "%03d %03d", code / 1000, code % 1000);
-            int tw = gfx_text_width(&font_g11b, tok) * 2;
-            int tx = bx + (bw - tw) / 2;
-            gfx_text_scaled(&font_g11b, tx, by + 54, tok, C_FG, 2);
-        }
-        /* 30-second countdown bar */
-        int bar_x = bx + 12, bar_y = by + 68, bar_w = bw - 24;
-        int fill_w = (bar_w * rem) / 30;
-        gfx_rect(bar_x, bar_y, bar_w, 6, C_HAIR);
-        gfx_rect(bar_x, bar_y, fill_w, 6, rem <= 5 ? C_GOLD : C_BLUE);
-        text_mid(&font_g7, bx + 12, by + 76, 10, e->issuer, C_DIM, bw - 24);
-
-        /* Account selector rows (y = 162..276) */
-        for (int i = 0; i < N_VAULT; i++) {
-            int y = 162 + i * 38;
-            int sel = (i == vault_idx);
-            int c_i = 0;
-            vault_compute(i, &c_i, NULL);
-            char ct[16];
-            snprintf(ct, sizeof ct, "%03d %03d", c_i / 1000, c_i % 1000);
-            if (sel) {
-                ui_focus_bar(8, y + 2, 224, 34);
-                int vx = text_mid_right(&font_g9, 214, y + 2, 34, ct, C_GOLD);
-                text_mid_bold(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_FG, vx - 26);
-            } else {
-                gfx_rect(14, y + 37, 212, 1, C_HAIR);
-                int vx = text_mid_right(&font_g9, 224, y + 2, 34, ct, C_DIM);
-                text_mid(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_SOFT, vx - 26);
-            }
-        }
-    }
-
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, vault_qr ? "PLAY: TOTP view" : "PLAY: show QR", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
-}
-
-static void draw_usbnet(void)
-{
-    gfx_clear(C_BG);
-    draw_header("USB NET / DROP");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, usbnet_active ? "UP" : "OFF",
-                            usbnet_active ? C_GOLD : C_DIM);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "RNDIS/ECM · 22E1:0103", C_DIM, rx - 18);
-
-    /* Telemetry card (y = 64..148) */
-    int bx = 12, by = 64, bw = 216, bh = 84;
-    gfx_rect(bx, by, bw, bh, C_WELL);
-    ui_outline(bx, by, bw, bh, usbnet_active ? C_GOLD : C_BORDER);
-    text_mid(&font_g9, bx + 10, by + 8, 16, "usb0 · 10.66.0.1/24",
-             usbnet_active ? C_CYAN : C_MUTED, bw - 20);
-    {
-        char ln2[48];
-        snprintf(ln2, sizeof ln2, "HTTP DROP :8080 · %u FILE%s",
-                 usbnet_drop_count, usbnet_drop_count == 1 ? "" : "S");
-        text_mid(&font_g7, bx + 10, by + 30, 14, ln2, usbnet_http ? C_GOLD : C_DIM, bw - 20);
-    }
-    text_mid(&font_g7, bx + 10, by + 50, 14, usbnet_diag_msg, C_SOFT, bw - 20);
-    text_mid(&font_g7, bx + 10, by + 66, 12, "SINGLE-UDC: EXCLUSIVE WITH MSC/DAC", C_DIM, bw - 20);
-
-    /* 3 action rows */
-    const char *labels[3] = { "USB NIC (RNDIS)", "HTTP Drop (:8080)", "Net / ARP Check" };
-    const char *vals[3] = {
-        usbnet_active ? "Online" : "Stopped",
-        usbnet_http ? "Serving /card" : "Off",
-        "Run Probe"
-    };
-    for (int i = 0; i < 3; i++) {
-        int y = 160 + i * 40;
-        int sel = (i == usbnet_cursor);
-        if (sel) {
-            ui_focus_bar(8, y + 2, 224, 36);
-            int vx = text_mid_right(&font_g9, 214, y + 2, 36, vals[i], C_GOLD);
-            text_mid_bold(&font_g11, 18, y + 2, 36, labels[i], C_FG, vx - 24);
-        } else {
-            gfx_rect(14, y + 39, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 2, 36, vals[i], C_DIM);
-            text_mid(&font_g11, 18, y + 2, 36, labels[i], C_SOFT, vx - 24);
-        }
-    }
-
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: toggle / probe", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
-}
-
 static void draw_hex(void)
 {
     gfx_clear(C_BG);
@@ -8656,12 +8118,9 @@ void ui_draw(void)
     case MODE_GENRES: draw_genres(); break;
     case MODE_PLAYLISTS: draw_playlists(); break;
     case MODE_PLTRACKS: draw_pltracks(); break;
-    case MODE_BADUSB: draw_badusb(); break;
     case MODE_MODEM: draw_modem(); break;
     case MODE_IR: draw_ir(); break;
     case MODE_SIGGEN: draw_siggen(); break;
-    case MODE_VAULT: draw_vault(); break;
-    case MODE_USBNET: draw_usbnet(); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     default: draw_settings(); break;

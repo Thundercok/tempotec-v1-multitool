@@ -43,8 +43,6 @@ const PLAYER_SIM_SRCS = [
   'player/src/v1_display.c',
   'player/src/v1_dac.c',
   'player/src/wifi_ui.c',
-  'player/src/ducky.c',
-  'player/src/hidkbd.c',
   'player/src/modem.c',
   'player/src/cue.c',
   'player/src/toolbox.c',
@@ -127,16 +125,6 @@ export interface SimState {
   sig_invert: number;
   sig_level: number;
   sig_tx_count: number;
-  vault_idx: number;
-  vault_qr: number;
-  vault_code: number;
-  vault_rem: number;
-  vault_label: string;
-  vault_qr_text: string;
-  usbnet_active: number;
-  usbnet_http: number;
-  usbnet_drops: number;
-  usbnet_diag: string;
   hex_idx: number;
   hex_count: number;
   hex_offset: number;
@@ -237,16 +225,6 @@ class PlayerSimManager {
     sig_invert: 0,
     sig_level: 0,
     sig_tx_count: 0,
-    vault_idx: 0,
-    vault_qr: 0,
-    vault_code: 0,
-    vault_rem: 30,
-    vault_label: 'GitHub Ops',
-    vault_qr_text: 'WIFI:T:WPA;S:V1-AudioLab;P:CS43131-V1;;',
-    usbnet_active: 0,
-    usbnet_http: 0,
-    usbnet_drops: 0,
-    usbnet_diag: 'IDLE · usb0 10.66.0.1/24',
     hex_idx: 0,
     hex_count: 0,
     hex_offset: 0,
@@ -445,20 +423,6 @@ class PlayerSimManager {
     await fs.writeFile(SIM_USBDISK_PATH, simUsbdiskScript, { mode: 0o755 });
     await fs.writeFile(SIM_USB_LUN_PATH, '', 'utf8');
     await fs.writeFile(SIM_USB_RO_PATH, '0\n', 'utf8');
-
-    // Seed sample Ducky scripts on the simulated microSD card so Tools > BadUSB has runnable payloads
-    const duckyDir = path.join(SIM_CARD_DIR, 'ducky-examples');
-    await fs.mkdir(duckyDir, { recursive: true });
-    for (const scriptName of ['hello.txt', 'type-hello.txt']) {
-      const srcPath = path.join(cwd, 'player/tools/ducky-examples', scriptName);
-      const dstPath = path.join(duckyDir, scriptName);
-      try {
-        const content = await fs.readFile(srcPath, 'utf8');
-        await fs.writeFile(dstPath, content, 'utf8');
-      } catch {
-        // ignore missing example
-      }
-    }
 
     // Seed Flipper-format .ir library on /card/ir/ for custom IR loader
     const irDir = path.join(SIM_CARD_DIR, 'ir');
@@ -743,7 +707,7 @@ class PlayerSimManager {
   }
 
   public async openTool(
-    tool: 'badusb' | 'modem' | 'ir' | 'siggen' | 'vault' | 'usbnet' | 'hex' | 'autoeq' | 'cue',
+    tool: 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
   ): Promise<SimState> {
     if (!this.proc || !this.status.running) {
       await this.ensureStarted();
@@ -753,12 +717,9 @@ class PlayerSimManager {
     }
     const wait = this.waitForNextUpdate(260);
     const map: Record<typeof tool, string> = {
-      badusb: 'TOOL BADUSB\n',
       modem: 'TOOL MODEM\n',
       ir: 'TOOL IR\n',
       siggen: 'TOOL SIGGEN\n',
-      vault: 'TOOL VAULT\n',
-      usbnet: 'TOOL USBNET\n',
       hex: 'TOOL HEX\n',
       autoeq: 'TOOL AUTOEQ\n',
       cue: 'TOOL CUE\n',
@@ -849,90 +810,6 @@ class PlayerSimManager {
       await wait;
     }
     return this.getStatus();
-  }
-
-  public async vaultControl(opts: {
-    open?: boolean;
-    index?: number;
-    qr?: boolean;
-  }): Promise<SimState> {
-    if (!this.proc || !this.status.running) await this.ensureStarted();
-    if (!this.proc || !this.status.running) return this.getStatus();
-    const cmds: string[] = [];
-    if (opts.open) cmds.push('VAULT OPEN\n');
-    if (typeof opts.index === 'number' && Number.isInteger(opts.index) && opts.index >= 0 && opts.index <= 2) {
-      cmds.push(`VAULT SELECT ${opts.index}\n`);
-    }
-    if (typeof opts.qr === 'boolean') {
-      cmds.push(`VAULT QR ${opts.qr ? 1 : 0}\n`);
-    }
-    for (const cmd of cmds) {
-      const wait = this.waitForNextUpdate(300);
-      this.proc.stdin.write(cmd);
-      await wait;
-    }
-    return this.getStatus();
-  }
-
-  public async usbnetControl(opts: {
-    open?: boolean;
-    active?: boolean;
-    http?: boolean;
-    diag?: boolean;
-  }): Promise<SimState> {
-    if (!this.proc || !this.status.running) await this.ensureStarted();
-    if (!this.proc || !this.status.running) return this.getStatus();
-    const cmds: string[] = [];
-    if (opts.open) cmds.push('USBNET OPEN\n');
-    if (typeof opts.active === 'boolean' || typeof opts.http === 'boolean') {
-      const a = typeof opts.active === 'boolean' ? (opts.active ? 1 : 0) : -1;
-      const h = typeof opts.http === 'boolean' ? (opts.http ? 1 : 0) : -1;
-      cmds.push(`USBNET SET ${a} ${h}\n`);
-    }
-    if (opts.diag) cmds.push('USBNET DIAG\n');
-    for (const cmd of cmds) {
-      const wait = this.waitForNextUpdate(300);
-      this.proc.stdin.write(cmd);
-      await wait;
-    }
-    return this.getStatus();
-  }
-
-  public async dropCardFile(opts: {
-    folder: '' | 'ir' | 'AutoEQ' | 'ducky-examples';
-    filename: string;
-    content: string;
-  }): Promise<{ savedPath: string; bytes: number; status: SimState }> {
-    const allowedFolders = new Set(['', 'ir', 'AutoEQ', 'ducky-examples']);
-    if (!allowedFolders.has(opts.folder)) {
-      throw new Error('Invalid target folder');
-    }
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(opts.filename) || opts.filename.includes('..')) {
-      throw new Error('Invalid filename (alphanumeric, dot, dash, underscore only)');
-    }
-    const buf = Buffer.from(opts.content, 'utf8');
-    if (buf.length === 0 || buf.length > 65536) {
-      throw new Error('File payload must be 1..65536 bytes');
-    }
-
-    const baseDir = path.resolve(SIM_CARD_DIR);
-    const targetDir = opts.folder ? path.resolve(baseDir, opts.folder) : baseDir;
-    const targetPath = path.resolve(targetDir, opts.filename);
-    if (targetPath !== baseDir && !targetPath.startsWith(baseDir + path.sep)) {
-      throw new Error('Path escapes simulated microSD card');
-    }
-
-    await fs.mkdir(targetDir, { recursive: true });
-    await fs.writeFile(targetPath, buf);
-
-    if (!this.proc || !this.status.running) await this.ensureStarted();
-    if (this.proc && this.status.running) {
-      const wait = this.waitForNextUpdate(300);
-      this.proc.stdin.write(`USBNET DROP ${opts.filename}\n`);
-      await wait;
-    }
-    const rel = opts.folder ? `${opts.folder}/${opts.filename}` : opts.filename;
-    return { savedPath: rel, bytes: buf.length, status: this.getStatus() };
   }
 
   public async hexControl(opts: {

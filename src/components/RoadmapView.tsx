@@ -35,16 +35,16 @@ const LIVE_MODULES = [
     notes: 'UAC2 asynchronous USB DAC engine, 44.1kHz–384kHz PCM sample rate switching, dual CS43131 lockstep hardware passthrough volume (0.5 dB steps), and guarded /dev/i2c-3 probing.',
   },
   {
-    name: 'player/src/ducky.c + hidkbd.c + modem.c + wifi_ui.c',
-    area: 'Pocket USB & RF Tools',
+    name: 'player/src/modem.c + wifi_ui.c',
+    area: '3.5mm FSK & Wi-Fi',
     state: 'Active',
-    notes: 'BadUSB DuckyScript runner with dry-run validator & keystroke jitter (v1-hid), FSK acoustic Audio Modem, USB Mass Storage (v1-usbdisk), and wpa_cli Wi-Fi scanner/join UI.',
+    notes: 'FSK acoustic Audio Modem (1200/2200 Hz over 3.5 mm), USB Mass Storage (v1-usbdisk), and wpa_cli Wi-Fi scanner/join UI.',
   },
   {
     name: 'player/src/toolbox.c',
-    area: 'Pocket Lab Primitives',
+    area: 'Audio & 3.5mm Lab Primitives',
     state: 'Active · C99',
-    notes: 'Zero-dependency FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, RFC 6238 6-digit TOTP, ISO/IEC 18004 QR v3-L (29×29), 24-code IR + Flipper .ir parser + TV-B-Gone sweep, and 20Hz–20kHz SigGen with L=-R inversion.',
+    notes: 'Zero-dependency FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, 24-code Audio-to-IR + Flipper .ir parser + TV-B-Gone sweep, and 20Hz–20kHz SigGen with L=-R inversion.',
   },
   {
     name: 'player/src/v1_display.c',
@@ -68,24 +68,23 @@ const OVERHAUL_PHASES: RoadmapPhase[] = [
   },
   {
     index: '02',
-    title: 'USB Gadget Suite: BadUSB, UAC2, USB Net & Pocket Drop',
+    title: 'USB Gadget Suite: UAC2 DAC & Mass Storage',
     status: 'Implemented · Host',
-    summary: 'Single-UDC exclusive USB-C gadgets for UAC2 DAC, MSC storage, BadUSB HID, and RNDIS/ECM pocket HTTP file drop.',
+    summary: 'Single-UDC exclusive USB-C gadgets for UAC2 DAC and microSD mass storage (v1-usbdisk).',
     details: [
-      'Tools > USB Net (MODE_USBNET) configures usb0 10.66.0.1/24 + HTTP Drop :8080 with POSIX socket probe and microSD file drop',
-      'BadUSB dry-run validator & bounded keystroke jitter active in ducky.c; folder browser & abort key still open',
-      'Still open on physical Linux 4.4 hardware: ConfigFS RNDIS gadget enumeration, CDC-ACM serial, and Read-Only ISO mode',
+      'USB DAC (UAC2) and USB Mass Storage (v1-usbdisk RO/RW) switch cleanly on the single UDC',
+      'Still open on physical Linux 4.4 hardware: Read-Only ISO rescue-disk mounting',
     ],
   },
   {
     index: '03',
-    title: '3.5mm Audio-to-IR Sweep, Custom .ir & Audio Lab SigGen',
+    title: '3.5 mm Audio Lab: IR Blaster, FSK Modem & SigGen',
     status: 'Implemented · Host',
-    summary: 'Dual CS43131 headphone output drives 19 kHz inverted-stereo IR remotes, TV-B-Gone power sweeps, and a pocket signal/sweep generator.',
+    summary: 'Dual CS43131 headphone output drives Audio-to-IR LED bursts, acoustic FSK frames, test tones, and polarity/channel sweeps.',
     details: [
-      '24 built-in TV/Projector presets + Flipper /card/ir/*.ir loader + one-button Power Sweep ("TV-B-Gone") in Tools > IR Blaster',
-      'Tools > SigGen emits Sine, Square, Pink Noise, and 20 Hz–20 kHz log sweeps with L=-R polarity inversion and LCD oscilloscope',
-      'Still open on physical device: real 3.5 mm dual-IR LED optical range measurement and two-way FSK terminal UI',
+      'Tools > IR Blaster ships 24 TV/Projector presets, Flipper /card/ir/*.ir loader, TV-B-Gone power sweep, and 48/96 kHz L/-R carrier synthesis',
+      'Tools > Audio Modem emits 1200/2200 Hz Hamming-protected FSK frames over the 3.5 mm output',
+      'Tools > SigGen emits Sine, Square, Pink Noise, and 20 Hz–20 kHz log sweeps with L=-R inversion, L/R isolation, and LCD oscilloscope',
     ],
   },
   {
@@ -101,13 +100,11 @@ const OVERHAUL_PHASES: RoadmapPhase[] = [
   },
   {
     index: '05',
-    title: 'Offline TOTP 2FA Vault, QR Display & Hex/SHA-256 Inspector',
+    title: 'MicroSD Hex Viewer & SHA-256 Inspector',
     status: 'Implemented · Host',
-    summary: 'Self-contained offline security utilities rendered crisply on the 240×320 pixel LCD with zero external dependencies.',
+    summary: 'Self-contained read-only file integrity utility rendered crisply on the 240×320 pixel LCD.',
     details: [
-      'Tools > 2FA Vault renders live RFC 6238 6-digit TOTP codes, 30s countdown bar, and a real 29×29 Version 3-L QR code',
       'Tools > Hex / SHA-256 browses microSD files in scrollable 8-byte hex/ASCII rows and verifies full FIPS 180-4 SHA-256 digests',
-      'Still open on physical device: custom user-provided TOTP seed import from microSD',
     ],
   },
   {
