@@ -133,7 +133,8 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
     if (!a) {
         set_err(err, ecap, strcmp(verb, "vol") == 0 || strcmp(verb, "eq") == 0 ||
                                    strcmp(verb, "xf") == 0 || strcmp(verb, "rg") == 0 ||
-                                   strcmp(verb, "screen") == 0 || strcmp(verb, "seek") == 0
+                                   strcmp(verb, "screen") == 0 || strcmp(verb, "seek") == 0 ||
+                                   strcmp(verb, "cast") == 0
                                ? "missing argument"
                                : "unknown command");
         return -1;
@@ -213,6 +214,19 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
             out->verb = RC_SCREEN_TOGGLE;
         else {
             set_err(err, ecap, "screen wants on, off or toggle");
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(verb, "cast") == 0) {
+        if (is_word(a, "on"))
+            out->verb = RC_CAST_ON;
+        else if (is_word(a, "off"))
+            out->verb = RC_CAST_OFF;
+        else if (is_word(a, "toggle"))
+            out->verb = RC_CAST_TOGGLE;
+        else {
+            set_err(err, ecap, "cast wants on, off or toggle");
             return -1;
         }
         return 0;
@@ -298,7 +312,7 @@ int rc_format_state(const rc_state_t *s, char *out, size_t cap)
         put_int(out, cap, &at, "rate", s->rate) || put(out, cap, &at, "title", s->title) ||
         put(out, cap, &at, "artist", s->artist) || put(out, cap, &at, "album", s->album) ||
         put(out, cap, &at, "codec", s->codec) || put_int(out, cap, &at, "cue", s->cue) ||
-        put_int(out, cap, &at, "qn", s->qn) ||
+        put_int(out, cap, &at, "qn", s->qn) || put(out, cap, &at, "cast", s->cast) ||
         put_int(out, cap, &at, "eq.count", s->eq_count))
         return -1;
     int listed = s->eq_listed < 0 ? 0 : s->eq_listed > RC_EQ_LIST_MAX ? RC_EQ_LIST_MAX : s->eq_listed;
