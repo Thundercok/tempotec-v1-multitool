@@ -62,7 +62,7 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Crossfeed | Playback > Crossfeed: Off/Low/Medium/High, integer, bit-exact when off or mono (2026-12-13, host tests only, not tried on the V1) |
 | Spectrum, meters | Now Playing: real 20-band spectrum (integer FFT of what is played) and an L/R peak/RMS meters view (2026-12-13, host tests only, not tried on the V1) |
 | Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
-| Album covers | Now Playing > Show cover: `cover.jpg` from the album folder, own baseline JPEG decoder (2026-12-13, host tests only, not tried on the V1; progressive JPEG and embedded pictures not shown) |
+| Album covers | Now Playing > Show cover: `cover.jpg`/`cover.png` from the album folder or embedded FLAC PICTURE / MP3 ID3v2 APIC, own baseline JPEG and PNG decoders (host tests only, not tried on the V1; progressive JPEG not shown) |
 | Lyrics and covers fetcher | `fetch/v1fetch.py` on the computer: `.lrc` from LRCLIB, `cover.jpg` from the Cover Art Archive (2026-12-13, offline tests only, not run against the real services) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
@@ -154,8 +154,7 @@ them.
    (`player/README.md`). The Library now keeps its folder after USB storage
    (tried on the V1 2026-12-10).
 2. Done 2026-12-10: Home has four cards with groups, Shuffle all card,
-   key lock, ReplayGain (`player/README.md`). Still to do: the bigger-card
-   layout (owner: not yet), ReplayGain on tagged files.
+   key lock, ReplayGain (`player/README.md`). Still to do: ReplayGain on tagged files.
 3. Owner listens for a long session; log what breaks.
 4. Measure CPU and RAM while idle, playing and scrolling (later).
 5. Pick the next feature (see the roadmap).

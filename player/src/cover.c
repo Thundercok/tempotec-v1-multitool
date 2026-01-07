@@ -31,7 +31,7 @@ int cover_find(const char *track_path, char *out, size_t size)
         const char *dot = strrchr(n, '.');
         if (!dot || n[0] == '.')
             continue;
-        if (strcasecmp(dot, ".jpg") != 0 && strcasecmp(dot, ".jpeg") != 0)
+        if (strcasecmp(dot, ".jpg") != 0 && strcasecmp(dot, ".jpeg") != 0 && strcasecmp(dot, ".png") != 0)
             continue;
         size_t stem = (size_t)(dot - n);
         for (int i = 0; i < (int)(sizeof cover_names / sizeof cover_names[0]); i++) {
@@ -223,10 +223,19 @@ static void *run(void *arg)
         cover_img_t img = {0, 0, NULL};
         int status = COVER_NONE;
         if (!same) {
-            if (found)
+            if (found) {
                 status = load_file(bw, bh, dec, file, &img);
-            else if (mdec && track[0])
+                if (status != COVER_OK) {
+                    key = track;
+                    if (mdec && track[0]) {
+                        int es = load_embedded(track, bw, bh, mdec, &img);
+                        if (es == COVER_OK)
+                            status = COVER_OK;
+                    }
+                }
+            } else if (mdec && track[0]) {
                 status = load_embedded(track, bw, bh, mdec, &img);
+            }
         }
 
         pthread_mutex_lock(&mu);
