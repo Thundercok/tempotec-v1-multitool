@@ -85,7 +85,10 @@ typedef struct {
     int             gain_high;          /* 0 = Low (1.0 Vrms), 1 = High (2.0 Vrms) */
     uint8_t         hw_vol_steps;       /* 0..192 attenuation steps (0.5 dB/step) */
     int             passthrough_vol;    /* 1 = dual CS43131 lockstep HW attenuation */
-    int             host_connected;     /* 1 = USB host active on UAC2 gadget */
+    int             host_connected;     /* 1 = real USB host active on bound UAC2 gadget */
+    int             simulated;          /* 1 = dry-run/simulated (no uac_sa gadget or raw I2C) */
+    int             hw_i2c_applied;     /* 1 = raw CS43131 I2C writes actually issued on /dev/i2c-3 */
+    int             gadget_bound;       /* 1 = configfs uac_sa gadget bound to UDC */
     uint32_t        packet_count;       /* Isochronous microframes processed */
     uint32_t        xrun_count;         /* Buffer underrun/overrun counter */
     uint8_t         last_clk_reg;       /* Staged CS43131 SYSCLK_CTL_1 value */

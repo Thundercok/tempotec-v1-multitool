@@ -132,6 +132,7 @@ export function V1ToolkitPanels({
       : 0;
   const sigLevel = status?.sig_level ?? 1;
   const sigTxCount = status?.sig_tx_count ?? 0;
+  const sigRunning = Boolean(status?.sig_running);
 
   const vaultIdx = status?.vault_idx ?? 0;
   const vaultQr = Boolean(status?.vault_qr);
@@ -483,7 +484,7 @@ export function V1ToolkitPanels({
               SigGen · Dual CS43131
             </span>
             <span data-testid="siggen-tx-badge" className="font-code text-[10px] text-[#FFD400]">
-              {sigTxCount > 0 ? `Emitted #${sigTxCount}` : '48 kHz PCM'}
+              {sigRunning ? 'LIVE · 48 kHz' : sigTxCount > 0 ? `Emitted #${sigTxCount}` : '48 kHz PCM'}
             </span>
           </div>
 
@@ -590,6 +591,28 @@ export function V1ToolkitPanels({
 
             <button
               type="button"
+              data-testid="siggen-continuous-btn"
+              aria-pressed={sigRunning}
+              disabled={activeAction !== null}
+              onClick={() =>
+                void postSim(
+                  '/api/sim/siggen',
+                  { open: true, continuous: !sigRunning },
+                  'SigGen toggle failed.',
+                  'siggen-cont',
+                )
+              }
+              className={`flex-1 h-7 px-2 rounded border text-[10px] font-bold tracking-wide transition-colors whitespace-nowrap disabled:opacity-60 ${
+                sigRunning
+                  ? 'border-[#34D399] bg-[#06241B] text-[#34D399] hover:bg-[#093427]'
+                  : 'border-[#FFD400]/70 bg-[#1B1503] hover:bg-[#271E04] hover:border-[#FFD400] text-[#FFD400]'
+              }`}
+            >
+              {sigRunning ? 'Stop Tone' : 'Start Tone'}
+            </button>
+
+            <button
+              type="button"
               data-testid="siggen-burst-btn"
               disabled={activeAction !== null}
               onClick={() =>
@@ -600,13 +623,13 @@ export function V1ToolkitPanels({
                   'siggen-burst',
                 )
               }
-              className="flex-1 h-7 px-2 rounded border border-[#FFD400]/70 bg-[#1B1503] hover:bg-[#271E04] hover:border-[#FFD400] disabled:opacity-60 text-[#FFD400] text-[10px] font-bold tracking-wide transition-colors whitespace-nowrap"
+              className="h-7 px-2 rounded border border-[#1C2537] bg-[#06090F] hover:border-[#38BDF8]/65 hover:text-[#38BDF8] disabled:opacity-60 text-[#CBD5E1] text-[10px] font-semibold tracking-wide transition-colors whitespace-nowrap"
             >
               {activeAction === 'siggen-burst'
                 ? 'Emitting…'
                 : sigWave === 3
-                  ? 'Emit 500ms Sweep'
-                  : 'Emit 250ms Burst'}
+                  ? '500ms'
+                  : 'Burst'}
             </button>
           </div>
         </div>

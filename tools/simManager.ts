@@ -110,6 +110,10 @@ export interface SimState {
   dac_packets: number;
   dac_clk_reg: number;
   dac_sig_reg: number;
+  dac_simulated: number;
+  dac_hw_i2c: number;
+  dac_probe_ok: number;
+  dac_probe_sim: number;
   usb_state: number;
   usb_ro: number;
   accent: number;
@@ -125,6 +129,8 @@ export interface SimState {
   sig_invert: number;
   sig_level: number;
   sig_tx_count: number;
+  sig_running: number;
+  sig_last_frames: number;
   vault_idx: number;
   vault_count: number;
   vault_from_card: number;
@@ -219,6 +225,10 @@ class PlayerSimManager {
     dac_packets: 0,
     dac_clk_reg: 0x02,
     dac_sig_reg: 0x00,
+    dac_simulated: 1,
+    dac_hw_i2c: 0,
+    dac_probe_ok: 1,
+    dac_probe_sim: 1,
     usb_state: 0,
     usb_ro: 0,
     accent: 0,
@@ -234,6 +244,8 @@ class PlayerSimManager {
     sig_invert: 0,
     sig_level: 0,
     sig_tx_count: 0,
+    sig_running: 0,
+    sig_last_frames: 0,
     vault_idx: 0,
     vault_count: 3,
     vault_from_card: 0,
@@ -827,6 +839,8 @@ class PlayerSimManager {
     invert?: boolean | number;
     level?: number;
     burst?: boolean;
+    continuous?: boolean;
+    toggle?: boolean;
   }): Promise<SimState> {
     if (!this.proc || !this.status.running) await this.ensureStarted();
     if (!this.proc || !this.status.running) return this.getStatus();
@@ -846,7 +860,13 @@ class PlayerSimManager {
     if (typeof opts.level === 'number' && Number.isInteger(opts.level) && opts.level >= 0 && opts.level <= 2) {
       cmds.push(`SIGGEN LEVEL ${opts.level}\n`);
     }
-    if (opts.burst) cmds.push('SIGGEN BURST\n');
+    if (typeof opts.continuous === 'boolean') {
+      cmds.push(opts.continuous ? 'SIGGEN START\n' : 'SIGGEN STOP\n');
+    } else if (opts.toggle) {
+      cmds.push('SIGGEN TOGGLE\n');
+    } else if (opts.burst) {
+      cmds.push('SIGGEN BURST\n');
+    }
     for (const cmd of cmds) {
       const waitMs = cmd.startsWith('SIGGEN BURST') ? 1200 : 350;
       const wait = this.waitForNextUpdate(waitMs);
