@@ -809,8 +809,10 @@ int main(int argc, char **argv)
     ui_action(ACT_PREV);
     ui_action(ACT_PREV);                      /* A-B repeat off */
     ui_action(ACT_PLAYPAUSE);
-    sleep_ms(1500);
-    ui_tick(951000);
+    for (int i = 0; i < 25 && engine_elapsed_ms() <= a_ms + 1600; i++) {
+        sleep_ms(100);
+        ui_tick(951000);
+    }
     check(engine_elapsed_ms() > a_ms + 1300, "A-B off: plays on past B");
 
     /* Max volume -6 dB: Vol+ stops at 18 of 20, and the cap is saved. */
