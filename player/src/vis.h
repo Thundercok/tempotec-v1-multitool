@@ -47,6 +47,8 @@ void vis_clear(void);
 /* UI: the ring in time order into out (oldest first); *rate gets its rate.
  * Returns how many samples are real (the rest at the start are 0). */
 int vis_snapshot(int16_t out[VIS_N], unsigned *rate);
+/* UI: like vis_snapshot but L and R apart, for the scope. */
+int vis_scope(int16_t l[VIS_N], int16_t r[VIS_N], unsigned *rate);
 /* UI: the meters since the last call, then cleared. */
 void vis_meters(vis_meter_t *m);
 
