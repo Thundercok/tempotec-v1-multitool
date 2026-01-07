@@ -10,6 +10,7 @@
 #include "library.h"
 #include "tags.h"
 #include "tempo.h"
+#include "cast.h"
 #include "vis.h"
 
 #define CHUNK 1024          /* frames per decode call */
@@ -341,6 +342,7 @@ static void *run(void *arg)
             xf_process(&xf, out_buf, CHUNK);
             fade_ramp(out_buf, CHUNK, &fade_gain, fade_target, fstep);
             vis_feed(out_buf, CHUNK, 44100);
+            cast_feed(out_buf, CHUNK, 44100);
             if (audio_open(44100, 2) != 0 || audio_write(out_buf, CHUNK) != 0) {
                 pthread_mutex_lock(&mu);
                 st = ENG_STOPPED;
@@ -416,6 +418,7 @@ static void *run(void *arg)
             xf_process(&xf, out_buf, (unsigned)n);
             fade_ramp(out_buf, (unsigned)n, &fade_gain, fade_target, fstep);
             vis_feed(out_buf, (unsigned)n, dec_rate(dec));   /* the spectrum and meters; never waits */
+            cast_feed(out_buf, (unsigned)n, dec_rate(dec));
             if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
                 close_dec();
                 pthread_mutex_lock(&mu);
@@ -433,6 +436,7 @@ static void *run(void *arg)
                 xf_process(&xf, tempo_out, out_n);
                 fade_ramp(tempo_out, out_n, &fade_gain, fade_target, fstep);
                 vis_feed(tempo_out, out_n, dec_rate(dec));
+                cast_feed(tempo_out, out_n, dec_rate(dec));
                 if (audio_open(dec_rate(dec), 2) != 0 || audio_write(tempo_out, out_n) != 0)
                     write_err = 1;
             }
@@ -444,6 +448,7 @@ static void *run(void *arg)
                 xf_process(&xf, tempo_out, more);
                 fade_ramp(tempo_out, more, &fade_gain, fade_target, fstep);
                 vis_feed(tempo_out, more, dec_rate(dec));
+                cast_feed(tempo_out, more, dec_rate(dec));
                 if (audio_open(dec_rate(dec), 2) != 0 || audio_write(tempo_out, more) != 0)
                     write_err = 1;
             }

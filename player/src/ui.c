@@ -23,6 +23,7 @@
 #include "index.h"
 #include "jpeg.h"
 #include "png.h"
+#include "cast.h"
 #include "library.h"
 #include "lyrics.h"
 #include "playlist.h"
@@ -7062,6 +7063,8 @@ void ui_init(const char *r)
     q_load();
     from_queue = 0;
     wifi_init();
+    if (settings_load_int("cast", 0))
+        (void)cast_set_enabled(1);
     menu_on = 0;
     resume_path[0] = '\0';
 
@@ -11498,6 +11501,15 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
         if (remote_write_art(cur_path) != 0)
             RC_FAIL("no cover");
         break;
+    case RC_CAST_ON:
+    case RC_CAST_OFF:
+    case RC_CAST_TOGGLE: {
+        int on = c->verb == RC_CAST_ON ? 1 : c->verb == RC_CAST_OFF ? 0 : !cast_enabled();
+        if (cast_set_enabled(on) != 0)
+            RC_FAIL("cannot open the port");
+        settings_save_int("cast", on);
+        break;
+    }
     case RC_STATUS:
         break;
     default:
@@ -11526,6 +11538,8 @@ void ui_remote_state(rc_state_t *s)
     snprintf(s->eq_name, sizeof s->eq_name, "%s", aeq_has_cur ? aeq_cur_name : "");
     s->xf = opt_xfeed;
     s->rg = opt_rg;
+    if (cast_enabled() && cast_url(s->cast, sizeof s->cast) != 0)
+        snprintf(s->cast, sizeof s->cast, "on");
     s->screen = screen_on;
     s->usb = usb_state != USB_OFF ? "storage" : uac2_active() ? "dac" : "off";
     if (cur_path[0] && es != ENG_STOPPED) {
