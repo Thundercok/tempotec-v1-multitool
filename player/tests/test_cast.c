@@ -9,6 +9,10 @@
 #include <unistd.h>
 
 #include "cast.h"
+#include "remote.h"
+
+#include <pthread.h>
+#include <stdlib.h>
 
 static int fails;
 #define CHECK(c, msg) do { if (c) printf("PASS %s\n", msg); else { printf("FAIL %s\n", msg); fails++; } } while (0)
@@ -44,8 +48,70 @@ static size_t slurp(int fd, unsigned char *buf, size_t want, int ms)
     return at;
 }
 
+/* A stand-in player: answers each FIFO line by writing the state file. */
+static const char *fifo_p = "/tmp/test_cast.fifo", *state_p = "/tmp/test_cast.state";
+static volatile int fake_stop;
+static char last_line[RC_LINE_MAX + 1];
+
+static void on_line(const char *line, int overflow, void *ctx)
+{
+    (void)ctx;
+    rc_cmd_t c;
+    char err[RC_NAME_MAX];
+    rc_state_t st;
+    char text[8192];
+    memset(&st, 0, sizeof st);
+    if (overflow || rc_parse(line, &c, err, sizeof err) != 0)
+        return;
+    snprintf(last_line, sizeof last_line, "%s", line);
+    snprintf(st.token, sizeof st.token, "%s", c.token);
+    st.ok = 1;
+    st.state = "playing";
+    st.vol = 7;
+    st.vol_max = 20;
+    snprintf(st.title, sizeof st.title, "Song");
+    if (rc_format_state(&st, text, sizeof text) > 0)
+        rc_write_state(state_p, text);
+}
+
+static void *fake_player(void *arg)
+{
+    int fd = *(int *)arg;
+    rc_reader_t r;
+    rc_reader_init(&r);
+    while (!fake_stop) {
+        struct pollfd pf = {fd, POLLIN, 0};
+        if (poll(&pf, 1, 20) > 0)
+            rc_server_poll(fd, &r, on_line, NULL);
+    }
+    return NULL;
+}
+
+static size_t get(unsigned short port, const char *req, unsigned char *buf, size_t cap)
+{
+    int fd = dial(port);
+    send(fd, req, strlen(req), 0);
+    size_t n = slurp(fd, buf, cap - 1, 800);
+    buf[n] = 0;
+    close(fd);
+    return n;
+}
+
 int main(void)
 {
+    char k[32], c[64];
+    CHECK(cast_parse_request("GET /api?k=ab&c=next HTTP/1.1") == CAST_REQ_API, "GET /api is the api");
+    CHECK(cast_parse_api("GET /api?k=ab12&c=vol%20%2B HTTP/1.1", k, sizeof k, c, sizeof c) == 0 &&
+          !strcmp(k, "ab12") && !strcmp(c, "vol +"), "api query decoded");
+    CHECK(cast_parse_api("GET /api?c=seek+30&k=zz HTTP/1.1", k, sizeof k, c, sizeof c) == 0 &&
+          !strcmp(c, "seek 30"), "api query order and + as space");
+    CHECK(cast_parse_api("GET /api?k=ab HTTP/1.1", k, sizeof k, c, sizeof c) != 0, "missing c refused");
+    CHECK(cast_parse_api("GET /api?k=ab&c=%zz HTTP/1.1", k, sizeof k, c, sizeof c) != 0, "bad escape refused");
+    CHECK(cast_cmd_allowed("next") && cast_cmd_allowed("vol +") && cast_cmd_allowed("seek 30") &&
+          cast_cmd_allowed("status"), "playback commands allowed");
+    CHECK(!cast_cmd_allowed("screen off") && !cast_cmd_allowed("cast off") && !cast_cmd_allowed("eq 3") &&
+          !cast_cmd_allowed("next #123") && !cast_cmd_allowed("bogus"), "other commands refused");
+
     CHECK(cast_parse_request("GET / HTTP/1.1") == CAST_REQ_PAGE, "GET / is the page");
     CHECK(cast_parse_request("GET /live HTTP/1.1") == CAST_REQ_LIVE, "GET /live is the stream");
     CHECK(cast_parse_request("GET /live?123 HTTP/1.1") == CAST_REQ_LIVE, "query string ignored");
@@ -75,6 +141,34 @@ int main(void)
     big[n] = 0;
     CHECK(n > 0 && strstr((char *)big, "200 OK") && strstr((char *)big, "<audio"), "page served");
     close(fd);
+
+    /* Control: key, allow-list, and a stand-in player on a FIFO. */
+    int ffd = rc_server_open(fifo_p);
+    CHECK(ffd >= 0, "test FIFO opens");
+    cast_set_ctl_paths(fifo_p, state_p);
+    pthread_t pt;
+    pthread_create(&pt, NULL, fake_player, &ffd);
+    const char *key = cast_key();
+    CHECK(strlen(key) == 16, "key is 16 hex digits");
+    char req[256];
+    n = get(port, "GET /api?k=wrong&c=next HTTP/1.1\r\n\r\n", big, sizeof big);
+    CHECK(strstr((char *)big, "403") != NULL, "wrong key gets 403");
+    snprintf(req, sizeof req, "GET /api?k=%s&c=screen%%20off HTTP/1.1\r\n\r\n", key);
+    n = get(port, req, big, sizeof big);
+    CHECK(strstr((char *)big, "400") != NULL, "screen off refused with 400");
+    last_line[0] = 0;
+    snprintf(req, sizeof req, "GET /api?k=%s&c=vol%%20%%2B HTTP/1.1\r\n\r\n", key);
+    n = get(port, req, big, sizeof big);
+    CHECK(strstr((char *)big, "200 OK") && strstr((char *)big, "state=playing") && strstr((char *)big, "title=Song"),
+          "vol + answered with the state");
+    CHECK(strncmp(last_line, "vol + #", 7) == 0, "player got the line");
+    fake_stop = 1;
+    pthread_join(pt, NULL);
+    n = get(port, req, big, sizeof big);
+    CHECK(strstr((char *)big, "503") != NULL, "no answer from the player gives 503");
+    rc_server_close(ffd, fifo_p);
+    unlink(state_p);
+    (void)n;
 
     /* Unknown path. */
     fd = dial(port);
@@ -137,7 +231,7 @@ int main(void)
     CHECK(!cast_enabled(), "disable stops the server");
     CHECK(dial(port) < 0, "port closed after disable");
 
-    char url[64];
+    char url[96];
     CHECK(cast_url_iface("no-such-iface", url, sizeof url) == -1, "no address: url fails");
 
     printf(fails ? "FAILED (%d)\n" : "cast: all checks OK\n", fails);
