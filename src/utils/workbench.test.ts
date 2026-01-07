@@ -23,6 +23,7 @@ import {
   formatReplayGainLabel,
   formatScreenLabel,
   formatSigGenSummary,
+  formatTotpCode,
   formatUsbStorageState,
   getCompileBuildSteps,
   groupDiagnosticsByFile,
@@ -61,6 +62,7 @@ describe('workbench utilities', () => {
     assert.equal(formatScreenLabel('modem'), 'Audio Modem');
     assert.equal(formatScreenLabel('ir'), 'IR Blaster');
     assert.equal(formatScreenLabel('siggen'), 'SigGen Lab');
+    assert.equal(formatScreenLabel('vault'), '2FA Vault & QR');
     assert.equal(formatScreenLabel('hex'), 'Hex / SHA-256');
     assert.equal(formatScreenLabel('cue'), 'CUE Album');
     assert.equal(formatScreenLabel('autoeq'), 'AutoEQ');
@@ -74,6 +76,8 @@ describe('workbench utilities', () => {
     assert.equal(formatIrCarrierSummary(8, 48000), '20 kHz L/-R → 40 kHz SIRC12 · 48k PCM');
     assert.equal(formatIrCarrierSummary(13, 48000), '18 kHz L/-R → 36 kHz RC5 · 48k PCM');
     assert.equal(formatIrCarrierSummary(24, 48000), '19 kHz L/-R → 38 kHz /card/ir .ir #1 · 48k PCM');
+    assert.equal(formatTotpCode(81804), '081 804');
+    assert.equal(formatTotpCode(287082), '287 082');
     assert.equal(formatSigGenSummary(3, 1000, 1, 2), '20Hz–20kHz Log Sweep · L=-R Inv · -3 dBFS');
     assert.equal(formatSigGenSummary(0, 1000, 0, 1), 'Sine · 1 kHz · L=R In-Phase · -6 dBFS');
     assert.equal(formatReplayGainLabel(0), 'Off');
@@ -280,9 +284,10 @@ describe('workbench utilities', () => {
     assert.match(mod.formatSigGenSummary(3, 1000, 1, 2), /20Hz–20kHz Log Sweep · L=-R Inv · -3 dBFS/);
     assert.match(mod.formatSigGenSummary(0, 440, 2, 0), /Left Only · -12 dBFS/);
     assert.match(mod.formatSigGenSummary(1, 3000, 3, 1), /Right Only · -6 dBFS/);
-    const [allScope, tvScope, projScope] = mod.IR_SWEEP_SCOPES;
-    assert.equal(allScope.count, tvScope.count + projScope.count);
-    assert.ok(tvScope.count >= 6 && projScope.count >= 5);
+    assert.equal(mod.IR_SWEEP_SCOPES[0].count, mod.IR_SWEEP_SCOPES[1].count + mod.IR_SWEEP_SCOPES[2].count);
+    assert.ok(mod.IR_SWEEP_SCOPES[1].count >= 6 && mod.IR_SWEEP_SCOPES[2].count >= 5);
+    assert.equal(formatTotpCode(42), '000 042');
+    assert.equal(formatTotpCode(-1), '--- ---');
   });
 });
 

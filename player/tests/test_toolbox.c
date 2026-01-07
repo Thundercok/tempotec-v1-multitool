@@ -18,7 +18,7 @@ static void check(int ok, const char *msg)
 
 int main(void)
 {
-    /* 1. SHA-256 NIST FIPS 180-4 test vectors */
+    /* 1. SHA-256 NIST FIPS 180-4 test vectors (one-shot, streaming, and >4 MiB file) */
     char hex[65];
     v1_sha256_hex((const uint8_t *)"", 0, hex);
     check(strcmp(hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0,
@@ -26,6 +26,58 @@ int main(void)
     v1_sha256_hex((const uint8_t *)"abc", 3, hex);
     check(strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0,
           "SHA-256 'abc'");
+    {
+        const char *m448 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        v1_sha256_ctx_t ctx;
+        v1_sha256_init(&ctx);
+        /* Feed in unaligned chunks: 1, 7, 19, rest */
+        v1_sha256_update(&ctx, (const uint8_t *)m448, 1);
+        v1_sha256_update(&ctx, (const uint8_t *)m448 + 1, 7);
+        v1_sha256_update(&ctx, (const uint8_t *)m448 + 8, 19);
+        v1_sha256_update(&ctx, (const uint8_t *)m448 + 27, strlen(m448) - 27);
+        v1_sha256_final_hex(&ctx, hex);
+        check(strcmp(hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0,
+              "SHA-256 streaming unaligned 448-bit NIST vector");
+
+        uint8_t a_blk[1000];
+        memset(a_blk, 'a', sizeof a_blk);
+        v1_sha256_init(&ctx);
+        for (int i = 0; i < 1000; i++)
+            v1_sha256_update(&ctx, a_blk, sizeof a_blk);
+        v1_sha256_final_hex(&ctx, hex);
+        check(strcmp(hex, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0") == 0,
+              "SHA-256 streaming 1,000,000 'a' NIST vector");
+
+        /* Streaming file hash > 4 MiB (5 MiB: 4 MiB 'A' + 1 MiB 'B') */
+        const char *tmp_big = "/tmp/v1_test_sha256_5mib.bin";
+        FILE *bf = fopen(tmp_big, "wb");
+        check(bf != NULL, "create 5 MiB temp file for streaming SHA-256");
+        if (bf) {
+            uint8_t blk_a[4096], blk_b[4096];
+            memset(blk_a, 'A', sizeof blk_a);
+            memset(blk_b, 'B', sizeof blk_b);
+            v1_sha256_ctx_t c_full, c_4m;
+            v1_sha256_init(&c_full);
+            v1_sha256_init(&c_4m);
+            for (int i = 0; i < 1024; i++) {
+                fwrite(blk_a, 1, sizeof blk_a, bf);
+                v1_sha256_update(&c_full, blk_a, sizeof blk_a);
+                v1_sha256_update(&c_4m, blk_a, sizeof blk_a);
+            }
+            for (int i = 0; i < 256; i++) {
+                fwrite(blk_b, 1, sizeof blk_b, bf);
+                v1_sha256_update(&c_full, blk_b, sizeof blk_b);
+            }
+            fclose(bf);
+            char exp_full[65], exp_4m[65], got_file[65];
+            v1_sha256_final_hex(&c_full, exp_full);
+            v1_sha256_final_hex(&c_4m, exp_4m);
+            int rc = v1_sha256_file_hex(tmp_big, got_file);
+            remove(tmp_big);
+            check(rc == 0 && strcmp(got_file, exp_full) == 0 && strcmp(got_file, exp_4m) != 0,
+                  "v1_sha256_file_hex streams full 5 MiB file without 4 MiB truncation");
+        }
+    }
 
     /* 2. Hex/ASCII 8-byte LCD line formatter */
     const uint8_t hdr[8] = { 'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x22 };
@@ -34,6 +86,18 @@ int main(void)
     check(strstr(line, "00000010") != NULL && strstr(line, "66 4C 61 43") != NULL &&
               strstr(line, "|fLaC...\"|") != NULL,
           "Hex/ASCII line formats offset, hex, and printable ASCII");
+
+    /* 3. Base32 + RFC 6238 TOTP (SHA-1 test vector: "12345678901234567890" at T=59 -> 287082) */
+    uint8_t secret[32];
+    int slen = v1_base32_decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret, sizeof secret);
+    check(slen == 20 && memcmp(secret, "12345678901234567890", 20) == 0,
+          "Base32 decodes RFC test secret");
+    check(v1_totp_generate(secret, (size_t)slen, 59ULL, 30u) == 287082,
+          "RFC 6238 TOTP at t=59 -> 287082");
+    check(v1_totp_generate(secret, (size_t)slen, 1111111109ULL, 30u) == 81804,
+          "RFC 6238 TOTP at t=1111111109 -> 081804");
+    check(v1_base32_decode("INVALID!01", secret, sizeof secret) == -1,
+          "Base32 rejects invalid chars");
 
     /* 4. Audio-to-IR 19 kHz NEC / NEC16 / SIRC12 half-carrier stereo modulator */
     unsigned nf = v1_ir_nec_frames(48000u);
@@ -240,6 +304,71 @@ int main(void)
     v1_ir_custom_as_preset(&custom[1], &adapted);
     check(adapted.audio_hz == 19000u && adapted.optical_hz == 38000u && adapted.address == 0x5583,
           "Custom .ir adapter builds valid carrier preset");
+
+    /* 8. Offline ISO/IEC 18004 QR Code Version 3-L (29x29) encoder */
+    uint8_t qr1[V1_QR_SIZE * V1_QR_SIZE];
+    uint8_t qr2[V1_QR_SIZE * V1_QR_SIZE];
+    int qdim = v1_qr_encode("WIFI:S:V1-Lab;T:WPA;P:thundercock;;", qr1);
+    int qdim2 = v1_qr_encode("WIFI:S:V1-Lab;T:WPA;P:thundercock;;", qr2);
+    int finder_ok = (qdim == V1_QR_SIZE) &&
+        qr1[0 * V1_QR_SIZE + 0] == 1 && qr1[1 * V1_QR_SIZE + 1] == 0 && qr1[3 * V1_QR_SIZE + 3] == 1 &&
+        qr1[0 * V1_QR_SIZE + (V1_QR_SIZE - 1)] == 1 &&
+        qr1[(V1_QR_SIZE - 1) * V1_QR_SIZE + 0] == 1 &&
+        qr1[22 * V1_QR_SIZE + 22] == 1; /* alignment pattern center at (22,22) */
+    check(finder_ok && qdim2 == V1_QR_SIZE && memcmp(qr1, qr2, sizeof qr1) == 0,
+          "QR v3-L encoder draws 29x29 finder/alignment patterns deterministically");
+    check(v1_qr_encode("", qr1) == 0 &&
+          v1_qr_encode("012345678901234567890123456789012345678901234567890123456789", qr1) == 0,
+          "QR v3-L encoder rejects empty and >53-byte payloads safely");
+
+    /* 9. Clock validity & /card/vault.txt parser */
+    check(v1_totp_clock_valid(0) == 0 &&
+          v1_totp_clock_valid(1699999999LL) == 0 &&
+          v1_totp_clock_valid(1700000000LL) == 1 &&
+          v1_totp_clock_valid(1760000000LL) == 1,
+          "TOTP clock validator flags pre-2023 unsynced epochs and accepts real timestamps");
+
+    const char *vault_txt =
+        "# comment line\n"
+        "\n"
+        "GitHub | jbsw y3dp-ehpk 3pxp | GitHub Inc\n"
+        "BadEntry | NOT!VALID!BASE32\n"
+        "HomeLab\tMFRGGZDFMZTWQ2LK\tWireGuard\tWIFI:T:WPA;S:Lab;P:12345678;;\tLab Wi-Fi\n"
+        "otpauth://totp/Cloud%3Aops?secret=GEZDGNBVGY3TQOJQ&issuer=Cloud%20Ops\n";
+    v1_vault_entry_t vent[8];
+    int n_v = v1_vault_parse(vault_txt, vent, 8);
+    check(n_v == 3 &&
+          strcmp(vent[0].label, "GitHub") == 0 &&
+          strcmp(vent[0].b32_secret, "JBSWY3DPEHPK3PXP") == 0 &&
+          strcmp(vent[0].issuer, "GitHub Inc") == 0 &&
+          strncmp(vent[0].qr_payload, "otpauth://totp/GitHub?secret=", 29) == 0 &&
+          strcmp(vent[1].label, "HomeLab") == 0 &&
+          strcmp(vent[1].qr_title, "Lab Wi-Fi") == 0 &&
+          strcmp(vent[1].qr_payload, "WIFI:T:WPA;S:Lab;P:12345678;;") == 0 &&
+          strcmp(vent[2].label, "Cloud:ops") == 0 &&
+          strcmp(vent[2].issuer, "Cloud Ops") == 0 &&
+          strcmp(vent[2].b32_secret, "GEZDGNBVGY3TQOJQ") == 0,
+          "vault.txt parser handles pipe, tab, otpauth:// URI, comments, and skips invalid Base32");
+
+    check(v1_vault_load_card("/nonexistent_v1_card_dir", vent, 8) == -1,
+          "v1_vault_load_card returns -1 when vault.txt is missing");
+    FILE *vf = fopen("/tmp/v1_test_vault.txt", "wb");
+    if (vf) {
+        fclose(vf);
+    }
+    if (system("mkdir -p /tmp/v1_vault_card_test") == 0) {
+        FILE *cf = fopen("/tmp/v1_vault_card_test/vault.txt", "wb");
+        if (cf) {
+            fputs(vault_txt, cf);
+            fclose(cf);
+        }
+        v1_vault_entry_t loaded[8];
+        int n_loaded = v1_vault_load_card("/tmp/v1_vault_card_test", loaded, 8);
+        check(n_loaded == 3 && strcmp(loaded[0].label, "GitHub") == 0,
+              "v1_vault_load_card loads <card_root>/vault.txt cleanly");
+        (void)remove("/tmp/v1_vault_card_test/vault.txt");
+    }
+    (void)remove("/tmp/v1_test_vault.txt");
 
     if (failed) {
         printf("toolbox: %d failed\n", failed);
