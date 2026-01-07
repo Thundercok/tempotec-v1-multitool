@@ -15,12 +15,22 @@ static int by_name(const void *a, const void *b)
     return strcasecmp(x->name, y->name);
 }
 
+static int has_ext(const char *name, const char *ext)
+{
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && strcasecmp(name + n - e, ext) == 0;
+}
+
 int lib_is_audio(const char *name)
 {
-    size_t n = strlen(name);
-    if (n < 5)
-        return 0;
-    return strcasecmp(name + n - 5, ".flac") == 0 || strcasecmp(name + n - 4, ".mp3") == 0;
+    return has_ext(name, ".flac") || has_ext(name, ".mp3") || has_ext(name, ".wav") ||
+           has_ext(name, ".aif") || has_ext(name, ".aiff");
+}
+
+const char *lib_codec(const char *name)
+{
+    return has_ext(name, ".mp3") ? "MP3" : has_ext(name, ".wav") ? "WAV" :
+           has_ext(name, ".aif") || has_ext(name, ".aiff") ? "AIFF" : "FLAC";
 }
 
 int lib_is_cue(const char *name)

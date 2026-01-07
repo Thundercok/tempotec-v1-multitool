@@ -15,6 +15,13 @@ struct dec {
     int is_flac;
     unsigned rate, channels;
 
+    /* WAV / AIFF: raw PCM read straight from the file */
+    int raw;
+    unsigned raw_bps;             /* bytes per sample: 1, 2, 3 or 4 */
+    int raw_be, raw_float, raw_u8;
+    off_t raw_start;              /* first byte of sample data */
+    unsigned long long raw_frames, raw_pos;
+
     /* FLAC */
     drflac *flac;
 
@@ -142,13 +149,188 @@ static int open_flac(dec_t *d, const char *path)
     return 0;
 }
 
+
+/* ---- WAV / AIFF ---- */
+
+static unsigned le16(const unsigned char *p) { return p[0] | p[1] << 8; }
+static unsigned long le32(const unsigned char *p)
+{
+    return (unsigned long)p[0] | (unsigned long)p[1] << 8 | (unsigned long)p[2] << 16 |
+           (unsigned long)p[3] << 24;
+}
+static unsigned be16(const unsigned char *p) { return p[0] << 8 | p[1]; }
+static unsigned long be32(const unsigned char *p)
+{
+    return (unsigned long)p[0] << 24 | (unsigned long)p[1] << 16 | (unsigned long)p[2] << 8 | p[3];
+}
+
+/* Finishes a raw open: checks the format and clamps the data to the file. */
+static int raw_finish(dec_t *d, unsigned long long data_bytes)
+{
+    if (d->channels < 1 || d->channels > 2 || d->rate == 0 || d->raw_bps < 1 || d->raw_bps > 4)
+        return -1;
+    if (d->raw_float && d->raw_bps != 4)
+        return -1;
+    fseeko(d->fp, 0, SEEK_END);
+    unsigned long long size = (unsigned long long)ftello(d->fp);
+    unsigned long long start = (unsigned long long)d->raw_start;
+    if (start > size)
+        return -1;
+    if (data_bytes > size - start)         /* streamed files carry 0 or 0xFFFFFFFF */
+        data_bytes = size - start;
+    d->raw_frames = data_bytes / (d->channels * d->raw_bps);
+    if (d->raw_frames == 0)
+        return -1;
+    d->in = malloc(IN_CHUNK);
+    if (!d->in)
+        return -1;
+    d->raw = 1;
+    return fseeko(d->fp, d->raw_start, SEEK_SET) == 0 ? 0 : -1;
+}
+
+static int open_wav(dec_t *d, const char *path)
+{
+    d->fp = fopen(path, "rb");
+    if (!d->fp)
+        return -1;
+    unsigned char h[12];
+    if (fread(h, 1, 12, d->fp) != 12 || memcmp(h, "RIFF", 4) != 0 || memcmp(h + 8, "WAVE", 4) != 0)
+        return -1;
+    int have_fmt = 0;
+    for (;;) {
+        unsigned char c[8];
+        if (fread(c, 1, 8, d->fp) != 8)
+            return -1;
+        unsigned long len = le32(c + 4);
+        if (memcmp(c, "fmt ", 4) == 0) {
+            unsigned char f[40];
+            if (len < 16)
+                return -1;
+            size_t want = len < sizeof f ? len : sizeof f;
+            if (fread(f, 1, want, d->fp) != want)
+                return -1;
+            unsigned tag = le16(f);
+            if (tag == 0xFFFE && want >= 26)
+                tag = le16(f + 24);              /* extensible: sub-format GUID starts */
+            unsigned bits = le16(f + 14);
+            if (tag != 1 && tag != 3)
+                return -1;                       /* PCM and float only: no ADPCM, A-law, ... */
+            d->channels = le16(f + 2);
+            d->rate = (unsigned)le32(f + 4);
+            d->raw_bps = bits / 8;
+            if (bits % 8 || bits == 0)
+                return -1;
+            d->raw_float = tag == 3;
+            d->raw_u8 = bits == 8;
+            have_fmt = 1;
+            if (fseeko(d->fp, (off_t)(len - want + (len & 1)), SEEK_CUR) != 0)
+                return -1;
+        } else if (memcmp(c, "data", 4) == 0) {
+            if (!have_fmt)
+                return -1;
+            d->raw_start = ftello(d->fp);
+            return raw_finish(d, len);
+        } else if (fseeko(d->fp, (off_t)(len + (len & 1)), SEEK_CUR) != 0) {
+            return -1;
+        }
+    }
+}
+
+/* 80-bit IEEE extended, as AIFF stores the sample rate. */
+static unsigned long ext80_to_ulong(const unsigned char *p)
+{
+    int exp = (int)(be16(p) & 0x7FFF) - 16383;
+    unsigned long hi = be32(p + 2);              /* mantissa, top 32 bits, explicit leading 1 */
+    if (exp < 0 || exp > 31)
+        return 0;
+    return hi >> (31 - exp);
+}
+
+static int open_aiff(dec_t *d, const char *path)
+{
+    d->fp = fopen(path, "rb");
+    if (!d->fp)
+        return -1;
+    unsigned char h[12];
+    if (fread(h, 1, 12, d->fp) != 12 || memcmp(h, "FORM", 4) != 0)
+        return -1;
+    int aifc = memcmp(h + 8, "AIFC", 4) == 0;
+    if (!aifc && memcmp(h + 8, "AIFF", 4) != 0)
+        return -1;
+    int have_comm = 0;
+    for (;;) {
+        unsigned char c[8];
+        if (fread(c, 1, 8, d->fp) != 8)
+            return -1;
+        unsigned long len = be32(c + 4);
+        if (memcmp(c, "COMM", 4) == 0) {
+            unsigned char f[26];
+            if (len < 18)
+                return -1;
+            size_t want = len < sizeof f ? len : sizeof f;
+            if (fread(f, 1, want, d->fp) != want)
+                return -1;
+            d->channels = be16(f);
+            unsigned bits = be16(f + 6);
+            d->rate = ext80_to_ulong(f + 8);
+            d->raw_be = 1;
+            if (bits == 0 || bits > 32)
+                return -1;
+            d->raw_bps = (bits + 7) / 8;
+            if (aifc) {
+                if (want < 22)
+                    return -1;
+                if (memcmp(f + 18, "sowt", 4) == 0)
+                    d->raw_be = 0;               /* little-endian PCM */
+                else if (memcmp(f + 18, "NONE", 4) != 0)
+                    return -1;                   /* compressed: ulaw, ima4, ... */
+            }
+            have_comm = 1;
+            if (fseeko(d->fp, (off_t)(len - want + (len & 1)), SEEK_CUR) != 0)
+                return -1;
+        } else if (memcmp(c, "SSND", 4) == 0) {
+            unsigned char o[8];
+            if (!have_comm || len < 8 || fread(o, 1, 8, d->fp) != 8)
+                return -1;
+            d->raw_start = ftello(d->fp) + (off_t)be32(o);   /* offset into the sound data */
+            return raw_finish(d, len - 8 > be32(o) ? len - 8 - be32(o) : 0);
+        } else if (fseeko(d->fp, (off_t)(len + (len & 1)), SEEK_CUR) != 0) {
+            return -1;
+        }
+    }
+}
+
+/* Converts n frames of file bytes to int16: 8-bit is unsigned in WAV and
+ * signed in AIFF; 24 and 32-bit integer keep their top 16 bits; float is
+ * clipped. */
+static void raw_convert(const dec_t *d, const unsigned char *src, int16_t *dst, size_t samples)
+{
+    unsigned bps = d->raw_bps;
+    for (size_t i = 0; i < samples; i++, src += bps) {
+        int v;
+        if (bps == 1) {
+            v = d->raw_u8 && !d->raw_be ? ((int)src[0] - 128) << 8 : (int)(int8_t)src[0] * 256;
+        } else if (d->raw_float) {
+            union { uint32_t u; float f; } x;
+            x.u = (uint32_t)le32(src);
+            float f = x.f * 32768.0f;
+            v = f >= 32767.0f ? 32767 : f <= -32768.0f ? -32768 : (int)f;
+        } else if (d->raw_be) {
+            v = (int16_t)(src[0] << 8 | src[1]);
+        } else {
+            v = (int16_t)(src[bps - 2] | src[bps - 1] << 8);
+        }
+        dst[i] = (int16_t)v;
+    }
+}
+
 int dec_open(dec_t **out, const char *path)
 {
     *out = NULL;
     FILE *f = fopen(path, "rb");
     if (!f)
         return -1;
-    unsigned char magic[4] = {0, 0, 0, 0};
+    unsigned char magic[12] = {0};
     size_t n = fread(magic, 1, sizeof magic, f);
     fclose(f);
     if (n < 2)
@@ -159,9 +341,14 @@ int dec_open(dec_t **out, const char *path)
         return -1;
 
     int rc;
-    if (n == 4 && memcmp(magic, "fLaC", 4) == 0) {
+    if (n >= 4 && memcmp(magic, "fLaC", 4) == 0) {
         d->is_flac = 1;
         rc = open_flac(d, path);
+    } else if (n == 12 && memcmp(magic, "RIFF", 4) == 0 && memcmp(magic + 8, "WAVE", 4) == 0) {
+        rc = open_wav(d, path);
+    } else if (n == 12 && memcmp(magic, "FORM", 4) == 0 &&
+               (memcmp(magic + 8, "AIFF", 4) == 0 || memcmp(magic + 8, "AIFC", 4) == 0)) {
+        rc = open_aiff(d, path);
     } else if ((n >= 3 && memcmp(magic, "ID3", 3) == 0) ||
                (magic[0] == 0xFF && (magic[1] & 0xE0) == 0xE0)) {
         rc = open_mp3(d, path);
@@ -182,6 +369,8 @@ unsigned dec_channels(const dec_t *d) { return d->channels; }
 
 unsigned long long dec_length_frames(const dec_t *d)
 {
+    if (d->raw)
+        return d->raw_frames;
     if (d->flac)
         return (unsigned long long)d->flac->totalPCMFrameCount;
     if (!d->kbps || d->file_size <= d->data_start)
@@ -192,6 +381,15 @@ unsigned long long dec_length_frames(const dec_t *d)
 
 unsigned long long dec_seek(dec_t *d, unsigned long long frame)
 {
+    if (d->raw) {
+        if (frame >= d->raw_frames)
+            frame = d->raw_frames - 1;
+        off_t off = d->raw_start + (off_t)(frame * d->channels * d->raw_bps);
+        if (fseeko(d->fp, off, SEEK_SET) != 0)
+            return (unsigned long long)-1;
+        d->raw_pos = frame;
+        return frame;
+    }
     if (d->flac) {
         unsigned long long len = d->flac->totalPCMFrameCount;
         if (len && frame >= len)
@@ -218,6 +416,24 @@ unsigned long long dec_seek(dec_t *d, unsigned long long frame)
 
 long dec_read(dec_t *d, int16_t *buf, unsigned frames)
 {
+    if (d->raw) {
+        unsigned fb = d->channels * d->raw_bps;
+        unsigned long long left = d->raw_frames - d->raw_pos;
+        unsigned done = 0;
+        while (done < frames && left > 0) {
+            unsigned take = (frames - done) < IN_CHUNK / fb ? (frames - done) : IN_CHUNK / fb;
+            if (take > left)
+                take = (unsigned)left;
+            size_t got = fread(d->in, fb, take, d->fp);
+            if (got == 0)
+                break;
+            raw_convert(d, d->in, buf + (size_t)done * d->channels, got * d->channels);
+            done += (unsigned)got;
+            left -= got;
+            d->raw_pos += got;
+        }
+        return (long)done;
+    }
     if (d->is_flac) {
         drflac_uint64 got = drflac_read_pcm_frames_s16(d->flac, frames, buf);
         return (long)got;
