@@ -14,8 +14,11 @@
 
 - Path A, UART: 3.3 V USB-UART adapter, 115200 8N1 first, then other common
   rates. Capture the full boot log into `docs/bootlog/`.
-- Path B, firmware mod (only after a backup and a tested USB boot): unpack
-  the `.upt`, enable a console or `telnetd`, repack, flash from the SD card.
+- Path B, firmware mod: unpack the `.upt`, enable ADB, repack, flash from the SD card.
+  - [x] `tools/upt_pack.py`, byte-identical stock rootfs rebuild
+  - [x] `enable-adb` build verified offline (`work/firmware/v1.2/mod/v1.upt`)
+  - [ ] Write `docs/recovery.md`: A/B slot fallback, `recovery_all.sh`, how Sonix restores
+  - [ ] Flash, then `adb shell`; check USB storage mode still works
 
 Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
 
