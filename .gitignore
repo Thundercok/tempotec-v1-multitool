@@ -1,0 +1,8 @@
+# Vendor firmware, flash dumps, board photos: never commit; record hashes in docs/
+work/
+*.upt
+*.bin
+*.img
+
+__pycache__/
+.DS_Store
