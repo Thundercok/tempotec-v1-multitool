@@ -62,9 +62,10 @@ repackaged by recomputing the MD5s. Sonix (community firmware) relies on this.
 - `/etc/inittab`: `console::respawn:-/bin/sh`. **A serial console gives a root
   shell with no login.**
 - ADB: `/etc/init.d/T90adb` exists but `rcS` only runs `S??*`, so ADB is off in
-  stock firmware. When started it uses the `android_usb` gadget (`18d1:d002`)
-  and can be blocked by `/usr/data/disableadb`. Renaming `T90adb` → `S90adb` in a
-  repacked rootfs should enable it.
+  stock firmware. When started it runs `S440adb` (configfs + FunctionFS gadget
+  `18d1:d002`; the `android_usb` path `S310adb` is not used because this kernel has no
+  `android_usb`) and can be blocked by `/usr/data/disableadb`. Renaming
+  `T90adb` → `S90adb` in a repacked rootfs should enable it.
 - Init order: `S10mdev`, `S11module_driver_default`, `S21mount_ubifs`, `S30dbus`,
   `S39_recovery.recovery`, `S40network`, `S43wifi_bcm_init_config`,
   `S50sys_server`, `S80_bt_init`, `S92_03_start_music_player`.
@@ -95,9 +96,10 @@ repackaged by recomputing the MD5s. Sonix (community firmware) relies on this.
   kernel identical, rootfs listing differs only in that name, file content
   unchanged. Output rootfs md5 `2c4daa80ca33b467ba211e4b8a5644de`.
 
-ADB caveat (unverified on device): without `android_usb` in the kernel,
-`S440adb` builds a configfs/FunctionFS gadget (`18d1:d002`). The single UDC is
-also used by `hiby_player` for USB storage and USB audio, so the two may conflict.
+ADB caveat (unverified on device): ADB, USB storage and USB DAC share one UDC,
+and the vendor's `adbon`/`adboff` treat ADB and storage as exclusive. With
+`S90adb` at boot, expect USB storage and USB DAC not to work until `adboff`.
+Details and the flash plan: [recovery.md](recovery.md).
 
 ## Corrections to hardware.md
 
