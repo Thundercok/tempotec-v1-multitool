@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import struct
 import subprocess
 import sys
@@ -89,11 +90,32 @@ def write_chunks(ota: Path, name: str, data: bytes) -> list[str]:
     return chunk_md5s
 
 
-def build_upt(images: dict[str, tuple[str, bytes]], out: Path, work: Path) -> None:
-    """images: img_type -> (img_name, data). Writes an ISO 9660 .upt."""
+def stock_extras(upt: Path) -> dict[str, bytes]:
+    """Files in the stock ota_v0/ that build_upt does not generate itself.
+
+    Firmware 1.3 added ota_v0/ota_compatibility.in. Nothing in the main rootfs
+    reads it, but the updater that runs may be a separate recovery OS, so every
+    such file is carried over byte for byte.
+    """
+    names = subprocess.run(["bsdtar", "-tf", str(upt)], check=True,
+                           capture_output=True, text=True).stdout.split()
+    generated = re.compile(r"ota_v0/(ota_update\.in|ota_v0\.ok|ota_md5_.+|.+\.\d{4}\.[0-9a-f]{32})$")
+    extras = {}
+    for name in names:
+        if name.startswith("ota_v0/") and name != "ota_v0/" and not generated.match(name):
+            extras[name.removeprefix("ota_v0/")] = subprocess.run(
+                ["bsdtar", "-xOf", str(upt), name], check=True, capture_output=True).stdout
+    return extras
+
+
+def build_upt(images: dict[str, tuple[str, bytes]], out: Path, work: Path,
+              extras: dict[str, bytes] | None = None) -> None:
+    """images: img_type -> (img_name, data); extras: other ota_v0/ files. Writes an ISO 9660 .upt."""
     root = work / "iso"
     ota = root / "ota_v0"
     ota.mkdir(parents=True)
+    for name, data in (extras or {}).items():
+        (ota / name).write_bytes(data)
     (root / "ota_config.in").write_text("current_version=0\n")
     update_in = "ota_version=0\n\n"
     for img_type, (name, data) in images.items():
@@ -122,13 +144,15 @@ def main() -> int:
         unpack(args.stock, stock_imgs)
         rootfs = work / "rootfs.squashfs"
         rebuild_rootfs(stock_imgs / "rootfs.squashfs", rootfs, args.patch, work)
+        extras = stock_extras(args.stock)
         build_upt({
             "kernel": ("xImage", (stock_imgs / "xImage").read_bytes()),
             "rootfs": ("rootfs.squashfs", rootfs.read_bytes()),
-        }, args.out, work)
+        }, args.out, work, extras)
     out_md5 = md5(args.out.read_bytes())
     args.out.with_name(args.out.stem + "_md5.txt").write_text(f"{out_md5}  {args.out.name}\n")
-    print(f"{args.out}: md5 {out_md5}, patches: {', '.join(args.patch) or 'none'}")
+    print(f"{args.out}: md5 {out_md5}, patches: {', '.join(args.patch) or 'none'}, "
+          f"carried over: {', '.join(sorted(extras)) or 'none'}")
     return 0
 
 

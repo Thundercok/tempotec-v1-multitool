@@ -18,8 +18,8 @@
   - [x] `tools/upt_pack.py`, byte-identical stock rootfs rebuild
   - [x] `enable-adb` build verified offline (`work/firmware/v1.2/mod/v1.upt`)
   - [x] Write `docs/recovery.md`: A/B slots, `recovery_all.sh`, Sonix restore, USB mode conflict
-  - [ ] Flash `mod-stock/v1.upt` (unpatched repack), confirm it boots
-  - [ ] Flash `mod/v1.upt` (`enable-adb`), then `adb shell`
+  - [ ] Flash `v1.3/mod-stock/v1.upt` (unpatched repack), confirm it boots (the 1.2 build failed on this 1.3 unit)
+  - [ ] Flash `v1.3/mod/v1.upt` (`enable-adb`), then `adb shell`
   - [ ] Dump every MTD partition, record `/proc/mtd` and hashes
   - [ ] `adboff` / `adbon`: confirm USB storage and ADB switch back and forth
 

@@ -27,6 +27,16 @@ enumerated with the same `22e1:0101` (new IORegistry entry, so it
 re-enumerated). Probably the player left USB-storage mode. **Match on
 VID:PID, not on the presence of a disk.**
 
+### Writing large files over USB storage mode, 2026-12-01
+
+Copying a 40 MB `.upt` to the card through the V1 failed three times: the
+volume dropped mid-write, and one "complete" `dd` left a 0-byte file after
+remount. The same card in a USB 3 reader (5 Gb/s link) first wrote at only
+~100 KB/s, then, an hour later, wrote the same 40 MB in 2 s. So the card is
+sometimes very slow (worn, or busy with internal garbage collection), and the
+V1's USB drops may be host timeouts during such phases. Cause not settled. Use
+a card reader for firmware files, and always read back the md5 after a remount.
+
 ### microSD contents written by HiBy OS
 
 - `.temp/most_played.db`: SQLite 3, written by SQLite 3.12.2. This version
