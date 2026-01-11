@@ -3,8 +3,9 @@
 ## Phase 0: Identify (no risk)
 
 - [x] USB enumeration in normal mode (see `hardware.md`)
-- [ ] Download the official V1 firmware into `work/firmware/`, record its sha256
-- [ ] `binwalk -e` the firmware: container format, rootfs type, signature?
+- [x] Download the official V1 firmware into `work/firmware/`, record its sha256
+- [x] Unpack the firmware: ISO + MD5 hash chain, no signature, SquashFS rootfs (see `firmware.md`)
+- [ ] Decide the coprocessor link: USB HID (`hidraw` built in), Wi-Fi, or internal UART
 - [ ] Open the case, photograph both sides of the board into `work/photos/`
 - [ ] Read markings: SoC, flash (NAND or eMMC), Bluetooth chip, PMIC
 - [ ] Locate candidate UART pads (TX/RX/GND near the SoC)

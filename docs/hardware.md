@@ -39,15 +39,19 @@ VID:PID, not on the presence of a disk.**
 
 | Claim | Source | How to confirm |
 |---|---|---|
-| SoC is Ingenic X1600E (MIPS, 64 MB LPDDR2) | [HiFi Oasis review](https://www.hifioasis.com/reviews/tempotec-variations-v1-review/) (marked "unconfirmed but most likely") | Read the chip marking after opening the case |
+| SoC is Ingenic X1600 family (firmware confirms X1600; E variant / 64 MB RAM still unconfirmed) | [HiFi Oasis review](https://www.hifioasis.com/reviews/tempotec-variations-v1-review/), kernel module names | Read the chip marking after opening the case |
 | DACs: 2× Cirrus Logic CS43131 | same review | Chip markings |
 | Ingenic boot-ROM USB boot mode is reachable | general Ingenic behaviour ([thingino wiki](https://github.com/themactep/thingino-firmware/wiki/USB-Boot-Mode)) | Find the boot-select pin or button combo, look for a new USB ID with vendor `a108` |
 | Firmware update is a HiBy `.upt` placed on the SD card root | other HiBy OS players | Get the official V1 firmware, run `binwalk` |
 
 ## Open questions
 
-1. Is the `.upt` signed? (decides Phase 1 path B)
-2. Where are the UART pads, and what baud rate?
-3. Does the board supply 5 V VBUS on the USB-C port in host mode?
-4. Does the kernel have `cdc_acm` / `usbserial`?
-5. libc on the device (glibc or uClibc) and its version, which the cross toolchain must match.
+Answered by [firmware.md](firmware.md) (2026-12-01, firmware 1.2):
+- ~~Is the `.upt` signed?~~ No, MD5 only.
+- ~~Kernel has `cdc_acm` / `usbserial`?~~ No. `usbhid` + `hidraw` are present.
+- ~~libc?~~ glibc 2.22, MIPS32r2 o32.
+
+Still open:
+1. Where are the UART pads, and what baud rate? (inittab gives a root shell on the console)
+2. Does the board supply 5 V VBUS on the USB-C port in host mode?
+3. Exact DAC part: the firmware loads `codec_cs43198_dual`, while reviews say CS43131.
