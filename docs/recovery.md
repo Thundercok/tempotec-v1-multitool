@@ -161,6 +161,10 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   which 1.3 added. The updater scripts are identical in 1.2 and 1.3, so the
   main OS does not block downgrades. The likely cause is the recovery OS
   requiring the compatibility file (not confirmed).
+- 2026-12-01: `v1.3/mod-stock/v1.upt` (md5 `6176be1e…`, verified on the card)
+  → update accepted, the player booted normally. This build is byte-identical
+  to stock 1.3, so it proves only that the device accepts the container,
+  not that anything was written. Step 2 shows that.
 - Copying through the V1's USB storage mode failed three times (see
   `hardware.md`). Use a card reader.
 
