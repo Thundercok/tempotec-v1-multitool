@@ -1,0 +1,37 @@
+# Roadmap
+
+## Phase 0: Identify (no risk)
+
+- [x] USB enumeration in normal mode (see `hardware.md`)
+- [ ] Download the official V1 firmware into `work/firmware/`, record its sha256
+- [ ] `binwalk -e` the firmware: container format, rootfs type, signature?
+- [ ] Open the case, photograph both sides of the board into `work/photos/`
+- [ ] Read markings: SoC, flash (NAND or eMMC), Bluetooth chip, PMIC
+- [ ] Locate candidate UART pads (TX/RX/GND near the SoC)
+
+## Phase 1: Shell
+
+- Path A, UART: 3.3 V USB-UART adapter, 115200 8N1 first, then other common
+  rates. Capture the full boot log into `docs/bootlog/`.
+- Path B, firmware mod (only after a backup and a tested USB boot): unpack
+  the `.upt`, enable a console or `telnetd`, repack, flash from the SD card.
+
+Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
+
+## Phase 2: Link to the coprocessor
+
+- Test USB host: OTG adapter + USB stick, watch `dmesg`.
+- If USB host works and `cdc_acm` exists, use `/dev/ttyACM0`.
+- Otherwise use a spare SoC UART on an internal test pad.
+
+## Phase 3: Radio board (ESP32-S3)
+
+- CC1101 (SPI), PN532 (I2C/SPI), RDM6300 (UART), IR LED and receiver.
+- Line protocol over serial, one JSON object per line. Its spec goes in `docs/protocol.md`.
+- Firmware in `coprocessor/`. Bruce or GhostESP can serve as references.
+
+## Phase 4: UI app on the V1
+
+- Cross toolchain for `mipsel` matching the device's libc.
+- LVGL on `/dev/fb0`, touch input from `/dev/input/event*`.
+- Launch next to HiBy's player without replacing it.
