@@ -48,10 +48,17 @@ stop_player() {
   touch $STOPPED
 }
 
+# Do not just start hiby_player.sh again: the audio driver (sa_hgl_dma)
+# allocates an 8 MiB physically contiguous DMA buffer (order 11) each time the
+# player opens it. After the first boot RAM is too fragmented for that and the
+# kernel has no compaction, so a restarted player plays static. Only a reboot
+# gives the buffer back (2026-12-01). The boot mounts the card and starts ADB.
 start_player() {
   [ -f $STOPPED ] || return 0
   rm -f $STOPPED
-  setsid /usr/bin/hiby_player.sh </dev/null >/dev/null 2>&1 &
+  echo "rebooting so the player gets its audio buffer back"
+  sync
+  reboot
 }
 
 # Give the card back to the V1 after a failed `on`.
@@ -98,10 +105,11 @@ do_off() {
     rmdir $F
     rebind
   fi
+  # With the player stopped, the reboot mounts the card; no need to here.
+  if [ -f $STOPPED ]; then start_player; exit 0; fi
   mounted || mount -t vfat -o $OPTS $PART $MNT
-  mounted || { echo "off: card NOT mounted, player left stopped"; exit 1; }
+  mounted || { echo "off: card NOT mounted"; exit 1; }
   echo "off: card mounted on the V1 again"
-  start_player
 }
 
 case "$1" in

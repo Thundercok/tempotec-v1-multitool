@@ -141,8 +141,8 @@ change is needed.
   Mac sees **ADB and the card at once** (one device, two interfaces,
   `File-Stor Gadget`).
 - `off`: ejects the disk on the Mac first (refuses to go on if that fails),
-  removes the function, rebinds, mounts the card on the V1 again with the
-  firmware's options and restarts the player.
+  removes the function, rebinds, then **reboots the V1** (the boot mounts the
+  card and starts ADB and the player). Takes about 30 s.
 - Tested 2026-12-01: 20 MB written from the Mac, md5 checked on the V1 after
   `off` (page cache dropped) matched, ADB stayed up, the V1 did not reboot.
   A first run with an 8 MB image in `/tmp` as the LUN proved the composite
@@ -155,8 +155,16 @@ Why it works this way:
   keep writing while the Mac writes, so it is not used.
 - `/usr/bin/hiby_player.sh` runs the player and then **reboots** when it
   exits. `v1-usbdisk` kills exactly the player's parent (only if it is that
-  wrapper, and aborts if it survives), then the player. `off` starts the
-  wrapper again with `setsid`. The UI is off while the card is exported.
+  wrapper, and aborts if it survives), then the player. The UI is off while
+  the card is exported.
+- **A restarted player plays static.** The first version of `off` started
+  `hiby_player.sh` again, and the audio was static: the driver
+  `sa_hgl_dma` allocates an 8 MiB physically contiguous DMA buffer
+  (`page allocation failure: order:11` in `sahd_open`, then `[SAUD]sahd_open:
+  malloc hgl memory error`) each time the player opens it. After boot the
+  largest free block was 1 MiB, and this kernel has no
+  `/proc/sys/vm/compact_memory`. Only a reboot fixes it, so `off` reboots.
+  Rule: on this device never restart `hiby_player` without a reboot.
 - Unbinding `adb_demo` makes adbd rebind it on its own (FunctionFS sees the
   disconnect), so the script waits for that and binds only as a fallback.
   Unlinking a function from a bound config unbinds the gadget in the kernel.
