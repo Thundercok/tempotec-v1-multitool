@@ -130,6 +130,42 @@ What this means for the `enable-adb` build: losing USB storage does not cut
 off recovery, because the microSD card can always be written from a computer
 with a card reader.
 
+## Card over USB with ADB up: `tools/v1_disk.sh`, 2026-12-01
+
+`tools/v1_disk.sh on|off|status` installs `tools/device/v1-usbdisk` to
+`/usr/data/bin/` (survives firmware updates) and runs it over ADB. No firmware
+change is needed.
+
+- `on`: stops the player, unmounts the card, adds `mass_storage.0`
+  (`/dev/mmcblk0`, removable) to the ADB gadget `adb_demo` and rebinds. The
+  Mac sees **ADB and the card at once** (one device, two interfaces,
+  `File-Stor Gadget`).
+- `off`: ejects the disk on the Mac first (refuses to go on if that fails),
+  removes the function, rebinds, mounts the card on the V1 again with the
+  firmware's options and restarts the player.
+- Tested 2026-12-01: 20 MB written from the Mac, md5 checked on the V1 after
+  `off` (page cache dropped) matched, ADB stayed up, the V1 did not reboot.
+  A first run with an 8 MB image in `/tmp` as the LUN proved the composite
+  gadget before the card was used.
+
+Why it works this way:
+
+- The player keeps `.temp/most_played.db` (SQLite) open on the card, so the
+  card cannot be unmounted while the player runs. `umount -l` would let the V1
+  keep writing while the Mac writes, so it is not used.
+- `/usr/bin/hiby_player.sh` runs the player and then **reboots** when it
+  exits. `v1-usbdisk` kills exactly the player's parent (only if it is that
+  wrapper, and aborts if it survives), then the player. `off` starts the
+  wrapper again with `setsid`. The UI is off while the card is exported.
+- Unbinding `adb_demo` makes adbd rebind it on its own (FunctionFS sees the
+  disconnect), so the script waits for that and binds only as a fallback.
+  Unlinking a function from a bound config unbinds the gadget in the kernel.
+- When the host ejects a removable LUN, `f_mass_storage` clears
+  `lun.0/file` itself.
+- Rebinding drops the running `adb shell`, so the device script detaches
+  (`setsid`, then `sleep 1` before the shell returns; without the sleep the
+  child is killed) and logs to `/tmp/v1-usbdisk.log`.
+
 ## Recovery ladder
 
 From cheapest to most invasive:
@@ -271,9 +307,7 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 - **Audio**: on replug the card stays mounted, ADB stays up, and the player
   removes `android0`. **Use Audio as the normal setting** on the `enable-adb`
   build (USB DAC itself does not work while ADB holds the UDC).
-- Copy files with a card reader. A Storage mode that works together with ADB
-  needs a patch: a composite `storage,adb` gadget, or making the player's
-  Storage path stop ADB first.
+- Copy files with `tools/v1_disk.sh` (next section) or a card reader.
 - `dmesg` shows `FAT-fs (mmcblk0p1): Volume was not properly unmounted` on
   each remount: the dirty bit left by restarts with the card mounted. A
   read-only `fsck_msdos -n` from the Mac found no errors.
