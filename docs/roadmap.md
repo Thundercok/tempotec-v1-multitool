@@ -23,7 +23,8 @@
   - [x] Dump every MTD partition, record `/proc/mtd` and hashes (`tools/dump_mtd.sh`, hashes in `recovery.md`)
   - [x] `adboff` / `adbon` tested: `adboff` gives storage but double-mounts the card, `adbon` failed, and ADB stopped starting at boot (`recovery.md`, Step 4)
   - [x] Flash `v1.3/mod-usbmode/v1.upt`: "USB device mode" menu appears, Dock gives ADB
-  - [ ] Switch Dock → Storage → Dock from the menu, check both directions and that the card is not double-mounted
+  - [x] Menu round trip: only Storage / Audio offered; Storage cannot take the UDC from ADB (card unmounted, not exported), Audio keeps ADB and the card (`recovery.md`)
+  - [ ] Patch so Storage mode works alongside `enable-adb` (composite `storage,adb` gadget, or stop ADB in the Storage path)
   - [x] Read the `adbon` trace: it deletes the wrong gadget function and never starts ADB (`recovery.md`, Step 4)
 
 Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
