@@ -96,7 +96,15 @@ repackaged by recomputing the MD5s. Sonix (community firmware) relies on this.
   kernel identical, rootfs listing differs only in that name, file content
   unchanged. Output rootfs md5 `2c4daa80ca33b467ba211e4b8a5644de`.
 
-ADB caveat (unverified on device): ADB, USB storage and USB DAC share one UDC,
+Patch `usb-mode-menu` (2026-12-01) changes `{"usb_mode":0}` to `{"usb_mode":1}`
+in `usr/resource/set_functions.json`, the player's per-model list of menus.
+That shows System settings > "USB device mode" (Storage / Audio / Dock), which
+the V1 hides. `{"usb_mode":0}` occurs exactly once in the rootfs, and a
+same-length change keeps the pseudo file valid. Built with `enable-adb`:
+file list differs from stock only in `S90adb`, kernel identical. Rebuilding
+`enable-adb` alone after the patch refactor still gives rootfs `13b0a5e4…`.
+
+ADB caveat (seen on device, see `recovery.md` Step 4): ADB, USB storage and USB DAC share one UDC,
 and the vendor's `adbon`/`adboff` treat ADB and storage as exclusive. With
 `S90adb` at boot, expect USB storage and USB DAC not to work until `adboff`.
 Details and the flash plan: [recovery.md](recovery.md).
