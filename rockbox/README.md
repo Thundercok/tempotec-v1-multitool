@@ -45,9 +45,16 @@ dropped. What differs is in `config/tempotecv1.h` and `configure`:
 | Built-in fonts | 20/24 px Terminus | 14 px Terminus (UI), 12 px (bootloader) |
 | Output | `rockbox.r1` | `rockbox.v1` |
 
-Unchecked on the V1 so far: the power-supply names Rockbox reads
-(`/sys/class/power_supply/battery` and `usb`, from `hibylinux.h`) and the
-backlight path. Read them over ADB before the first run.
+Checked on the V1 over ADB (2026-12-02):
+
+| Rockbox reads | On the V1 |
+|---|---|
+| `/sys/class/power_supply/battery/{status,voltage_now,capacity,time_to_empty_now}` | present (4.37 V, 100 %); no `current_now`, and the config does not ask for it. `axp_battery` also exists but reads 0 V |
+| `/sys/class/power_supply/usb/online` | present |
+| `/sys/class/backlight/backlight_pwm0/brightness` | present, but `max_brightness` is 101, so the config sets the range to 1-100 (default 30) |
+| `/dev/input/event0..3` | `md-gpio-keys`, `hyn_ts` (touch), `jz adc keyboard`, `earpods_adc` (headset remote) |
+| `/sys/class/switch/{headset,balance}/state` | only `headset`; the code skips a missing file |
+| `/data` | a symlink to `/usr/data` (32.5 MB free) |
 
 ## Theme (`theme/v1-lite.cfg`)
 
