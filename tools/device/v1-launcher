@@ -1,0 +1,65 @@
+#!/bin/sh
+# Runs ON THE V1 as /usr/bin/hiby_player.sh, which S92_03_start_music_player
+# starts at boot. Starts Rockbox instead of hiby_player.
+#
+# The stock script reboots whenever the player exits. If Rockbox crashed on
+# start, that would be a reboot loop with no time for ADB to come up. This
+# one counts fast failures in a file on /usr/data and stops rebooting after
+# RB_MAX of them, leaving the V1 up with ADB (S90adb runs before this).
+#
+# Overridable for tests (tests/test_launcher.sh):
+RB_BIN=${RB_BIN:-/usr/bin/rockbox}
+RB_CARD=${RB_CARD:-/usr/data/mnt/sd_0}      # Rockbox's PIVOT_ROOT
+RB_CARD_WAIT=${RB_CARD_WAIT:-20}            # seconds to wait for sys_server's mount
+RB_STATE=${RB_STATE:-/usr/data/rockbox-crashes}
+RB_REBOOT=${RB_REBOOT:-reboot}
+RB_WINDOW=${RB_WINDOW:-60}                  # a run shorter than this is a fast failure
+RB_MAX=${RB_MAX:-3}
+RB_LOG=${RB_LOG:-/tmp/v1-launcher.log}
+
+log() { echo "v1-launcher: $*" | tee -a "$RB_LOG" >&2; }
+
+# sys_server mounts the card after boot; Rockbox needs $RB_CARD/.rockbox.
+wait_card() {
+  i=0
+  while [ ! -d "$RB_CARD/.rockbox" ] && [ $i -lt "$RB_CARD_WAIT" ]; do
+    sleep 1; i=$((i + 1))
+  done
+}
+
+# Decide whether to reboot after Rockbox exited with code $1 after running
+# for $2 seconds. Reads and updates the fast-failure count in $RB_STATE.
+# Return 0 to reboot, 1 to stop rebooting and stay up for ADB.
+should_reboot() {
+  rc=$1 elapsed=$2
+  count=$(cat "$RB_STATE" 2>/dev/null || echo 0)
+  if [ "$rc" -eq 0 ]; then
+    count=0                      # clean exit (e.g. Rockbox's own reboot)
+  elif [ "$elapsed" -ge "$RB_WINDOW" ]; then
+    count=1                      # it ran for a while: a crash, not a boot failure
+  else
+    count=$((count + 1))         # fast failure
+  fi
+  echo "$count" > "$RB_STATE"
+  sync                           # the counter must survive the reboot
+  [ "$count" -lt "$RB_MAX" ]
+}
+
+wait_card
+if [ ! -x "$RB_BIN" ]; then
+  log "$RB_BIN missing, not starting anything; the V1 stays up for ADB"
+  exit 0
+fi
+
+start=$(date +%s)
+"$RB_BIN"
+rc=$?
+elapsed=$(( $(date +%s) - start ))
+log "rockbox exited with $rc after ${elapsed}s"
+
+if should_reboot "$rc" "$elapsed"; then
+  sync
+  $RB_REBOOT
+else
+  log "$(cat "$RB_STATE") fast failures in a row: not rebooting. Fix over ADB, then rm $RB_STATE"
+fi
