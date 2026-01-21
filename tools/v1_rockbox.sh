@@ -60,8 +60,11 @@ card() {
   # the second copy of the program (it runs from flash). Enough to play and
   # measure, with less written to a doubtful card.
   [ "${LITE:-}" = 1 ] && rm -rf "$stage/.rockbox/rocks" "$stage/.rockbox/debug" "$stage/.rockbox/rockbox.v1"
-  # -X: no ._ AppleDouble files for extended attributes on FAT.
   cp -RX "$stage/.rockbox" "$mnt/"
+  # macOS still writes a ._ AppleDouble file per file on FAT for the
+  # com.apple.provenance attribute, which -X does not drop. Rockbox ignores
+  # them; delete them so the card holds only what the zip had.
+  find "$mnt/.rockbox" -name '._*' -delete
   sync
   # Compare after the cache is gone, so the check reads the card, not RAM.
   dev=$(diskutil info "$mnt" | awk -F': *' '/Device Node/ {print $2}')
