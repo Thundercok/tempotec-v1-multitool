@@ -1,6 +1,6 @@
-From 11e85c9436455551099f0d5c4d396fcee0bdb71f Mon Sep 17 00:00:00 2001
+From 3a1450348cd2126b61bf6984fd0d75ee3c2c9b01 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
-Date: Wed, 2 Dec 2026 01:02:25 +0700
+Date: Tue, 20 Oct 2026 19:00:00 +0700
 Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
  (tempotecv1)
 
@@ -16,11 +16,11 @@ memory=6 because the V1 has ~27 MiB free with HiBy running.
  firmware/export/config.h                      |   2 +
  firmware/export/config/tempotecv1.h           | 104 ++++++++++++++
  firmware/export/usb.h                         |   2 +-
- .../hosted/hiby/tempotecv1/led-tempotecv1.c   | 130 ++++++++++++++++++
+ .../hosted/hiby/tempotecv1/led-tempotecv1.c   | 129 ++++++++++++++++++
  firmware/target/hosted/lcd-linuxfb.c          |   8 +-
  firmware/usb.c                                |  11 +-
  tools/configure                               |  28 ++++
- 10 files changed, 296 insertions(+), 9 deletions(-)
+ 10 files changed, 295 insertions(+), 9 deletions(-)
  create mode 100644 firmware/export/config/tempotecv1.h
  create mode 100644 firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
 
@@ -223,10 +223,10 @@ index 1bf1e28..ef9c56f 100644
  
 diff --git a/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c b/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
 new file mode 100644
-index 0000000..acccef9
+index 0000000..269a079
 --- /dev/null
 +++ b/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,129 @@
 +/***************************************************************************
 + *             __________               __   ___
 + *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
@@ -253,12 +253,11 @@ index 0000000..acccef9
 +#include "settings.h"
 +#include "power.h"
 +#include "powermgmt.h"
-+#include "pcm_mixer.h"
++#include "audio.h"
 +
 +/* The V1 loads the same SGM31324 register table as the R3 Pro II
 + * (module_driver/leds_sgm31324_add.sh in both rootfs), so the pattern
-+ * numbers are the ones in r3proii/led-r3proii.c. Colours not yet checked
-+ * by eye on the V1. */
++ * numbers are the ones in r3proii/led-r3proii.c. */
 +static const char * const sysfs_led_pattern =
 +    "/sys/class/leds/sgm31324-leds/led_pattern";
 +
@@ -310,12 +309,12 @@ index 0000000..acccef9
 +
 +static void led_update(void)
 +{
-+    enum v1_play_state play;
-+    switch (mixer_channel_status(PCM_MIXER_CHAN_PLAYBACK)) {
-+    case CHANNEL_PLAYING: play = V1_PLAYING; break;
-+    case CHANNEL_PAUSED:  play = V1_PAUSED;  break;
-+    default:              play = V1_STOPPED; break;
-+    }
++    /* The player's own state rather than the mixer channel's, which can be
++     * STOPPED while playback is paused (pcmbuf_pause). */
++    int status = audio_status();
++    enum v1_play_state play =
++        !(status & AUDIO_STATUS_PLAY) ? V1_STOPPED :
++        (status & AUDIO_STATUS_PAUSE) ? V1_PAUSED : V1_PLAYING;
 +
 +    if (!led_enabled)
 +        set_pattern(LED_OFF);
@@ -324,7 +323,7 @@ index 0000000..acccef9
 +                                   global_settings.use_led_indicators));
 +}
 +
-+/* Polling twice a second costs one flag read and, at most, one sysfs
++/* Polling twice a second costs one status read and, at most, one sysfs
 + * write per change. There is no playback-state event to hook instead:
 + * pause and resume do not send one. */
 +static long led_stack[DEFAULT_STACK_SIZE / sizeof(long)];

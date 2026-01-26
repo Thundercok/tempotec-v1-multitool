@@ -7,8 +7,11 @@
 #                                      copy .rockbox/ and the theme to the card,
 #                                      inserted in this Mac's reader at MOUNT
 #                                      (LITE=1: without plugins)
-#   tools/v1_rockbox.sh theme [BUILD]  stop Rockbox, copy only the theme config
-#                                      and its fonts to the card over ADB
+#   tools/v1_rockbox.sh theme [BUILD]  stop Rockbox, copy the theme files that
+#                                      changed to the card over ADB
+#                                      (THEME=lite: text only, no Nightpod)
+#   tools/v1_rockbox.sh stage DIR [BUILD]
+#                                      only build the theme files in DIR/.rockbox
 #   tools/v1_rockbox.sh run            stop HiBy, start Rockbox in the background
 #   tools/v1_rockbox.sh stop           stop Rockbox and reboot (HiBy comes back)
 #   tools/v1_rockbox.sh measure LABEL [SECONDS]
@@ -27,6 +30,8 @@ root=$here/..
 CARD=/usr/data/mnt/sd_0
 BIN=/usr/data/bin/rockbox
 LOG=$root/work/logs/$(date +%Y%m%d)_rockbox_vs_hiby.txt
+THEME=${THEME:-nightpod}
+NIGHTPOD=${NIGHTPOD:-$root/work/themes/nightpod4/x/.rockbox}
 
 sh_() { adb shell "$1" </dev/null | tr -d '\r'; }
 
@@ -35,11 +40,39 @@ need_build() {
     { echo "no rockbox.v1/rockbox.zip/extra-fonts in $1 (rockbox/build.sh)" >&2; exit 1; }
 }
 
-# The theme and the fonts it names, in DIR/.rockbox.
+# The theme and the fonts it names, in DIR/.rockbox. THEME=nightpod (the
+# default) adds Nightpod from $NIGHTPOD; THEME=lite is text only.
 stage_theme() {
   mkdir -p "$2/.rockbox/fonts"
   cp "$root/rockbox/theme/v1-lite.cfg" "$2/.rockbox/config.cfg"
   cp "$1"/extra-fonts/*.fnt "$2/.rockbox/fonts/"
+  [ "$THEME" = lite ] || stage_nightpod "$2/.rockbox"
+}
+
+# Nightpod's skins and bitmaps, with every name shown in 18-Fixed instead
+# of Inter (no CJK in Inter), so only one Inter font goes to the card.
+stage_nightpod() {
+  [ -f "$NIGHTPOD/wps/Nightpod.wps" ] ||
+    { echo "no Nightpod in $NIGHTPOD (unzip nightpod4.zip there, or THEME=lite)" >&2; exit 1; }
+  mkdir -p "$1/wps/Nightpod"
+  cp "$NIGHTPOD"/wps/Nightpod/*.bmp "$1/wps/Nightpod/"
+  cp "$NIGHTPOD"/fonts/15-Inter-Bold.fnt "$NIGHTPOD"/fonts/Inter-License.txt "$1/fonts/"
+  # Now Playing: title (font 8) and artist/album (font 9).
+  sed -e 's/^%Fl(8,20-Inter-SemiBold\.fnt)/%Fl(8,18-Fixed.fnt)/' \
+      -e 's/^%Fl(9,20-Inter-V\.fnt)/%Fl(9,18-Fixed.fnt)/' \
+      "$NIGHTPOD/wps/Nightpod.wps" > "$1/wps/Nightpod.wps"
+  # Status bar: list title (font 3, one pixel taller to fit 18 px) and the
+  # current track at the bottom (font 5, and the strip that clears below
+  # it moves down a pixel). Font 9 is loaded but never used: drop it.
+  sed -e 's/^%Fl(3,15-Inter-Bold\.fnt)/%Fl(3,18-Fixed.fnt)/' \
+      -e 's/^%Fl(5,16-Inter-SemiBold\.fnt)/%Fl(5,18-Fixed.fnt)/' \
+      -e '/^%Fl(9,16-Inter-V\.fnt)/d' \
+      -e 's/^%V(56,5,-56,17,3)/%V(56,4,-56,18,3)/' \
+      -e 's/^%dr(0,17,-,-,161317)/%dr(0,18,-,-,161317)/' \
+      "$NIGHTPOD/wps/Nightpod.sbs" > "$1/wps/Nightpod.sbs"
+  grep -q 'Inter-[SV]' "$1/wps/Nightpod.wps" "$1/wps/Nightpod.sbs" &&
+    { echo "Nightpod skins still name a font left behind" >&2; exit 1; }
+  cat "$root/rockbox/theme/v1-nightpod.cfg" >> "$1/config.cfg"
 }
 
 # Stop Rockbox and copy only the theme files that changed.
@@ -161,8 +194,10 @@ case "${1:-}" in
   push) push "${2:-}" ;;
   card) [ -n "${2:-}" ] || { echo "card needs the card's mount point" >&2; exit 1; }; card "$2" "${3:-}" ;;
   theme) theme "${2:-}" ;;
+  stage) [ -n "${2:-}" ] || { echo "stage needs a directory" >&2; exit 1; }
+         b=${3:-$root/work/rockbox/build-v1}; need_build "$b"; stage_theme "$b" "$2" ;;
   run) run ;;
   stop) stop ;;
   measure) [ -n "${2:-}" ] || { echo "measure needs a label" >&2; exit 1; }; measure "$2" "${3:-30}" ;;
-  *) sed -n '5,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
