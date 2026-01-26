@@ -1,0 +1,345 @@
+From 708eb98d3d1ffee72f482b14b9342c9341cf6bc3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Wed, 21 Oct 2026 19:00:01 +0700
+Subject: [PATCH 4/4] tempotecv1: lighter idle, clean SIGTERM
+
+Tick thread (HAVE_HOSTED_TICK_THREAD): the hosted tick used a POSIX timer
+with SIGEV_THREAD, which makes glibc start a new thread for every tick
+(193 clone calls in 2 s on the V1). One detached thread now sleeps with
+clock_nanosleep on an absolute deadline and calls the tick handler.
+
+Clean SIGTERM (HAVE_CLEAN_SIGTERM): SIGTERM went to the crash handler,
+which shows the panic screen and then polls the keys in a loop at about
+90 % CPU, so busybox's shutdown had to SIGKILL Rockbox and settings were
+not saved. The handler now only sets a flag; the next tick calls
+sys_poweroff(), Rockbox saves its settings and exits instead of running
+/sbin/poweroff. A second SIGTERM exits at once.
+
+Fewer sysfs reads (HIBY_SYSFS_POLL_TICKS): the headphone and USB checks
+run on every tick and each one opened a sysfs file, about 300 opens a
+second with the missing balance/state. They now read at most every HZ/10,
+and the V1 skips balance/state (HIBY_NO_BALANCED_OUT).
+
+Measured on the V1 on 2026-12-07 with a fixed-work timer while Rockbox
+was stopped and running: playing FLAC with the screen on went from about
+13.6 % to 8.5 % of the CPU; paused, about 2 % with the screen on or off.
+
+lcd-linuxfb: pan with FB_ACTIVATE_NOW instead of FB_ACTIVATE_VBL. This
+change was found in the tree on 2026-12-07; its reason was not recorded.
+It is in every build tested on the V1 since.
+---
+ firmware/export/config/tempotecv1.h           | 16 +++++
+ firmware/target/hosted/hiby/hibylinux_codec.c | 20 +++++-
+ firmware/target/hosted/hiby/usb-hiby-gadget.c | 15 +++++
+ firmware/target/hosted/kernel-unix.c          | 66 +++++++++++++++++++
+ firmware/target/hosted/lcd-linuxfb.c          |  2 +-
+ firmware/target/hosted/system-hosted.c        | 57 +++++++++++++++-
+ 6 files changed, 173 insertions(+), 3 deletions(-)
+
+diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
+index 185f475..ecefada 100644
+--- a/firmware/export/config/tempotecv1.h
++++ b/firmware/export/config/tempotecv1.h
+@@ -85,6 +85,22 @@
+  * its brightness with blank 1 or 4 (checked 2026-12-05). Write PWM 0. */
+ #define BACKLIGHT_OFF_ZEROES_PWM
+ 
++/* One tick thread instead of a new thread per tick
++ * (target/hosted/kernel-unix.c) */
++#define HAVE_HOSTED_TICK_THREAD
++
++/* SIGTERM saves settings and exits instead of showing a crash screen
++ * (target/hosted/system-hosted.c) */
++#define HAVE_CLEAN_SIGTERM
++
++/* The headphone and USB checks run on every tick (100 a second) and each
++ * one reads a sysfs file. Read them at most this often instead
++ * (target/hosted/hiby). Plugging in is debounced for HZ/2 anyway. */
++#define HIBY_SYSFS_POLL_TICKS (HZ/10)
++
++/* 3.5 mm output only: there is no /sys/class/switch/balance/state */
++#define HIBY_NO_BALANCED_OUT
++
+ /* Holding power must work with the cable in too */
+ #define HAVE_POWEROFF_WHILE_CHARGING
+ 
+diff --git a/firmware/target/hosted/hiby/hibylinux_codec.c b/firmware/target/hosted/hiby/hibylinux_codec.c
+index 4cb4458..f71bddf 100644
+--- a/firmware/target/hosted/hiby/hibylinux_codec.c
++++ b/firmware/target/hosted/hiby/hibylinux_codec.c
+@@ -62,15 +62,33 @@ int hiby_has_valid_output(void) {
+ 
+     if (!hw_init) return ps;
+ 
++#ifdef HIBY_SYSFS_POLL_TICKS
++    /* Called from the button tick: reuse the last answer for a while */
++    static long next_poll;
++    static long last_read;
++    static bool polled = false;
++
++    if (polled && TIME_BEFORE(current_tick, next_poll))
++        return last_read;
++    polled = true;
++    next_poll = current_tick + HIBY_SYSFS_POLL_TICKS;
++#endif
++
+     const char * const sysfs_hs_switch = "/sys/class/switch/headset/state";
+-    const char * const sysfs_bal_switch = "/sys/class/switch/balance/state";
+ 
+     if (sysfs_get_int(sysfs_hs_switch, &status) && status)
+         ps = 2; // headset
+ 
++#ifndef HIBY_NO_BALANCED_OUT
++    const char * const sysfs_bal_switch = "/sys/class/switch/balance/state";
++
+     if (sysfs_get_int(sysfs_bal_switch, &status) && status)
+         ps = 3; // balanced output
++#endif
+ 
++#ifdef HIBY_SYSFS_POLL_TICKS
++    last_read = ps;
++#endif
+     return ps;
+ }
+ 
+diff --git a/firmware/target/hosted/hiby/usb-hiby-gadget.c b/firmware/target/hosted/hiby/usb-hiby-gadget.c
+index c252f6d..9163ef3 100644
+--- a/firmware/target/hosted/hiby/usb-hiby-gadget.c
++++ b/firmware/target/hosted/hiby/usb-hiby-gadget.c
+@@ -32,6 +32,7 @@
+ #include "usb.h"
+ #include "sysfs.h"
+ #include "power.h"
++#include "kernel.h"
+ #include "usb-hiby-gadget.h"
+ 
+ #include "audio.h"
+@@ -195,7 +196,21 @@ int usb_detect(void)
+ #ifdef HAVE_GENERAL_PURPOSE_LED
+     led_hw_on();
+ #endif
++#ifdef HIBY_SYSFS_POLL_TICKS
++    /* usb_tick calls this on every tick: reuse the last answer for a while */
++    static long next_poll;
++    static int last_status = USB_EXTRACTED;
++    static bool polled = false;
++
++    if (polled && TIME_BEFORE(current_tick, next_poll))
++        return last_status;
++    polled = true;
++    next_poll = current_tick + HIBY_SYSFS_POLL_TICKS;
++    last_status = power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;
++    return last_status;
++#else
+     return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;
++#endif
+ }
+ 
+ static void set_mass_storage_lun(void)
+diff --git a/firmware/target/hosted/kernel-unix.c b/firmware/target/hosted/kernel-unix.c
+index 6b9dde1..7d8d3e8 100644
+--- a/firmware/target/hosted/kernel-unix.c
++++ b/firmware/target/hosted/kernel-unix.c
+@@ -25,6 +25,7 @@
+ #include <errno.h>
+ #include <unistd.h>
+ #include <pthread.h>
++#include <string.h>
+ 
+ #include "config.h"
+ #include "system.h"
+@@ -41,9 +42,16 @@ static pthread_cond_t wfi_cond = PTHREAD_COND_INITIALIZER;
+ static pthread_mutex_t wfi_mtx = PTHREAD_MUTEX_INITIALIZER;
+ /*
+  * call tick tasks and wake the scheduler up */
++#ifdef HAVE_CLEAN_SIGTERM
++void system_sigterm_tick(void);   /* system-hosted.c */
++#endif
++
+ void timer_signal(union sigval arg)
+ {
+     (void)arg;
++#ifdef HAVE_CLEAN_SIGTERM
++    system_sigterm_tick();
++#endif
+     call_tick_tasks();
+     interrupt();
+ }
+@@ -74,6 +82,63 @@ void interrupt(void)
+  * keep this leightweight
+  */
+ 
++#ifdef HAVE_HOSTED_TICK_THREAD
++/* One thread that sleeps until each tick. The POSIX timer below uses
++ * SIGEV_THREAD, for which glibc creates a new thread on every expiry: 100
++ * thread creations a second (seen with strace on the V1, 2026-12-04), a
++ * real share of the idle CPU on a small MIPS core. */
++static unsigned int tick_interval_ms;
++
++static void *tick_thread(void *arg)
++{
++    (void)arg;
++    const long step = (long)tick_interval_ms * 1000000L;
++    struct timespec next, now;
++    clock_gettime(CLOCK_MONOTONIC, &next);
++    for (;;) {
++        next.tv_nsec += step;
++        while (next.tv_nsec >= 1000000000L) {
++            next.tv_nsec -= 1000000000L;
++            next.tv_sec++;
++        }
++        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
++            ;
++        timer_signal((union sigval){ .sival_int = 0 });
++        /* far behind (the system was stopped): start again from now rather
++         * than running the missed ticks back to back */
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        if (now.tv_sec > next.tv_sec + 1)
++            next = now;
++    }
++    return NULL;
++}
++
++void tick_start(unsigned int interval_in_ms)
++{
++    pthread_t tid;
++    pthread_attr_t attr;
++    sigset_t all, old;
++    int ret;
++
++    tick_interval_ms = interval_in_ms;
++
++    /* Grab the mutex already now and leave it to this thread, as below. */
++    pthread_mutex_lock(&wfi_mtx);
++
++    /* signals go to the main thread, not this one */
++    sigfillset(&all);
++    pthread_sigmask(SIG_BLOCK, &all, &old);
++    pthread_attr_init(&attr);
++    pthread_attr_setstacksize(&attr, 256*1024);
++    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++    ret = pthread_create(&tid, &attr, tick_thread, NULL);
++    pthread_attr_destroy(&attr);
++    pthread_sigmask(SIG_SETMASK, &old, NULL);
++
++    if (ret != 0)
++        panicf("%s(): %s\n", __func__, strerror(ret));
++}
++#else
+ void tick_start(unsigned int interval_in_ms)
+ {
+     int ret = 0;
+@@ -101,6 +166,7 @@ void tick_start(unsigned int interval_in_ms)
+     if (ret != 0)
+         panicf("%s(): %s\n", __func__, strerror(errno));
+ }
++#endif /* HAVE_HOSTED_TICK_THREAD */
+ 
+ #define cycles_to_microseconds(cycles) \
+     ((int)((10000*cycles)/(TIMER_FREQ / 100)))
+diff --git a/firmware/target/hosted/lcd-linuxfb.c b/firmware/target/hosted/lcd-linuxfb.c
+index d09d034..361d1ba 100644
+--- a/firmware/target/hosted/lcd-linuxfb.c
++++ b/firmware/target/hosted/lcd-linuxfb.c
+@@ -54,7 +54,7 @@ static void redraw(void)
+     if (doublebuf) {
+         vinfo.yoffset = fb_plane * LCD_HEIGHT;
+         fb_plane = !fb_plane;
+-        vinfo.activate = FB_ACTIVATE_VBL;
++        vinfo.activate = FB_ACTIVATE_NOW;
+     }
+ #endif
+ 
+diff --git a/firmware/target/hosted/system-hosted.c b/firmware/target/hosted/system-hosted.c
+index f03687d..4069982 100644
+--- a/firmware/target/hosted/system-hosted.c
++++ b/firmware/target/hosted/system-hosted.c
+@@ -34,6 +34,9 @@
+ #include "lcd.h"
+ #include "filesystem-hosted.h"
+ #include "logf.h"
++#ifdef HAVE_CLEAN_SIGTERM
++#include "powermgmt.h"   /* sys_poweroff() */
++#endif
+ 
+ /* to make thread-internal.h happy */
+ uintptr_t *stackbegin;
+@@ -90,8 +93,49 @@ static void sig_handler(int sig, siginfo_t *siginfo, void *context)
+     }
+ }
+ 
++#ifdef HAVE_CLEAN_SIGTERM
++/* SIGTERM (init shutting down, or `killall rockbox`) used to go to
++ * sig_handler above, which showed a crash screen and spun polling the keys
++ * until SIGKILL, so nothing was saved. Now it asks for a clean shutdown
++ * from the next tick, the same way holding power does. Once power_off() or
++ * system_reboot() runs, a SIGTERM just ends the program. */
++static volatile sig_atomic_t sigterm_pending = 0;
++static volatile sig_atomic_t exiting = 0;
++
++static void sigterm_handler(int sig)
++{
++    (void)sig;
++    if (exiting)
++        _exit(0);
++    sigterm_pending = 1;
++}
++
++/* called from the tick (kernel-unix.c) */
++void system_sigterm_tick(void)
++{
++    if (sigterm_pending == 1) {
++        sigterm_pending = 2;
++        sys_poweroff();
++    }
++}
++
++/* After a SIGTERM, whoever sent it decides what happens next: exit
++ * instead of powering off or rebooting. */
++static void exit_if_terminated(void)
++{
++    exiting = 1;
++    if (sigterm_pending) {
++        sync();
++        _exit(0);
++    }
++}
++#endif /* HAVE_CLEAN_SIGTERM */
++
+ void power_off(void)
+ {
++#ifdef HAVE_CLEAN_SIGTERM
++    exit_if_terminated();
++#endif
+     backlight_hw_off();
+     button_close_device();
+     sync();
+@@ -117,13 +161,24 @@ void system_init(void)
+     sigaction(SIGFPE, &sa, NULL);
+     sigaction(SIGSEGV, &sa, NULL);
+     sigaction(SIGPIPE, &sa, NULL);
++#ifdef HAVE_CLEAN_SIGTERM
++    struct sigaction st;
++    memset(&st, 0, sizeof(st));
++    sigemptyset(&st.sa_mask);
++    st.sa_flags = SA_RESTART;
++    st.sa_handler = sigterm_handler;
++    sigaction(SIGTERM, &st, NULL);
++#else
+     sigaction(SIGTERM, &sa, NULL);
++#endif
+     sigaction(SIGBUS, &sa, NULL);
+-    sigaction(SIGTERM, &sa, NULL);
+ }
+ 
+ void system_reboot(void)
+ {
++#ifdef HAVE_CLEAN_SIGTERM
++    exit_if_terminated();
++#endif
+     backlight_hw_off();
+     system("/sbin/reboot");
+     while (1) {
+-- 
+2.50.1 (Apple Git-155)
+

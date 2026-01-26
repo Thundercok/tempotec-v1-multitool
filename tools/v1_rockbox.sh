@@ -9,7 +9,9 @@
 #                                      (LITE=1: without plugins)
 #   tools/v1_rockbox.sh theme [BUILD]  stop Rockbox, copy the theme files that
 #                                      changed to the card over ADB
-#                                      (THEME=lite: text only, no Nightpod)
+#                                      (THEME=mono, the default: text only,
+#                                      files from this repo; THEME=nightpod;
+#                                      THEME=lite: the built-in look)
 #   tools/v1_rockbox.sh stage DIR [BUILD]
 #                                      only build the theme files in DIR/.rockbox
 #   tools/v1_rockbox.sh run            stop HiBy, start Rockbox in the background
@@ -30,7 +32,7 @@ root=$here/..
 CARD=/usr/data/mnt/sd_0
 BIN=/usr/data/bin/rockbox
 LOG=$root/work/logs/$(date +%Y%m%d)_rockbox_vs_hiby.txt
-THEME=${THEME:-nightpod}
+THEME=${THEME:-mono}
 NIGHTPOD=${NIGHTPOD:-$root/work/themes/nightpod4/x/.rockbox}
 
 sh_() { adb shell "$1" </dev/null | tr -d '\r'; }
@@ -40,20 +42,34 @@ need_build() {
     { echo "no rockbox.v1/rockbox.zip/extra-fonts in $1 (rockbox/build.sh)" >&2; exit 1; }
 }
 
-# The theme and the fonts it names, in DIR/.rockbox. THEME=nightpod (the
-# default) adds Nightpod from $NIGHTPOD; THEME=lite is text only.
+# The theme and the fonts it names, in DIR/.rockbox. THEME=mono (the
+# default) adds the Mono skins from rockbox/theme; THEME=nightpod adds
+# Nightpod from $NIGHTPOD; THEME=lite keeps Rockbox's built-in look.
 stage_theme() {
   mkdir -p "$2/.rockbox/fonts"
   cp "$root/rockbox/theme/v1-lite.cfg" "$2/.rockbox/config.cfg"
   cp "$1"/extra-fonts/*.fnt "$2/.rockbox/fonts/"
-  [ "$THEME" = lite ] || stage_nightpod "$2/.rockbox"
+  case "$THEME" in
+    mono) stage_mono "$2/.rockbox" ;;
+    nightpod) stage_nightpod "$2/.rockbox" ;;
+    lite) ;;
+    *) echo "THEME must be mono, nightpod or lite, not $THEME" >&2; exit 1 ;;
+  esac
+}
+
+# Mono: two skins and some colours, no bitmaps. Its other fonts
+# (12-Adobe-Helvetica-Bold, 18-Adobe-Helvetica) come with rockbox.zip.
+stage_mono() {
+  mkdir -p "$1/wps"
+  cp "$root/rockbox/theme/v1-mono.wps" "$root/rockbox/theme/v1-mono.sbs" "$1/wps/"
+  cat "$root/rockbox/theme/v1-mono.cfg" >> "$1/config.cfg"
 }
 
 # Nightpod's skins and bitmaps, with every name shown in 18-Fixed instead
 # of Inter (no CJK in Inter), so only one Inter font goes to the card.
 stage_nightpod() {
   [ -f "$NIGHTPOD/wps/Nightpod.wps" ] ||
-    { echo "no Nightpod in $NIGHTPOD (unzip nightpod4.zip there, or THEME=lite)" >&2; exit 1; }
+    { echo "no Nightpod in $NIGHTPOD (unzip nightpod4.zip there, or THEME=mono)" >&2; exit 1; }
   mkdir -p "$1/wps/Nightpod"
   cp "$NIGHTPOD"/wps/Nightpod/*.bmp "$1/wps/Nightpod/"
   cp "$NIGHTPOD"/fonts/15-Inter-Bold.fnt "$NIGHTPOD"/fonts/Inter-License.txt "$1/fonts/"
@@ -85,7 +101,10 @@ theme() {
   # kill -9 so Rockbox cannot save over the new config on the way out. Then
   # drop config.cfg.new: a Rockbox that saved before it died leaves one, and
   # the next start renames it over config.cfg (apps/settings.c settings_load).
-  sh_ "pidof rockbox >/dev/null && { kill -9 \$(pidof rockbox); sleep 1; }; rm -f $CARD/.rockbox/config.cfg.new"
+  # On a flashed V1 the launcher (hiby_player.sh) reboots when Rockbox
+  # exits, which would land in the middle of the copy: stop it first. The
+  # [r] keeps this command's own shell from matching.
+  sh_ "for p in \$(pidof sh); do grep -q 'hiby_playe[r].sh' /proc/\$p/cmdline 2>/dev/null && kill -9 \$p; done; pidof rockbox >/dev/null && { kill -9 \$(pidof rockbox); sleep 1; }; rm -f $CARD/.rockbox/config.cfg.new"
   want=$(cd "$stage/.rockbox" && find . -type f -exec md5 -r {} + | sort -k2)
   have() {
     echo "$want" | while read -r _ f; do
@@ -167,7 +186,8 @@ run() {
 }
 
 stop() {
-  # SIGTERM lets Rockbox save its settings; the reboot brings HiBy back with
+  # SIGTERM lets Rockbox save its settings (only with patch 0004, 2026-12-07;
+  # older builds showed a crash screen). The reboot brings HiBy back with
   # its audio buffer.
   sh_ 'killall rockbox 2>/dev/null; sleep 2; tail -20 /tmp/rockbox.log; sync; reboot'
 }
