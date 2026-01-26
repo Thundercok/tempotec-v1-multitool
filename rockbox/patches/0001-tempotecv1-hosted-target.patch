@@ -1,4 +1,4 @@
-From 73acedbac5a7c433965fa717d17e018fb8005b63 Mon Sep 17 00:00:00 2001
+From 11e85c9436455551099f0d5c4d396fcee0bdb71f Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
 Date: Wed, 2 Dec 2026 01:02:25 +0700
 Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
@@ -10,17 +10,19 @@ tree. It differs in the screen (ST7789 240x320), the mount points
 (/usr/data/mnt), the USB vendor id (22E1) and in having no LED driver.
 memory=6 because the V1 has ~27 MiB free with HiBy running.
 ---
- apps/plugins/SOURCES.app_build       |   2 +-
- apps/plugins/SUBDIRS.app_build       |   2 +-
- firmware/SOURCES                     |  15 +++-
- firmware/export/config.h             |   2 +
- firmware/export/config/tempotecv1.h  | 103 +++++++++++++++++++++++++++
- firmware/export/usb.h                |   2 +-
- firmware/target/hosted/lcd-linuxfb.c |   8 ++-
- firmware/usb.c                       |   4 +-
- tools/configure                      |  28 ++++++++
- 9 files changed, 157 insertions(+), 9 deletions(-)
+ apps/plugins/SOURCES.app_build                |   2 +-
+ apps/plugins/SUBDIRS.app_build                |   2 +-
+ firmware/SOURCES                              |  16 ++-
+ firmware/export/config.h                      |   2 +
+ firmware/export/config/tempotecv1.h           | 104 ++++++++++++++
+ firmware/export/usb.h                         |   2 +-
+ .../hosted/hiby/tempotecv1/led-tempotecv1.c   | 130 ++++++++++++++++++
+ firmware/target/hosted/lcd-linuxfb.c          |   8 +-
+ firmware/usb.c                                |  11 +-
+ tools/configure                               |  28 ++++
+ 10 files changed, 296 insertions(+), 9 deletions(-)
  create mode 100644 firmware/export/config/tempotecv1.h
+ create mode 100644 firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
 
 diff --git a/apps/plugins/SOURCES.app_build b/apps/plugins/SOURCES.app_build
 index dab93c0..1f45fcb 100644
@@ -43,20 +45,21 @@ index d4c3820..28cbd25 100644
  #include "SUBDIRS"
  
 diff --git a/firmware/SOURCES b/firmware/SOURCES
-index c42e691..185f6a8 100644
+index c42e691..5545044 100644
 --- a/firmware/SOURCES
 +++ b/firmware/SOURCES
-@@ -187,6 +187,17 @@ target/hosted/hiby/hibylinux_codec.c
+@@ -187,6 +187,18 @@ target/hosted/hiby/hibylinux_codec.c
  #endif
  #endif
  
 +#if defined(TEMPOTEC_V1) && !defined(SIMULATOR)
-+/* Same keys, battery and codec driver as the R1; no LED driver yet */
++/* Same keys, battery and codec driver as the R1 */
 +target/hosted/hiby/usb-hiby-gadget.c
 +target/hosted/hiby/r1/button-r1.c
 +target/hosted/hiby/r1/powermgmt-r1.c
 +target/hosted/hiby/debug-hiby.c
 +#ifndef BOOTLOADER
++target/hosted/hiby/tempotecv1/led-tempotecv1.c
 +target/hosted/hiby/hibylinux_codec.c
 +#endif
 +#endif
@@ -64,7 +67,7 @@ index c42e691..185f6a8 100644
  #if defined(HIDIZS_AP80MAX) && !defined(SIMULATOR)
  target/hosted/hiby/usb-hiby-gadget.c
  target/hosted/hiby/ap80max/button-ap80max.c
-@@ -198,7 +209,7 @@ target/hosted/hiby/hibylinux_codec.c
+@@ -198,7 +210,7 @@ target/hosted/hiby/hibylinux_codec.c
  #endif
  #endif
  
@@ -73,7 +76,7 @@ index c42e691..185f6a8 100644
  target/hosted/hiby/usb-dac-hiby.c
  #endif
  
-@@ -233,7 +244,7 @@ target/hosted/xduoo/xduoolinux_codec.c
+@@ -233,7 +245,7 @@ target/hosted/xduoo/xduoolinux_codec.c
  target/hosted/button-devinput.c
  #endif
  
@@ -97,10 +100,10 @@ index 52a4970..5b92998 100644
  #elif defined(SONY_PSP)
 diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
 new file mode 100644
-index 0000000..c389dc4
+index 0000000..c848077
 --- /dev/null
 +++ b/firmware/export/config/tempotecv1.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +/*
 + * This config file is for the TempoTec Variations V1 (hosted on HiBy OS).
 + * Same SoC (Ingenic X1600), RAM, keys and codec driver as the HiBy R1, so it
@@ -129,7 +132,8 @@ index 0000000..c389dc4
 +#define CPU_FREQ           1008000000
 +
 +#ifndef SIMULATOR
-+/* The V1 LED driver (leds_sgm31324) is not wired up yet */
++/* RGB LED on an SGM31324 (tempotecv1/led-tempotecv1.c) */
++#define HAVE_GENERAL_PURPOSE_LED
 +#endif
 +
 +/* define this if you have access to the quickscreen */
@@ -217,6 +221,142 @@ index 1bf1e28..ef9c56f 100644
  #define USBMODE_DEFAULT USB_MODE_MASS_STORAGE
  #endif
  
+diff --git a/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c b/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
+new file mode 100644
+index 0000000..acccef9
+--- /dev/null
++++ b/firmware/target/hosted/hiby/tempotecv1/led-tempotecv1.c
+@@ -0,0 +1,130 @@
++/***************************************************************************
++ *             __________               __   ___
++ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
++ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
++ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
++ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
++ *                     \/            \/     \/    \/            \/
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
++ * KIND, either express or implied.
++ *
++ ****************************************************************************/
++#include <stdbool.h>
++#include "config.h"
++#include "system.h"
++#include "kernel.h"
++#include "thread.h"
++#include "sysfs.h"
++#include "settings.h"
++#include "power.h"
++#include "powermgmt.h"
++#include "pcm_mixer.h"
++
++/* The V1 loads the same SGM31324 register table as the R3 Pro II
++ * (module_driver/leds_sgm31324_add.sh in both rootfs), so the pattern
++ * numbers are the ones in r3proii/led-r3proii.c. Colours not yet checked
++ * by eye on the V1. */
++static const char * const sysfs_led_pattern =
++    "/sys/class/leds/sgm31324-leds/led_pattern";
++
++enum v1_led_pattern {
++    LED_INVALID = -1,
++    LED_OFF = 0,
++    LED_LIGHT_BLUE,
++    LED_YELLOW,
++    LED_CYAN,
++    LED_ORANGE,
++    LED_UNK_1,
++    LED_RED_BLINK,
++    LED_RED_BLINK_FAST,
++    LED_GREEN,
++    LED_BLUE,
++    LED_PINK,
++    LED_WHITE,
++};
++
++enum v1_play_state { V1_STOPPED, V1_PLAYING, V1_PAUSED };
++
++static int last_pattern = LED_INVALID;
++static bool led_enabled = true;   /* led_hw_off()/led_hw_set_mode(false) */
++
++static void set_pattern(int pattern)
++{
++    if (pattern == last_pattern)
++        return;               /* write sysfs only on a change */
++    last_pattern = pattern;
++    sysfs_set_int(sysfs_led_pattern, pattern);
++}
++
++/* Which pattern to show. charging: the charger is feeding the battery.
++ * play: the playback channel's state. indicators: the "LED indicators"
++ * setting; when off, the LED should only report charging. */
++static int choose_pattern(bool charging, enum v1_play_state play,
++                          bool indicators)
++{
++    /* Playing wins over charging: the point of the LED is "music on".
++     * Stopped turns it off to save battery unless the charger is in. */
++    if (indicators && play == V1_PLAYING)
++        return LED_GREEN;
++    if (charging)
++        return LED_RED_BLINK;
++    if (indicators && play == V1_PAUSED)
++        return LED_ORANGE;
++    return LED_OFF;
++}
++
++static void led_update(void)
++{
++    enum v1_play_state play;
++    switch (mixer_channel_status(PCM_MIXER_CHAN_PLAYBACK)) {
++    case CHANNEL_PLAYING: play = V1_PLAYING; break;
++    case CHANNEL_PAUSED:  play = V1_PAUSED;  break;
++    default:              play = V1_STOPPED; break;
++    }
++
++    if (!led_enabled)
++        set_pattern(LED_OFF);
++    else
++        set_pattern(choose_pattern(charging_state(), play,
++                                   global_settings.use_led_indicators));
++}
++
++/* Polling twice a second costs one flag read and, at most, one sysfs
++ * write per change. There is no playback-state event to hook instead:
++ * pause and resume do not send one. */
++static long led_stack[DEFAULT_STACK_SIZE / sizeof(long)];
++static unsigned int led_thread_id;
++
++static void NORETURN_ATTR led_thread(void)
++{
++    while (1) {
++        led_update();
++        sleep(HZ / 2);
++    }
++}
++
++static void led_start(void)
++{
++    if (!led_thread_id)
++        led_thread_id = create_thread(led_thread, led_stack,
++                                      sizeof(led_stack), 0, "led"
++                                      IF_PRIO(, PRIORITY_BACKGROUND)
++                                      IF_COP(, CPU));
++}
++
++void led_hw_brightness(int brightness)
++{
++    (void)brightness;         /* the patterns carry their own brightness */
++}
++
++void led_hw_on(void)          { led_enabled = true;  led_start(); }
++void led_hw_off(void)         { led_enabled = false; set_pattern(LED_OFF); }
++void led_hw_charging(void)    { led_hw_on(); }
++void led_hw_charged(void)     { led_hw_on(); }
++void led_hw_set_mode(bool on) { if (on) led_hw_on(); else led_hw_off(); }
 diff --git a/firmware/target/hosted/lcd-linuxfb.c b/firmware/target/hosted/lcd-linuxfb.c
 index 63661a1..d09d034 100644
 --- a/firmware/target/hosted/lcd-linuxfb.c
@@ -247,7 +387,7 @@ index 63661a1..d09d034 100644
  }
  #endif
 diff --git a/firmware/usb.c b/firmware/usb.c
-index fe1dc03..619f342 100644
+index fe1dc03..5a597d2 100644
 --- a/firmware/usb.c
 +++ b/firmware/usb.c
 @@ -50,7 +50,7 @@
@@ -268,6 +408,20 @@ index fe1dc03..619f342 100644
      hiby_set_usb_mode(mode);
  #endif
  }
+@@ -486,6 +486,13 @@ static void NORETURN_ATTR usb_thread(void)
+             if(button_status() & ~USBPOWER_BTN_IGNORE) {
+                 usb_power_only = !usb_power_only;
+             }
++#ifdef HAVE_USB_ADB
++            /* adb never hands the storage over, so a key held at plug-in
++             * has nothing to toggle: it would only lock the UI in the USB
++             * screen while adb keeps running (seen on the V1, 2026-12-02). */
++            if(usb_mode == USB_MODE_ADB)
++                usb_power_only = true;
++#endif
+ #endif
+ 
+ #ifndef USB_DETECT_BY_REQUEST
 diff --git a/tools/configure b/tools/configure
 index 976721a..5663032 100755
 --- a/tools/configure
