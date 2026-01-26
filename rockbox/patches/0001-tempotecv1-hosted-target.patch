@@ -1,4 +1,4 @@
-From e8ded0ddd1fb6c2f034c5e7198e3301cf67cab45 Mon Sep 17 00:00:00 2001
+From 73acedbac5a7c433965fa717d17e018fb8005b63 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
 Date: Wed, 2 Dec 2026 01:02:25 +0700
 Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
@@ -10,15 +10,16 @@ tree. It differs in the screen (ST7789 240x320), the mount points
 (/usr/data/mnt), the USB vendor id (22E1) and in having no LED driver.
 memory=6 because the V1 has ~27 MiB free with HiBy running.
 ---
- apps/plugins/SOURCES.app_build      |   2 +-
- apps/plugins/SUBDIRS.app_build      |   2 +-
- firmware/SOURCES                    |  15 +++-
- firmware/export/config.h            |   2 +
- firmware/export/config/tempotecv1.h | 103 ++++++++++++++++++++++++++++
- firmware/export/usb.h               |   2 +-
- firmware/usb.c                      |   4 +-
- tools/configure                     |  28 ++++++++
- 8 files changed, 151 insertions(+), 7 deletions(-)
+ apps/plugins/SOURCES.app_build       |   2 +-
+ apps/plugins/SUBDIRS.app_build       |   2 +-
+ firmware/SOURCES                     |  15 +++-
+ firmware/export/config.h             |   2 +
+ firmware/export/config/tempotecv1.h  | 103 +++++++++++++++++++++++++++
+ firmware/export/usb.h                |   2 +-
+ firmware/target/hosted/lcd-linuxfb.c |   8 ++-
+ firmware/usb.c                       |   4 +-
+ tools/configure                      |  28 ++++++++
+ 9 files changed, 157 insertions(+), 9 deletions(-)
  create mode 100644 firmware/export/config/tempotecv1.h
 
 diff --git a/apps/plugins/SOURCES.app_build b/apps/plugins/SOURCES.app_build
@@ -216,6 +217,35 @@ index 1bf1e28..ef9c56f 100644
  #define USBMODE_DEFAULT USB_MODE_MASS_STORAGE
  #endif
  
+diff --git a/firmware/target/hosted/lcd-linuxfb.c b/firmware/target/hosted/lcd-linuxfb.c
+index 63661a1..d09d034 100644
+--- a/firmware/target/hosted/lcd-linuxfb.c
++++ b/firmware/target/hosted/lcd-linuxfb.c
+@@ -132,6 +132,10 @@ void lcd_init_device(void)
+ 
+     memset(framebuffer, 0, finfo.smem_len);
+ 
++    /* Whoever had the display before us may have left it blanked (HiBy's
++     * player was off when stopped on 2026-12-02), so unblank it explicitly. */
++    ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
++
+ #ifdef HAVE_LCD_ENABLE
+     lcd_set_active(true);
+ #endif
+@@ -159,11 +163,11 @@ void lcd_enable(bool on)
+ 
+     if (on) {
+         send_event(LCD_EVENT_ACTIVATION, NULL);
+-        ioctl(fd, FB_BLANK_UNBLANK);
++        ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
+     } else {
+         memset(framebuffer, 0, finfo.smem_len);
+         redraw();
+-        ioctl(fd, FB_BLANK_POWERDOWN);
++        ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN);
+     }
+ }
+ #endif
 diff --git a/firmware/usb.c b/firmware/usb.c
 index fe1dc03..619f342 100644
 --- a/firmware/usb.c
