@@ -64,7 +64,7 @@ Measured on the running `mod-usbmode` build, player idle, ADB connected.
 | Display | ST7789, 8080 8-bit bus (`lcd_st7789_8080_8bit`), mode `U:240x320p-60`, 16 bpp, stride 480, virtual 240×640 (double buffer) on `/dev/fb0` | `/sys/class/graphics/fb0`, `lsmod` |
 | Touch | `cst8xx_touch` (Hynitron CST8xx) | `lsmod` |
 | Wi-Fi/BT | Broadcom/Cypress **BCM43438 A1 / CYW43438** (AP6212A-class module) on SDIO, FullMAC driver `cywdhd`; Wi-Fi firmware `fw_bcm43438a1.bin`, BT patch `BCM4343A1_*.hcd` loaded by `brcm_patchram_plus`. The kernel log also prints "Adding CYW43364 firmware … by CIS" | `/lib/firmware`, `dmesg`, `lsmod` |
-| DAC driver | `codec_cs43198_dual` (two Cirrus CS43198), behind `sa_sound_hbc3000` | `lsmod` |
+| DAC driver | `codec_cs43198_dual`, behind `sa_sound_hbc3000`. Despite the name, the two DACs are **CS43131** (next section) | `lsmod` |
 | Battery | `axp2101` PMIC, `cw2015` fuel gauge | `lsmod`, `dmesg` |
 
 The `AIC_POWER` / `aic_combo` strings in `sys_server` are for other HiBy
@@ -74,6 +74,26 @@ an AICSemi radio.
 What this means: the player is not what fills RAM. Replacing it would free
 about 10 MB at most. The tight resource is **contiguous** memory, not total
 memory.
+
+### DACs and headphone detection, 2026-12-02
+
+Read over `/dev/i2c-3` (bit-banged, `cs43198_i2c_bus_num=3`) with
+`work/tools/csreg.c`, while Rockbox played.
+
+| Item | Value |
+|---|---|
+| DACs | two codecs, at `0x30` and `0x33` on i2c-3. Device ID registers `0x010000..2` read `43 13 10` on both: **Cirrus CS43131**, as the reviews say, not CS43198 |
+| Register access | 24-bit address, then one more byte, then data (the layout of Linux `cs43130.c`). After a write without that byte, unpadded reads returned `00` until a padded read. Why is **unconfirmed** |
+| HP Detect `0x0D0000` | `0x04` while Rockbox played (the reset default in Linux `cs43130.c`) |
+| HP detect wired? | **Unconfirmed, looks like no.** With `HPDETECT_CTRL` set (`0xC4`), HP Status `0x0D0001` read `0x20` on both codecs at every reading, including a 3-minute watch from 03:55:32 in which the user said they had moved the plug (times and count not recorded). Interrupt Status 1, read on `0x30` only, gave `0x60` once and then `0x20`. The meaning of the HP Status bits was not checked against a datasheet, and the `INV` bit was not tried. Set back to `0x04` afterwards |
+| `/sys/class/switch/headset/state` | always `1`: `sa_sound_switch.ko` is loaded with `sass_headset_det_gpio=-1` and an ADC window of 0–3300 mV |
+| Other signals | `/dev/jz_adc_aux_0..3` showed no clear difference between an unplugged reading and later plugged ones. **GPIO not compared properly:** one snapshot of ports A-D whose plug state is unknown, against plugged ones. No interrupt named for a jack in `/proc/interrupts` |
+
+So no jack signal has been found **so far**. That is not proof there is none.
+Deferred on 2026-12-02: the owner searched and found people saying the V1 has
+no jack sensor (second-hand, source not recorded, **unconfirmed**). If it is
+picked up again: log every GPIO bit with known plug times, and check whether
+HiBy's own player pauses when the headphones come out.
 
 ### Writing large files over USB storage mode, 2026-12-01
 
@@ -138,7 +158,6 @@ If the new card also fails in the V1, the cause is the V1.
 | Claim | Source | How to confirm |
 |---|---|---|
 | SoC is Ingenic X1600 family (firmware confirms X1600; E variant / 64 MB RAM still unconfirmed) | [HiFi Oasis review](https://www.hifioasis.com/reviews/tempotec-variations-v1-review/), kernel module names | Read the chip marking after opening the case |
-| DACs: 2× Cirrus Logic CS43131 (the firmware loads `codec_cs43198_dual`, so CS43198 is more likely, 2026-12-02) | same review | Chip markings |
 | Ingenic boot-ROM USB boot mode is reachable | general Ingenic behaviour ([thingino wiki](https://github.com/themactep/thingino-firmware/wiki/USB-Boot-Mode)) | Find the boot-select pin or button combo, look for a new USB ID with vendor `a108` |
 | Firmware update is a HiBy `.upt` placed on the SD card root | other HiBy OS players | Get the official V1 firmware, run `binwalk` |
 
@@ -152,4 +171,3 @@ Answered by [firmware.md](firmware.md) (2026-12-01, firmware 1.2):
 Still open:
 1. Where are the UART2 pads? (Baud rate known: 3 Mbaud, `ttyS2`. inittab gives a root shell on the console. Needs a USB-UART adapter that does 3 Mbaud, e.g. FT232H/CP2102N.)
 2. Does the board supply 5 V VBUS on the USB-C port in host mode?
-3. Exact DAC part: the firmware loads `codec_cs43198_dual`, while reviews say CS43131.
