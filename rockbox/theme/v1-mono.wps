@@ -1,0 +1,70 @@
+# Mono, Now Playing for the TempoTec V1 (240x320). Written for this repo,
+# 2026-12-08. Text only: no album art and no bitmaps, so a track change
+# decodes nothing extra.
+# Fonts: 1 = 18-Fixed (names: covers CJK and Vietnamese),
+#        2 = 12-Adobe-Helvetica-Bold (labels), 3 = 18-Adobe-Helvetica (times).
+#
+# %wd: no status bar from the .sbs here; this screen draws its own strip.
+%wd
+%X(d)
+%Fl(2,12-Adobe-Helvetica-Bold.fnt)
+%Fl(3,18-Adobe-Helvetica.fnt)
+#
+# Strip: play state left; volume, clock and battery right
+%V(0,0,240,22,2)
+%Vf(EDEDED)
+%Vb(121212)
+%dr(0,21,240,1,2A2A2A)
+%V(6,5,228,14,2)
+%Vf(8C8C8C)
+%Vb(121212)
+%al%?mp<STOPPED|PLAYING|PAUSED|SEEKING|SEEKING>%ar%pv dB   %cH:%cM   %bl%%
+#
+# Position in the playlist, shuffle and repeat
+%V(8,32,224,14,2)
+%Vf(8C8C8C)
+%Vb(000000)
+%al%pp / %pe%ar%?ps<SHUFFLE|>%?mm<|  REPEAT|  REPEAT 1|  REPEAT|  A-B>
+#
+# Title, artist, album
+%V(8,62,224,18,1)
+%Vf(FFFFFF)
+%Vb(000000)
+%s%?it<%it|%fn>
+%V(8,88,224,18,1)
+%Vf(4FC3F7)
+%Vb(000000)
+%s%?ia<%ia|%?iA<%iA|Unknown artist>>
+%V(8,114,224,18,1)
+%Vf(8C8C8C)
+%Vb(000000)
+%s%?id<%id|>
+#
+# Elapsed and remaining time, then the progress bar
+%V(8,186,224,18,3)
+%Vf(EDEDED)
+%Vb(000000)
+%al%pc%ar-%pr
+%V(8,210,224,6,1)
+%Vf(4FC3F7)
+%Vb(2A2A2A)
+%pb(0,0,224,6,-,noborder)
+#
+# File format
+%V(8,224,224,14,2)
+%Vf(5E5E5E)
+%Vb(000000)
+%al%fc  %fb KBPS%ar%ff HZ
+#
+# Next track
+%V(0,260,240,1,1)
+%Vb(000000)
+%dr(0,0,240,1,2A2A2A)
+%V(8,270,224,14,2)
+%Vf(5E5E5E)
+%Vb(000000)
+%alNEXT
+%V(8,286,224,18,1)
+%Vf(BDBDBD)
+%Vb(000000)
+%s%?Fn<%?It<%It|%Fn>|End of playlist>

@@ -42,7 +42,10 @@ PATCHES = {
     # set_functions.json is the player's per-model menu list. The V1 hides
     # System settings > "USB device mode" (Storage / Audio / Dock); Dock runs
     # /usr/bin/adbon, which gives a switch to ADB from the UI.
+    # usb_mode=1 enables USB device mode menu.
     "usb-mode-menu": (b'{"usb_mode":0}', b'{"usb_mode":1}'),
+    # Background ifup -a in S40network so rcS doesn't block before ADB/Rockbox.
+    "fast-boot": (b"\t/sbin/ifup -a\n\t[ $? = 0 ]", b"\t/sbin/ifup -a&\n\t# $? = 0 "),
 }
 
 # `unsquashfs -pf` writes one header line per entry, then this line, then the

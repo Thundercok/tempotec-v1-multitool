@@ -63,16 +63,67 @@ Checked on the V1 over ADB (2026-12-02):
 
 ## Themes
 
-`tools/v1_rockbox.sh` installs Nightpod by default (`theme/v1-nightpod.cfg`
-on top of `theme/v1-lite.cfg`). Nightpod rev. 4 is by Christian Soffke,
-CC-BY-SA. Its files stay in `work/themes/nightpod4`, not in git, and the
-script edits the skins as it copies them. `THEME=lite` is text only.
+`tools/v1_rockbox.sh` installs Mono by default (`theme/v1-mono.cfg` on top
+of `theme/v1-lite.cfg`, since 2026-12-08). `THEME=nightpod` installs
+Nightpod instead (`theme/v1-nightpod.cfg`). Nightpod rev. 4 is by Christian
+Soffke, CC-BY-SA. Its files stay in `work/themes/nightpod4`, not in git, and
+the script edits the skins as it copies them. `THEME=lite` keeps Rockbox's
+built-in look.
+
+`tools/v1_rockbox.sh theme` writes only the files that changed (the card is
+failing). It stops the launcher first: on a flashed V1 the launcher
+reboots when Rockbox exits, which would land in the middle of the copy.
+
+Mono went on the card at 00:19 on 2026-12-08 (`THEME=mono ... theme`: three
+files written, `config.cfg` and the two skins, md5 checked). Before that
+the card's config named `wps/terminal.wps` and `wps/terminal.sbs`, a theme
+that is not from this repo; both files are still on the card. Its `.sbs` does not parse (`checkwps`: line 5, "Not enough
+arguments", at `%Vi(0,32,240,-,1)`, which has no label), so Rockbox fell
+back to its built-in status bar and drew it over that theme's own strip.
 
 Owner's verdict on Rockbox after using it, 2026-12-02: "surely better". That
-is an opinion. CPU and RAM during playback are not yet measured against HiBy,
-and idle CPU is still higher (4.4 % against 1.9 %).
+is an opinion. CPU and RAM during playback are not yet measured against HiBy.
+Idle CPU was 4.4 % for Rockbox against 4.3 % and 1.9 % for HiBy, so it is not
+settled which is lighter.
+
+**Flashed on 2026-12-04** (`docs/rockbox.md`, "Flashed"): the V1 boots
+straight into Rockbox, and the launcher mounts the card itself.
 
 ### Lite (`theme/v1-lite.cfg`)
 
 No skins, backdrop or album art, so little is loaded or drawn. Plain lists in
 18-Fixed with small Tango icons and a flat colour selection bar.
+
+### Mono (`theme/v1-mono.wps`, `.sbs`, `.cfg`)
+
+Written for this repo on 2026-12-08. Text and one accent colour on black,
+with no album art and no bitmaps, so a track change decodes nothing extra.
+
+- Now Playing: a strip with play state, volume, clock and battery; playlist
+  position, shuffle and repeat; title, artist and album in 18-Fixed (it
+  covers CJK and Vietnamese); elapsed and remaining time, a flat bar, codec,
+  bitrate and sample rate; the next track at the bottom.
+- Other screens: a 22-pixel strip with the screen title on the left and the
+  clock and battery on the right; lists start under it, with a thin
+  scrollbar and a muted blue selection bar.
+- Fonts: 18-Fixed (built by `build.sh`), 12-Adobe-Helvetica-Bold and
+  18-Adobe-Helvetica (both in `rockbox.zip`).
+
+Checked on the V1 on 2026-12-08, with the files bind-mounted over the
+card's so nothing was written to it: Now Playing, the main menu, the file
+browser (Korean and Vietnamese names) and Settings drew as intended, and
+taps landed on the list items under the strip. Not checked: the USB screen,
+the quick screen, pop-up menus and plugins.
+
+Two things to know when editing the `.sbs`:
+
+- The list area must be `%Vi(-,...)`. Rockbox looks the UI viewport up by
+  the default label `-` (`apps/gui/statusbar-skinned.c`,
+  `sb_skin_get_info_vp`) unless the skin enables a named one with
+  `%VI(name)`. With a named `%Vi` and no `%VI`, lists used the whole
+  screen and drew over the strip.
+- Check a skin before copying it with `checkwps`, built in the colima VM:
+  `../tools/configure --target=tempotecv1 --type=c` in a fresh build
+  directory, then `make`. `configure` asks for `sdl2-config`; a stub script
+  that prints nothing is enough, because `checkwps` does not use SDL. Run it
+  on files under `$HOME`: the VM does not see `/private/tmp`.
