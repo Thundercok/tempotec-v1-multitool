@@ -1,0 +1,98 @@
+From 236c384316fcb6ab6eb1887719bafa5d0499ca39 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Wed, 18 Mar 2026 08:00:00 +0700
+Subject: [PATCH] tempotecv1: keep the screen-wake flag from sticking, picture
+ froze
+
+Owner's report, 2026-12-08: the picture sometimes froze while the music
+played on, after an accidental touch.
+
+Patch 0005 set lcd_unblanking on every off-to-on request, and only the
+helper's unblank cleared it. If an off and then an on came before the
+helper saw the off, for example a touch or key just as the backlight
+timed out, there was nothing to unblank. The flag stayed set, and
+redraw() skipped every pan with the backlight on.
+
+The flag now means "the main thread wants the panel on and it is not lit
+yet". It is worked out under bl_mtx from want_blank and a panel_lit flag
+that the helper keeps. Only the helper pans, once the panel is lit, so
+the main thread never waits for an unblank.
+
+Host test tests/test_backlight_async.sh (main repo): before this change
+3 of its 4 tests failed, the same way on 3 of 3 runs. Now it passes 10 of
+10 runs. Checked on the V1 on 2026-12-08, run from /tmp: 6 wakes by power
+press, 3 late and 3 as the PWM went dark. Each time the flag was 0, the
+panel was lit, the PWM was back at 30, the framebuffer changed after the
+wake, and there was no underrun. Not seen on the V1: the race itself.
+---
+ firmware/target/hosted/backlight-unix.c | 36 ++++++++++++++++++++-----
+ 1 file changed, 29 insertions(+), 7 deletions(-)
+
+diff --git a/firmware/target/hosted/backlight-unix.c b/firmware/target/hosted/backlight-unix.c
+index 0e2584f..e26b62e 100644
+--- a/firmware/target/hosted/backlight-unix.c
++++ b/firmware/target/hosted/backlight-unix.c
+@@ -109,7 +109,23 @@ void lcd_pan_after_unblank(void);
+ static pthread_mutex_t bl_mtx = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t bl_cond = PTHREAD_COND_INITIALIZER;
+ static int want_blank = -1, want_pwm = -1; /* under bl_mtx */
+-static int done_blank = -1, done_pwm = -1; /* helper only */
++static int done_blank = -1, done_pwm = -1; /* written by the helper only */
++/* Under bl_mtx: the panel is unblanked and no write to fb0/blank is under
++ * way. lcd_unblanking is set exactly while the main thread wants the panel
++ * on and it is not lit yet. Setting the flag on every off-to-on request
++ * instead (until 2026-12-08) left it set for good when an on followed an
++ * off before the helper saw the off (a touch or key just as the backlight
++ * timed out): nothing was unblanked, so nothing cleared it, and every
++ * redraw was skipped with the backlight on. The picture froze while the
++ * music played on (owner's report, 2026-12-08). */
++static bool panel_lit;
++
++/* Under bl_mtx. Returns true if the flag went from set to clear. */
++static bool update_unblanking(void)
++{
++    int u = want_blank == BACKLIGHT_POWER_ON && !panel_lit;
++    return __atomic_exchange_n(&lcd_unblanking, u, __ATOMIC_SEQ_CST) && !u;
++}
+ 
+ static void *bl_thread(void *arg)
+ {
+@@ -126,12 +142,17 @@ static void *bl_thread(void *arg)
+             done_pwm = p;
+         }
+         if (b != done_blank) {
++            pthread_mutex_lock(&bl_mtx);
++            panel_lit = false;
++            pthread_mutex_unlock(&bl_mtx);
+             sysfs_set_int(sysfs_bl_power, b);
++            pthread_mutex_lock(&bl_mtx);
+             done_blank = b;
+-            if (b == BACKLIGHT_POWER_ON) {
+-                __atomic_store_n(&lcd_unblanking, 0, __ATOMIC_SEQ_CST);
+-                lcd_pan_after_unblank();
+-            }
++            panel_lit = b == BACKLIGHT_POWER_ON;
++            bool pan = update_unblanking() && panel_lit;
++            pthread_mutex_unlock(&bl_mtx);
++            if (pan)
++                lcd_pan_after_unblank(); /* show what redraw() skipped */
+         }
+         /* Lighting up: PWM last, after the new frame is on the panel. */
+         if (p != done_pwm) {
+@@ -170,10 +191,11 @@ static void bl_request(int blank, int pwm)
+     pthread_once(&once, bl_start);
+ 
+     pthread_mutex_lock(&bl_mtx);
+-    if (blank == BACKLIGHT_POWER_ON && want_blank != BACKLIGHT_POWER_ON)
+-        __atomic_store_n(&lcd_unblanking, 1, __ATOMIC_SEQ_CST);
+     want_blank = blank;
+     want_pwm = pwm;
++    /* Never pans here: the flag only clears on this thread when the
++     * panel is to go dark, and a pan now could wait for an unblank. */
++    (void)update_unblanking();
+     pthread_cond_signal(&bl_cond);
+     pthread_mutex_unlock(&bl_mtx);
+ }
+-- 
+2.50.1 (Apple Git-155)
+
