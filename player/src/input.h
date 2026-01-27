@@ -8,9 +8,15 @@ typedef enum {
     ACT_NEXT,       /* browser: cursor down; player: next track */
     ACT_PREV,       /* browser: cursor up; player: previous track */
     ACT_BACK,       /* browser: parent folder; player: back to browser */
+    ACT_POWER,      /* browser: as ACT_BACK; player: screen off, or on again */
     ACT_VOL_UP,
     ACT_VOL_DOWN
 } action_t;
+
+/* Power is released after `held_ms`: a hold of POWER_HOLD_MS or more is
+ * ACT_BACK (to the browser), a short press is ACT_POWER (screen off or on). */
+#define POWER_HOLD_MS 1000
+action_t power_release(long held_ms);
 
 /* Opens the V1's key devices. Returns the number opened (0 is not fatal on the host). */
 int input_open(void);
