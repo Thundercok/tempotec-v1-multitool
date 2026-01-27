@@ -31,6 +31,8 @@ make zip
 mkdir -p extra-fonts
 [ extra-fonts/convbdf -nt ../tools/convbdf.c ] || gcc -O2 -o extra-fonts/convbdf ../tools/convbdf.c
 extra-fonts/convbdf -f -o extra-fonts/18-Fixed.fnt ../fonts/18-Fixed.bdf
+# Mono's big elapsed time (digits only, so no CJK needed).
+extra-fonts/convbdf -f -o extra-fonts/35-Adobe-Helvetica-Bold.fnt ../fonts/35-Adobe-Helvetica-Bold.bdf
 file rockbox.v1
 ls -l rockbox.v1 rockbox.zip
 EOF
