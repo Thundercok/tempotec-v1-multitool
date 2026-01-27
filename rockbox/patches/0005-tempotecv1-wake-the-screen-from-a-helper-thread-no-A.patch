@@ -1,0 +1,254 @@
+From 0d3237f4d40a20e7d4b5682e3b287b255b5c53cd Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Thu, 22 Oct 2026 20:00:00 +0700
+Subject: [PATCH] tempotecv1: wake the screen from a helper thread, no ALSA
+ underrun
+
+Every first key press after the backlight timed out printed
+"snd_pcm_recover) underrun occurred" about 0.27 s later (4/4 on the V1).
+lcd_enable(true) unblanked the panel with FBIOBLANK on the main thread,
+and the kernel takes 241 ms for that (st7789_8080_8bit_power_on,
+jzfb_blank). The main thread also refills ALSA from its SIGIO handler,
+and the ALSA buffer holds 85 ms. A pan issued during the unblank waits
+for it too.
+
+BACKLIGHT_ASYNC_BLANK: the main thread only records the blank and PWM
+state it wants. A detached thread with all signals blocked writes
+fb0/blank and the PWM (dark: PWM first; lit: unblank, pan, then PWM).
+lcd_enable() no longer calls FBIOBLANK, and redraw() skips its pan while
+the unblank runs; the helper pans once it is done.
+
+Checked on the V1, 2026-12-08: 3 wakes, 0 underruns (before 3/3), the
+backlight came back each time, and the main thread was never in D state
+during a wake (the helper was).
+---
+ firmware/export/config/tempotecv1.h     |   5 ++
+ firmware/target/hosted/backlight-unix.c | 114 ++++++++++++++++++++++--
+ firmware/target/hosted/lcd-linuxfb.c    |  26 ++++++
+ 3 files changed, 138 insertions(+), 7 deletions(-)
+
+diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
+index ecefada..baa7fc8 100644
+--- a/firmware/export/config/tempotecv1.h
++++ b/firmware/export/config/tempotecv1.h
+@@ -85,6 +85,11 @@
+  * its brightness with blank 1 or 4 (checked 2026-12-05). Write PWM 0. */
+ #define BACKLIGHT_OFF_ZEROES_PWM
+ 
++/* Unblanking the panel takes 241 ms, longer than the 85 ms ALSA buffer: a
++ * helper thread blanks, unblanks and sets the PWM
++ * (target/hosted/backlight-unix.c). Measured 2026-12-08. */
++#define BACKLIGHT_ASYNC_BLANK
++
+ /* One tick thread instead of a new thread per tick
+  * (target/hosted/kernel-unix.c) */
+ #define HAVE_HOSTED_TICK_THREAD
+diff --git a/firmware/target/hosted/backlight-unix.c b/firmware/target/hosted/backlight-unix.c
+index f6c8e08..0e2584f 100644
+--- a/firmware/target/hosted/backlight-unix.c
++++ b/firmware/target/hosted/backlight-unix.c
+@@ -85,6 +85,109 @@ static int bl_brightness = DEFAULT_BRIGHTNESS_SETTING;
+ #define BACKLIGHT_POWER_REDUCED 1
+ #define BACKLIGHT_POWER_OFF 4
+ 
++#ifdef BACKLIGHT_ASYNC_BLANK
++/* Unblanking the V1's panel takes 241 ms in the kernel
++ * (st7789_8080_8bit_power_on, jzfb_blank), by FBIOBLANK or by fb0/blank;
++ * blanking it takes 13-38 ms. Measured 2026-12-08. The main thread also
++ * refills ALSA from its SIGIO handler, and the ALSA buffer holds 85 ms, so
++ * every screen wake underran. Here the main thread only records the state
++ * it wants; a helper thread with all signals blocked makes every write to
++ * fb0/blank and the PWM, and lcd_enable() (lcd-linuxfb.c) leaves the
++ * blanking to it. */
++#include <pthread.h>
++#include <signal.h>
++
++#ifndef BACKLIGHT_OFF_ZEROES_PWM
++#error "BACKLIGHT_ASYNC_BLANK keeps the brightness in bl_brightness"
++#endif
++
++/* lcd-linuxfb.c: redraw() skips its pan while this is set, because a pan
++ * waits for the unblank too; lcd_pan_after_unblank() shows what it skipped. */
++int lcd_unblanking;
++void lcd_pan_after_unblank(void);
++
++static pthread_mutex_t bl_mtx = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t bl_cond = PTHREAD_COND_INITIALIZER;
++static int want_blank = -1, want_pwm = -1; /* under bl_mtx */
++static int done_blank = -1, done_pwm = -1; /* helper only */
++
++static void *bl_thread(void *arg)
++{
++    pthread_mutex_lock(&bl_mtx);
++    for (;;) {
++        while (want_blank == done_blank && want_pwm == done_pwm)
++            pthread_cond_wait(&bl_cond, &bl_mtx);
++        int b = want_blank, p = want_pwm;
++        pthread_mutex_unlock(&bl_mtx);
++
++        /* Going dark: PWM first, so nothing shows while it blanks. */
++        if (b != BACKLIGHT_POWER_ON && p != done_pwm) {
++            sysfs_set_int(sysfs_bl_brightness, p);
++            done_pwm = p;
++        }
++        if (b != done_blank) {
++            sysfs_set_int(sysfs_bl_power, b);
++            done_blank = b;
++            if (b == BACKLIGHT_POWER_ON) {
++                __atomic_store_n(&lcd_unblanking, 0, __ATOMIC_SEQ_CST);
++                lcd_pan_after_unblank();
++            }
++        }
++        /* Lighting up: PWM last, after the new frame is on the panel. */
++        if (p != done_pwm) {
++            sysfs_set_int(sysfs_bl_brightness, p);
++            done_pwm = p;
++        }
++
++        pthread_mutex_lock(&bl_mtx);
++    }
++    return arg;
++}
++
++static void bl_start(void)
++{
++    pthread_t tid;
++    pthread_attr_t attr;
++    sigset_t all, old;
++
++    /* Signals stay on the main thread: ALSA's SIGIO handler and
++     * disable_irq() rely on that. */
++    sigfillset(&all);
++    pthread_sigmask(SIG_BLOCK, &all, &old);
++    pthread_attr_init(&attr);
++    pthread_attr_setstacksize(&attr, 64*1024);
++    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++    if (pthread_create(&tid, &attr, bl_thread, NULL) != 0)
++        panicf("backlight thread");
++    pthread_attr_destroy(&attr);
++    pthread_sigmask(SIG_SETMASK, &old, NULL);
++}
++
++/* Ask for fb0/blank = blank and PWM = pwm; returns at once. */
++static void bl_request(int blank, int pwm)
++{
++    static pthread_once_t once = PTHREAD_ONCE_INIT;
++    pthread_once(&once, bl_start);
++
++    pthread_mutex_lock(&bl_mtx);
++    if (blank == BACKLIGHT_POWER_ON && want_blank != BACKLIGHT_POWER_ON)
++        __atomic_store_n(&lcd_unblanking, 1, __ATOMIC_SEQ_CST);
++    want_blank = blank;
++    want_pwm = pwm;
++    pthread_cond_signal(&bl_cond);
++    pthread_mutex_unlock(&bl_mtx);
++}
++
++#define BL_POWER_ON()     bl_request(BACKLIGHT_POWER_ON, bl_brightness)
++#define BL_POWER_OFF(v)   bl_request(v, 0)
++#define BL_SET_PWM(v)     bl_request(last_bl, v)
++#else
++#define BL_POWER_ON()     do { sysfs_set_int(sysfs_bl_power, BACKLIGHT_POWER_ON); \
++                               BL_PWM_ON(); } while (0)
++#define BL_POWER_OFF(v)   do { BL_PWM_OFF(); sysfs_set_int(sysfs_bl_power, v); } while (0)
++#define BL_SET_PWM(v)     sysfs_set_int(sysfs_bl_brightness, v)
++#endif
++
+ void backlight_hw_on(void)
+ {
+     if (last_bl != BACKLIGHT_POWER_ON) {
+@@ -92,17 +195,15 @@ void backlight_hw_on(void)
+         lcd_enable(true);
+ #endif
+         last_bl = BACKLIGHT_POWER_ON;
+-        sysfs_set_int(sysfs_bl_power, last_bl);
+-        BL_PWM_ON();
++        BL_POWER_ON();
+     }
+ }
+ 
+ void backlight_hw_off(void)
+ {
+     if (last_bl != BACKLIGHT_POWER_REDUCED) {
+-        BL_PWM_OFF();
+         last_bl = BACKLIGHT_POWER_REDUCED;
+-        sysfs_set_int(sysfs_bl_power, last_bl);
++        BL_POWER_OFF(last_bl);
+ #ifdef HAVE_LCD_ENABLE
+         lcd_enable(false);
+ #endif
+@@ -122,7 +223,7 @@ void backlight_hw_brightness(int brightness)
+     if (last_bl != BACKLIGHT_POWER_ON && last_bl != -1)
+         return; /* stays dark; backlight_hw_on() applies it */
+ #endif
+-    sysfs_set_int(sysfs_bl_brightness, brightness);
++    BL_SET_PWM(brightness);
+ }
+ 
+ #ifdef HAVE_LCD_SLEEP
+@@ -134,9 +235,8 @@ void lcd_awake(void)
+ void lcd_sleep(void)
+ {
+     if (last_bl != BACKLIGHT_POWER_OFF) {
+-        BL_PWM_OFF();
+         last_bl = BACKLIGHT_POWER_OFF;
+-        sysfs_set_int(sysfs_bl_power, last_bl);
++        BL_POWER_OFF(last_bl);
+ #ifdef HAVE_LCD_ENABLE
+         lcd_enable(false);
+ #endif
+diff --git a/firmware/target/hosted/lcd-linuxfb.c b/firmware/target/hosted/lcd-linuxfb.c
+index 361d1ba..9fc2e29 100644
+--- a/firmware/target/hosted/lcd-linuxfb.c
++++ b/firmware/target/hosted/lcd-linuxfb.c
+@@ -48,8 +48,27 @@ int doublebuf;
+ #define fb_plane 0
+ #endif
+ 
++#ifdef BACKLIGHT_ASYNC_BLANK
++/* backlight-unix.c sets this while its helper thread unblanks fb0. A pan
++ * meanwhile would wait for the unblank (about 244 ms on the V1, 2026-12-08)
++ * with the main thread, which also feeds ALSA, so redraw() skips it: the
++ * pixels are already in the framebuffer, and the helper pans once it is
++ * done. */
++extern int lcd_unblanking;
++
++void lcd_pan_after_unblank(void)
++{
++    if (fd >= 0)
++        ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
++}
++#endif
++
+ static void redraw(void)
+ {
++#ifdef BACKLIGHT_ASYNC_BLANK
++    if (__atomic_load_n(&lcd_unblanking, __ATOMIC_SEQ_CST))
++        return;
++#endif
+ #ifdef FB_DOUBLEBUF
+     if (doublebuf) {
+         vinfo.yoffset = fb_plane * LCD_HEIGHT;
+@@ -163,12 +182,19 @@ void lcd_enable(bool on)
+ 
+     if (on) {
+         send_event(LCD_EVENT_ACTIVATION, NULL);
++#ifndef BACKLIGHT_ASYNC_BLANK
+         ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
++#endif
+     } else {
+         memset(framebuffer, 0, finfo.smem_len);
+         redraw();
++#ifndef BACKLIGHT_ASYNC_BLANK
+         ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN);
++#endif
+     }
++    /* With BACKLIGHT_ASYNC_BLANK, backlight-unix.c's helper thread blanks
++     * and unblanks through fb0/blank, which reaches the same fb_blank() in
++     * the kernel. The unblank ioctl here took 241 ms on the main thread. */
+ }
+ #endif
+ 
+-- 
+2.50.1 (Apple Git-155)
+
