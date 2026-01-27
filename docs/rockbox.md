@@ -339,3 +339,93 @@ first. The second try also left the backlight dark after some wakes; the
 likely cause (not proven) is the ioctl changing the blank state behind the
 helper's back. Not seen again once the ioctl was removed.
 
+
+## Picture freezes while music plays, fixed and flashed 2026-12-08
+
+**Report (owner, 2026-12-08):** the screen sometimes freezes after an
+accidental touch ("it happens at random"). The picture stays still, the
+music keeps playing.
+
+**Ruled out on the V1:**
+
+- The touch decoder. 118 frames from real finger taps, presses and a palm
+  (raw `getevent` capture) were replayed through `touch-mta.c`. Its touch
+  state matched `BTN_TOUCH` in every frame. A real lift is `BTN_TOUCH 0`,
+  `SYN_MT_REPORT`, `SYN_REPORT`, the same as the injector's.
+- A busy loop. The CPU was 90 % idle, and the main thread was asleep.
+
+**Cause found in the code, not yet seen on the V1:**
+
+- Patch 0005 set `lcd_unblanking` on every off-to-on request, and only the
+  helper thread's unblank cleared it.
+- Suppose an off and an on both arrive before the helper wakes, for example
+  a touch or key just as the backlight times out. The helper then has
+  nothing to unblank, so the flag stays set.
+- After that, `redraw()` skips every pan: the backlight stays on and the
+  picture freezes.
+- `tests/test_backlight_async.sh` builds the real `backlight-unix.c` on the
+  Mac, with a stub that holds the helper thread inside a write. Before the
+  fix, 3 of its 4 tests failed, the same way on 3 of 3 runs.
+
+**Fix (patch 0006):**
+
+- The flag now means "the main thread wants the panel on, and it is not lit
+  yet". It is worked out under `bl_mtx` from the requested state and a
+  `panel_lit` flag, which the helper keeps.
+- Only the helper pans, once the panel is lit.
+- Results: the test passes 10 of 10 runs. `rockbox/build.sh` builds
+  `rockbox.v1` (md5 `7a2981ba…`) without warnings.
+
+**Checked on the V1 (build `7a2981ba…` run from `/tmp`, 2026-12-08, 21:39):**
+
+- Method: the launcher was stopped first, so it would not reboot, then the
+  flashed Rockbox got SIGTERM. Both stay stopped until the next reboot.
+- 6 wakes with a short power press (`/tmp/waketest.sh`, `presskey`).
+  - 3 were 3 s after dark (from `lcd_sleep`).
+  - 3 were as soon as the PWM read 0.
+- Results, every time: `lcd_unblanking=0`, `panel_lit=1`, `fb0` blank 0,
+  PWM back to 30.
+- After each wake the framebuffer changed within 2 s, so redraws run.
+- No underrun lines in Rockbox's output.
+- Volume− does not light the screen, in the old build or the new one. That
+  is `power_hold_apply()` (selective backlight), not this change.
+
+**Not checked:**
+
+- The race itself on the V1. Its window is shorter than ADB can time; the
+  host test covers it.
+- With eyes on the screen: whether the first frame after a wake looks right.
+
+**Still to confirm on the V1 (old build):**
+
+- The old build (`c15aa055…`) has a RAM-only recorder (`/tmp/rec.sh`). It
+  writes `lcd_unblanking`, `want_blank` and `done_blank` to
+  `/tmp/rec/state.log` every 2 s, reading them from `/proc/<pid>/mem` at
+  the addresses in that build's `rockbox.elf`.
+- During a freeze, `lcd_unblanking=1` with `want_blank=done_blank=0` would
+  prove the cause.
+- One power press off and one back on should also clear the freeze, since
+  the next real unblank clears the flag.
+
+**Flashed 2026-12-08, 21:59**, over ADB as in `docs/recovery.md`
+("Updating without the player").
+
+- Package: `work/firmware/v1.3/mod-rockbox-blankfix/v1.upt` (md5
+  `1efe5afb…`). Packed from stock 1.3 (`91fd8a5f…`) with `--patch
+  enable-adb --patch fast-boot --rockbox work/rockbox/build-v1`.
+- Battery was at 100 %. The md5 read back from the card matched before the
+  rename.
+- Rockbox was back about 35 s after the reboot.
+- Checked after boot:
+  - `/usr/bin/rockbox` md5 `7a2981ba…` matches the build tested from
+    `/tmp`.
+  - The launcher matches `tools/device/v1-launcher`.
+  - The boot flag reads `ota:kernel`.
+  - Rockbox runs 3 threads.
+  - `dmesg` has no `I/O error`.
+- Committed afterwards as patch 0006. Patches 0001 to 0006, applied with
+  `git am` to the pin in a scratch clone, rebuild `work/rockbox`'s exact
+  tree (`6ddc631f…`).
+- The recorder and `/tmp/blstate.sh` were lost on the reboot. The old
+  build they were made for is no longer on the V1.
+
