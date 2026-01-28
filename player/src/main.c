@@ -1,6 +1,7 @@
 /* V1 standalone player. Usage: player [CARD_ROOT]
  * Default card root: /usr/data/mnt/sd_0. Runs until SIGTERM or SIGINT. */
 #include <signal.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/select.h>
@@ -18,6 +19,13 @@
 #define DEFAULT_STATE "/usr/data/player"
 
 static volatile sig_atomic_t stop_requested;
+
+static long now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void on_signal(int sig)
 {
@@ -52,6 +60,7 @@ int main(int argc, char **argv)
 
     backlight_init();
     ui_init(root);
+    ui_mark(now_ms());   /* the screen timeout counts from the start, not from boot */
     /* Test hook: PLAYER_AUTOPLAY=1 presses play on the first entry at start. */
     const char *autoplay = getenv("PLAYER_AUTOPLAY");
     if (autoplay && autoplay[0] == '1')
@@ -68,13 +77,24 @@ int main(int argc, char **argv)
             if (fds[i] > maxfd)
                 maxfd = fds[i];
         }
-        struct timeval tv = {0, 500000};   /* repaint at least every 0.5 s */
+        /* Poll the engine 5x a second (faster while a key repeats); repaint on change. */
+        int wait = input_wait_ms();
+        int uw = ui_wait_ms(now_ms());
+        if (uw < wait)
+            wait = uw;
+        struct timeval tv = {0, wait * 1000};
         select(maxfd + 1, &rfds, NULL, NULL, &tv);
 
         action_t act;
-        while (input_read(&act))
+        while (input_read(&act)) {
+            ui_mark(now_ms());
+            ui_set_repeat(input_repeats());
             ui_action(act);
+        }
+        ui_tick(now_ms());
 
+        if (engine_advanced())
+            ui_track_advanced();
         if (engine_finished())
             ui_track_finished();
         if (ui_wants_draw()) {
@@ -83,6 +103,7 @@ int main(int argc, char **argv)
         }
     }
 
+    ui_shutdown();
     engine_halt();
     engine_shutdown();
     input_close();

@@ -1,10 +1,15 @@
-/* Drawing on the V1 screen (/dev/fb0), or on a memory buffer for host tests. */
+/* Drawing on the V1 screen (/dev/fb0), or on a memory buffer for host tests.
+ * Everything is drawn into a buffer in RAM; gfx_present() copies it to the
+ * panel in one go, so a repaint never shows half-drawn frames. */
 #ifndef PLAYER_GFX_H
 #define PLAYER_GFX_H
 
 #include <stdint.h>
 
-#define GFX_RGB(r, g, b) gfx_pack((r), (g), (b))
+#include "font_data.h"
+
+/* Colours are 0xRRGGBB everywhere; they are packed for the panel internally. */
+#define RGB(r, g, b) (((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 
 int gfx_open_device(const char *path);   /* device build only */
 int gfx_open_memory(int w, int h);       /* host tests: draws into RAM */
@@ -16,11 +21,26 @@ void gfx_present(void);
 int gfx_width(void);
 int gfx_height(void);
 
-uint32_t gfx_pack(unsigned r, unsigned g, unsigned b);
-void gfx_clear(uint32_t color);
-void gfx_rect(int x, int y, int w, int h, uint32_t color);
-/* Draws ASCII text, `scale` times the 5x7 size. Returns the x after the text. */
-int gfx_text(int x, int y, const char *s, uint32_t color, int scale);
+void gfx_clear(uint32_t rgb);
+void gfx_rect(int x, int y, int w, int h, uint32_t rgb);
+/* Filled rectangle with anti-aliased corners of radius r. */
+void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
+/* Filled anti-aliased circle centred on (cx, cy). */
+void gfx_circle(int cx, int cy, int r, uint32_t rgb);
+/* Filled triangle (anti-aliased edges), corners in pixel units. */
+void gfx_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t rgb);
+/* Vertical gradient from top to bottom colour, rounded corners of radius r. */
+void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom);
+
+/* UTF-8 text. y is the baseline. Text wider than max_w (if > 0) is cut and
+ * ends in an ellipsis. Returns the x after the text. */
+int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t rgb, int max_w);
+/* Width in pixels that gfx_text would use (without max_w). */
+int gfx_text_width(const font_t *f, const char *s);
+/* Byte length of the longest prefix of s (ending on a word boundary when
+ * possible) that fits in max_w. For wrapping text over lines. */
+int gfx_text_fit(const font_t *f, const char *s, int max_w);
+
 /* Writes the buffer as raw RGB565 little-endian (host tests only). */
 int gfx_dump_raw(const char *path);
 

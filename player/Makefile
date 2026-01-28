@@ -11,7 +11,7 @@ CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
 CPPFLAGS += -Isrc -Ithird_party
 OUT     ?= build/player
 
-CORE = src/decode.c src/vendor_impl.c src/font5x7.c src/gfx.c src/input.c \
+CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/backlight.c src/ui.c
 
 .PHONY: test device clean render

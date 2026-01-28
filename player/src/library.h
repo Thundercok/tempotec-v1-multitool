@@ -2,7 +2,7 @@
 #ifndef PLAYER_LIBRARY_H
 #define PLAYER_LIBRARY_H
 
-#define LIB_MAX 512        /* entries per folder; more are dropped (counted in lib_dropped) */
+#define LIB_MAX 4096       /* entries per folder; more are dropped (counted in lib_dropped) */
 #define LIB_NAME 128       /* names longer than this are cut */
 #define LIB_PATH 512
 
