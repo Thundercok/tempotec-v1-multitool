@@ -54,7 +54,14 @@ int main(int argc, char **argv)
     settings_set_dir(out);
     if (engine_start(10) != 0)
         return 1;
+    ui_splash("Reading the card\u2026");
+    shot(out, "0-splash");
     ui_init(root);
+
+    /* 0. A start opens Home; nothing to resume yet, cursor on Library. */
+    ui_draw();
+    shot(out, "0-home");
+    ui_action(ACT_PLAYPAUSE);
 
     /* 1. The card root: folders first, then files. */
     ui_draw();
@@ -144,6 +151,7 @@ int main(int argc, char **argv)
     settings_save_last("/elsewhere/x.flac");
     ui_init(root);
     check(strcmp(ui_dir(), root) == 0, "a path outside the root opens the root");
+    ui_action(ACT_PLAYPAUSE);                 /* Home: Library (nothing to resume) */
 
     /* Vietnamese names, a decomposed (NFD) file name, a long title. */
     ui_action(ACT_NEXT);
@@ -261,9 +269,12 @@ int main(int argc, char **argv)
     engine_halt();
     sleep_ms(100);
     ui_init(root);
-    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "17-home-resume");
+    ui_action(ACT_PLAYPAUSE);                 /* Home opens on Now Playing: resume */
     sleep_ms(200);
-    check(engine_elapsed_ms() >= 1500, "Play after a restart resumes the position");
+    check(engine_state() == ENG_PLAYING, "Play on Home after a restart resumes");
+    check(engine_elapsed_ms() >= 1500, "and from the saved position");
     engine_halt();
     engine_shutdown();
     gfx_close();

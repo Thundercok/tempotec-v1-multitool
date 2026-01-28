@@ -393,10 +393,39 @@ static void list_move(int *cur, int *tp, int n, int nrows, action_t a)
     dirty = 1;
 }
 
+/* Plays the track the last run stopped on, from where it was. */
+static int resume_last(void)
+{
+    if (!resume_path[0])
+        return 0;
+    char folder[LIB_PATH];
+    snprintf(folder, sizeof folder, "%s", resume_path);
+    char *slash = strrchr(folder, '/');
+    if (!slash)
+        return 0;
+    *slash = '\0';
+    if (strcmp(dir, folder) != 0) {
+        snprintf(dir, sizeof dir, "%s", folder);
+        reload(slash + 1);
+    }
+    load_folder_playlist();
+    for (int i = 0; i < nplist; i++) {
+        if (strcmp(plist[i].name, slash + 1) == 0) {
+            int pos;
+            build_order(i, &pos);
+            play_pos(pos);
+            return 1;
+        }
+    }
+    resume_path[0] = '\0';
+    return 0;
+}
+
 static void open_now(void)
 {
     if (pidx < 0) {
-        show_toast("Nothing is playing");
+        if (!resume_last())
+            show_toast("Nothing is playing");
         return;
     }
     if (mode != MODE_NOW)
@@ -698,7 +727,8 @@ void ui_init(const char *r)
     else
         opt_bright = 3;
     favs_load();
-    mode = MODE_BROWSE;
+    mode = MODE_HOME;       /* every start opens Home */
+    home_cursor = 0;
     pidx = -1;
     resume_path[0] = '\0';
 
@@ -716,9 +746,15 @@ void ui_init(const char *r)
             *slash = '\0';
             snprintf(dir, sizeof dir, "%s", last);
             reload(slash + 1);
+            if (nents > 0 && strcmp(ents[cursor].name, slash + 1) == 0) {
+                home_cursor = 1;   /* Now Playing tile: Play resumes */
+                return;
+            }
+            resume_path[0] = '\0';   /* the track is gone */
             if (nents > 0)
                 return;
         }
+        resume_path[0] = '\0';
         snprintf(dir, sizeof dir, "%s", root);
     }
     reload(NULL);
@@ -1348,6 +1384,20 @@ static void draw_home(void)
         mmss(e, sizeof e, engine_elapsed_ms());
         text_right(&font_g9, hx + hw - 10, hy + 26, e, C_SECOND);
         text_right(&font_g7, hx + hw - 10, hy + 44, cur_codec, C_MUTED);
+    } else if (resume_path[0]) {
+        text_at(&font_g7, hx + 10, hy + 8, "RESUME", C_FG, 0);
+        char title[LIB_PATH];
+        strip_ext(title, sizeof title, base_name(resume_path));
+        text_at(&font_g11b, hx + 10, hy + 22, title, C_FG, 128);
+        char folder[LIB_PATH];
+        snprintf(folder, sizeof folder, "%s", resume_path);
+        char *sl = strrchr(folder, '/');
+        if (sl)
+            *sl = '\0';
+        text_at(&font_g9, hx + 10, hy + 44, base_name(folder), C_FG, 120);
+        char e[16];
+        mmss(e, sizeof e, resume_ms);
+        text_right(&font_g9, hx + hw - 10, hy + 26, e, C_SECOND);
     } else {
         text_at(&font_g7, hx + 10, hy + 8, "READY", C_FG, 0);
         text_at(&font_g11b, hx + 10, hy + 22, "Nothing playing", C_FG, 128);
@@ -1359,6 +1409,8 @@ static void draw_home(void)
     snprintf(subs[0], sizeof subs[0], "%s", strcmp(dir, root) == 0 ? "Card" : base_name(dir));
     if (pidx >= 0)
         snprintf(subs[1], sizeof subs[1], "%d of %d", pidx + 1, nplist);
+    else if (resume_path[0])
+        snprintf(subs[1], sizeof subs[1], "Resume");
     else
         snprintf(subs[1], sizeof subs[1], "Stopped");
     snprintf(subs[2], sizeof subs[2], "%d track%s", nfav, nfav == 1 ? "" : "s");
@@ -1606,6 +1658,26 @@ static void draw_now(void)
     char nt[LIB_PATH];
     next_title(nt, sizeof nt);
     text_at(&font_g9, 40, 303, nt, C_DIM, vx - 48);
+}
+
+/* Start screen, shown while the card is read. */
+void ui_splash(const char *status)
+{
+    gfx_clear(C_BG);
+    for (int y = 0; y < SCREEN_H; y += 3)
+        gfx_rect(0, y, SCREEN_W, 1, C_CAVITY);
+    text_at(&font_g9, 18, 62, "TEMPOTEC", C_MUTED, 0);
+    ribbon(0, 84, 196, 96, 0.3f, C_ACCENT);
+    slash(204 + 29, 84, 4, 96, 0.3f, C_SECOND);
+    slash(214 + 29, 84, 2, 96, 0.3f, C_HAIR);
+    /* "V1" in Galmuri Bold, each pixel 6x6. */
+    gfx_text_scaled(&font_g11b, 18, 84 + 12 + font_g11b.ascent * 6 - 8, "V1", C_FG, 6);
+    text_at(&font_g7, 120, 160, "RELOAD", C_FG, 0);
+    text_at(&font_g9, 18, 194, "Standalone player", C_FG, 0);
+    text_at(&font_g7, 18, 212, "FLAC \u00b7 MP3 \u00b7 DUAL CS43131", C_DIM, 0);
+    gfx_rect(18, 286, 204, 2, C_TRACK);
+    gfx_rect(18, 286, 68, 2, C_ACCENT);
+    text_at(&font_g9, 18, 294, status, C_MUTED, 204);
 }
 
 /* A short message over the bottom of any screen. */

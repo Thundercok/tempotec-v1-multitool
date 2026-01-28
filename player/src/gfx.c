@@ -430,6 +430,24 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
     return x;
 }
 
+int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t c, int scale)
+{
+    while (*s) {
+        const font_t *gf;
+        const font_glyph_t *g = find(f, next_char(&s), &gf);
+        if (!g)
+            continue;
+        const uint8_t *bits = gf->bits + g->off;
+        int rowbytes = (g->w + 7) / 8;
+        for (int r = 0; r < g->h; r++)
+            for (int i = 0; i < g->w; i++)
+                if (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7)))
+                    gfx_rect(x + (g->xoff + i) * scale, y + (g->yoff + r) * scale, scale, scale, c);
+        x += g->adv * scale;
+    }
+    return x;
+}
+
 int gfx_dump_raw(const char *path)
 {
     FILE *f = fopen(path, "wb");
