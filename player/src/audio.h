@@ -10,5 +10,12 @@ int audio_open(unsigned rate, unsigned channels);
 /* Writes interleaved S16 frames, blocking until they are queued. */
 int audio_write(const int16_t *buf, unsigned frames);
 void audio_close(void);
+/* Device: sets the DAC output port to headphones, unmutes, DSD off. Call once
+ * before the first audio_open. Host: does nothing. */
+void audio_init(void);
+/* Sets the DAC volume to `step` of `max` (0 mutes). Returns 1 if the hardware
+ * took it (the caller then leaves the samples alone), 0 if the caller must
+ * scale the samples itself. */
+int audio_set_volume(int step, int max);
 
 #endif
