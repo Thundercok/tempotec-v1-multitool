@@ -10,8 +10,13 @@ typedef enum {
     ACT_BACK,       /* browser: parent folder; player: back to browser */
     ACT_POWER,      /* browser: as ACT_BACK; player: screen off, or on again */
     ACT_VOL_UP,
-    ACT_VOL_DOWN
+    ACT_VOL_DOWN,
+    ACT_PLAY_HOLD   /* Play held PLAY_HOLD_MS: add or remove a favourite */
 } action_t;
+
+/* Play acts on release; held this long it is ACT_PLAY_HOLD instead, sent
+ * while still held. */
+#define PLAY_HOLD_MS 700
 
 /* Power is released after `held_ms`: a hold of POWER_HOLD_MS or more is
  * ACT_BACK (to the browser), a short press is ACT_POWER (screen off or on). */
@@ -25,5 +30,11 @@ int input_fds(int *out, int max);
 /* Reads pending key events. Returns 1 and sets *act if one is an action. */
 int input_read(action_t *act);
 void input_close(void);
+/* Holding Next, Prev or a volume key repeats it (software repeat, so it does
+ * not depend on the drivers). input_repeats() is 0 for the action that came
+ * from a press, and counts up for each repeat of a held key. */
+int input_repeats(void);
+/* How long main may sleep in select() before input_read() is due again. */
+int input_wait_ms(void);
 
 #endif

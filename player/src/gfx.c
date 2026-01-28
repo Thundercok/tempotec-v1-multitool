@@ -1,5 +1,6 @@
 #include "gfx.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,40 +13,27 @@
 #include <unistd.h>
 #endif
 
-#include "font5x7.h"
+/* The drawing buffer is 0xRRGGBB per pixel; the panel is packed on present. */
+static inline unsigned dither(unsigned v, unsigned bits, int x, int y);
+static uint32_t *buf;
+static int W, H;
 
-typedef struct {
-    uint8_t *base;      /* first visible pixel */
-    int w, h, stride;   /* stride in bytes */
-    int bpp;            /* bits per pixel: 16 */
-    unsigned rl, ro, gl, go, bl, bo; /* channel lengths and offsets */
-    size_t len;         /* mapped length */
-    int fd;             /* device fd, or -1 */
-    int mapped;         /* 1 if base came from mmap, 0 if calloc */
-} surface_t;
-
-static surface_t s = {0};
-
-static void set_rgb565_layout(void)
-{
-    s.bpp = 16;
-    s.rl = 5; s.ro = 11;
-    s.gl = 6; s.go = 5;
-    s.bl = 5; s.bo = 0;
-}
+/* Panel (device only). */
+static uint8_t *fb;
+static int fb_fd = -1;
+#ifdef PLAYER_DEVICE
+static size_t fb_len;
+static int fb_stride;
+static unsigned rl, ro, gl, go, bl, bo;
+#endif
 
 int gfx_open_memory(int w, int h)
 {
     gfx_close();
-    set_rgb565_layout();
-    s.w = w;
-    s.h = h;
-    s.stride = w * 2;
-    s.len = (size_t)s.stride * (size_t)h;
-    s.base = calloc(1, s.len);
-    s.fd = -1;
-    s.mapped = 0;
-    return s.base ? 0 : -1;
+    W = w;
+    H = h;
+    buf = calloc((size_t)w * h, sizeof *buf);
+    return buf ? 0 : -1;
 }
 
 #ifdef PLAYER_DEVICE
@@ -58,8 +46,7 @@ int gfx_open_device(const char *path)
     struct fb_var_screeninfo var;
     struct fb_fix_screeninfo fix;
     if (ioctl(fd, FBIOGET_VSCREENINFO, &var) != 0 ||
-        ioctl(fd, FBIOGET_FSCREENINFO, &fix) != 0 ||
-        var.bits_per_pixel != 16) {
+        ioctl(fd, FBIOGET_FSCREENINFO, &fix) != 0 || var.bits_per_pixel != 16) {
         close(fd);
         return -1;
     }
@@ -68,18 +55,43 @@ int gfx_open_device(const char *path)
         close(fd);
         return -1;
     }
-    s.bpp = 16;
-    s.rl = var.red.length;   s.ro = var.red.offset;
-    s.gl = var.green.length; s.go = var.green.offset;
-    s.bl = var.blue.length;  s.bo = var.blue.offset;
-    s.w = (int)var.xres;
-    s.h = (int)var.yres;
-    s.stride = (int)fix.line_length;
-    s.base = m;
-    s.len = fix.smem_len;
-    s.fd = fd;
-    s.mapped = 1;
+    rl = var.red.length;   ro = var.red.offset;
+    gl = var.green.length; go = var.green.offset;
+    bl = var.blue.length;  bo = var.blue.offset;
+    W = (int)var.xres;
+    H = (int)var.yres;
+    buf = calloc((size_t)W * H, sizeof *buf);
+    if (!buf) {
+        munmap(m, fix.smem_len);
+        close(fd);
+        return -1;
+    }
+    fb = m;
+    fb_len = fix.smem_len;
+    fb_fd = fd;
+    fb_stride = (int)fix.line_length;
     return 0;
+}
+
+void gfx_present(void)
+{
+    if (fb_fd < 0)
+        return;
+    for (int y = 0; y < H; y++) {
+        uint16_t *row = (uint16_t *)(fb + (size_t)y * fb_stride);
+        const uint32_t *src = buf + (size_t)y * W;
+        for (int x = 0; x < W; x++) {
+            uint32_t c = src[x];
+            row[x] = (uint16_t)(dither((c >> 16) & 0xFF, rl, x, y) << ro |
+                                dither((c >> 8) & 0xFF, gl, x, y) << go |
+                                dither(c & 0xFF, bl, x, y) << bo);
+        }
+    }
+    struct fb_var_screeninfo var;
+    if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &var) != 0)
+        return;
+    var.yoffset = 0;
+    ioctl(fb_fd, FBIOPAN_DISPLAY, &var);
 }
 #else
 int gfx_open_device(const char *path)
@@ -87,84 +99,333 @@ int gfx_open_device(const char *path)
     (void)path;
     return -1;
 }
-#endif
 
-#ifdef PLAYER_DEVICE
-void gfx_present(void)
-{
-    if (s.fd < 0)
-        return;
-    struct fb_var_screeninfo var;
-    if (ioctl(s.fd, FBIOGET_VSCREENINFO, &var) != 0)
-        return;
-    var.yoffset = 0;
-    ioctl(s.fd, FBIOPAN_DISPLAY, &var);
-}
-#else
 void gfx_present(void) {}
 #endif
 
 void gfx_close(void)
 {
-    if (s.mapped) {
 #ifdef PLAYER_DEVICE
-        munmap(s.base, s.len);
-        close(s.fd);
-#endif
-    } else {
-        free(s.base);
+    if (fb_fd >= 0) {
+        munmap(fb, fb_len);
+        close(fb_fd);
     }
-    memset(&s, 0, sizeof s);
-    s.fd = -1;
+#endif
+    fb = NULL;
+    fb_fd = -1;
+    free(buf);
+    buf = NULL;
+    W = H = 0;
 }
 
-int gfx_width(void) { return s.w; }
-int gfx_height(void) { return s.h; }
+int gfx_width(void) { return W; }
+int gfx_height(void) { return H; }
 
-uint32_t gfx_pack(unsigned r, unsigned g, unsigned b)
+/* ---- pixels ---- */
+
+/* 4x4 ordered dither, so gradients do not band on the 16-bit panel. */
+static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+static inline unsigned dither(unsigned v, unsigned bits, int x, int y)
 {
-    /* Scale each 8-bit channel to the panel's channel width. */
-    uint32_t pr = r >> (8 - s.rl);
-    uint32_t pg = g >> (8 - s.gl);
-    uint32_t pb = b >> (8 - s.bl);
-    return (pr << s.ro) | (pg << s.go) | (pb << s.bo);
+    unsigned step = 1u << (8 - bits);
+    unsigned add = bayer[y & 3][x & 3] * step / 16;
+    v += add;
+    return (v > 255 ? 255 : v) >> (8 - bits);
 }
 
-static void put(int x, int y, uint32_t c)
+static inline void put(int x, int y, uint32_t c)
 {
-    uint16_t *p = (uint16_t *)(s.base + (size_t)y * s.stride + (size_t)x * 2);
-    *p = (uint16_t)c;
+    if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H)
+        buf[(size_t)y * W + x] = c;
 }
 
-void gfx_rect(int x, int y, int w, int h, uint32_t color)
+/* Blends c over the pixel with coverage a (0..255). */
+static inline void blend(int x, int y, uint32_t c, unsigned a)
 {
-    if (!s.base)
+    if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || a == 0)
         return;
-    int x0 = x < 0 ? 0 : x;
-    int y0 = y < 0 ? 0 : y;
-    int x1 = (x + w > s.w) ? s.w : x + w;
-    int y1 = (y + h > s.h) ? s.h : y + h;
+    uint32_t *p = &buf[(size_t)y * W + x];
+    if (a >= 255) {
+        *p = c;
+        return;
+    }
+    uint32_t d = *p;
+    unsigned r = (((c >> 16) & 0xFF) * a + ((d >> 16) & 0xFF) * (255 - a)) / 255;
+    unsigned g = (((c >> 8) & 0xFF) * a + ((d >> 8) & 0xFF) * (255 - a)) / 255;
+    unsigned b = ((c & 0xFF) * a + (d & 0xFF) * (255 - a)) / 255;
+    *p = r << 16 | g << 8 | b;
+}
+
+void gfx_rect(int x, int y, int w, int h, uint32_t c)
+{
+    if (!buf)
+        return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
     for (int yy = y0; yy < y1; yy++)
         for (int xx = x0; xx < x1; xx++)
-            put(xx, yy, color);
+            buf[(size_t)yy * W + xx] = c;
 }
 
-void gfx_clear(uint32_t color)
+void gfx_clear(uint32_t c)
 {
-    gfx_rect(0, 0, s.w, s.h, color);
+    gfx_rect(0, 0, W, H, c);
 }
 
-int gfx_text(int x, int y, const char *str, uint32_t color, int scale)
+/* Coverage of pixel (px, py) by a disc at (cx, cy) of radius r, 0..255. */
+static unsigned disc_cov(float px, float py, float cx, float cy, float r)
 {
-    for (const char *c = str; *c; c++) {
-        const uint8_t *g = font_glyph(*c);
-        for (int col = 0; col < 5; col++) {
-            for (int row = 0; row < 7; row++) {
-                if (g[col] & (1u << row))
-                    gfx_rect(x + col * scale, y + row * scale, scale, scale, color);
-            }
+    float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
+    float d = sqrtf(dx * dx + dy * dy);
+    float cov = r + 0.5f - d;
+    if (cov <= 0)
+        return 0;
+    if (cov >= 1)
+        return 255;
+    return (unsigned)(cov * 255);
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, int num, int den)
+{
+    if (den <= 0)
+        return a;
+    unsigned r = (((a >> 16) & 0xFF) * (den - num) + ((b >> 16) & 0xFF) * num) / den;
+    unsigned g = (((a >> 8) & 0xFF) * (den - num) + ((b >> 8) & 0xFF) * num) / den;
+    unsigned bl_ = ((a & 0xFF) * (den - num) + (b & 0xFF) * num) / den;
+    return r << 16 | g << 8 | bl_;
+}
+
+void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom)
+{
+    if (!buf || w <= 0 || h <= 0)
+        return;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (int yy = 0; yy < h; yy++) {
+        uint32_t c = top == bottom ? top : mix(top, bottom, yy, h - 1);
+        for (int xx = 0; xx < w; xx++) {
+            float cx = -1, cy = -1;
+            if (xx < r) cx = (float)r;
+            else if (xx >= w - r) cx = (float)(w - r);
+            if (yy < r) cy = (float)r;
+            else if (yy >= h - r) cy = (float)(h - r);
+            if (cx >= 0 && cy >= 0)
+                blend(x + xx, y + yy, c, disc_cov((float)xx, (float)yy, cx, cy, (float)r));
+            else
+                put(x + xx, y + yy, c);
         }
-        x += 6 * scale;
+    }
+}
+
+void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t c)
+{
+    gfx_round_gradient(x, y, w, h, r, c, c);
+}
+
+void gfx_circle(int cx, int cy, int r, uint32_t c)
+{
+    for (int y = cy - r - 1; y <= cy + r + 1; y++)
+        for (int x = cx - r - 1; x <= cx + r + 1; x++)
+            blend(x, y, c, disc_cov((float)x, (float)y, cx + 0.5f, cy + 0.5f, (float)r));
+}
+
+static float edge(float ax, float ay, float bx, float by, float px, float py)
+{
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+void gfx_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c)
+{
+    if (edge(x0, y0, x1, y1, x2, y2) < 0) {   /* make the winding positive */
+        float tx = x1, ty = y1;
+        x1 = x2; y1 = y2; x2 = tx; y2 = ty;
+    }
+    int minx = (int)floorf(fminf(x0, fminf(x1, x2))), maxx = (int)ceilf(fmaxf(x0, fmaxf(x1, x2)));
+    int miny = (int)floorf(fminf(y0, fminf(y1, y2))), maxy = (int)ceilf(fmaxf(y0, fmaxf(y1, y2)));
+    for (int y = miny; y <= maxy; y++) {
+        for (int x = minx; x <= maxx; x++) {
+            int hits = 0;   /* 4x4 samples per pixel */
+            for (int sy = 0; sy < 4; sy++) {
+                for (int sx = 0; sx < 4; sx++) {
+                    float px = x + (sx + 0.5f) / 4, py = y + (sy + 0.5f) / 4;
+                    if (edge(x0, y0, x1, y1, px, py) >= 0 && edge(x1, y1, x2, y2, px, py) >= 0 &&
+                        edge(x2, y2, x0, y0, px, py) >= 0)
+                        hits++;
+                }
+            }
+            blend(x, y, c, (unsigned)hits * 255 / 16);
+        }
+    }
+}
+
+/* ---- text ---- */
+
+/* Decodes one UTF-8 sequence; bad bytes give U+FFFD and advance by one. */
+static int32_t utf8_next(const char **ps)
+{
+    const unsigned char *s = (const unsigned char *)*ps;
+    int32_t cp;
+    int n;
+    if (s[0] < 0x80) { cp = s[0]; n = 1; }
+    else if ((s[0] & 0xE0) == 0xC0) { cp = s[0] & 0x1F; n = 2; }
+    else if ((s[0] & 0xF0) == 0xE0) { cp = s[0] & 0x0F; n = 3; }
+    else if ((s[0] & 0xF8) == 0xF0) { cp = s[0] & 0x07; n = 4; }
+    else { *ps += 1; return 0xFFFD; }
+    for (int i = 1; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) { *ps += 1; return 0xFFFD; }
+        cp = cp << 6 | (s[i] & 0x3F);
+    }
+    *ps += n;
+    return cp;
+}
+
+/* Combining marks, and Hangul vowel/final jamo (macOS splits syllables). */
+static int is_mark(int32_t cp)
+{
+    return (cp >= 0x300 && cp <= 0x36F) || (cp >= 0x1161 && cp <= 0x1175) ||
+           (cp >= 0x11A8 && cp <= 0x11C2);
+}
+
+static int32_t compose(int32_t base, int32_t mark)
+{
+    /* Hangul: leading + vowel, then syllable + final (Unicode 3.12). */
+    if (base >= 0x1100 && base <= 0x1112 && mark >= 0x1161 && mark <= 0x1175)
+        return 0xAC00 + ((base - 0x1100) * 21 + (mark - 0x1161)) * 28;
+    if (base >= 0xAC00 && base <= 0xD7A3 && (base - 0xAC00) % 28 == 0 && mark >= 0x11A8 &&
+        mark <= 0x11C2)
+        return base + (mark - 0x11A7);
+    int lo = 0, hi = font_npairs - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        const font_pair_t *p = &font_pairs[m];
+        if (p->base == base && p->mark == mark)
+            return p->composed;
+        if (p->base < base || (p->base == base && p->mark < mark))
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return -1;
+}
+
+static const font_glyph_t *glyph(const font_t *f, int32_t cp)
+{
+    int lo = 0, hi = f->count - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (f->glyphs[m].cp == cp)
+            return &f->glyphs[m];
+        if (f->glyphs[m].cp < cp)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return NULL;
+}
+
+/* Reads the next character to show: composes following combining marks into
+ * it where the font has the result, and drops marks it cannot show. */
+static int32_t next_char(const char **ps)
+{
+    int32_t cp = utf8_next(ps);
+    for (;;) {
+        const char *peek = *ps;
+        if (!*peek)
+            break;
+        int32_t m = utf8_next(&peek);
+        if (!is_mark(m))
+            break;
+        int32_t c = compose(cp, m);
+        if (c >= 0)
+            cp = c;
+        *ps = peek;
+    }
+    return cp;
+}
+
+/* The glyph for cp from f or its fallback faces (*pf: the face it came
+ * from), else '?' from f. */
+static const font_glyph_t *find(const font_t *f, int32_t cp, const font_t **pf)
+{
+    for (const font_t *t = f; t; t = t->fallback) {
+        const font_glyph_t *g = glyph(t, cp);
+        if (g) {
+            *pf = t;
+            return g;
+        }
+    }
+    *pf = f;
+    return glyph(f, '?');
+}
+
+static void draw_glyph(const font_t *f, const font_glyph_t *g, int x, int y, uint32_t c)
+{
+    const uint8_t *bits = f->bits + g->off;
+    int rowbytes = (g->w + 7) / 8;
+    for (int r = 0; r < g->h; r++)
+        for (int i = 0; i < g->w; i++)
+            if (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7)))
+                put(x + g->xoff + i, y + g->yoff + r, c);
+}
+
+int gfx_text_width(const font_t *f, const char *s)
+{
+    int w = 0;
+    while (*s) {
+        const font_t *gf;
+        const font_glyph_t *g = find(f, next_char(&s), &gf);
+        if (g)
+            w += g->adv;
+    }
+    return w;
+}
+
+int gfx_text_fit(const font_t *f, const char *s, int max_w)
+{
+    const char *start = s, *last_space = NULL;
+    int w = 0;
+    while (*s) {
+        const char *before = s;
+        int32_t cp = next_char(&s);
+        const font_t *gf;
+        const font_glyph_t *g = find(f, cp, &gf);
+        int adv = g ? g->adv : 0;
+        if (w + adv > max_w) {
+            if (last_space && last_space > start)
+                return (int)(last_space - start);
+            return (int)(before - start);
+        }
+        if (cp == ' ')
+            last_space = before;
+        w += adv;
+    }
+    return (int)(s - start);
+}
+
+int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w)
+{
+    const font_t *ef;
+    const font_glyph_t *ell = find(f, 0x2026, &ef);
+    if (ell && ef == f && glyph(f, 0x2026) == NULL)
+        ell = NULL;   /* find() gave '?': no ellipsis in any face */
+    int cut_w = -1;   /* stop drawing past this width and add the ellipsis */
+    if (max_w > 0 && gfx_text_width(f, s) > max_w)
+        cut_w = max_w - (ell ? ell->adv : 0);
+    int x0 = x;
+    while (*s) {
+        const font_t *gf;
+        const font_glyph_t *g = find(f, next_char(&s), &gf);
+        if (!g)
+            continue;
+        if (cut_w >= 0 && x - x0 + g->adv > cut_w)
+            break;
+        draw_glyph(gf, g, x, y, c);
+        x += g->adv;
+    }
+    if (cut_w >= 0 && ell) {
+        draw_glyph(ef, ell, x, y, c);
+        x += ell->adv;
     }
     return x;
 }
@@ -174,9 +435,13 @@ int gfx_dump_raw(const char *path)
     FILE *f = fopen(path, "wb");
     if (!f)
         return -1;
-    for (int y = 0; y < s.h; y++) {
-        size_t n = (size_t)s.w * 2;
-        if (fwrite(s.base + (size_t)y * s.stride, 1, n, f) != n) {
+    for (size_t i = 0; i < (size_t)W * H; i++) {
+        uint32_t c = buf[i];
+        int x = (int)(i % W), y = (int)(i / W);
+        uint16_t v = (uint16_t)(dither((c >> 16) & 0xFF, 5, x, y) << 11 |
+                                dither((c >> 8) & 0xFF, 6, x, y) << 5 | dither(c & 0xFF, 5, x, y));
+        unsigned char b[2] = {(unsigned char)(v & 0xFF), (unsigned char)(v >> 8)};
+        if (fwrite(b, 1, 2, f) != 2) {
             fclose(f);
             return -1;
         }
