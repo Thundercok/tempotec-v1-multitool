@@ -52,6 +52,23 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   visualiser.
 - Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
 
+## 2026-12-09: artists split ("A & B", "feat.")
+
+- A track is listed under each artist its tag names: "A & B", "A, B",
+  "A feat. B", "A (feat. B)", "A / B", "A/B", "A x B", "A vs. B", "A; B".
+- Not split:
+  - inside brackets ("CAROLE & TUESDAY (Vo. A & B)");
+  - before "Jr." / "Sr.";
+  - "K/DA", "HUNTR/X" (a bare "/" needs 3+ characters on both sides);
+  - "Lil Nas X" (only a lower-case " x " splits);
+  - a short list of band names ("Earth, Wind & Fire", "Simon & Garfunkel").
+- The split is done when the lists are built; the index keeps the full tag.
+- Tags are kept up to 256 bytes (was 96, which cut long artist lists).
+  The index file has a version line now; an older one is read again once.
+- Tests: 12 real tags from the card, and a three-artist fixture track.
+- On the V1 (2026-12-09 16:40): 970 artists, each a single name; before,
+  894 entries, many of them "A & B & C" strings. Re-read of 2171 files ~30 s.
+
 ## 2026-12-09: Artists, Albums, saved queue, faster start
 
 - Home: the Now Playing card is item 0 and can be selected (sky frame).
