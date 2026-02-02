@@ -62,10 +62,29 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   squashfs) mounts FAT only. The player now mounts the card itself when
   nothing is mounted at the root: exfat (`iocharset=utf8`, then no
   options), then vfat. The kernel lists exfat in `/proc/filesystems`.
-  **Not yet tried with an exFAT card in the V1.** With one, the boot
-  script first waits its 10 s for a FAT mount.
+  The boot script first waits its 10 s for a FAT mount.
 - `tools/device/v1-player-launcher` also tries exfat now, for the next
   firmware build; the V1 still runs the old copy.
+
+## 2026-12-09: 256 GB exFAT card, files over 2 GiB
+
+Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
+
+- After a reboot, the boot script's FAT mounts failed. The player mounted
+  `/dev/mmcblk0p1` as exfat (`iocharset=utf8`).
+- First index: 2809 tracks; Home showed 1149 artists, 1054 albums.
+- The 325 macOS `._` files are skipped (names starting with ".").
+- 397 FLACs with NFD (decomposed) Vietnamese names are indexed and decode.
+- A 2.48 GB FLAC (3 h 25 min) was missing: the 32-bit build could not
+  `stat` or open files over 2 GiB. Fixes:
+  - built with `-D_FILE_OFFSET_BITS=64`;
+  - FLAC opened with our own read/seek/tell callbacks (dr_flac's use `ftell`);
+  - MP3 size and seek use `off_t`.
+- After the fix: 2810 tracks. The 2.48 GB file opens, and seeks to 10%,
+  50% and 95% return sound (0.18 s in all).
+- Card read 25 ms; Home 251 ms after start.
+- Not yet checked: a hot swap with no reboot. The old mount goes stale
+  ("Directory bread failed"), so reboot after changing cards.
 
 ## 2026-12-09: artists split ("A & B", "feat.")
 
