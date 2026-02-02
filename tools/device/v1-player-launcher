@@ -15,6 +15,10 @@ PL_MOUNT=${PL_MOUNT:-mount}
 PL_MOUNTS=${PL_MOUNTS:-/proc/mounts}
 # The options hiby_player's mount had (read from `mount` on the V1, 2026-12-04).
 PL_OPTS=${PL_OPTS:-rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro}
+# exFAT cards (most cards over 32 GB come formatted so). The kernel lists
+# exfat in /proc/filesystems (checked 2026-12-09); "rw" alone if it refuses
+# the charset option.
+PL_EXFAT_OPTS=${PL_EXFAT_OPTS:-rw,relatime,iocharset=utf8}
 PL_LOG=${PL_LOG:-/tmp/v1-player-launcher.log}
 
 log() { echo "v1-player-launcher: $*" | tee -a "$PL_LOG" >&2; }
@@ -30,8 +34,13 @@ mount_card() {
     for dev in $PL_DEVS; do
       [ -e "$dev" ] || continue
       if $PL_MOUNT -t vfat -o "$PL_OPTS" "$dev" "$PL_CARD" 2>>"$PL_LOG"; then
-        log "mounted $dev at $PL_CARD"; return 0
+        log "mounted $dev (vfat) at $PL_CARD"; return 0
       fi
+      for o in "$PL_EXFAT_OPTS" rw; do
+        if $PL_MOUNT -t exfat -o "$o" "$dev" "$PL_CARD" 2>>"$PL_LOG"; then
+          log "mounted $dev (exfat, $o) at $PL_CARD"; return 0
+        fi
+      done
     done
     [ $i -ge "$PL_CARD_WAIT" ] && break
     sleep 1; i=$((i + 1))
