@@ -593,7 +593,7 @@ static void open_now(void)
  * index arrives. Filters are copies of names, so they survive that. */
 
 typedef struct {
-    int rep;      /* a track of the group; -1: the "All tracks" row */
+    int rep;      /* artists: a credit; albums: a track, -1 for "All tracks" */
     int count;    /* tracks */
     int sub;      /* artists: albums; albums: 1 if several artists */
 } grp_t;
@@ -614,13 +614,71 @@ static const idx_track_t *ix(int i)
     return &index_get()->t[i];
 }
 
-static int cmp_artist(const void *a, const void *b)
+/* Credits: one (artist name, track) pair for each artist a track names,
+ * so "A & B" lists the track under A and under B. Names are offsets into
+ * one buffer, which grows. */
+typedef struct {
+    int name;
+    int id;
+} credit_t;
+static credit_t *cred;
+static int ncred, cred_cap;
+static char *cnames;
+static size_t cn_len, cn_cap;
+
+static const char *cname(int c)
 {
-    const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
-    int c = strcasecmp(x->artist, y->artist);
+    return cnames + cred[c].name;
+}
+
+static int add_credit(const char *name, int id)
+{
+    size_t l = strlen(name) + 1;
+    if (cn_len + l > cn_cap) {
+        size_t nc = cn_cap ? cn_cap * 2 : 65536;
+        while (nc < cn_len + l)
+            nc *= 2;
+        char *p = realloc(cnames, nc);
+        if (!p)
+            return -1;
+        cnames = p;
+        cn_cap = nc;
+    }
+    if (ncred == cred_cap) {
+        int nc = cred_cap ? cred_cap * 2 : 4096;
+        credit_t *p = realloc(cred, (size_t)nc * sizeof *p);
+        if (!p)
+            return -1;
+        cred = p;
+        cred_cap = nc;
+    }
+    memcpy(cnames + cn_len, name, l);
+    cred[ncred++] = (credit_t){(int)cn_len, id};
+    cn_len += l;
+    return 0;
+}
+
+static int cmp_credit(const void *a, const void *b)
+{
+    const credit_t *p = a, *q = b;
+    int c = strcasecmp(cnames + p->name, cnames + q->name);
     if (!c)
-        c = strcasecmp(x->album, y->album);
-    return c ? c : strcmp(x->path, y->path);
+        c = strcasecmp(ix(p->id)->album, ix(q->id)->album);
+    return c ? c : strcmp(ix(p->id)->path, ix(q->id)->path);
+}
+
+static void build_credits(void)
+{
+    const idx_t *x = index_get();
+    static char names[ARTIST_SPLIT_MAX][ARTIST_NAME];
+    ncred = 0;
+    cn_len = 0;
+    for (int i = 0; i < x->n; i++) {
+        int k = artist_split(x->t[i].artist, names, ARTIST_SPLIT_MAX);
+        for (int j = 0; j < k; j++)
+            add_credit(names[j], i);
+    }
+    qsort(cred, (size_t)ncred, sizeof cred[0], cmp_credit);
 }
 
 static int cmp_album(const void *a, const void *b)
@@ -636,12 +694,21 @@ static int select_ids(const char *artist, const char *album, int *out)
 {
     const idx_t *x = index_get();
     int n = 0;
-    for (int i = 0; i < x->n; i++) {
-        if (artist[0] && strcasecmp(x->t[i].artist, artist) != 0)
-            continue;
-        if (album[0] && strcasecmp(x->t[i].album, album) != 0)
-            continue;
-        out[n++] = i;
+    if (artist[0]) {
+        /* Credits are sorted by name, and a track names an artist once. */
+        for (int c = 0; c < ncred; c++) {
+            if (strcasecmp(cname(c), artist) != 0)
+                continue;
+            if (album[0] && strcasecmp(ix(cred[c].id)->album, album) != 0)
+                continue;
+            out[n++] = cred[c].id;
+        }
+    } else {
+        for (int i = 0; i < x->n; i++) {
+            if (album[0] && strcasecmp(x->t[i].album, album) != 0)
+                continue;
+            out[n++] = i;
+        }
     }
     qsort(out, (size_t)n, sizeof out[0], cmp_album);
     return n;
@@ -649,19 +716,15 @@ static int select_ids(const char *artist, const char *album, int *out)
 
 static void build_artists(void)
 {
-    const idx_t *x = index_get();
-    for (int i = 0; i < x->n; i++)
-        v_ids[i] = i;
-    qsort(v_ids, (size_t)x->n, sizeof v_ids[0], cmp_artist);
+    build_credits();
     nart = 0;
-    for (int k = 0; k < x->n; k++) {
-        const idx_track_t *t = ix(v_ids[k]);
-        if (nart && strcasecmp(ix(art[nart - 1].rep)->artist, t->artist) == 0) {
+    for (int c = 0; c < ncred; c++) {
+        if (nart && strcasecmp(cname(art[nart - 1].rep), cname(c)) == 0) {
             art[nart - 1].count++;
-            if (strcasecmp(ix(v_ids[k - 1])->album, t->album) != 0)
+            if (strcasecmp(ix(cred[c - 1].id)->album, ix(cred[c].id)->album) != 0)
                 art[nart - 1].sub++;
-        } else {
-            art[nart++] = (grp_t){v_ids[k], 1, 1};
+        } else if (nart < IDX_MAX) {
+            art[nart++] = (grp_t){c, 1, 1};
         }
     }
 }
@@ -741,7 +804,7 @@ static void artists_action(action_t a)
         break;
     case ACT_PLAYPAUSE:
         if (nart)
-            open_albums(ix(art[art_cursor].rep)->artist, MODE_ARTISTS);
+            open_albums(cname(art[art_cursor].rep), MODE_ARTISTS);
         break;
     case ACT_BACK:
         mode = MODE_HOME;
@@ -1050,7 +1113,7 @@ static int menu_open(void)
     case MODE_ARTISTS:
         if (!nart)
             return 0;
-        snprintf(menu_artist, sizeof menu_artist, "%s", ix(art[art_cursor].rep)->artist);
+        snprintf(menu_artist, sizeof menu_artist, "%s", cname(art[art_cursor].rep));
         menu_album[0] = '\0';
         snprintf(menu_path, sizeof menu_path, "%s", menu_artist);
         menu_group = 1;
@@ -1386,7 +1449,7 @@ const char *ui_cursor_name(void)
 {
     switch (mode) {
     case MODE_ARTISTS:
-        return nart ? ix(art[art_cursor].rep)->artist : "";
+        return nart ? cname(art[art_cursor].rep) : "";
     case MODE_ALBUMS:
         return !nalb ? "" : alb[alb_cursor].rep < 0 ? "All tracks" : ix(alb[alb_cursor].rep)->album;
     case MODE_TRACKS:
@@ -2007,7 +2070,7 @@ static void draw_browse(void)
 
 static void artist_row(int i, row_t *r)
 {
-    snprintf(r->l1, sizeof r->l1, "%s", ix(art[i].rep)->artist);
+    snprintf(r->l1, sizeof r->l1, "%s", cname(art[i].rep));
     if (art[i].sub > 1)
         snprintf(r->l2, sizeof r->l2, "%d albums · %d tracks", art[i].sub, art[i].count);
     else

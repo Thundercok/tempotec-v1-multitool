@@ -4,7 +4,7 @@
 #ifndef PLAYER_TAGS_H
 #define PLAYER_TAGS_H
 
-#define TAG_MAX 96
+#define TAG_MAX 256
 
 typedef struct {
     char title[TAG_MAX];
