@@ -658,13 +658,25 @@ static int add_credit(const char *name, int id)
     return 0;
 }
 
+/* Within an album: disc, then track number (untagged tracks last), then
+ * file name. */
+static int cmp_in_album(const idx_track_t *x, const idx_track_t *y)
+{
+    if (x->disc != y->disc)
+        return x->disc < y->disc ? -1 : 1;
+    unsigned tx = x->track ? (unsigned)x->track : ~0u, ty = y->track ? (unsigned)y->track : ~0u;
+    if (tx != ty)
+        return tx < ty ? -1 : 1;
+    return strcmp(x->path, y->path);
+}
+
 static int cmp_credit(const void *a, const void *b)
 {
     const credit_t *p = a, *q = b;
     int c = strcasecmp(cnames + p->name, cnames + q->name);
     if (!c)
         c = strcasecmp(ix(p->id)->album, ix(q->id)->album);
-    return c ? c : strcmp(ix(p->id)->path, ix(q->id)->path);
+    return c ? c : cmp_in_album(ix(p->id), ix(q->id));
 }
 
 static void build_credits(void)
@@ -685,11 +697,11 @@ static int cmp_album(const void *a, const void *b)
 {
     const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
     int c = strcasecmp(x->album, y->album);
-    return c ? c : strcmp(x->path, y->path);
+    return c ? c : cmp_in_album(x, y);
 }
 
-/* Tracks of `artist` ("" = any) and `album` ("" = any), by album then
- * file name (file names usually start with the track number). */
+/* Tracks of `artist` ("" = any) and `album` ("" = any), by album, then
+ * disc and track number, then file name. */
 static int select_ids(const char *artist, const char *album, int *out)
 {
     const idx_t *x = index_get();
