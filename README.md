@@ -25,9 +25,12 @@ Phase 1 reached its exit criterion on 2026-12-01: the V1 runs our
 seven NAND partitions are backed up off-device with their hashes in
 [docs/recovery.md](docs/recovery.md).
 
-Since 2026-12-04 the V1 runs Rockbox in place of HiBy's player, with ADB
+Since 2026-12-04 the V1 ran Rockbox in place of HiBy's player, with ADB
 kept ([rockbox/README.md](rockbox/README.md), [docs/rockbox.md](docs/rockbox.md)).
-Firmware updates are now started over ADB, because the HiBy update menu is
+Since 2026-12-09 it runs our own player in C instead (FLAC and MP3, exFAT
+card, Artists, Albums, queue, resume): [player/README.md](player/README.md).
+Build `v1.3/mod-player-exfat`; the next steps are in
+[HANDOFF.md](HANDOFF.md). Firmware updates are now started over ADB, because the HiBy update menu is
 gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
 
 | Phase | Goal | State |
@@ -36,7 +39,7 @@ gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
 | 1 | Get a shell (UART or modified firmware) | done: root shell over ADB, NAND backed up |
 | 2 | Confirm USB host or find an internal UART for the coprocessor | not started |
 | 3 | Build the ESP32-S3 radio board and protocol | not started |
-| 4 | UI app on the V1 | not started |
+| 4 | UI app on the V1 | music player done and flashed; radio UI not started |
 
 Details: [docs/roadmap.md](docs/roadmap.md). Confirmed facts and open
 questions: [docs/hardware.md](docs/hardware.md).
@@ -53,6 +56,7 @@ python3 -I tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1
 ANDROID_SERIAL=ingenic_2233 tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
                                    # back up every NAND partition over ADB (read-only)
 tools/v1_disk.sh on | off | status # the microSD on the Mac over USB, ADB stays up
+make -C player test                # player: decoder, UI render and logic checks on the Mac
 ```
 
 Firmware findings: [docs/firmware.md](docs/firmware.md).
