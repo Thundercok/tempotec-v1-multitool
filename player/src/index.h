@@ -26,6 +26,9 @@ void index_start(const char *root);
 int index_poll(void);
 /* The index the main thread holds (n = 0 before the first one). */
 const idx_t *index_get(void);
+/* Main thread: drops a track from the held index (it was deleted).
+ * Returns 1 if it was there. Indexes into the list after it shift down. */
+int index_forget(const char *path);
 int index_busy(void);       /* 1 while the thread scans */
 int index_seen(void);       /* files looked at so far in this scan */
 void index_wait(void);      /* waits for the thread (tests, exit) */
