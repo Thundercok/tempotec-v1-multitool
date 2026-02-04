@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "backlight.h"
 #include "engine.h"
@@ -296,7 +297,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PREV);                      /* 01 */
     menu_pick(0);
     check(ui_queue_len() == 2, "Play next");
-    menu_pick(3);                             /* Show queue */
+    menu_pick(4);                             /* Show queue */
     ui_mark(500000);
     ui_tick(500000 + 2000);
     ui_draw();
@@ -380,7 +381,7 @@ int main(int argc, char **argv)
     check(engine_state() == ENG_PLAYING, "Play on an album track plays it");
     ui_action(ACT_BACK);                      /* Now Playing -> tracks */
     ui_action(ACT_BACK);                      /* -> albums, on Unknown album */
-    menu_pick(0);                             /* Add all to queue */
+    menu_pick(1);                             /* Add all to queue */
     check(ui_queue_len() == 2, "Add all to queue adds the album");
     ui_shutdown();
     engine_halt();
@@ -423,6 +424,66 @@ int main(int argc, char **argv)
     check(strcmp(ui_cursor_name(), "Duets") == 0, "Albums: all albums, sorted");
     ui_draw();
     shot(out, "24-albums-all");
+
+    /* Quick shuffle: Play held on Home shuffles every track on the card. */
+    for (int i = 0; i < 4 && strcmp(ui_screen(), "home") != 0; i++)
+        ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "home") == 0, "back on Home");
+    ui_action(ACT_PLAY_HOLD);
+    ui_draw();
+    shot(out, "25-home-menu");
+    ui_action(ACT_PLAYPAUSE);                 /* "Shuffle all songs" */
+    sleep_ms(200);
+    check(ui_playlist_len() == 7, "Shuffle all: every track on the card");
+    check(engine_state() == ENG_PLAYING && strcmp(ui_screen(), "now") == 0,
+          "Shuffle all plays and opens Now Playing");
+    check(settings_load_int("shuffle", 0) == 1, "Shuffle all turns shuffle on");
+
+    /* Delete: Play held in Now Playing, the last item, then a confirm that
+     * starts on Cancel. */
+    char gone[1024];
+    snprintf(gone, sizeof gone, "%s", ui_now_path());
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PREV);                      /* wraps to "Delete..." */
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "26-delete-confirm");
+    ui_action(ACT_PLAYPAUSE);                 /* Cancel */
+    check(access(gone, F_OK) == 0 && !ui_menu_open(), "Cancel keeps the file");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);                      /* "Move to trash" */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    char trashed[1100];
+    snprintf(trashed, sizeof trashed, "%s/.trash%s", root, gone + strlen(root));
+    check(access(gone, F_OK) != 0 && access(trashed, F_OK) == 0, "Delete moves the file to .trash");
+    check(ui_playlist_len() == 6, "Delete takes it out of the play list");
+    check(strcmp(ui_now_path(), gone) != 0 && engine_state() == ENG_PLAYING,
+          "Delete of the playing track plays the next");
+    ui_draw();
+    shot(out, "27-deleted");
+    rename(trashed, gone);                    /* put it back for later runs */
+
+    /* Scrolling titles: a long title waits, then moves. */
+    {
+        char two[1024];
+        snprintf(two, sizeof two, "%s/Album Two", root);
+        ui_browse(two);
+        for (int i = 0; i < 5 && strstr(ui_cursor_name(), "Long Name") == NULL; i++)
+            ui_action(ACT_NEXT);
+        check(strstr(ui_cursor_name(), "Long Name") != NULL, "cursor on the long title");
+    }
+    ui_mark(900000);
+    ui_tick(900000);
+    ui_draw();
+    ui_tick(900000 + 600);
+    check(ui_wait_ms(900000 + 600) <= 600, "a long title wakes the loop to start scrolling");
+    ui_tick(900000 + 3000);
+    check(ui_wants_draw(), "a scrolling title asks for frames");
+    ui_draw();
+    shot(out, "28-marquee");
     engine_shutdown();
     gfx_close();
 
