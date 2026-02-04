@@ -63,8 +63,9 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   nothing is mounted at the root: exfat (`iocharset=utf8`, then no
   options), then vfat. The kernel lists exfat in `/proc/filesystems`.
   The boot script first waits its 10 s for a FAT mount.
-- `tools/device/v1-player-launcher` also tries exfat now, for the next
-  firmware build; the V1 still runs the old copy.
+- `tools/device/v1-player-launcher` also tries exfat now. Flashed
+  2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
+  launcher mounts the exFAT card on its first try, no 10 s wait.
 
 ## 2026-12-09: 256 GB exFAT card, files over 2 GiB
 
