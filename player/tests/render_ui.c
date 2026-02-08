@@ -229,7 +229,7 @@ int main(int argc, char **argv)
     /* Home > Favourites lists it and plays it. */
     ui_action(ACT_BACK);
     ui_action(ACT_BACK);
-    for (int i = 0; i < 4; i++)               /* Library -> Favourites (tile 5) */
+    for (int i = 0; i < 7; i++)               /* Library -> Favourites (tile 8) */
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
@@ -258,7 +258,7 @@ int main(int argc, char **argv)
     /* Playback settings: shuffle and repeat are saved. */
     ui_action(ACT_BACK);                      /* to Favourites */
     ui_action(ACT_BACK);                      /* to Home */
-    ui_action(ACT_NEXT);                      /* tile 6: Playback */
+    ui_action(ACT_NEXT);                      /* tile 9: Playback */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* Shuffle on */
     ui_action(ACT_NEXT);
@@ -270,21 +270,18 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);                 /* Repeat One */
     ui_action(ACT_PLAYPAUSE);                 /* Repeat Off, so the queue test ends */
     ui_action(ACT_BACK);
-    ui_action(ACT_NEXT);                      /* tile 7: Display */
+    ui_action(ACT_NEXT);                      /* tile 10: Settings */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* timeout 30 s -> 1 min */
     check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
     ui_mark(400000);
     ui_tick(400000 + SCREEN_TIMEOUT_MS + 1);
     check(ui_wants_draw(), "1 min timeout: still on after 30 s");
-    ui_action(ACT_BACK);
-    ui_action(ACT_NEXT);                      /* tile 8: System */
-    ui_action(ACT_PLAYPAUSE);
     ui_draw();
-    shot(out, "16-system");
+    shot(out, "16-settings");
 
     /* Queue: from the library, "Add to queue" and "Play next". */
-    ui_action(ACT_BACK);                      /* Home, cursor on System */
+    ui_action(ACT_BACK);                      /* Home, cursor on Settings */
     ui_action(ACT_NEXT);                      /* wraps to the Now Playing card */
     ui_action(ACT_NEXT);                      /* Library */
     ui_action(ACT_PLAYPAUSE);                 /* the card root, cursor on the last folder */
@@ -425,6 +422,109 @@ int main(int argc, char **argv)
     ui_draw();
     shot(out, "24-albums-all");
 
+
+    /* Scrolling titles: a long title waits, then moves. */
+    {
+        char two[1024];
+        snprintf(two, sizeof two, "%s/Album Two", root);
+        ui_browse(two);
+        for (int i = 0; i < 5 && strstr(ui_cursor_name(), "Long Name") == NULL; i++)
+            ui_action(ACT_NEXT);
+        check(strstr(ui_cursor_name(), "Long Name") != NULL, "cursor on the long title");
+    }
+    ui_mark(900000);
+    ui_tick(900000);
+    ui_draw();
+    ui_tick(900000 + 600);
+    check(ui_wait_ms(900000 + 600) <= 600, "a long title wakes the loop to start scrolling");
+    ui_tick(900000 + 3000);
+    check(ui_wants_draw(), "a scrolling title asks for frames");
+    ui_draw();
+    shot(out, "28-marquee");
+
+    /* Search: letters picked with Next and played in; results as you type. */
+    engine_halt();
+    ui_search("");
+    ui_draw();
+    shot(out, "29-search-empty");
+    for (int i = 0; i < 3; i++)               /* A -> D */
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 17; i++)              /* D -> U */
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_results() == 2, "typing DU finds Duet and the Duets album");
+    ui_draw();
+    shot(out, "29-search");
+    for (int i = 0; i < 22; i++)              /* U -> A, then OK, then DEL (left of A) */
+        ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);                 /* DEL */
+    check(ui_results() > 2, "DEL takes a letter off: D matches more");
+    ui_search("tone band");
+    check(ui_results() == 2, "every word must match (title or artist)");
+    ui_search("zzzz");
+    check(ui_results() == 0, "no match");
+    ui_search("DU");
+    ui_action(ACT_PLAY_HOLD);                 /* into the results */
+    check(strcmp(ui_screen(), "search") == 0 && !ui_menu_open(), "hold on the letters opens the results");
+    ui_draw();
+    shot(out, "30-results");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(engine_state() == ENG_PLAYING && ui_playlist_len() == 2, "a result plays, the results are the list");
+
+    /* Recent and Most played: a track counts after half of it (2 s file). */
+    char played[1024];
+    snprintf(played, sizeof played, "%s", ui_now_path());
+    int before_plays = ui_plays_of(played);
+    sleep_ms(1300);
+    ui_tick(950000);
+    check(ui_plays_of(played) == before_plays + 1, "played past half: counted once");
+    ui_tick(950100);
+    check(ui_plays_of(played) == before_plays + 1, "and only once");
+    check(ui_recent_len() >= 1, "Recent has it");
+    engine_halt();
+    ui_init(root);
+    check(ui_plays_of(played) == before_plays + 1 && ui_recent_len() >= 1, "history kept across a restart");
+    ui_home(5);                               /* Recent */
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "recent") == 0, "the Recent tile");
+    ui_draw();
+    shot(out, "31-recent");
+    ui_home(6);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "top") == 0, "the Most played tile");
+    ui_draw();
+    shot(out, "32-top");
+    ui_home(4);
+    ui_draw();
+    shot(out, "33-home-tiles");
+
+    /* Jump by letter: a long hold in Artists goes a letter at a time. */
+    ui_index_wait();
+    ui_home(2);
+    ui_action(ACT_PLAYPAUSE);                 /* Artists */
+    for (int i = 0; i < 6 && strcmp(ui_cursor_name(), "Guest") != 0; i++)
+        ui_action(ACT_PREV);
+    ui_mark(990000);
+    ui_tick(990000);
+    ui_set_repeat(21);
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "held Next: G -> S");
+    ui_set_repeat(22);
+    ui_action(ACT_NEXT);                      /* between letter steps: no move */
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "letters step every third repeat");
+    ui_set_repeat(24);
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Test Band") == 0, "S -> T");
+    ui_draw();
+    shot(out, "34-letter");
+    ui_set_repeat(27);
+    ui_action(ACT_PREV);
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "held Prev at a letter's start: the one before");
+    ui_set_repeat(0);
+
+    ui_home(0);
     /* Quick shuffle: Play held on Home shuffles every track on the card. */
     for (int i = 0; i < 4 && strcmp(ui_screen(), "home") != 0; i++)
         ui_action(ACT_BACK);
@@ -465,25 +565,6 @@ int main(int argc, char **argv)
     ui_draw();
     shot(out, "27-deleted");
     rename(trashed, gone);                    /* put it back for later runs */
-
-    /* Scrolling titles: a long title waits, then moves. */
-    {
-        char two[1024];
-        snprintf(two, sizeof two, "%s/Album Two", root);
-        ui_browse(two);
-        for (int i = 0; i < 5 && strstr(ui_cursor_name(), "Long Name") == NULL; i++)
-            ui_action(ACT_NEXT);
-        check(strstr(ui_cursor_name(), "Long Name") != NULL, "cursor on the long title");
-    }
-    ui_mark(900000);
-    ui_tick(900000);
-    ui_draw();
-    ui_tick(900000 + 600);
-    check(ui_wait_ms(900000 + 600) <= 600, "a long title wakes the loop to start scrolling");
-    ui_tick(900000 + 3000);
-    check(ui_wants_draw(), "a scrolling title asks for frames");
-    ui_draw();
-    shot(out, "28-marquee");
     engine_shutdown();
     gfx_close();
 

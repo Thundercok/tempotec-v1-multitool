@@ -67,6 +67,33 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
   launcher mounts the exFAT card on its first try, no 10 s wait.
 
+## 2026-12-10: search, jump by letter, Recent and Top plays
+
+- Home has ten tiles in five rows: Library, Artists, Albums, Search,
+  Recent, Top plays, Queue, Favourites, Playback, Settings.
+- Settings joins the old Display and System pages: screen timeout,
+  brightness, battery, card space, output, build.
+- Search: Next / Prev turn a strip of letters (A–Z, 0–9, space; DEL and
+  OK sit left of A), Play types one. Results show as you type. Every word
+  must be in the title, artist, album or file name. Hold Play (or OK)
+  goes into the results; Back keeps the text for next time.
+- Results are the play list; Play-hold gives the track menu, including
+  "Shuffle results" and Delete.
+- Jump by letter: hold Next or Prev about 1.4 s in Library, Artists or
+  Albums and it moves a letter at a time, with a big letter on screen.
+- Recent (newest first, 100) and Top plays (100, by count). A track
+  counts after 30 s, or half of it if shorter. Kept in the settings files
+  `recent` and `plays`; Delete drops a track from both.
+
+Seen on the V1 (2026-12-10 16:55 to 16:57), keys injected over ADB:
+
+- Typing "YOA" found 4 tracks, Japanese titles included, as it was typed.
+- A result played for 33 s showed in Recent; `plays` read 1.
+- Holding Next in Artists (1148) went C, then H, with the letter shown;
+  it went away after the key was let go.
+- Some artist names show "?" for glyphs the font lacks (seen before).
+- Not yet tried there: Top plays after several plays, a restart.
+
 ## 2026-12-10: delete to trash, shuffle, scrolling titles
 
 - Hold Play on a track: "Delete…", then "Move to trash" (the cursor
@@ -236,6 +263,7 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 | Next | cursor down | next track |
 | Prev | cursor up | previous track (restarts after 3 s) |
 | Vol+ / Vol- | volume 0-20 | volume 0-20 |
+| Next / Prev held | faster, then a letter at a time (sorted lists) | seek |
 | Power | parent folder | short press: screen off (keeps playing), any key wakes it; hold 1 s: back to browser |
 
 ## Layout
