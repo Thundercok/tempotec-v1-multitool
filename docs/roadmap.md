@@ -59,7 +59,18 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
   Flashed as `v1.3/mod-player-exfat`, running since 2026-12-09 18:13:
   FLAC and MP3, gapless, files over 2 GiB, exFAT card, Artists, Albums,
   saved queue, favourites, resume, Reload theme.
-- [ ] Player, still to check on the V1: sound heard by the owner, every
-  physical key on the newest screens, queue menu, card hot swap, CPU and RAM
-  against HiBy.
+- [x] Player features added 2026-12-10, binary pushed to `/usr/data`, no
+  reflash: delete to trash, shuffle all, scrolling titles, search, jump by
+  letter, Recent and Top plays, one Settings page.
+- [x] Physical keys: the owner says they work (2026-12-10).
+- [ ] Player, still to check on the V1: sound over a long session, Top
+  plays after several plays, card hot swap, flicker while scrolling.
+- [ ] Player, measure later (owner, 2026-12-10): idle and playing CPU and
+  RAM against HiBy.
 - [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
+
+## Backlog (owner, 2026-12-10: after the fundamentals)
+
+- [ ] Font fallback for glyphs that show "?" in artist names.
+- [ ] Card hot swap: mount the new card again with no reboot.
+- [ ] Headphone-unplug pause: tried once, no signal found; try again later.
