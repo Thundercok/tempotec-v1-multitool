@@ -24,7 +24,14 @@ LOG=/tmp/v1-usbdisk.log
 
 STOPPED=/tmp/v1-usbdisk.player-stopped
 
-mounted() { grep -q "^$PART $MNT " /proc/mounts; }
+mounted() { grep -q " $MNT " /proc/mounts; }
+# FAT as the firmware does it, else exFAT (most cards over 32 GB), as the
+# player's launcher does.
+mount_card() {
+  mount -t vfat -o $OPTS $PART $MNT 2>/dev/null ||
+    mount -t exfat -o rw,relatime,iocharset=utf8 $PART $MNT 2>/dev/null ||
+    mount -t exfat -o rw $PART $MNT
+}
 exported() { [ -d $F ] && [ -n "$(cat $F/lun.0/file)" ]; }
 
 # hiby_player keeps .temp/most_played.db open on the card, so the card cannot
@@ -63,7 +70,7 @@ start_player() {
 
 # Give the card back to the V1 after a failed `on`.
 restore() {
-  mounted || mount -t vfat -o $OPTS $PART $MNT
+  mounted || mount_card
   start_player
 }
 
@@ -107,7 +114,7 @@ do_off() {
   fi
   # With the player stopped, the reboot mounts the card; no need to here.
   if [ -f $STOPPED ]; then start_player; exit 0; fi
-  mounted || mount -t vfat -o $OPTS $PART $MNT
+  mounted || mount_card
   mounted || { echo "off: card NOT mounted"; exit 1; }
   echo "off: card mounted on the V1 again"
 }
