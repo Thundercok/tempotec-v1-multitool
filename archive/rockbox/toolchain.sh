@@ -9,7 +9,7 @@
 # Needs work/rockbox (the Rockbox source, see rockbox/README.md).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-RB=$here/../work/rockbox
+RB=$here/../../work/rockbox
 [ -f "$RB/tools/rockboxdev.sh" ] || { echo "no Rockbox source in $RB" >&2; exit 1; }
 RB=$(cd "$RB" && pwd)
 

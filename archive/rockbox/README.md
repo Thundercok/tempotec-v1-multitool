@@ -1,11 +1,18 @@
 # Rockbox for the V1
 
+> **Archived 2026-12-10.** Superseded by the C player (`player/`). Moved
+> here from `rockbox/`. Paths in older notes map as: `rockbox/` →
+> `archive/rockbox/`, `tests/test_{power_hold,touch_mta,backlight_async}*` →
+> `archive/rockbox/tests/`, `tools/v1_rockbox.sh` → `archive/rockbox/`,
+> `docs/rockbox.md` and `docs/superpowers/` → `archive/rockbox/docs/`,
+> other `tools/` and `tests/` → `firmware/`.
+
 Our changes to Rockbox, kept as patches over a pinned upstream commit. The
 source itself lives in `work/rockbox` (gitignored). Everything under this
 directory that patches Rockbox is GPLv2 or later, like Rockbox.
 
-Design: `docs/superpowers/specs/2026-12-02-rockbox-v1-design.md`.
-Plan: `docs/superpowers/plans/2026-12-02-rockbox-v1.md`.
+Design: `docs/specs/2026-12-02-rockbox-v1-design.md`.
+Plan: `docs/plans/2026-12-02-rockbox-v1.md`.
 
 | | |
 |---|---|

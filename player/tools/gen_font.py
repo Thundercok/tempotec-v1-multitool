@@ -4,7 +4,7 @@
     python3 tools/gen_font.py BDF_DIR > src/font_data.c
 
 BDF_DIR is Rockbox's fonts/ folder (work/rockbox/fonts). The Reload theme
-uses Galmuri, the pixel font of the theme prototype (src/components/
+uses Galmuri, the pixel font of the theme prototype (prototype/src/components/
 V1CanvasScreen.tsx), at its native sizes so it stays sharp:
 
 - 16-Galmuri11-Bold.bdf: titles and the format readout.

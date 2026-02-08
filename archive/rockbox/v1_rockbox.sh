@@ -28,7 +28,7 @@
 # build, where Rockbox is the first to open the device.
 set -eu -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$here/..
+root=$here/../..
 CARD=/usr/data/mnt/sd_0
 BIN=/usr/data/bin/rockbox
 LOG=$root/work/logs/$(date +%Y%m%d)_rockbox_vs_hiby.txt
@@ -47,7 +47,7 @@ need_build() {
 # Nightpod from $NIGHTPOD; THEME=lite keeps Rockbox's built-in look.
 stage_theme() {
   mkdir -p "$2/.rockbox/fonts"
-  cp "$root/rockbox/theme/v1-lite.cfg" "$2/.rockbox/config.cfg"
+  cp "$here/theme/v1-lite.cfg" "$2/.rockbox/config.cfg"
   cp "$1"/extra-fonts/*.fnt "$2/.rockbox/fonts/"
   case "$THEME" in
     mono) stage_mono "$2/.rockbox" ;;
@@ -61,8 +61,8 @@ stage_theme() {
 # (12-Adobe-Helvetica-Bold, 18-Adobe-Helvetica) come with rockbox.zip.
 stage_mono() {
   mkdir -p "$1/wps"
-  cp "$root/rockbox/theme/v1-mono.wps" "$root/rockbox/theme/v1-mono.sbs" "$1/wps/"
-  cat "$root/rockbox/theme/v1-mono.cfg" >> "$1/config.cfg"
+  cp "$here/theme/v1-mono.wps" "$here/theme/v1-mono.sbs" "$1/wps/"
+  cat "$here/theme/v1-mono.cfg" >> "$1/config.cfg"
 }
 
 # Nightpod's skins and bitmaps, with every name shown in 18-Fixed instead
@@ -88,7 +88,7 @@ stage_nightpod() {
       "$NIGHTPOD/wps/Nightpod.sbs" > "$1/wps/Nightpod.sbs"
   grep -q 'Inter-[SV]' "$1/wps/Nightpod.wps" "$1/wps/Nightpod.sbs" &&
     { echo "Nightpod skins still name a font left behind" >&2; exit 1; }
-  cat "$root/rockbox/theme/v1-nightpod.cfg" >> "$1/config.cfg"
+  cat "$here/theme/v1-nightpod.cfg" >> "$1/config.cfg"
 }
 
 # Stop Rockbox and copy only the theme files that changed.

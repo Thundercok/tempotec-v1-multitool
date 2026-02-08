@@ -130,9 +130,9 @@ What this means for the `enable-adb` build: losing USB storage does not cut
 off recovery, because the microSD card can always be written from a computer
 with a card reader.
 
-## Card over USB with ADB up: `tools/v1_disk.sh`, 2026-12-01
+## Card over USB with ADB up: `firmware/tools/v1_disk.sh`, 2026-12-01
 
-`tools/v1_disk.sh on|off|status` installs `tools/device/v1-usbdisk` to
+`firmware/tools/v1_disk.sh on|off|status` installs `firmware/tools/device/v1-usbdisk` to
 `/usr/data/bin/` (survives firmware updates) and runs it over ADB. No firmware
 change is needed.
 
@@ -195,7 +195,7 @@ From cheapest to most invasive:
    root shell with no login. Use it the same way as ADB. It needs the UART pads
    (`hardware.md`, open question 1) and a kernel that boots. A u-boot prompt on
    the same UART could also change `mtdparts`/boot arguments.
-5. **Ingenic boot-ROM USB boot** (`a108:*`, `tools/probe_v1.py` reports it as
+5. **Ingenic boot-ROM USB boot** (`a108:*`, `firmware/tools/probe_v1.py` reports it as
    `bootrom`): the last resort if u-boot itself is broken. It needs a way to force
    boot-ROM mode (unknown on the V1) and a NAND dump to write back. The SD
    updater never writes u-boot, so this should only be needed after a mistake
@@ -211,7 +211,7 @@ Before starting:
 | Step | Image | Check |
 |---|---|---|
 | 1 | `work/firmware/v1.3/mod-stock/v1.upt`: unpatched repack, every file byte-identical to stock 1.3 | The update is accepted and the player boots as before. This tests `upt_pack.py`'s container on real hardware with no functional change |
-| 2 | `work/firmware/v1.3/mod/v1.upt`: `enable-adb` | `python3 tools/probe_v1.py` shows `18d1:d002` and `adb devices` lists the V1. USB storage is expected to be missing |
+| 2 | `work/firmware/v1.3/mod/v1.upt`: `enable-adb` | `python3 firmware/tools/probe_v1.py` shows `18d1:d002` and `adb devices` lists the V1. USB storage is expected to be missing |
 | 3 | On the device, over `adb shell` | Save `cat /proc/mtd`, the `ota` string, `uname -a` and `dmesg` to `docs/`. `nanddump` every MTD partition to the SD card, copy the dumps into `work/dump/`, record their sha256 here |
 | 4 | `adboff`, then `adbon` | USB storage comes back, then ADB comes back |
 | 5 | (optional) vendor `v1.upt` | Returns to stock, proving rung 1 |
@@ -221,7 +221,7 @@ After step 3 a full flash backup exists, which closes the main gap above
 
 ### Flash backup, 2026-12-01
 
-Taken with `tools/dump_mtd.sh` over ADB on the `enable-adb` 1.3 build
+Taken with `firmware/tools/dump_mtd.sh` over ADB on the `enable-adb` 1.3 build
 (`nanddump --bb=padbad`, each 4 MiB piece checked by MD5 on both sides). Kept in
 `work/dump/20261201/` (gitignored, never commit), together with `proc_mtd.txt`
 and `SHA256SUMS`. **Copy that folder somewhere outside this machine too.**
@@ -257,7 +257,7 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 | `v1.3/mod-rockbox-fixes/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0004), ran 2026-12-07 to 2026-12-08 | `f0f7a112e480e3217b973d20761728b4` (2026-12-07) |
 | `v1.3/mod-rockbox-async/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0005), ran 2026-12-08 13:32 to 21:59 | `e78f43454ebd18455d02c9bcb66576c8` (2026-12-08) |
 | `v1.3/mod-rockbox-blankfix/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0006), ran from 2026-12-08 21:59 | `1efe5afba85500abe6ee276c3cfc8f4b` (2026-12-08) |
-| `v1.3/mod-player/v1.upt` (`enable-adb` + `fast-boot`, `tools/device/v1-player-launcher` as `/usr/bin/hiby_player.sh`: standalone player, card as FAT only), ran 2026-12-09 00:21 to 18:12 | `6c290d536ecdfb61dedb422911f05dc4` (2026-12-09) |
+| `v1.3/mod-player/v1.upt` (`enable-adb` + `fast-boot`, `firmware/tools/device/v1-player-launcher` as `/usr/bin/hiby_player.sh`: standalone player, card as FAT only), ran 2026-12-09 00:21 to 18:12 | `6c290d536ecdfb61dedb422911f05dc4` (2026-12-09) |
 | `v1.3/mod-player-exfat/v1.upt` (same, launcher also mounts exFAT), **running since 2026-12-09 18:13**, flashed over ADB from a 256 GB exFAT card. A copy is on the card as `mod-player-exfat-v1.upt.bak`. Rootfs checked against `mod-player`: of 3316 files only `hiby_player.sh` differs; kernel identical | `656524e965ba295ee5c2d79c664fbb6c` (2026-12-09) |
 
 **exFAT cards and the recovery OS (2026-12-09, confirmed on the V1 18:12):**
@@ -366,7 +366,7 @@ adb shell 'setsid sh -c "sleep 2; sync; reboot" </dev/null >/dev/null 2>&1 & sle
 - **Audio**: on replug the card stays mounted, ADB stays up, and the player
   removes `android0`. **Use Audio as the normal setting** on the `enable-adb`
   build (USB DAC itself does not work while ADB holds the UDC).
-- Copy files with `tools/v1_disk.sh` (next section) or a card reader.
+- Copy files with `firmware/tools/v1_disk.sh` (next section) or a card reader.
 - `dmesg` shows `FAT-fs (mmcblk0p1): Volume was not properly unmounted` on
   each remount: the dirty bit left by restarts with the card mounted. A
   read-only `fsck_msdos -n` from the Mac found no errors.
