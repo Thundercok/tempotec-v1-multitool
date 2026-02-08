@@ -10,7 +10,7 @@ set -eu
 PIN=bd3aa6088d37de29b13a7e9ef85e52a6a222fba3
 URL=https://github.com/Rockbox/rockbox.git
 here=$(cd "$(dirname "$0")" && pwd)
-RB=$here/../work/rockbox
+RB=$here/../../work/rockbox
 
 if [ ! -d "$RB/.git" ]; then
   git clone -q "$URL" "$RB"

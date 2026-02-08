@@ -26,7 +26,7 @@ seven NAND partitions are backed up off-device with their hashes in
 [docs/recovery.md](docs/recovery.md).
 
 Since 2026-12-04 the V1 ran Rockbox in place of HiBy's player, with ADB
-kept ([rockbox/README.md](rockbox/README.md), [docs/rockbox.md](docs/rockbox.md)).
+kept ([archive/rockbox/README.md](archive/rockbox/README.md), [archive/rockbox/docs/rockbox.md](archive/rockbox/docs/rockbox.md)).
 Since 2026-12-09 it runs our own player in C instead (FLAC and MP3, exFAT
 card, Artists, Albums, queue, resume): [player/README.md](player/README.md).
 Build `v1.3/mod-player-exfat`; the next steps are in
@@ -44,19 +44,33 @@ gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
 Details: [docs/roadmap.md](docs/roadmap.md). Confirmed facts and open
 questions: [docs/hardware.md](docs/hardware.md).
 
+## Layout
+
+| Folder | What |
+|---|---|
+| `player/` | The C music player running on the V1 |
+| `link/` | V1 ↔ ESP32-S3 line protocol client and tests |
+| `firmware/` | `.upt` pack/unpack, NAND dump, launchers, card tools, their tests |
+| `docs/` | Hardware, firmware, recovery, roadmap, protocol, parts |
+| `prototype/` | React/Vite theme prototype the player's look comes from |
+| `archive/rockbox/` | Superseded Rockbox port (patches, theme, notes) |
+| `work/` | Firmware, dumps, sources: gitignored, never committed |
+
 ## Tools
 
 ```bash
-python3 tools/probe_v1.py          # find the V1 on USB (macOS), print what it exposes
-python3 tools/probe_v1.py --json   # same, as JSON for logging into docs/
-python3 -I tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
+python3 firmware/tools/probe_v1.py          # find the V1 on USB (macOS), print what it exposes
+python3 firmware/tools/probe_v1.py --json   # same, as JSON for logging into docs/
+python3 -I firmware/tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
                                    # reassemble kernel + rootfs from a .upt, verifying MD5s
-python3 -I tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1.upt --patch enable-adb
+python3 -I firmware/tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1.upt --patch enable-adb
                                    # rebuild a .upt with patches (needs brew squashfs, xorriso)
-ANDROID_SERIAL=ingenic_2233 tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
+ANDROID_SERIAL=ingenic_2233 firmware/tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
                                    # back up every NAND partition over ADB (read-only)
-tools/v1_disk.sh on | off | status # the microSD on the Mac over USB, ADB stays up
+firmware/tools/v1_disk.sh on | off | status # the microSD on the Mac over USB, ADB stays up
 make -C player test                # player: decoder, UI render and logic checks on the Mac
+sh firmware/tests/test_player_launcher.sh   # launcher checks (fake mount)
+python3 -m unittest firmware/tests/test_upt_pack.py   # .upt rootfs edits
 ```
 
 Firmware findings: [docs/firmware.md](docs/firmware.md).

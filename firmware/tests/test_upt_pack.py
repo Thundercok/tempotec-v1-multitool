@@ -1,6 +1,6 @@
-"""Tests for tools/upt_pack.py's rootfs edits, on a tiny squashfs.
+"""Tests for firmware/tools/upt_pack.py's rootfs edits, on a tiny squashfs.
 
-    python3 -m unittest tests/test_upt_pack.py
+    python3 -m unittest firmware/tests/test_upt_pack.py
 
 Needs squashfs-tools >= 4.6 (brew install squashfs).
 """

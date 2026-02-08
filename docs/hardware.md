@@ -107,7 +107,7 @@ a card reader for firmware files, and always read back the md5 after a remount.
 
 ### Card reset during `adb push` of `.rockbox/`, 2026-12-02
 
-`tools/v1_rockbox.sh push` (as it was then) copied the Rockbox data folder
+`archive/rockbox/v1_rockbox.sh push` (as it was then) copied the Rockbox data folder
 (a few thousand small files) to `/usr/data/mnt/sd_0/.rockbox` over ADB. Partway through, the
 kernel log showed 221 × `error -1 sending status command`, then `Problem
 switching card into high-speed mode`, a card reset, `FAT-fs:
@@ -120,7 +120,7 @@ pointing at free or garbage clusters, hundreds of garbage entries in
 trap`) before checking the rest. Repair, without letting anything walk the
 garbage tree:
 
-1. `tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox --write BACKUP` set the
+1. `firmware/tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox --write BACKUP` set the
    first byte of the root entry's two records (long name `.rockbox`, short
    name `ROCKBO~1`) to `0xE5`. The original sector is kept in the backup.
 2. `fsck_msdos -n` then reported only 242 orphaned clusters (7.6 MB), and
@@ -142,7 +142,7 @@ So the likely cause of all three problems (the USB storage failures, this
 reset, and the once very slow writes in a USB 3 reader) is **the card
 failing**, not the V1's SD host. Likely, not confirmed: no second card has
 been tried yet. Don't write to this card again. Run Rockbox from a new card,
-and copy `.rockbox/` to it from a card reader (`tools/v1_rockbox.sh card`).
+and copy `.rockbox/` to it from a card reader (`archive/rockbox/v1_rockbox.sh card`).
 If the new card also fails in the V1, the cause is the V1.
 
 ### microSD contents written by HiBy OS

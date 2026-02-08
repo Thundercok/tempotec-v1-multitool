@@ -15,7 +15,7 @@ the build path `output/v1/images/v1.upt`, which is Buildroot's layout.
 
 ## `.upt` container
 
-ISO 9660 image (volume `CDROM`). Unpack with `python3 -I tools/upt_unpack.py`.
+ISO 9660 image (volume `CDROM`). Unpack with `python3 -I firmware/tools/upt_unpack.py`.
 
 ```
 ota_config.in                         current_version=0
@@ -83,7 +83,7 @@ repackaged by recomputing the MD5s. Sonix (community firmware) relies on this.
   afterwards. Pack the kernel and the rootfs together.
 - `/etc/ota_info`: `ota_version=0`, `ota_site=/data/autoupdate/autoupdate` (network OTA).
 
-## Repacking (`tools/upt_pack.py`)
+## Repacking (`firmware/tools/upt_pack.py`)
 
 - `unsquashfs -pf` dumps the rootfs as a pseudo file (owners, modes, setuid,
   data) and `mksquashfs -pf` rebuilds it without root. With the stock
