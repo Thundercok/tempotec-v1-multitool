@@ -84,9 +84,14 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   player uses the same command, read from its strings).
 - Settings lost the static "Output" row to make room.
 - Host tests (fake tool and LUN): 115 checks pass.
-- **Not yet tried on the V1:** both. Check that `poweroff` really cuts
-  power (not a hang with the screen on), and the macOS eject empties the
-  LUN with this player (seen with HiBy's, `v1-usbdisk` notes).
+- Tried on the V1 (2026-12-10, exFAT 250 GB card): USB storage exports,
+  macOS mounts and reads it; eject on the Mac gives the card back and the
+  player returns to Home. Auto power off (10 min, battery status faked as
+  Discharging with a bind mount, since ADB keeps it charging): count-down
+  shown, then `poweroff` cut power; the power key boots it normally.
+- Fixed after that try: USB storage sent the Library back to the card
+  root ("Card"). It now keeps its folder, or the nearest one left.
+- Host tests: 116 checks pass.
 
 ## 2026-12-10: search, jump by letter, Recent and Top plays
 

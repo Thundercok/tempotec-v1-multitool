@@ -588,6 +588,8 @@ int main(int argc, char **argv)
     setenv("PLAYER_POWEROFF", poff, 1);
     unlink(marker);
 
+    char usb_dir[1024];
+    snprintf(usb_dir, sizeof usb_dir, "%s", ui_dir());
     long t = 2000000;
     ui_home(10);                              /* Settings */
     ui_mark(t);
@@ -610,6 +612,7 @@ int main(int argc, char **argv)
     ui_tick(t += 1500);                       /* sees the eject */
     ui_tick(t += 1500);                       /* runs "off" */
     check(strcmp(ui_screen(), "home") == 0, "Eject on the computer gives the card back");
+    check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
 
     /* Auto power off: 10 min after the last key with nothing playing. */
     ui_home(9);                               /* Playback */
