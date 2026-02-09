@@ -135,6 +135,9 @@ them.
 1. Done 2026-12-10: USB storage and auto power off both work on the V1
    (`player/README.md`). The Library now keeps its folder after USB storage
    (tried on the V1 2026-12-10).
-2. Owner listens for a long session; log what breaks.
-3. Measure CPU and RAM while idle, playing and scrolling (later).
-4. Pick the next feature (see the roadmap).
+2. Done 2026-12-10: Home has four cards with groups, Shuffle all card,
+   key lock, ReplayGain (`player/README.md`). Still to do: the bigger-card
+   layout (owner: not yet), ReplayGain on tagged files.
+3. Owner listens for a long session; log what breaks.
+4. Measure CPU and RAM while idle, playing and scrolling (later).
+5. Pick the next feature (see the roadmap).
