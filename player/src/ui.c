@@ -26,7 +26,7 @@
  * two settings pages. */
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
-               MODE_TOP, MODE_USB } mode_t_;
+               MODE_TOP, MODE_USB, MODE_GROUP } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
@@ -58,7 +58,19 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 10  /* Home: the Now Playing card is item 0, the tiles 1-10 */
+#define N_TILES 10  /* screens reached from Home, numbered 1-10 (open_tile) */
+#define N_HOME 4    /* Home: the Now Playing card is item 0, the cards 1-4 */
+#define HOME_SHUFFLE 3
+
+/* Home cards 1, 2 and 4 open a short list (a group) of the screens 1-10. */
+typedef struct { const char *name; int n; int tiles[4]; } hgroup_t;
+static const hgroup_t hgroups[] = {
+    {"LIBRARY", 4, {1, 2, 3, 4}},     /* Folders, Artists, Albums, Search */
+    {"LISTS", 4, {5, 6, 8, 7}},       /* Recent, Top plays, Favourites, Queue */
+    {"SETTINGS", 2, {9, 10}},         /* Playback, Settings */
+};
+static int home_group = -1;           /* the group open (or left for a screen), -1 none */
+static int grp_cursor;
 
 enum { REP_OFF, REP_ALL, REP_ONE };
 
@@ -436,7 +448,7 @@ static void hist_played(const char *path)
     plays[i].n++;
     plays_save();
     build_top();
-    if (mode == MODE_RECENT || mode == MODE_TOP || mode == MODE_HOME)
+    if (mode == MODE_RECENT || mode == MODE_TOP || mode == MODE_HOME || mode == MODE_GROUP)
         dirty = 1;
 }
 
@@ -1554,41 +1566,88 @@ static void now_action(action_t a)
     }
 }
 
+/* Open one of the screens 1-10 (the old Home tiles). */
+static void open_tile(int t)
+{
+    switch (t) {
+    case 1: mode = MODE_BROWSE; break;
+    case 2: mode = MODE_ARTISTS; break;
+    case 3: open_albums("", MODE_HOME); break;
+    case 4: mode = MODE_SEARCH; s_focus = 0; break;
+    case 5: mode = MODE_RECENT; rec_cursor = rec_top = 0; break;
+    case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
+    case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
+    case 8: mode = MODE_FAVS; break;
+    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
+    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = 0; break;
+    }
+    dirty = 1;
+}
+
+static void shuffle_play(void);
+
+/* Home card c (1-4) to its group, -1 for Shuffle all. */
+static int card_group(int c)
+{
+    return c == 1 ? 0 : c == 2 ? 1 : c == 4 ? 2 : -1;
+}
+
 static void home_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        home_cursor = (home_cursor + 1) % (N_TILES + 1);
+        home_cursor = (home_cursor + 1) % (N_HOME + 1);
         dirty = 1;
         break;
     case ACT_PREV:
-        home_cursor = (home_cursor + N_TILES) % (N_TILES + 1);
+        home_cursor = (home_cursor + N_HOME) % (N_HOME + 1);
         dirty = 1;
         break;
     case ACT_PLAYPAUSE:
-        switch (home_cursor) {
-        case 0:   /* the Now Playing card */
+        home_group = -1;
+        if (home_cursor == 0) {   /* the Now Playing card */
             if (cur_path[0] || resume_path[0])
                 open_now();
             else
                 mode = MODE_BROWSE;
-            break;
-        case 1: mode = MODE_BROWSE; break;
-        case 2: mode = MODE_ARTISTS; break;
-        case 3: open_albums("", MODE_HOME); break;
-        case 4: mode = MODE_SEARCH; s_focus = 0; break;
-        case 5: mode = MODE_RECENT; rec_cursor = rec_top = 0; break;
-        case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
-        case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
-        case 8: mode = MODE_FAVS; break;
-        case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
-        default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = 0; break;
+        } else if (home_cursor == HOME_SHUFFLE) {
+            menu_mode = MODE_HOME;
+            shuffle_play();
+        } else {
+            home_group = card_group(home_cursor);
+            grp_cursor = 0;
+            mode = MODE_GROUP;
         }
         dirty = 1;
         break;
     case ACT_BACK:
         if (cur_path[0])
             open_now();
+        break;
+    default:
+        break;
+    }
+}
+
+static void group_action(action_t a)
+{
+    const hgroup_t *g = &hgroups[home_group];
+    switch (a) {
+    case ACT_NEXT:
+        grp_cursor = (grp_cursor + 1) % g->n;
+        dirty = 1;
+        break;
+    case ACT_PREV:
+        grp_cursor = (grp_cursor + g->n - 1) % g->n;
+        dirty = 1;
+        break;
+    case ACT_PLAYPAUSE:
+        open_tile(g->tiles[grp_cursor]);
+        break;
+    case ACT_BACK:
+        home_group = -1;
+        mode = MODE_HOME;
+        dirty = 1;
         break;
     default:
         break;
@@ -2296,6 +2355,7 @@ static void usb_tick(long now_ms)
         run_tool(tool, "off --detached");
         usb_state = USB_OFF;
         mode = MODE_HOME;
+        home_group = -1;
         {
             /* Stay in the folder the Library was in, or the nearest one
              * left of it (the computer may have moved or deleted it). */
@@ -2453,7 +2513,7 @@ const char *ui_screen(void)
 {
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
-                                        "top", "usb"};
+                                        "top", "usb", "group"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -2502,11 +2562,22 @@ int ui_plays_of(const char *path)
     return 0;
 }
 
+/* Tests: tile 0 is Home on the Now Playing card; 1-10 open the group that
+ * holds that screen, the cursor on it. */
 void ui_home(int tile)
 {
     mode = MODE_HOME;
+    home_group = -1;
     menu_on = 0;
-    home_cursor = tile;
+    home_cursor = 0;
+    for (int g = 0; tile > 0 && g < (int)(sizeof hgroups / sizeof hgroups[0]); g++)
+        for (int i = 0; i < hgroups[g].n; i++)
+            if (hgroups[g].tiles[i] == tile) {
+                mode = MODE_GROUP;
+                home_group = g;
+                grp_cursor = i;
+                home_cursor = g == 0 ? 1 : g == 1 ? 2 : 4;
+            }
     dirty = 1;
 }
 
@@ -2532,7 +2603,19 @@ void ui_index_wait(void)
         index_refresh();
 }
 
+static void ui_action_(action_t a);
+
+/* A screen opened from a group goes back to that group, not to Home. */
 void ui_action(action_t a)
+{
+    mode_t_ before = mode;
+    ui_action_(a);
+    if (mode == MODE_HOME && home_group >= 0 && before != MODE_HOME &&
+        before != MODE_GROUP && before != MODE_NOW && before != MODE_USB)
+        mode = MODE_GROUP;
+}
+
+static void ui_action_(action_t a)
 {
     if (powering_off)
         return;
@@ -2587,6 +2670,7 @@ void ui_action(action_t a)
     case MODE_RECENT:
     case MODE_TOP: hist_action(a); break;
     case MODE_USB: break;
+    case MODE_GROUP: group_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -2687,7 +2771,7 @@ void ui_tick(long now_ms)
     }
     /* While the first index is built, the lists show how far it got. */
     if (!nart && index_busy() && now_ms - idx_drawn_at >= 1000 &&
-        (mode == MODE_HOME || mode == MODE_ARTISTS || mode == MODE_ALBUMS)) {
+        (mode == MODE_HOME || mode == MODE_GROUP || mode == MODE_ARTISTS || mode == MODE_ALBUMS)) {
         idx_drawn_at = now_ms;
         dirty = 1;
     }
@@ -3412,6 +3496,45 @@ static void draw_status_row(const char *centre, uint32_t centre_c)
     battery(212, 8);
 }
 
+/* What each of the screens 1-10 holds, for the Home cards and groups. */
+static char subs[N_TILES][LIB_PATH];
+
+static void home_subs(void)
+{
+    snprintf(subs[0], sizeof subs[0], "%s", strcmp(dir, root) == 0 ? "Card" : base_name(dir));
+    if (nart)
+        snprintf(subs[1], sizeof subs[1], "%d artist%s", nart, nart == 1 ? "" : "s");
+    else
+        snprintf(subs[1], sizeof subs[1], "%s", index_busy() ? "Reading tags…" : "None");
+    if (n_albums_all)
+        snprintf(subs[2], sizeof subs[2], "%d album%s", n_albums_all, n_albums_all == 1 ? "" : "s");
+    else
+        snprintf(subs[2], sizeof subs[2], "%s", index_busy() ? "Reading tags…" : "None");
+    if (sq_len)
+        snprintf(subs[3], sizeof subs[3], "“%s”", sq);
+    else
+        snprintf(subs[3], sizeof subs[3], "Find a track");
+    if (nrecent)
+        strip_ext(subs[4], sizeof subs[4], base_name(recent[0]));
+    else
+        snprintf(subs[4], sizeof subs[4], "None yet");
+    if (ntop)
+        snprintf(subs[5], sizeof subs[5], "%d track%s", ntop, ntop == 1 ? "" : "s");
+    else
+        snprintf(subs[5], sizeof subs[5], "None yet");
+    snprintf(subs[6], sizeof subs[6], nq ? "%d up next" : "Empty", nq);
+    snprintf(subs[7], sizeof subs[7], "%d track%s", nfav, nfav == 1 ? "" : "s");
+    if (opt_repeat == REP_OFF)
+        snprintf(subs[8], sizeof subs[8], "%s", opt_shuffle ? "Shuffle" : "In order");
+    else
+        snprintf(subs[8], sizeof subs[8], "%sRepeat %s", opt_shuffle ? "Shuf · " : "",
+                 opt_repeat == REP_ONE ? "one" : "all");
+    if (batt_pct >= 0)
+        snprintf(subs[9], sizeof subs[9], "Light %d · Batt %d%%", opt_bright + 1, batt_pct);
+    else
+        snprintf(subs[9], sizeof subs[9], "Light %d · %s", opt_bright + 1, timeout_names[opt_timeout]);
+}
+
 static void draw_home(void)
 {
     gfx_clear(C_BG);
@@ -3457,45 +3580,19 @@ static void draw_home(void)
         text_at(&font_g9, hx + 10, hy + 44, "Hold Play: shuffle all", C_FG, 140);
     }
 
-    /* Tiles, two columns, five rows. */
-    static char subs[N_TILES][LIB_PATH];
-    snprintf(subs[0], sizeof subs[0], "%s", strcmp(dir, root) == 0 ? "Card" : base_name(dir));
+    /* Cards, two columns: Library, Lists, Shuffle all, Settings. */
+    static char cs[N_HOME][LIB_PATH];
+    home_subs();
     if (nart)
-        snprintf(subs[1], sizeof subs[1], "%d artist%s", nart, nart == 1 ? "" : "s");
+        snprintf(cs[0], sizeof cs[0], "%d artists · %d albums", nart, n_albums_all);
     else
-        snprintf(subs[1], sizeof subs[1], "%s", index_busy() ? "Reading tags…" : "None");
-    if (n_albums_all)
-        snprintf(subs[2], sizeof subs[2], "%d album%s", n_albums_all, n_albums_all == 1 ? "" : "s");
-    else
-        snprintf(subs[2], sizeof subs[2], "%s", index_busy() ? "Reading tags…" : "None");
-    if (sq_len)
-        snprintf(subs[3], sizeof subs[3], "“%s”", sq);
-    else
-        snprintf(subs[3], sizeof subs[3], "Find a track");
-    if (nrecent)
-        strip_ext(subs[4], sizeof subs[4], base_name(recent[0]));
-    else
-        snprintf(subs[4], sizeof subs[4], "None yet");
-    if (ntop)
-        snprintf(subs[5], sizeof subs[5], "%d track%s", ntop, ntop == 1 ? "" : "s");
-    else
-        snprintf(subs[5], sizeof subs[5], "None yet");
-    snprintf(subs[6], sizeof subs[6], nq ? "%d up next" : "Empty", nq);
-    snprintf(subs[7], sizeof subs[7], "%d track%s", nfav, nfav == 1 ? "" : "s");
-    if (opt_repeat == REP_OFF)
-        snprintf(subs[8], sizeof subs[8], "%s", opt_shuffle ? "Shuffle" : "In order");
-    else
-        snprintf(subs[8], sizeof subs[8], "%sRepeat %s", opt_shuffle ? "Shuf · " : "",
-                 opt_repeat == REP_ONE ? "one" : "all");
-    if (batt_pct >= 0)
-        snprintf(subs[9], sizeof subs[9], "Light %d · Batt %d%%", opt_bright + 1, batt_pct);
-    else
-        snprintf(subs[9], sizeof subs[9], "Light %d · %s", opt_bright + 1, timeout_names[opt_timeout]);
-    static const char *const labels[N_TILES] = {"Library", "Artists", "Albums", "Search", "Recent",
-                                                "Top plays", "Queue", "Favourites", "Playback",
-                                                "Settings"};
-    static const int icons[N_TILES] = {0, 1, 2, 8, 9, 10, 3, 4, 5, 7};
-    for (int i = 0; i < N_TILES; i++) {
+        snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
+    snprintf(cs[1], sizeof cs[1], "%d favourites", nfav);
+    snprintf(cs[2], sizeof cs[2], "All songs");
+    snprintf(cs[3], sizeof cs[3], "%s", subs[9]);
+    static const char *const labels[N_HOME] = {"Library", "Lists", "Shuffle all", "Settings"};
+    static const int icons[N_HOME] = {0, 3, 5, 7};
+    for (int i = 0; i < N_HOME; i++) {
         int th = 40, tw = 110;
         int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 44;
         int sel = i + 1 == home_cursor;
@@ -3507,8 +3604,37 @@ static void draw_home(void)
         }
         tile_icon(icons[i], tx + tw - 22, ty + 6, sel ? C_SECOND : C_DIM, bg);
         text_at(&font_g11b, tx + 10, ty + 4, labels[i], sel ? C_FG : C_MUTED, tw - 34);
-        text_at(&font_g9, tx + 10, ty + 23, subs[i], sel ? C_SECOND : C_DIM, tw - 16);
+        text_at(&font_g9, tx + 10, ty + 23, cs[i], sel ? C_SECOND : C_DIM, tw - 16);
     }
+}
+
+/* A group: its screens as rows, with what each holds. */
+static void draw_group(void)
+{
+    static const char *const names[N_TILES + 1] = {"", "Folders", "Artists", "Albums", "Search",
+                                                   "Recent", "Top plays", "Favourites", "Queue",
+                                                   "Playback", "Settings"};
+    const hgroup_t *g = &hgroups[home_group];
+    home_subs();
+    gfx_clear(C_BG);
+    draw_header(g->name);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    text_at(&font_g7, 10, HDR_H + 4, "PLAY OPENS", C_MUTED, 220);
+    for (int i = 0; i < g->n; i++) {
+        int t = g->tiles[i];
+        int y = LIST_Y + i * SET_ROW_H;
+        int sel = i == grp_cursor;
+        if (sel) {
+            gfx_rect(0, y, SCREEN_W, SET_ROW_H, C_SURFHI);
+            gfx_rect(0, y, 3, SET_ROW_H, C_ACCENT);
+        }
+        gfx_rect(10, y + SET_ROW_H - 1, SCREEN_W - 20, 1, C_HAIR);
+        int vx = text_right(&font_g9, 230, y + 11, subs[t - 1], C_SECOND);
+        text_at(&font_g11, 12, y + 9, names[t], C_FG, vx - 20);
+    }
+    if (mini_on())
+        draw_mini();
 }
 
 /* ---- settings pages ---- */
@@ -4017,6 +4143,7 @@ void ui_draw(void)
     marq_wake = 0;
     switch (mode) {
     case MODE_HOME: draw_home(); break;
+    case MODE_GROUP: draw_group(); break;
     case MODE_BROWSE: draw_browse(); break;
     case MODE_NOW: draw_now(); break;
     case MODE_FAVS: draw_favs(); break;
