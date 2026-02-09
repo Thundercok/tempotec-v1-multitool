@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Galmuri11", "VT323", "Fusion Pixel 12px Proportional JP", monospace;
+  --font-sans: "Galmuri11", "VT323", "Fusion Pixel 12px Proportional JP", monospace;
+  --font-mono: "Galmuri11", "VT323", "Fusion Pixel 12px Proportional JP", monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #0B0C10;
+    color: #EEF1F7;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: none;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: geometricPrecision;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:focus-visible {
+    outline: 1.5px solid #38BDF8;
+    outline-offset: 2px;
+  }
+}
+
+.font-vn-pixel {
+  font-family: "VT323", "Galmuri11", monospace;
+  letter-spacing: 0.015em;
+}
+
+.font-code-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "VT323", monospace;
+  tab-size: 4;
+}
+
+.font-code-pixel {
+  font-family: "Galmuri11", "VT323", monospace;
+  tab-size: 4;
+}
+
+.pixelated-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0C10;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #242836;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #363C50;
+}
