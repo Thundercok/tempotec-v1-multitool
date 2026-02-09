@@ -1,5 +1,5 @@
 /* Title, artist, album, track and disc number from the file's own tags:
- * FLAC Vorbis comments, MP3 ID3v2 (TIT2, TPE1, TALB, TRCK, TPOS; v2.3 and
+ * FLAC Vorbis comments, MP3 ID3v2 (TIT2, TPE1, TALB, TRCK, TPOS, TXXX; v2.3 and
  * v2.4) with an ID3v1 fallback. Text is
  * returned as UTF-8; broken bytes become '?'. */
 #ifndef PLAYER_TAGS_H
@@ -12,6 +12,10 @@ typedef struct {
     char artist[TAG_MAX];
     char album[TAG_MAX];
     int track, disc;   /* 0 when not tagged */
+    /* ReplayGain (REPLAYGAIN_TRACK_GAIN / _ALBUM_GAIN, Vorbis comment or ID3v2
+     * TXXX), in hundredths of a dB; has_* is 0 when the tag is missing. */
+    int rg_track, rg_album;
+    int has_rg_track, has_rg_album;
 } tags_t;
 
 /* Fills `t` (empty strings when a tag is missing). Returns 1 if any tag was

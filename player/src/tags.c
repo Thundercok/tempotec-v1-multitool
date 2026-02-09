@@ -113,6 +113,31 @@ static int lead_number(const unsigned char *p, size_t len)
     return n;
 }
 
+/* "REPLAYGAIN_TRACK_GAIN" / "REPLAYGAIN_ALBUM_GAIN" with a value like
+ * "-6.54 dB": stored in hundredths of a dB. Other keys are ignored. */
+static void rg_tag(tags_t *t, const char *key, const char *val)
+{
+    int album;
+    if (strcasecmp(key, "REPLAYGAIN_TRACK_GAIN") == 0)
+        album = 0;
+    else if (strcasecmp(key, "REPLAYGAIN_ALBUM_GAIN") == 0)
+        album = 1;
+    else
+        return;
+    char *end;
+    double db = strtod(val, &end);
+    if (end == val || db < -60 || db > 60)
+        return;
+    int v = (int)(db * 100 + (db < 0 ? -0.5 : 0.5));
+    if (album) {
+        t->rg_album = v;
+        t->has_rg_album = 1;
+    } else {
+        t->rg_track = v;
+        t->has_rg_track = 1;
+    }
+}
+
 static int id3v2(FILE *f, tags_t *t)
 {
     unsigned char h[10];
@@ -163,6 +188,19 @@ static int id3v2(FILE *f, tags_t *t)
                 t->track = v;
             else
                 t->disc = v;
+        } else if (memcmp(id, "TXXX", 4) == 0 && fsz > 2) {
+            /* encoding, description, NUL (two for UTF-16), value */
+            int enc = body[0], wide = enc == 1 || enc == 2;
+            size_t d = 1;
+            while (d + wide < fsz && (body[d] || (wide && body[d + 1])))
+                d += wide ? 2 : 1;
+            if (d + wide < fsz) {
+                char key[64], val[32];
+                decode_text(key, sizeof key, body + 1, d - 1, enc);
+                size_t v = d + (wide ? 2 : 1);
+                decode_text(val, sizeof val, body + v, fsz - v, enc);
+                rg_tag(t, key, val);
+            }
         }
         pos += 10 + fsz;
     }
@@ -229,6 +267,15 @@ static int flac_tags(FILE *f, tags_t *t)
                             t->track = lead_number((const unsigned char *)c + 12, clen - 12);
                         } else if (clen > 11 && strncasecmp(c, "DISCNUMBER=", 11) == 0) {
                             t->disc = lead_number((const unsigned char *)c + 11, clen - 11);
+                        } else if (clen > 22 && clen < 64 && strncasecmp(c, "REPLAYGAIN_", 11) == 0) {
+                            char kv[64];
+                            memcpy(kv, c, clen);
+                            kv[clen] = '\0';
+                            char *eq = strchr(kv, '=');
+                            if (eq) {
+                                *eq = '\0';
+                                rg_tag(t, kv, eq + 1);
+                            }
                         }
                         pos += clen;
                     }
@@ -250,6 +297,7 @@ int tags_read(const char *path, tags_t *t)
     t->artist[0] = '\0';
     t->album[0] = '\0';
     t->track = t->disc = 0;
+    t->rg_track = t->rg_album = t->has_rg_track = t->has_rg_album = 0;
     FILE *f = fopen(path, "rb");
     if (!f)
         return -1;
