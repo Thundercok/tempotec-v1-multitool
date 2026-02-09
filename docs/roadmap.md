@@ -67,8 +67,8 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
   plays after several plays, card hot swap, flicker while scrolling.
 - [ ] Player, measure later (owner, 2026-12-10): idle and playing CPU and
   RAM against HiBy.
-- [ ] Player, built 2026-12-10, not yet tried on the V1: USB storage from
-  Settings, auto power off (`player/README.md`).
+- [x] USB storage from Settings and auto power off: tried on the V1
+  2026-12-10, both work (`player/README.md`).
 - [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
 
 ## Backlog (owner, 2026-12-10: after the fundamentals)
