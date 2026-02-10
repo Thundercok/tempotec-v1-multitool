@@ -28,11 +28,14 @@
 #include "input.h"
 #include "settings.h"
 #include "ui.h"
+#include "wifi_ui.h"
 
 /* Simulated backlight hooks (replaces host no-op src/backlight.c so the web preview
  * reflects real screen-off / key-lock / brightness changes from player/src/ui.c). */
 static int sim_bl_on = 1;
 static int sim_bl_level = 80;
+static int sim_batt_pct = 84;
+static int sim_charging = 0;
 
 void backlight_init(void) { sim_bl_on = 1; }
 void backlight_set(int on) { sim_bl_on = on ? 1 : 0; }
@@ -80,7 +83,8 @@ static void json_print_escaped(const char *s)
 
 static unsigned long frame_seq = 0;
 
-static void emit_frame_and_status(const char *frame_path, const char *tmp_path, int write_frame)
+static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
+                                  int write_frame, const char *screen_override)
 {
     if (write_frame) {
         if (gfx_dump_raw(tmp_path) == 0) {
@@ -89,15 +93,20 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path, 
         }
     }
 
+    v1_uac2_state_t dac;
+    ui_dac_get_state(&dac);
+    const char *scr = screen_override ? screen_override : ui_screen();
     printf("{\"frame\":%lu,\"screen\":", frame_seq);
-    json_print_escaped(ui_screen());
+    json_print_escaped(scr);
+    printf(",\"device_name\":");
+    json_print_escaped(ui_device_name());
     printf(",\"dir\":");
     json_print_escaped(ui_dir());
     printf(",\"cursor\":");
-    json_print_escaped(ui_cursor_name());
+    json_print_escaped(screen_override ? "" : ui_cursor_name());
     printf(",\"now\":");
     json_print_escaped(ui_now_path());
-    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d}\n",
+    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u}\n",
            engine_volume(),
            (int)engine_state(),
            engine_elapsed_ms(),
@@ -107,7 +116,19 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path, 
            ui_favorites(),
            ui_queue_len(),
            sim_bl_on,
-           sim_bl_level);
+           sim_bl_level,
+           sim_batt_pct,
+           sim_charging,
+           (int)dac.mode,
+           (unsigned)dac.sample_rate_hz,
+           (int)dac.filter,
+           dac.gain_high,
+           (unsigned)dac.hw_vol_steps,
+           v1_uac2_volume_db_x10(dac.hw_vol_steps),
+           (unsigned)dac.async_feedback_q16,
+           (unsigned)dac.packet_count,
+           (unsigned)dac.last_clk_reg,
+           (unsigned)dac.last_sig_reg);
     fflush(stdout);
 }
 
@@ -157,11 +178,24 @@ int main(int argc, char **argv)
     }
 
     backlight_init();
+    /* Render real boot splash first while reading card/index, matching main.c */
+    ui_splash("Reading the card\u2026");
+    emit_frame_and_status(frame_path, tmp_path, 1, "splash");
+
     ui_init(card_root);
     ui_index_wait();
+    /* Host simulator has no wlan0 radio; seed realistic demo APs so
+     * Settings > Wi-Fi and the password picker work interactively. */
+    wifi_test_add_ap("Studio-5G", "WPA3", -42);
+    wifi_test_add_ap("HomeLab-24", "WPA2", -54);
+    wifi_test_add_ap("CafeGuest", "OPEN", -68);
+    wifi_test_add_ap("LegacyRouter", "WEP", -79);
+    ui_set_battery(sim_batt_pct, sim_charging);
     ui_mark(now_ms());
-    ui_draw();
-    emit_frame_and_status(frame_path, tmp_path, 1);
+
+    int splash_active = 1;
+    int splash_hold = 0;
+    long splash_until = now_ms() + 1200L;
 
     char inbuf[1024];
     size_t inlen = 0;
@@ -199,16 +233,107 @@ int main(int argc, char **argv)
                         break;
                     } else if (strncmp(line, "DUMP", 4) == 0) {
                         force_emit = 1;
+                    } else if (strncmp(line, "SPLASH", 6) == 0) {
+                        if (splash_active) {
+                            splash_active = 0;
+                            splash_hold = 0;
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        } else {
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            splash_active = 1;
+                            splash_hold = 1;
+                            splash_until = 0;
+                            ui_splash("Reading the card\u2026");
+                            emit_frame_and_status(frame_path, tmp_path, 1, "splash");
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "CHARGE", 6) == 0) {
+                        int val = -1, pct = -1;
+                        int matched = sscanf(line + 6, "%d %d", &val, &pct);
+                        if (matched >= 1 && (val == 0 || val == 1))
+                            sim_charging = val;
+                        else
+                            sim_charging = sim_charging ? 0 : 1;
+                        if (matched >= 2 && pct >= 0 && pct <= 100)
+                            sim_batt_pct = pct;
+                        ui_set_battery(sim_batt_pct, sim_charging);
+                        ui_mark(now_ms());
+                        if (!splash_active) {
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                        } else {
+                            emit_frame_and_status(frame_path, tmp_path, 0, "splash");
+                        }
+                        last_emit = now_ms();
+                    } else if (strncmp(line, "DAC ", 4) == 0) {
+                        char sub[24] = {0};
+                        unsigned long arg = 0;
+                        int matched = sscanf(line + 4, "%23s %lu", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) {
+                                splash_active = 0;
+                                splash_hold = 0;
+                            }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_dac_open();
+                            } else if (strcmp(sub, "STREAM") == 0 && matched >= 2) {
+                                (void)ui_dac_set_streaming(arg ? 1 : 0);
+                            } else if (strcmp(sub, "TOGGLE") == 0) {
+                                v1_uac2_state_t cur;
+                                ui_dac_get_state(&cur);
+                                int on = (cur.mode == V1_UAC2_STREAMING || cur.mode == V1_UAC2_MUTED) ? 0 : 1;
+                                (void)ui_dac_set_streaming(on);
+                            } else if (strcmp(sub, "RATE") == 0 && matched >= 2) {
+                                (void)ui_dac_set_rate((uint32_t)arg);
+                            } else if (strcmp(sub, "VOL") == 0 && matched >= 2) {
+                                (void)ui_dac_set_hw_vol((int)arg);
+                            } else if (strcmp(sub, "FILTER") == 0 && matched >= 2) {
+                                (void)ui_dac_set_filter((int)arg);
+                            } else if (strcmp(sub, "GAIN") == 0 && matched >= 2) {
+                                (void)ui_dac_set_gain(arg ? 1 : 0);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
                     } else if (strncmp(line, "KEY ", 4) == 0) {
                         char act_name[32] = {0};
                         int rep = 0;
                         if (sscanf(line + 4, "%31s %d", act_name, &rep) >= 1) {
                             action_t act = parse_action(act_name);
                             if (act != ACT_NONE) {
-                                ui_mark(now_ms());
-                                ui_set_repeat(rep > 0 ? rep : 0);
-                                ui_action(act);
-                                force_emit = 1;
+                                if (splash_active) {
+                                    splash_active = 0;
+                                    splash_hold = 0;
+                                    ui_mark(now_ms());
+                                    if (!sim_bl_on) {
+                                        ui_action(ACT_POWER);
+                                        backlight_set(1);
+                                    }
+                                    ui_draw();
+                                    force_emit = 1;
+                                } else {
+                                    ui_mark(now_ms());
+                                    ui_set_repeat(rep > 0 ? rep : 0);
+                                    ui_action(act);
+                                    force_emit = 1;
+                                }
                             }
                         }
                     }
@@ -227,6 +352,17 @@ int main(int argc, char **argv)
             break;
 
         long t = now_ms();
+        if (splash_active) {
+            if (!splash_hold && t >= splash_until) {
+                splash_active = 0;
+                ui_mark(t);
+                ui_draw();
+                emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                last_emit = t;
+            }
+            continue;
+        }
+
         ui_tick(t);
         if (engine_advanced()) {
             ui_track_advanced();
@@ -242,14 +378,19 @@ int main(int argc, char **argv)
 
         if (ui_wants_draw()) {
             ui_draw();
-            emit_frame_and_status(frame_path, tmp_path, 1);
+            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
             last_emit = t;
         } else if (force_emit || bl_changed) {
-            emit_frame_and_status(frame_path, tmp_path, 1);
+            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
             last_emit = t;
-        } else if (engine_state() == ENG_PLAYING && (t - last_emit) >= 250) {
-            emit_frame_and_status(frame_path, tmp_path, 0);
-            last_emit = t;
+        } else {
+            v1_uac2_state_t dac_now;
+            ui_dac_get_state(&dac_now);
+            int uac_live = (dac_now.mode == V1_UAC2_STREAMING || dac_now.mode == V1_UAC2_MUTED);
+            if ((engine_state() == ENG_PLAYING || uac_live) && (t - last_emit) >= 250) {
+                emit_frame_and_status(frame_path, tmp_path, 0, NULL);
+                last_emit = t;
+            }
         }
     }
 

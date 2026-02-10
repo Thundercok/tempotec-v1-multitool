@@ -1,11 +1,15 @@
 # Plan: LAN scanner + Network toolkit (multitool), USB DAC mode (player)
 
+## Rule (owner 2026-12-11)
+- **Build upon existing systems first — no bloated or speculative features.**
+- Every change must extend existing player primitives (`ui.c` list/header/mini/toast, `wifi_ui.c` tick/action pattern, `v1-usbdisk` configfs gadget hook, `audio_open`/`audio_write`) inside hard V1 constraints.
+- Hard constraints: Ingenic X1600E (MIPS32r2 soft-float), 240×320 RGB565, 64 MB RAM (~27 MB free, ~2.4 MB RSS baseline), glibc 2.22 (no `powf`), 5 physical keys only, single-thread tick loop, ≤17% scrolling CPU, read-only CS43131 I2C while kernel codec is active.
+
 ## Context
 - Owner asked for an overhaul (2026-12-11); small features were rejected.
 - Chosen: LAN device scanner, Network toolkit, USB DAC mode.
 - Wi-Fi join works (`player/src/wifi_ui.c`, wpa_cli on wlan0).
 - Player binary is pushed over ADB to `/usr/data/player/bin/player`; no reflash.
-- Constraints: 240x320, ~27 MB free RAM, glibc 2.22 (no `powf`), keys only, tick-based loop (`wifi_tick`/`wifi_wait_ms`, `player/src/ui.c:2800`), performance first.
 - Repo rule: scan only networks the owner owns or may test.
 
 ## Order of work

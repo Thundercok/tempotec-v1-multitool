@@ -2,3 +2,5 @@ build/
 tests/test_decode
 tests/render_ui
 tests/test_tags
+tests/test_drivers_tools
+
