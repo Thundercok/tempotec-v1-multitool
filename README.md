@@ -1,90 +1,148 @@
-# tempotec-v1-multitool
+# TempoTec V1 Pocket Linux Lab
 
-Turning a TempoTec Variations V1 (HiBy OS digital audio player) into a pocket
-research tool: the V1 runs the touchscreen UI and stores captures on its
-microSD card (and has its own 2.4 GHz Wi-Fi), and an external ESP32-S3 board
-does the radio work (Sub-GHz, NFC, 125 kHz RFID, IR).
+Turn the TempoTec Variations V1 into a pocket Linux research device that also happens to be a **serious music player**.
 
-The layout follows Flipper One (a Linux host plus a microcontroller
-coprocessor). The radio features are closer to Flipper Zero.
+The V1 is a small Linux computer with a touchscreen, physical controls, microSD storage, Wi-Fi, Bluetooth hardware and a dual-CS43131 DAC design. This project explores what can be done with the device we already own: understand its firmware, build useful system tools, and make the music experience genuinely worth keeping.
 
-```
-┌──────────── TempoTec V1 ────────────┐   USB OTG or   ┌──── ESP32-S3 board ────┐
-│ HiBy OS (Linux 4.4, Ingenic X1600)  │  HID / Wi-Fi / │ CC1101  (Sub-GHz)      │
-│ LVGL/SDL app on /dev/fb0            │  internal UART │ PN532   (13.56 MHz)    │
-│                                     │ ◄────────────► │                        │
-│ captures + logs on microSD          │  line protocol │ RDM6300 (125 kHz)      │
-└─────────────────────────────────────┘                │ IR LED / receiver      │
-                                                       └────────────────────────┘
-```
+The project is software-first. It does not depend on buying an ESP32, radio modules or other expansion hardware.
 
-## Status
+## The idea
 
-Phase 1 reached its exit criterion on 2026-12-01: the V1 runs our
-`enable-adb` build of firmware 1.3 and gives a root shell over ADB, and all
-seven NAND partitions are backed up off-device with their hashes in
-[docs/recovery.md](docs/recovery.md).
+This is not a Flipper Zero clone, and it is not just a replacement music player. It is a small, inspectable Linux system built around three things:
 
-Since 2026-12-04 the V1 ran Rockbox in place of HiBy's player, with ADB
-kept ([archive/rockbox/README.md](archive/rockbox/README.md), [archive/rockbox/docs/rockbox.md](archive/rockbox/docs/rockbox.md)).
-Since 2026-12-09 it runs our own player in C instead (FLAC and MP3, exFAT
-card, Artists, Albums, queue, resume; since 2026-12-10 also search, Recent
-and Top plays, shuffle, delete to trash): [player/README.md](player/README.md).
-Build `v1.3/mod-player-exfat`; the next steps are in
-[HANDOFF.md](HANDOFF.md). Firmware updates are now started over ADB, because the HiBy update menu is
-gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
+1. **Understand the machine.** Inspect the firmware, kernel, drivers, storage, peripherals and runtime behaviour. Keep findings reproducible and distinguish measurements from assumptions.
+2. **Make the machine useful.** Build practical on-device tools for system inspection, network diagnostics, logs, files and research workflows.
+3. **Keep the audio excellent.** The player is a first-class part of the project, not a demo or an afterthought. Preserve the source audio path, make playback reliable, and validate sound on the actual hardware.
 
-| Phase | Goal | State |
+## What runs on the V1
+
+| Area | Purpose | Current state |
 |---|---|---|
-| 0 | Identify hardware and firmware format | firmware done, board not opened |
-| 1 | Get a shell (UART or modified firmware) | done: root shell over ADB, NAND backed up |
-| 2 | Confirm USB host or find an internal UART for the coprocessor | protocol and V1 client drafted; transport not chosen |
-| 3 | Build the ESP32-S3 radio board and protocol | parts drafted, board not bought |
-| 4 | UI app on the V1 | music player done and flashed; radio UI not started |
+| Linux / firmware | Root access, firmware inspection, safe deployment and recovery | Root ADB access; all seven NAND partitions backed up off-device with hashes |
+| Music player | A native C player for local FLAC and MP3 libraries | Runs on the V1; see player/README.md |
+| System research | Hardware inventory, process/resource inspection, logs and diagnostics | Research notes and device probes exist; on-device toolbox is the next focus |
+| Network tools | Wi-Fi discovery and network diagnostics using the V1's own radio | Planned; no external radio board required |
+| Storage tools | Inspect cards, filesystems, capacity and device mounts | Firmware and USB-storage utilities exist |
+| External radio experiments | Optional future experiments with a separate coprocessor | Deferred; not part of the core project |
 
-Details: [docs/roadmap.md](docs/roadmap.md). Confirmed facts and open
-questions: [docs/hardware.md](docs/hardware.md).
+## The music player
 
-## Layout
+The V1 runs our own music player written in C. It replaced the stock HiBy player and the earlier Rockbox experiment.
 
-| Folder | What |
+Current implementation includes:
+
+- FLAC and MP3 playback through ALSA.
+- Gapless playback and support for files larger than 2 GiB.
+- exFAT and FAT microSD cards.
+- Artist and album libraries built from tags, with a cached index.
+- Queue, favourites, resume, Recent and Top plays.
+- Search, shuffle, scrolling titles and delete-to-trash.
+- ReplayGain Track / Album / Off modes.
+- DAC volume control and device-specific CS43131 setup.
+- A custom Reload interface designed for the V1's 240×320 display.
+
+The player is already running on the device, but **feature presence is not the same as proven audio quality**. The remaining work includes long-session listening, playback across representative sample rates and formats, checking for glitches or unintended resampling, verifying gain behaviour, and documenting what has actually been heard and measured.
+
+### Audio principles
+
+- Local files should remain the source of truth; the player should not silently transcode or alter a library.
+- Keep the default playback path simple and avoid unnecessary DSP.
+- ReplayGain is optional and must not cause clipping when applying gain.
+- Treat DAC configuration, sample-rate handling, volume and mute behaviour as hardware-specific engineering, not assumptions based on a library API.
+- Separate objective checks (format, sample rate, underruns, CPU use) from subjective listening notes.
+- Do not call playback bit-perfect or audibly superior until it has been tested and the claim is supported.
+
+See player/README.md for implementation notes and the dated device-test record.
+
+## Pocket Linux research toolbox
+
+The next development focus is a set of small, useful tools that run on the V1 itself. They should expose the system rather than hide it behind a generic dashboard.
+
+Planned areas:
+
+- **System inspector:** kernel and build details, CPU, memory, uptime, processes, loaded modules and mounted filesystems.
+- **Hardware inspector:** battery and charging state, display, input, audio devices, storage and available radio interfaces.
+- **Wi-Fi tools:** scan nearby access points and show SSID, BSSID, channel, signal level and advertised security; inspect the V1's own connection state and basic network configuration.
+- **Log viewer:** browse and filter kernel and system logs, with safe export to microSD.
+- **Storage explorer:** inspect card usage, mounts, filesystem information and large files without making destructive changes by default.
+- **Research utilities:** capture diagnostic snapshots, compare runs and export timestamped reports for later analysis.
+
+These are planned capabilities, not claims that every screen or feature already exists. Each tool should have a clear purpose, a low resource cost and a way to verify its output against the underlying Linux system.
+
+## Reverse-engineering work already completed
+
+- Modified firmware 1.3 to enable root access over ADB.
+- Backed up all seven NAND partitions off-device and recorded their hashes.
+- Implemented firmware unpacking and repacking tools, including integrity checks and firmware patching.
+- Documented recovery paths, USB behaviour, device hardware and known limitations.
+- Built deployment and microSD USB-storage helpers.
+- Replaced the stock player with our own C implementation.
+
+The V1 has a Linux 4.4-based HiBy OS, an Ingenic X1600-family platform, 64 MB physical RAM as reported by the device, a 240×320 display and two CS43131 DACs. See docs/hardware.md for observations, sources and confidence levels. Do not treat unconfirmed chip markings or inferences as established facts.
+
+## Project direction
+
+The project is intentionally software-first and constrained to the hardware already available.
+
+**In scope now**
+- The V1 itself, its existing Wi-Fi and Bluetooth hardware, microSD, ADB and documented firmware interfaces.
+- A reliable, high-quality local music player.
+- Linux inspection, network diagnostics, storage tools and research utilities.
+- Reproducible firmware analysis, deployment and recovery.
+
+**Deferred**
+- ESP32-S3 or other external coprocessors.
+- CC1101 Sub-GHz, PN532 NFC, 125 kHz RFID and IR modules.
+- Any feature that requires buying hardware before the core device is useful.
+
+The earlier V1-to-ESP32 line protocol and client are retained as an independent experiment in link/. They are not a dependency of the current roadmap.
+
+## Repository layout
+
+| Path | Contents |
 |---|---|
-| `player/` | The C music player running on the V1 |
-| `link/` | V1 ↔ ESP32-S3 line protocol client and tests |
-| `firmware/` | `.upt` pack/unpack, NAND dump, launchers, card tools, their tests |
-| `docs/` | Hardware, firmware, recovery, roadmap, protocol, parts |
-| `prototype/` | React/Vite theme prototype the player's look comes from |
-| `archive/rockbox/` | Superseded Rockbox port (patches, theme, notes) |
-| `work/` | Firmware, dumps, sources: gitignored, never committed |
+| player/ | Native C music player, tests and implementation notes |
+| firmware/ | Firmware tools, NAND backup, launchers, card utilities and tests |
+| docs/ | Hardware, firmware, recovery, roadmap and protocol notes |
+| link/ | Deferred V1-to-coprocessor protocol experiment |
+| prototype/ | React/Vite theme prototype used as a visual reference |
+| archive/rockbox/ | Superseded Rockbox port and research notes |
+| work/ | Local firmware, dumps, sources and logs; gitignored and never committed |
 
-## Tools
+## Development and verification
 
-```bash
-python3 firmware/tools/probe_v1.py          # find the V1 on USB (macOS), print what it exposes
-python3 firmware/tools/probe_v1.py --json   # same, as JSON for logging into docs/
-python3 -I firmware/tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
-                                   # reassemble kernel + rootfs from a .upt, verifying MD5s
-python3 -I firmware/tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1.upt --patch enable-adb
-                                   # rebuild a .upt with patches (needs brew squashfs, xorriso)
-ANDROID_SERIAL=ingenic_2233 firmware/tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
-                                   # back up every NAND partition over ADB (read-only)
-firmware/tools/v1_disk.sh on | off | status # the microSD on the Mac over USB, ADB stays up
-make -C player test                # player: decoder, UI render and logic checks on the Mac
-sh firmware/tests/test_player_launcher.sh   # launcher checks (fake mount)
-python3 -m unittest firmware/tests/test_upt_pack.py   # .upt rootfs edits
-```
+Run the host-side checks from the repository root:
 
-Firmware findings: [docs/firmware.md](docs/firmware.md).
+- make -C player test
+- sh firmware/tests/test_player_launcher.sh
+- python3 -m unittest firmware/tests/test_upt_pack.py
 
-## Rules for this repo
+Useful device and firmware tools:
 
-- Back up first. Make a full flash dump and confirm Ingenic USB boot works
-  before flashing anything.
-- Never commit vendor firmware, flash dumps or keys. `work/` is gitignored for
-  them; record their hashes in the docs instead.
-- Record each finding in `docs/hardware.md` with its date and how it was
-  observed, and keep confirmed facts apart from guesses.
-- Only transmit (Sub-GHz, IR) or clone cards on hardware you own or have
-  permission to test.
-- Always prioritize performance (low RAM, fast boot, minimal UI overhead) over
-  visual flair on the 55 MB V1.
+- python3 firmware/tools/probe_v1.py
+- python3 firmware/tools/probe_v1.py --json
+- python3 -I firmware/tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
+- python3 -I firmware/tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1.upt --patch enable-adb
+- ANDROID_SERIAL=ingenic_2233 firmware/tools/dump_mtd.sh work/dump/DATE
+- firmware/tools/v1_disk.sh status
+
+Device builds and tests must account for the V1's old MIPS userspace and limited memory. Host tests are useful, but they do not replace testing on the actual player.
+
+## Safety and evidence rules
+
+- Back up before any firmware or storage operation. Verify backup hashes.
+- Never commit vendor firmware, NAND dumps, private keys or personal data. Keep local material under the gitignored work/ directory.
+- Record device findings with a date and the method used to observe them.
+- Label claims as confirmed, inferred or untested. A successful build is not proof that a feature works on the V1.
+- Prefer read-only inspection. Make destructive actions explicit and require confirmation.
+- Keep recovery instructions current before changing boot or launcher behaviour.
+- Do not transmit, clone or modify signals or credentials belonging to devices or systems without authorization.
+
+## Current references
+
+- Player implementation and device test log: player/README.md
+- Hardware notes: docs/hardware.md
+- Firmware analysis: docs/firmware.md
+- Recovery and flashing: docs/recovery.md
+- Roadmap: docs/roadmap.md
+- Deferred coprocessor protocol: docs/protocol.md
