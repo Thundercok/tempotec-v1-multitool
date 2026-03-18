@@ -35,6 +35,10 @@ void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_
 /* UTF-8 text. y is the baseline. Text wider than max_w (if > 0) is cut and
  * ends in an ellipsis. Returns the x after the text. */
 int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t rgb, int max_w);
+/* Text pixels left of x0 or from x1 on are not drawn (scrolling titles),
+ * until gfx_text_noclip(). Only text is clipped. */
+void gfx_text_clip(int x0, int x1);
+void gfx_text_noclip(void);
 /* Text with each font pixel drawn as a scale x scale block (pixel art). */
 int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t rgb, int scale);
 /* Width in pixels that gfx_text would use (without max_w). */

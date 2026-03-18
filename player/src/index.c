@@ -342,6 +342,19 @@ const idx_t *index_get(void)
     return &held;
 }
 
+int index_forget(const char *path)
+{
+    for (int i = 0; i < held.n; i++) {
+        if (strcmp(held.t[i].path, path) == 0) {
+            free(held.t[i].path);
+            memmove(&held.t[i], &held.t[i + 1], (size_t)(held.n - i - 1) * sizeof held.t[0]);
+            held.n--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int index_busy(void)
 {
     pthread_mutex_lock(&mu);

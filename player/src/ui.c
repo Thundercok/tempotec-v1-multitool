@@ -91,9 +91,12 @@ static char next_ui_path[LIB_PATH];
 
 /* Play hold opens a small menu of what can be done with the entry. */
 typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
-               M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL } mitem_t;
+               M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
+               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
-static mitem_t menu_items[6];
+static int menu_confirm;             /* the menu asks "delete?" */
+static mode_t_ menu_mode;            /* the screen the menu opened on */
+static mitem_t menu_items[8];
 static char menu_path[LIB_PATH];
 
 static char favs[FAV_MAX][LIB_PATH];
@@ -114,6 +117,24 @@ static long batt_next_ms;
 static int key_repeats;             /* of the action being handled */
 static long jump_until_ms;
 #define JUMP_SHOW_MS 700
+
+/* Scrolling titles: text too wide for its box waits, then scrolls left
+ * and comes round again, a few times per title. */
+#define MARQ_WAIT_MS 1200
+#define MARQ_PX_S 32
+#define MARQ_GAP 36
+#define MARQ_LOOPS 3
+#define ANIM_FRAME_MS 33   /* redraw rate while something moves */
+enum { MQ_ROW, MQ_NOW, MQ_HOME, MQ_MINI, MQ_N };
+static struct { char key[LIB_PATH]; long since; } marq[MQ_N];
+static int marq_moving;              /* a title moved in the last draw */
+static long marq_wake;               /* a title starts moving then (0: none) */
+static long drawn_at;                /* now_cache of the last draw */
+
+/* Lists slide by one row when they scroll by one. */
+#define SLIDE_MS 110
+static int slide_from;               /* pixels the rows start off by */
+static long slide_at;
 static char toast[64];
 static long toast_until;
 static int skip_pending;            /* +1 / -1: a skip waiting to see if the key is held */
@@ -132,6 +153,11 @@ static const int sleep_min[] = {0, 15, 30, 45, 60, 90};
 static long sleep_until;            /* 0: no sleep timer */
 
 static char resume_path[LIB_PATH];  /* the last track at start, and where it was */
+/* Tracks deleted this run: dropped again from each newer index, which may
+ * have been read before they went. */
+#define DEL_MAX 64
+static char deleted[DEL_MAX][LIB_PATH];
+static int ndeleted;
 static unsigned long long resume_ms;
 
 void ui_set_repeat(int n)
@@ -538,10 +564,28 @@ static void list_move(int *cur, int *tp, int n, int nrows, action_t a)
         *cur = 0;
     if (*cur >= n)
         *cur = n - 1;
-    if (*cur >= *tp + nrows)
-        *tp = *cur - nrows + 1;
+    int old_tp = *tp;
+    /* Keep a row of what comes next in view, except at the ends. */
+    int margin = nrows >= 3 ? 1 : 0;
+    if (*cur >= *tp + nrows - margin)
+        *tp = *cur - nrows + 1 + margin;
+    if (*cur < *tp + margin)
+        *tp = *cur - margin;
+    if (*tp > n - nrows)
+        *tp = n - nrows;
+    if (*tp < 0)
+        *tp = 0;
     if (*cur < *tp)
         *tp = *cur;
+    if (*cur >= *tp + nrows)
+        *tp = *cur - nrows + 1;
+    /* A one-row scroll from a single press slides; jumps and held keys do not. */
+    if (key_repeats == 0 && (*tp - old_tp == 1 || *tp - old_tp == -1)) {
+        slide_from = (*tp - old_tp) * ROW_H;
+        slide_at = last_key_ms;
+    } else {
+        slide_from = 0;
+    }
     if (step > 1)
         jump_until_ms = last_key_ms + JUMP_SHOW_MS;
     dirty = 1;
@@ -1121,7 +1165,16 @@ static int menu_open(void)
     menu_path[0] = '\0';
     menu_index = -1;
     menu_group = 0;
+    menu_confirm = 0;
+    menu_mode = mode;
     switch (mode) {
+    case MODE_HOME:
+        menu_artist[0] = menu_album[0] = '\0';
+        snprintf(menu_path, sizeof menu_path, "All songs");
+        menu_group = 1;
+        menu_add(M_SHUFFLE);
+        menu_add(M_SHOW_QUEUE);
+        break;
     case MODE_ARTISTS:
         if (!nart)
             return 0;
@@ -1129,6 +1182,7 @@ static int menu_open(void)
         menu_album[0] = '\0';
         snprintf(menu_path, sizeof menu_path, "%s", menu_artist);
         menu_group = 1;
+        menu_add(M_SHUFFLE);
         menu_add(M_ADD_ALL);
         menu_add(M_SHOW_QUEUE);
         break;
@@ -1144,6 +1198,7 @@ static int menu_open(void)
             snprintf(menu_path, sizeof menu_path, "%s", menu_album);
         }
         menu_group = 1;
+        menu_add(M_SHUFFLE);
         menu_add(M_ADD_ALL);
         menu_add(M_SHOW_QUEUE);
         break;
@@ -1154,19 +1209,25 @@ static int menu_open(void)
         menu_add(M_PLAY_NEXT);
         menu_add(M_ADD_QUEUE);
         menu_add(M_FAV);
+        menu_add(M_SHUFFLE);
         menu_add(M_SHOW_QUEUE);
+        menu_add(M_DELETE);
         break;
     case MODE_BROWSE:
         if (nents == 0 || lib_join(menu_path, sizeof menu_path, dir, ents[cursor].name) != 0)
             return 0;
         if (ents[cursor].is_dir) {
+            menu_add(M_SHUFFLE);
             menu_add(M_ADD_FOLDER);
+            menu_add(M_SHOW_QUEUE);
         } else {
             menu_add(M_PLAY_NEXT);
             menu_add(M_ADD_QUEUE);
             menu_add(M_FAV);
+            menu_add(M_SHUFFLE);
+            menu_add(M_SHOW_QUEUE);
+            menu_add(M_DELETE);
         }
-        menu_add(M_SHOW_QUEUE);
         break;
     case MODE_FAVS:
         if (nfav == 0)
@@ -1175,7 +1236,9 @@ static int menu_open(void)
         menu_add(M_PLAY_NEXT);
         menu_add(M_ADD_QUEUE);
         menu_add(M_FAV);
+        menu_add(M_SHUFFLE);
         menu_add(M_SHOW_QUEUE);
+        menu_add(M_DELETE);
         break;
     case MODE_NOW:
         if (!cur_path[0])
@@ -1185,6 +1248,7 @@ static int menu_open(void)
         menu_add(M_SHOW_QUEUE);
         if (nq)
             menu_add(M_CLEAR);
+        menu_add(M_DELETE);
         break;
     case MODE_QUEUE:
         if (nq == 0)
@@ -1216,8 +1280,217 @@ static const char *menu_label(mitem_t m)
     case M_PLAY_NOW: return "Play now";
     case M_MOVE_TOP: return "Play next (move to top)";
     case M_REMOVE: return "Remove from queue";
+    case M_SHUFFLE:
+        if (menu_mode == MODE_HOME)
+            return "Shuffle all songs";
+        if (menu_mode == MODE_BROWSE && menu_group == 0 && nents && ents[cursor].is_dir)
+            return "Shuffle folder";
+        if (menu_mode == MODE_ARTISTS)
+            return "Shuffle artist";
+        if (menu_mode == MODE_ALBUMS)
+            return menu_album[0] ? "Shuffle album" : "Shuffle all tracks";
+        if (menu_mode == MODE_FAVS)
+            return "Shuffle favourites";
+        return menu_mode == MODE_TRACKS ? "Shuffle this list" : "Shuffle this folder";
+    case M_DELETE: return "Delete…";
+    case M_DEL_YES: return "Move to trash";
+    case M_DEL_NO: return "Cancel";
     default: return "Clear queue";
     }
+}
+
+/* ---- quick shuffle: the paths go into ppaths, shuffle turns on ---- */
+
+static int sh_n, sh_seen;
+
+/* Reservoir: keeps a fair random LIB_MAX when there are more. */
+static void sh_add(const char *path)
+{
+    int at = sh_n < LIB_MAX ? sh_n++ : rand() % (sh_seen + 1);
+    sh_seen++;
+    if (at < LIB_MAX)
+        snprintf(ppaths[at], LIB_PATH, "%s", path);
+}
+
+static void shuffle_play(void)
+{
+    sh_n = sh_seen = 0;
+    const idx_t *x = index_get();
+    switch (menu_mode) {
+    case MODE_HOME:
+        for (int i = 0; i < x->n; i++)
+            sh_add(x->t[i].path);
+        break;
+    case MODE_ARTISTS:
+    case MODE_ALBUMS: {
+        int n = select_ids(menu_artist, menu_album, v_ids);
+        for (int i = 0; i < n; i++)
+            sh_add(ix(v_ids[i])->path);
+        break;
+    }
+    case MODE_TRACKS:
+        for (int i = 0; i < ntrk; i++)
+            sh_add(ix(trk[i])->path);
+        break;
+    case MODE_FAVS:
+        for (int i = 0; i < nfav; i++)
+            sh_add(favs[i]);
+        break;
+    default: {   /* the library: a folder and its subfolders, or this folder */
+        char folder[LIB_PATH];
+        if (nents && ents[cursor].is_dir)
+            snprintf(folder, sizeof folder, "%s", menu_path);
+        else
+            snprintf(folder, sizeof folder, "%s", dir);
+        size_t fl = strlen(folder);
+        for (int i = 0; i < x->n; i++)
+            if (strncmp(x->t[i].path, folder, fl) == 0 && x->t[i].path[fl] == '/')
+                sh_add(x->t[i].path);
+        if (sh_n == 0) {   /* no index yet: the files of the folder itself */
+            static lib_entry_t tmp[LIB_MAX];
+            int n = lib_scan(folder, tmp, LIB_MAX);
+            char p[LIB_PATH];
+            for (int i = 0; i < n; i++)
+                if (!tmp[i].is_dir && lib_join(p, sizeof p, folder, tmp[i].name) == 0)
+                    sh_add(p);
+        }
+        break;
+    }
+    }
+    if (sh_n == 0) {
+        show_toast(index_busy() ? "Still reading the card" : "Nothing to play");
+        return;
+    }
+    psrc = SRC_PATHS;
+    nplist = sh_n;
+    pdir[0] = '\0';
+    if (!opt_shuffle) {
+        opt_shuffle = 1;
+        settings_save_int("shuffle", 1);
+    }
+    int pos;
+    build_order(rand() % sh_n, &pos);
+    play_pos(pos);
+    char msg[64];
+    snprintf(msg, sizeof msg, "Shuffling %d track%s", sh_n, sh_n == 1 ? "" : "s");
+    show_toast(msg);
+}
+
+/* ---- delete: the file moves to <root>/.trash, keeping its folders ---- */
+
+/* Drops `path` from the play list, keeping the order of the rest. */
+static void pl_remove(const char *path)
+{
+    for (int li = 0; li < nplist; li++) {
+        char p[LIB_PATH];
+        if (psrc == SRC_PATHS)
+            snprintf(p, sizeof p, "%s", ppaths[li]);
+        else if (lib_join(p, sizeof p, pdir, plist[li].name) != 0)
+            continue;
+        if (strcmp(p, path) != 0)
+            continue;
+        if (psrc == SRC_PATHS)
+            memmove(ppaths[li], ppaths[li + 1], (size_t)(nplist - li - 1) * LIB_PATH);
+        else
+            memmove(&plist[li], &plist[li + 1], (size_t)(nplist - li - 1) * sizeof plist[0]);
+        int k = 0;
+        while (k < nplist && order[k] != li)
+            k++;
+        if (k < nplist)
+            memmove(&order[k], &order[k + 1], (size_t)(nplist - k - 1) * sizeof order[0]);
+        nplist--;
+        for (int j = 0; j < nplist; j++)
+            if (order[j] > li)
+                order[j]--;
+        if (k <= pidx)
+            pidx--;   /* the current one gone: pidx + 1 is the one after it */
+        return;
+    }
+}
+
+static int trash_move(const char *path)
+{
+    size_t rl = strlen(root);
+    if (strncmp(path, root, rl) != 0 || path[rl] != '/')
+        return -1;
+    char dst[LIB_PATH + 32];
+    snprintf(dst, sizeof dst, "%s/.trash%s", root, path + rl);
+    for (char *q = dst + rl + 1; *q; q++) {
+        if (*q == '/') {
+            *q = '\0';
+            mkdir(dst, 0755);
+            *q = '/';
+        }
+    }
+    /* A file of that name already in the trash: add " (2)", " (3)"... */
+    char try_[LIB_PATH + 48];
+    snprintf(try_, sizeof try_, "%s", dst);
+    for (int k = 2; access(try_, F_OK) == 0 && k < 100; k++) {
+        const char *dot = strrchr(dst, '.');
+        const char *sl = strrchr(dst, '/');
+        int stem = dot && dot > sl ? (int)(dot - dst) : (int)strlen(dst);
+        snprintf(try_, sizeof try_, "%.*s (%d)%s", stem, dst, k, dst + stem);
+    }
+    return rename(path, try_);
+}
+
+static void forget_deleted(void)
+{
+    int gone = 0;
+    for (int i = 0; i < ndeleted; i++)
+        gone += index_forget(deleted[i]);
+    if (gone)
+        index_refresh();
+}
+
+static void delete_track(const char *path_in)
+{
+    char path[LIB_PATH];
+    snprintf(path, sizeof path, "%s", path_in);   /* path_in may be in a list below */
+    if (trash_move(path) != 0) {
+        show_toast("Could not delete");
+        return;
+    }
+    int was_current = strcmp(cur_path, path) == 0;
+    pl_remove(path);
+    for (int i = nq - 1; i >= 0; i--)
+        if (strcmp(uq[i], path) == 0)
+            q_remove(i);
+    int f = fav_index(path);
+    if (f >= 0) {
+        memmove(favs[f], favs[f + 1], (size_t)(nfav - f - 1) * LIB_PATH);
+        nfav--;
+        if (fav_cursor >= nfav && fav_cursor > 0)
+            fav_cursor = nfav - 1;
+        favs_save();
+    }
+    if (strcmp(resume_path, path) == 0)
+        resume_path[0] = '\0';
+    if (ndeleted < DEL_MAX)
+        snprintf(deleted[ndeleted++], LIB_PATH, "%s", path);
+    forget_deleted();
+    if (mode == MODE_BROWSE) {
+        int keep = cursor, keep_top = top;
+        reload(NULL);
+        cursor = keep < nents ? keep : (nents ? nents - 1 : 0);
+        top = keep_top;
+        clamp_cursor(&cursor, &top, nents);
+    }
+    if (was_current) {
+        char next[LIB_PATH];
+        int pos, kind = engine_state() != ENG_STOPPED ? decide_next(0, next, sizeof next, &pos) : NX_NONE;
+        if (kind == NX_SAME || !play_next_of(kind, next, pos)) {
+            engine_halt();
+            cur_path[0] = '\0';
+            engine_set_next(NULL);
+            if (mode == MODE_NOW)
+                mode = now_back == MODE_NOW ? MODE_HOME : now_back;
+        }
+    } else {
+        queue_next();
+    }
+    show_toast("Moved to trash");
+    dirty = 1;
 }
 
 static void menu_run(mitem_t m)
@@ -1268,6 +1541,23 @@ static void menu_run(mitem_t m)
         break;
     case M_PLAY_NOW:
         play_queued(menu_index, 1);
+        break;
+    case M_SHUFFLE:
+        shuffle_play();
+        break;
+    case M_DELETE:
+        /* Ask first; the cursor starts on Cancel. */
+        menu_n = 0;
+        menu_add(M_DEL_YES);
+        menu_add(M_DEL_NO);
+        menu_cursor = 1;
+        menu_confirm = 1;
+        menu_on = 1;
+        break;
+    case M_DEL_YES:
+        delete_track(menu_path);
+        break;
+    case M_DEL_NO:
         break;
     case M_MOVE_TOP:
         if (menu_index > 0) {
@@ -1471,6 +1761,35 @@ const char *ui_cursor_name(void)
     }
 }
 
+const char *ui_screen(void)
+{
+    static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
+                                        "artists", "albums", "tracks"};
+    return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
+}
+
+const char *ui_now_path(void)
+{
+    return cur_path;
+}
+
+int ui_playlist_len(void)
+{
+    return nplist;
+}
+
+void ui_browse(const char *folder)
+{
+    snprintf(dir, sizeof dir, "%s", folder);
+    reload(NULL);
+    mode = MODE_BROWSE;
+}
+
+int ui_menu_open(void)
+{
+    return menu_on;
+}
+
 int ui_favorites(void)
 {
     return nfav;
@@ -1579,13 +1898,40 @@ void ui_mark(long now_ms)
     last_key_ms = now_ms;
 }
 
+/* Rows still sliding into place, in pixels (0 when done). */
+static int slide_offset(long now_ms)
+{
+    if (!slide_from)
+        return 0;
+    long t = now_ms - slide_at;
+    if (t >= SLIDE_MS || t < 0) {
+        slide_from = 0;
+        return 0;
+    }
+    float k = 1.0f - (float)t / SLIDE_MS;   /* ease out: fast, then settles */
+    return (int)(slide_from * k * k);
+}
+
+static int animating(void)
+{
+    return screen_on && (marq_moving || slide_from);
+}
+
 int ui_wait_ms(long now_ms)
 {
+    int w = 200;
     if (skip_pending) {
         long d = skip_at - now_ms;
-        return d < 5 ? 5 : (int)d;
+        w = d < 5 ? 5 : (int)d;
     }
-    return 200;
+    if (animating() && w > ANIM_FRAME_MS)
+        w = ANIM_FRAME_MS;
+    if (screen_on && marq_wake) {
+        long d = marq_wake - now_ms;
+        if (d < w)
+            w = d < 5 ? 5 : (int)d;
+    }
+    return w;
 }
 
 void ui_tick(long now_ms)
@@ -1593,8 +1939,10 @@ void ui_tick(long now_ms)
     now_cache = now_ms;
     if (q_dirty)
         q_save();
-    if (index_poll())
+    if (index_poll()) {
         index_refresh();
+        forget_deleted();
+    }
     /* While the first index is built, the lists show how far it got. */
     if (!nart && index_busy() && now_ms - idx_drawn_at >= 1000 &&
         (mode == MODE_HOME || mode == MODE_ARTISTS || mode == MODE_ALBUMS)) {
@@ -1673,6 +2021,10 @@ int ui_wants_draw(void)
         return 0;
     if (dirty)
         return 1;
+    if (animating() && now_cache - drawn_at >= ANIM_FRAME_MS)
+        return 1;
+    if (marq_wake && now_cache >= marq_wake)
+        return 1;
     if ((long)(time(NULL) / 60) != drawn_min)
         return 1;   /* the clock */
     if (!cur_path[0])
@@ -1680,7 +2032,7 @@ int ui_wants_draw(void)
     int state = (int)engine_state();
     if (state != drawn_state || pidx != drawn_idx || engine_volume() != drawn_vol)
         return 1;
-    if (mode == MODE_NOW || (mode != MODE_HOME && mini_on()))
+    if (mode == MODE_NOW || mode == MODE_HOME || mini_on())
         return (long)(engine_elapsed_ms() / 1000) != drawn_sec;
     return 0;
 }
@@ -1717,6 +2069,49 @@ static int text_right(const font_t *f, int right, int top, const char *s, uint32
     int x = right - gfx_text_width(f, s);
     gfx_text(f, x, top + f->ascent, s, c, 0);
     return x;
+}
+
+static void wake_at(long t)
+{
+    if (!marq_wake || t < marq_wake)
+        marq_wake = t;
+}
+
+/* Text in a box `w` wide. Too wide: it waits, then scrolls in a loop
+ * (MARQ_LOOPS times per text), clipped to the box. `slot` keeps the timing
+ * of each place on screen apart. */
+static void marquee(int slot, const font_t *f, int x, int top, const char *s, uint32_t c, int w)
+{
+    int tw = gfx_text_width(f, s);
+    if (tw <= w || w <= 0) {
+        text_at(f, x, top, s, c, 0);
+        return;
+    }
+    if (strcmp(marq[slot].key, s) != 0) {
+        snprintf(marq[slot].key, sizeof marq[slot].key, "%s", s);
+        marq[slot].since = now_cache;
+    }
+    int cycle = tw + MARQ_GAP;
+    long run = (long)cycle * 1000 / MARQ_PX_S;   /* one pass, ms */
+    long t = now_cache - marq[slot].since;
+    if (t < MARQ_WAIT_MS || t >= MARQ_LOOPS * (MARQ_WAIT_MS + run)) {
+        text_at(f, x, top, s, c, w);   /* still, with an ellipsis */
+        if (t < MARQ_WAIT_MS)
+            wake_at(marq[slot].since + MARQ_WAIT_MS);
+        return;
+    }
+    long in = t % (MARQ_WAIT_MS + run);
+    int off = 0;
+    if (in < MARQ_WAIT_MS)
+        wake_at(now_cache - in + MARQ_WAIT_MS);   /* resting between passes */
+    else {
+        off = (int)((in - MARQ_WAIT_MS) * MARQ_PX_S / 1000);
+        marq_moving = 1;
+    }
+    gfx_text_clip(x, x + w);
+    text_at(f, x - off, top, s, c, 0);
+    text_at(f, x - off + cycle, top, s, c, 0);
+    gfx_text_noclip();
 }
 
 /* A file name without its extension. */
@@ -1851,6 +2246,57 @@ static void icon_folder(int x, int y, uint32_t c)
     gfx_rect(x, y + 2, 12, 8, c);
 }
 
+/* Home tile icons, 14x12 pixels, top-left at (x, y). */
+static void tile_icon(int i, int x, int y, uint32_t c, uint32_t bg)
+{
+    switch (i) {
+    case 0:   /* Library: a folder */
+        gfx_rect(x, y + 1, 6, 2, c);
+        gfx_rect(x, y + 3, 14, 9, c);
+        break;
+    case 1:   /* Artists: head and shoulders */
+        gfx_circle(x + 7, y + 3, 3, c);
+        gfx_round_rect(x + 1, y + 7, 12, 5, 2, c);
+        break;
+    case 2:   /* Albums: a disc */
+        gfx_circle(x + 7, y + 6, 6, c);
+        gfx_circle(x + 7, y + 6, 2, bg);
+        break;
+    case 3:   /* Queue: three lines */
+        for (int k = 0; k < 3; k++)
+            gfx_rect(x, y + 1 + k * 4, k == 2 ? 9 : 14, 2, c);
+        break;
+    case 4:   /* Favourites: a heart */
+        gfx_circle(x + 4, y + 4, 3, c);
+        gfx_circle(x + 10, y + 4, 3, c);
+        gfx_triangle(x + 1, y + 5, x + 13, y + 5, x + 7, y + 12, c);
+        break;
+    case 5:   /* Playback: two crossing arrows (shuffle) */
+        gfx_rect(x, y + 2, 4, 2, c);
+        gfx_rect(x, y + 9, 4, 2, c);
+        for (int k = 0; k < 6; k++) {
+            gfx_rect(x + 4 + k, y + 3 + k, 2, 2, c);
+            gfx_rect(x + 4 + k, y + 8 - k, 2, 2, c);
+        }
+        gfx_triangle(x + 10, y, x + 14, y + 3, x + 10, y + 6, c);
+        gfx_triangle(x + 10, y + 7, x + 14, y + 10, x + 10, y + 13, c);
+        break;
+    case 6:   /* Display: a sun */
+        gfx_circle(x + 7, y + 6, 3, c);
+        gfx_rect(x + 6, y - 1, 2, 2, c);
+        gfx_rect(x + 6, y + 11, 2, 2, c);
+        gfx_rect(x, y + 5, 2, 2, c);
+        gfx_rect(x + 12, y + 5, 2, 2, c);
+        break;
+    default:  /* System: sliders */
+        gfx_rect(x, y + 2, 14, 1, c);
+        gfx_rect(x, y + 9, 14, 1, c);
+        gfx_rect(x + 3, y, 3, 5, c);
+        gfx_rect(x + 9, y + 7, 3, 5, c);
+        break;
+    }
+}
+
 /* Battery: outline, nub, fill by charge; yellow when low, sky when charging. */
 static void battery(int x, int y)
 {
@@ -1981,7 +2427,7 @@ static void draw_mini(void)
     int tx = text_right(&font_g9, 234, y + 6, t, C_MUTED);
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    text_at(&font_g9, 30, y + 5, title, C_FG, tx - 36);
+    marquee(MQ_MINI, &font_g9, 30, y + 5, title, C_FG, tx - 36);
     text_at(&font_g7, 30, y + 20, track_artist(), C_DIM, tx - 36);
 }
 
@@ -1989,17 +2435,6 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
                       void (*get)(int, row_t *), const char *empty)
 {
     gfx_clear(C_BG);
-    draw_header(title);
-
-    /* Count bar: what is in the list, and where the cursor is. */
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_at(&font_g7, 10, HDR_H + 4, info, C_MUTED, 160);
-    char pos[32];
-    if (n) {
-        snprintf(pos, sizeof pos, "%d/%d", cur + 1, n);
-        text_right(&font_g7, 230, HDR_H + 4, pos, C_SECOND);
-    }
 
     int nrows = rows();
     if (cur >= *tp + nrows)
@@ -2010,13 +2445,15 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
         text_at(&font_g11, 10, LIST_Y + 14, empty, C_MUTED, 220);
     int scroll = n > nrows;
     int right = SCREEN_W - (scroll ? 6 : 0);
+    int off = slide_offset(now_cache);
     static row_t r;
-    for (int k = 0; k < nrows; k++) {
+    /* While sliding, a row above or below the page shows in part. */
+    for (int k = off < 0 ? 0 : -1; k < nrows + (off < 0 ? 1 : 0); k++) {
         int i = *tp + k;
-        if (i >= n)
-            break;
+        if (i < 0 || i >= n)
+            continue;
         get(i, &r);
-        int y = LIST_Y + k * ROW_H;
+        int y = LIST_Y + k * ROW_H + off;
         int sel = i == cur;
         if (sel) {
             gfx_rect(0, y, right, ROW_H, C_SURFHI);
@@ -2045,12 +2482,26 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
         else
             text_r = text_right(&font_g7, right - 8, y + 17, r.right, sel ? C_SECOND : C_DIM);
         uint32_t c1 = r.playing ? C_SECOND : C_FG;
-        if (r.l2[0]) {
-            text_at(&font_g11, 30, y + 6, r.l1, c1, text_r - 36);
+        int ty = r.l2[0] ? y + 6 : y + 15;
+        if (sel && !off)
+            marquee(MQ_ROW, &font_g11, 30, ty, r.l1, c1, text_r - 36);
+        else
+            text_at(&font_g11, 30, ty, r.l1, c1, text_r - 36);
+        if (r.l2[0])
             text_at(&font_g9, 30, y + 25, r.l2, sel ? C_MUTED : C_DIM, right - 40);
-        } else {
-            text_at(&font_g11, 30, y + 15, r.l1, c1, text_r - 36);
-        }
+    }
+    /* Cover what slid outside the list, then the header and count bar. */
+    int list_end = LIST_Y + nrows * ROW_H;
+    if (off)
+        gfx_rect(0, list_end, SCREEN_W, SCREEN_H - list_end, C_BG);
+    draw_header(title);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    text_at(&font_g7, 10, HDR_H + 4, info, C_MUTED, 160);
+    if (n) {
+        char pos[32];
+        snprintf(pos, sizeof pos, "%d/%d", cur + 1, n);
+        text_right(&font_g7, 230, HDR_H + 4, pos, C_SECOND);
     }
     if (scroll) {
         int track = nrows * ROW_H, th = track * nrows / n;
@@ -2210,7 +2661,7 @@ static void draw_home(void)
         text_at(&font_g7, hx + 10, hy + 8, st == ENG_PLAYING ? "NOW PLAYING" : "PAUSED", C_FG, 0);
         char title[LIB_PATH];
         track_title(title, sizeof title);
-        text_at(&font_g11b, hx + 10, hy + 22, title, C_FG, 128);
+        marquee(MQ_HOME, &font_g11b, hx + 10, hy + 22, title, C_FG, 128);
         text_at(&font_g9, hx + 10, hy + 44, track_artist(), C_FG, 120);
         char e[16];
         mmss(e, sizeof e, engine_elapsed_ms());
@@ -2233,7 +2684,7 @@ static void draw_home(void)
     } else {
         text_at(&font_g7, hx + 10, hy + 8, "READY", C_FG, 0);
         text_at(&font_g11b, hx + 10, hy + 22, "Nothing playing", C_FG, 128);
-        text_at(&font_g9, hx + 10, hy + 44, "Open the library", C_FG, 120);
+        text_at(&font_g9, hx + 10, hy + 44, "Hold Play: shuffle all", C_FG, 140);
     }
 
     /* Tiles, two columns, four rows. */
@@ -2266,16 +2717,16 @@ static void draw_home(void)
         int th = 50, tw = 110;
         int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 54;
         int sel = i + 1 == home_cursor;
-        gfx_rect(tx, ty, tw, th, sel ? C_SURFHI : C_SURF);
+        uint32_t bg = sel ? C_SURFHI : C_SURF;
+        gfx_rect(tx, ty, tw, th, bg);
         if (sel) {
             gfx_rect(tx, ty, 3, th, C_ACCENT);
-            outline(tx, ty, tw, th, C_HAIR);
+            outline(tx, ty, tw, th, C_SECOND);
+            gfx_rect(tx, ty, 3, th, C_ACCENT);
         }
-        char idx[4];
-        snprintf(idx, sizeof idx, "%02d", i + 1);
-        text_right(&font_g7, tx + tw - 8, ty + 7, idx, sel ? C_SECOND : C_DIM);
-        text_at(&font_g11b, tx + 10, ty + 7, labels[i], sel ? C_FG : C_MUTED, tw - 34);
-        text_at(&font_g9, tx + 10, ty + 30, subs[i], sel ? C_MUTED : C_DIM, tw - 16);
+        tile_icon(i, tx + tw - 22, ty + 8, sel ? C_SECOND : C_DIM, bg);
+        text_at(&font_g11b, tx + 10, ty + 7, labels[i], sel ? C_FG : C_MUTED, tw - 38);
+        text_at(&font_g9, tx + 10, ty + 30, subs[i], sel ? C_SECOND : C_DIM, tw - 16);
     }
 }
 
@@ -2458,7 +2909,7 @@ static void draw_now(void)
     /* Title and artist. */
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    text_at(&font_g11b, 10, 155, title, C_FG, 220);
+    marquee(MQ_NOW, &font_g11b, 10, 155, title, C_FG, 220);
     text_at(&font_g9, 10, 177, track_artist(), C_MUTED, 220);
 
     /* Progress with a needle; elapsed left, remaining right. */
@@ -2537,11 +2988,12 @@ static void draw_menu(void)
     gfx_rect(x, y, w, h, C_SURF);
     ribbon(x, y, 150, 24, 0.35f, C_ACCENT);
     slash(x + 154 + 8, y, 3, 24, 0.35f, C_SECOND);
-    char title[LIB_PATH];
+    char name[LIB_PATH], title[LIB_PATH + 16];
     if (menu_group)
-        snprintf(title, sizeof title, "%s", menu_path);   /* an artist or album name */
+        snprintf(name, sizeof name, "%s", menu_path);   /* an artist or album name */
     else
-        strip_ext(title, sizeof title, base_name(menu_path));
+        strip_ext(name, sizeof name, base_name(menu_path));
+    snprintf(title, sizeof title, menu_confirm ? "Delete %s?" : "%s", name);
     text_at(&font_g9, x + 8, y + 6, title, C_FG, 132);
     outline(x, y, w, h, C_HAIR);
     for (int i = 0; i < menu_n; i++) {
@@ -2592,6 +3044,8 @@ void ui_draw(void)
 {
     if (!screen_on)
         return;
+    marq_moving = 0;
+    marq_wake = 0;
     switch (mode) {
     case MODE_HOME: draw_home(); break;
     case MODE_BROWSE: draw_browse(); break;
@@ -2612,5 +3066,6 @@ void ui_draw(void)
     drawn_vol = engine_volume();
     drawn_idx = pidx;
     drawn_min = (long)(time(NULL) / 60);
+    drawn_at = now_cache;
     dirty = 0;
 }

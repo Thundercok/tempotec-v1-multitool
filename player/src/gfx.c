@@ -134,10 +134,31 @@ static inline unsigned dither(unsigned v, unsigned bits, int x, int y)
     return (v > 255 ? 255 : v) >> (8 - bits);
 }
 
+/* Text clip: glyph pixels outside [clip_x0, clip_x1) are not drawn. */
+static int clip_x0 = 0, clip_x1 = 1 << 30;
+
+void gfx_text_clip(int x0, int x1)
+{
+    clip_x0 = x0;
+    clip_x1 = x1;
+}
+
+void gfx_text_noclip(void)
+{
+    clip_x0 = 0;
+    clip_x1 = 1 << 30;
+}
+
 static inline void put(int x, int y, uint32_t c)
 {
     if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H)
         buf[(size_t)y * W + x] = c;
+}
+
+static inline void put_clipped(int x, int y, uint32_t c)
+{
+    if (x >= clip_x0 && x < clip_x1)
+        put(x, y, c);
 }
 
 /* Blends c over the pixel with coverage a (0..255). */
@@ -366,7 +387,7 @@ static void draw_glyph(const font_t *f, const font_glyph_t *g, int x, int y, uin
     for (int r = 0; r < g->h; r++)
         for (int i = 0; i < g->w; i++)
             if (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7)))
-                put(x + g->xoff + i, y + g->yoff + r, c);
+                put_clipped(x + g->xoff + i, y + g->yoff + r, c);
 }
 
 int gfx_text_width(const font_t *f, const char *s)

@@ -13,6 +13,11 @@ void ui_action(action_t a);
 void ui_set_repeat(int n);
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
+const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
+const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
+int ui_playlist_len(void);           /* tracks in the play list (tests) */
+void ui_browse(const char *folder);  /* opens a folder in the library (tests) */
+int ui_menu_open(void);              /* 1 while the Play-hold menu shows (tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
 int ui_queue_len(void);              /* tracks in the play queue (for tests) */
 void ui_index_wait(void);            /* waits for the card index and takes it (tests) */
