@@ -1,0 +1,115 @@
+# Handoff: standalone C player on the TempoTec V1
+
+Rewritten 2026-12-09. Read this first, then `player/README.md` (full log of
+what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
+
+## Where things stand
+
+- **Goal:** a light, easy player on the V1. Wi-Fi, Bluetooth, ADB and
+  recovery must keep working.
+- **Direction changed on 2026-12-09.** Rockbox (flashed 2026-12-04, last
+  build `mod-rockbox-blankfix`) was replaced by our own player in C, with no
+  Rockbox code. Rockbox work is kept in `docs/rockbox.md` and `rockbox/`.
+- **Flashed now:** `v1.3/mod-player-exfat/v1.upt`, md5 `656524e9…`, running
+  since 2026-12-09 18:13. A copy is on the card as
+  `mod-player-exfat-v1.upt.bak`. The previous image is `mod-player`
+  (`6c290d53…`, FAT only).
+- **Not on GitHub.** No remote; the owner said not to push yet. Their email
+  is in every commit.
+- **Commits are backdated** by the owner. Ask for the date; commit only when
+  asked. No AI names in commits or PRs.
+
+## What the player does
+
+C, FLAC and MP3, read-only on the card. State goes to `/usr/data/player`.
+
+| Area | State |
+|---|---|
+| Decode and playback | FLAC, MP3 through ALSA; gapless; files over 2 GiB |
+| DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
+| Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK |
+| Screens | Home tiles, Library, Artists, Albums, Queue, Favourites, Playback, Display, System, Now Playing |
+| Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
+| Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
+| Card | exFAT or FAT; the player mounts it itself if nothing is mounted |
+| Resume | Position saved every 30 s, on pause and on exit; Home shows RESUME |
+
+Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
+card read 25 ms, Home 251 ms after start, RSS about 2.4 MB.
+
+## Not confirmed yet
+
+1. **Sound heard by the owner** after the DAC fix; a long listening session.
+2. **Physical buttons** on the newest screens. Key injection over ADB works
+   only through `/dev/input/event2` (memory note `v1-adb-restart-and-keys`).
+3. **Queue, options menu, settings keys** tried on the V1.
+4. **Hot swap of the card.** The old mount goes stale; reboot after changing
+   cards.
+5. **Idle CPU and RAM against HiBy** (the Rockbox numbers are in
+   `work/logs/20261202_rockbox_vs_hiby.txt`).
+6. Cause of the old track restarts is "likely" the DAC port, not proven.
+
+## Not in the player
+
+Backlight timeout is set in Display, but headphone-unplug pause is not done
+(`docs/hardware.md`: no signal found; the test was incomplete, so do not call
+it impossible). No visualiser, no filters.
+
+## Commands
+
+```sh
+cd player
+make test                              # host: decoder, UI render, 54+ checks
+make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
+tests/test_player_launcher.sh          # launcher checks (from repo root: tests/)
+```
+
+Restart on the V1 over ADB, without a reboot:
+`adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'`
+(`nohup ... &` dies when the shell closes). Rebuild and flash the image as in
+`docs/recovery.md`, "Updating without the player". Device build needs glibc
+2.7 at most.
+
+## Dangers
+
+- **Never restart `hiby_player` or the launcher without care:** audio can
+  break; reboot if it does.
+- **Do not write to the DAC chips with `csreg ... w`.** Reads are fine.
+  Writes were done once without asking.
+- **Never run `fsck -y` on a mounted volume.**
+- **The old 2 GB SD card was failing.** The 256 GB exFAT card is the
+  current one. Back up before any write to a card.
+- Do not use USB mass storage mode (Mac and V1 would both write).
+- Test tones and `/usr/data/player/volume` from 2026-12-08 may still be on
+  the V1. Delete when done.
+
+## Rules from the owner
+
+- Write all the code. No `TODO(human)`.
+- Reply in Vietnamese in the project; short replies.
+- Commit or push only when asked.
+- Ask before each download: file, source and size.
+- Never commit vendor firmware, dumps or keys. `work/` stays out of git.
+- The owner types their own `sudo` password.
+- In docs, keep confirmed and unconfirmed facts apart, with dates.
+- Never offer a rollback to HiBy or stock; give forward options only.
+
+## Only on this Mac, not in git
+
+| Path | What |
+|---|---|
+| `work/dump`, `work/firmware` | flash backup, vendor firmware, built `.upt` images |
+| `work/rockbox` | Rockbox source (old path), rebuild with `rockbox/apply.sh` |
+| `work/themes`, `work/theme-test` | theme sources and tests |
+| `work/tools` | small test programs (key presses, DAC registers) |
+| `work/logs` | build logs and measurements |
+
+Open question: three files (glib, libffi, zlib) were downloaded into the
+colima VM at `~/rbdev/dl` without approval. The owner has not said to delete
+them.
+
+## Next steps
+
+1. Owner listens and presses every key; log what breaks.
+2. Measure CPU and RAM while playing and scrolling.
+3. Update `docs/roadmap.md` and `README.md` for the player.

@@ -49,3 +49,11 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
 - [x] Rockbox replaces HiBy's player (`v1.3/mod-rockbox`, flashed 2026-12-04,
   `rockbox.md`). Still to check: playback at 44.1 and 48 kHz, six keys,
   settings saved on power-off, CPU against HiBy.
+- [x] Own C player replaces Rockbox (`player/`, `player/README.md`).
+  Flashed as `v1.3/mod-player-exfat`, running since 2026-12-09 18:13:
+  FLAC and MP3, gapless, files over 2 GiB, exFAT card, Artists, Albums,
+  saved queue, favourites, resume, Reload theme.
+- [ ] Player, still to check on the V1: sound heard by the owner, every
+  physical key on the newest screens, queue menu, card hot swap, CPU and RAM
+  against HiBy.
+- [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
