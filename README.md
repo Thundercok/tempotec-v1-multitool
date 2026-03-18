@@ -28,7 +28,8 @@ seven NAND partitions are backed up off-device with their hashes in
 Since 2026-12-04 the V1 ran Rockbox in place of HiBy's player, with ADB
 kept ([archive/rockbox/README.md](archive/rockbox/README.md), [archive/rockbox/docs/rockbox.md](archive/rockbox/docs/rockbox.md)).
 Since 2026-12-09 it runs our own player in C instead (FLAC and MP3, exFAT
-card, Artists, Albums, queue, resume): [player/README.md](player/README.md).
+card, Artists, Albums, queue, resume; since 2026-12-10 also search, Recent
+and Top plays, shuffle, delete to trash): [player/README.md](player/README.md).
 Build `v1.3/mod-player-exfat`; the next steps are in
 [HANDOFF.md](HANDOFF.md). Firmware updates are now started over ADB, because the HiBy update menu is
 gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
@@ -37,8 +38,8 @@ gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
 |---|---|---|
 | 0 | Identify hardware and firmware format | firmware done, board not opened |
 | 1 | Get a shell (UART or modified firmware) | done: root shell over ADB, NAND backed up |
-| 2 | Confirm USB host or find an internal UART for the coprocessor | not started |
-| 3 | Build the ESP32-S3 radio board and protocol | not started |
+| 2 | Confirm USB host or find an internal UART for the coprocessor | protocol and V1 client drafted; transport not chosen |
+| 3 | Build the ESP32-S3 radio board and protocol | parts drafted, board not bought |
 | 4 | UI app on the V1 | music player done and flashed; radio UI not started |
 
 Details: [docs/roadmap.md](docs/roadmap.md). Confirmed facts and open
