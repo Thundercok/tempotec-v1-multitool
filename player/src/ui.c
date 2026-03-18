@@ -20,7 +20,7 @@
 
 /* Screens: Home (tiles), the library, Now Playing, Favourites, and the
  * three settings pages. */
-typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS } mode_t_;
+typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
@@ -51,6 +51,8 @@ typedef enum { PAGE_PLAYBACK, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
 #define POS_SAVE_MS 30000   /* how often the resume position is written */
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
+#define Q_MAX 512
+#define N_TILES 7
 
 enum { REP_OFF, REP_ALL, REP_ONE };
 
@@ -71,7 +73,23 @@ static int order[LIB_MAX];
 static int pidx = -1;
 static int queued = -1;              /* position the engine will move to next */
 static char pdir[LIB_PATH];
-static char cur_path[LIB_PATH];      /* the track now loaded */
+
+/* The play queue: tracks to play before the list goes on. "Play next"
+ * puts one at the front, "Add to queue" at the end. */
+static char uq[Q_MAX][LIB_PATH];
+static int nq, q_cursor, q_top;
+static int from_queue;               /* the loaded track came from the queue */
+static mode_t_ q_back = MODE_HOME;   /* where Back leaves the queue to */
+enum { NX_NONE, NX_SAME, NX_QUEUE, NX_LIST };
+static int next_kind;                /* what the engine will move to next */
+static char next_ui_path[LIB_PATH];
+
+/* Play hold opens a small menu of what can be done with the entry. */
+typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
+               M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR } mitem_t;
+static int menu_on, menu_cursor, menu_n, menu_index;
+static mitem_t menu_items[6];
+static char menu_path[LIB_PATH];
 
 static char favs[FAV_MAX][LIB_PATH];
 static int nfav, fav_cursor, fav_top;
@@ -136,9 +154,11 @@ static int scroll_step(void)
 }
 
 /* Lists show a mini Now Playing bar while a track is loaded. */
+static char cur_path[LIB_PATH];      /* the track now loaded */
+
 static int mini_on(void)
 {
-    return pidx >= 0 && engine_state() != ENG_STOPPED;
+    return cur_path[0] && engine_state() != ENG_STOPPED;
 }
 
 static int rows(void)
@@ -304,40 +324,73 @@ static void track_info(const char *path)
     settings_save_int("lastpos", 0);
 }
 
-/* Position after `pos` when a track ends by itself, or -1 to stop. */
-static int auto_next(int pos)
+/* ---- the queue ---- */
+
+static void q_insert(int at, const char *path)
 {
-    if (opt_repeat == REP_ONE)
-        return pos;
-    if (pos + 1 < nplist)
-        return pos + 1;
-    return opt_repeat == REP_ALL && nplist > 0 ? 0 : -1;
+    if (nq >= Q_MAX)
+        return;
+    memmove(uq[at + 1], uq[at], (size_t)(nq - at) * LIB_PATH);
+    snprintf(uq[at], LIB_PATH, "%s", path);
+    nq++;
+}
+
+static void q_remove(int i)
+{
+    if (i < 0 || i >= nq)
+        return;
+    memmove(uq[i], uq[i + 1], (size_t)(nq - i - 1) * LIB_PATH);
+    nq--;
+    if (q_cursor >= nq && q_cursor > 0)
+        q_cursor = nq - 1;
+}
+
+/* What plays after the current track: on its own at the end (at_end) or
+ * on Next. Repeat one only applies at the end; then the queue; then the
+ * list, wrapping when repeat is on. */
+static int decide_next(int at_end, char *path, unsigned size, int *pos)
+{
+    *pos = -1;
+    if (at_end && opt_repeat == REP_ONE && cur_path[0]) {
+        snprintf(path, size, "%s", cur_path);
+        return NX_SAME;
+    }
+    if (nq > 0) {
+        snprintf(path, size, "%s", uq[0]);
+        return NX_QUEUE;
+    }
+    int p = pidx + 1 < nplist ? pidx + 1 : (opt_repeat != REP_OFF && nplist > 0 ? 0 : -1);
+    if (p >= 0 && pl_path(p, path, size) == 0) {
+        *pos = p;
+        return NX_LIST;
+    }
+    return NX_NONE;
 }
 
 /* Tells the engine which track follows the current one, so it can open it
  * ahead of time and switch without a gap. */
 static void queue_next(void)
 {
-    char path[LIB_PATH];
-    queued = auto_next(pidx);
-    if (queued >= 0 && pl_path(queued, path, sizeof path) == 0)
-        engine_set_next(path);
-    else
+    if (!cur_path[0]) {
+        next_kind = NX_NONE;
         engine_set_next(NULL);
+        return;
+    }
+    next_kind = decide_next(1, next_ui_path, sizeof next_ui_path, &queued);
+    engine_set_next(next_kind != NX_NONE ? next_ui_path : NULL);
 }
 
-static void play_pos(int pos)
+/* Loads and plays `path`; show: switch to Now Playing. */
+static void start_track(const char *path, int show)
 {
-    char path[LIB_PATH];
-    if (pl_path(pos, path, sizeof path) != 0)
-        return;
-    pidx = pos;
-    track_info(path);
+    char p[LIB_PATH];
+    snprintf(p, sizeof p, "%s", path);   /* path may point into the queue */
+    track_info(p);
     unsigned long long at = 0;
-    if (resume_path[0] && strcmp(resume_path, path) == 0 && opt_resume)
+    if (resume_path[0] && strcmp(resume_path, p) == 0 && opt_resume)
         at = resume_ms;
     resume_path[0] = '\0';
-    if (engine_play_at(path, at) == 0) {
+    if (engine_play_at(p, at) == 0 && show) {
         if (mode != MODE_NOW)
             now_back = mode;
         mode = MODE_NOW;
@@ -347,9 +400,62 @@ static void play_pos(int pos)
     dirty = 1;
 }
 
+static void play_pos(int pos)
+{
+    char path[LIB_PATH];
+    if (pl_path(pos, path, sizeof path) != 0)
+        return;
+    pidx = pos;
+    from_queue = 0;
+    start_track(path, 1);
+}
+
+/* Plays queue entry i now (it leaves the queue). */
+static void play_queued(int i, int show)
+{
+    if (i < 0 || i >= nq)
+        return;
+    char path[LIB_PATH];
+    snprintf(path, sizeof path, "%s", uq[i]);
+    q_remove(i);
+    from_queue = 1;
+    start_track(path, show);
+}
+
+/* Starts what decide_next() chose. Returns 0 when there is nothing. */
+static int play_next_of(int kind, const char *path, int pos)
+{
+    switch (kind) {
+    case NX_SAME:
+        start_track(path, 0);
+        return 1;
+    case NX_QUEUE:
+        play_queued(0, 0);
+        return 1;
+    case NX_LIST:
+        pidx = pos;
+        from_queue = 0;
+        start_track(path, 0);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* After the queue changed: start it if nothing plays, else re-plan the
+ * gapless switch. */
+static void queue_changed(void)
+{
+    if (nq > 0 && (!cur_path[0] || engine_state() == ENG_STOPPED))
+        play_queued(0, 0);
+    else
+        queue_next();
+    dirty = 1;
+}
+
 static void save_position(void)
 {
-    if (pidx >= 0 && engine_state() != ENG_STOPPED)
+    if (cur_path[0] && engine_state() != ENG_STOPPED)
         settings_save_int("lastpos", (int)(engine_elapsed_ms() / 1000));
 }
 
@@ -423,7 +529,7 @@ static int resume_last(void)
 
 static void open_now(void)
 {
-    if (pidx < 0) {
+    if (!cur_path[0]) {
         if (!resume_last())
             show_toast("Nothing is playing");
         return;
@@ -451,7 +557,7 @@ static void browse_action(action_t a)
         if (e.is_dir) {
             memcpy(dir, path, sizeof dir);
             reload(NULL);
-        } else if (pidx >= 0 && strcmp(cur_path, path) == 0 && engine_state() != ENG_STOPPED) {
+        } else if (strcmp(cur_path, path) == 0 && engine_state() != ENG_STOPPED) {
             open_now();                       /* the track playing: just show it */
         } else {
             load_folder_playlist();
@@ -464,16 +570,6 @@ static void browse_action(action_t a)
                 }
             }
         }
-        break;
-    }
-    case ACT_PLAY_HOLD: {
-        if (nents == 0)
-            break;
-        char path[LIB_PATH];
-        if (ents[cursor].is_dir)
-            show_toast("Hold Play on a track to add it");
-        else if (lib_join(path, sizeof path, dir, ents[cursor].name) == 0)
-            fav_toggle(path);
         break;
     }
     case ACT_BACK: {
@@ -508,7 +604,7 @@ static void favs_action(action_t a)
     case ACT_PLAYPAUSE:
         if (nfav == 0)
             break;
-        if (psrc == SRC_FAVS && pidx >= 0 && strcmp(cur_path, favs[fav_cursor]) == 0 &&
+        if (psrc == SRC_FAVS && strcmp(cur_path, favs[fav_cursor]) == 0 &&
             engine_state() != ENG_STOPPED) {
             open_now();
         } else {
@@ -517,10 +613,6 @@ static void favs_action(action_t a)
             build_order(fav_cursor, &pos);
             play_pos(pos);
         }
-        break;
-    case ACT_PLAY_HOLD:
-        if (nfav > 0)
-            fav_toggle(favs[fav_cursor]);
         break;
     case ACT_BACK:
         mode = MODE_HOME;
@@ -547,13 +639,15 @@ static void seek_by(int dir_sign)
 static void do_skip(int d)
 {
     if (d > 0) {
-        if (pidx + 1 < nplist)
-            play_pos(pidx + 1);
-        else if (opt_repeat != REP_OFF && nplist > 0)
-            play_pos(0);
-        else
+        char path[LIB_PATH];
+        int pos, kind = decide_next(0, path, sizeof path, &pos);
+        if (!play_next_of(kind, path, pos))
             show_toast("End of the list");
     } else {
+        if (pidx < 0) {
+            play_pos(0);   /* only queued tracks played so far */
+            return;
+        }
         /* Within the first 3 s, go to the previous track; after, restart this one. */
         if (engine_elapsed_ms() > 3000)
             play_pos(pidx);
@@ -571,9 +665,12 @@ static void now_action(action_t a)
     eng_state_t s = engine_state();
     switch (a) {
     case ACT_PLAYPAUSE:
-        if (s == ENG_STOPPED)
-            play_pos(pidx);
-        else
+        if (s == ENG_STOPPED) {
+            if (from_queue || pidx < 0)
+                start_track(cur_path, 0);
+            else
+                play_pos(pidx);
+        } else
             engine_toggle_pause();
         if (engine_state() == ENG_PAUSED)
             save_position();
@@ -592,10 +689,6 @@ static void now_action(action_t a)
                 seek_by(a == ACT_NEXT ? 1 : -1);
         }
         break;
-    case ACT_PLAY_HOLD:
-        if (cur_path[0])
-            fav_toggle(cur_path);
-        break;
     case ACT_BACK:
         mode = now_back == MODE_NOW ? MODE_BROWSE : now_back;
         dirty = 1;
@@ -609,31 +702,216 @@ static void home_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        home_cursor = (home_cursor + 1) % 6;
+        home_cursor = (home_cursor + 1) % N_TILES;
         dirty = 1;
         break;
     case ACT_PREV:
-        home_cursor = (home_cursor + 5) % 6;
+        home_cursor = (home_cursor + N_TILES - 1) % N_TILES;
         dirty = 1;
         break;
     case ACT_PLAYPAUSE:
         switch (home_cursor) {
         case 0: mode = MODE_BROWSE; break;
         case 1: open_now(); break;
-        case 2: mode = MODE_FAVS; break;
-        case 3: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
-        case 4: mode = MODE_SETTINGS; page = PAGE_DISPLAY; set_cursor = 0; break;
+        case 2: mode = MODE_QUEUE; q_back = MODE_HOME; break;
+        case 3: mode = MODE_FAVS; break;
+        case 4: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
+        case 5: mode = MODE_SETTINGS; page = PAGE_DISPLAY; set_cursor = 0; break;
         default: mode = MODE_SETTINGS; page = PAGE_SYSTEM; set_cursor = 0; break;
         }
         dirty = 1;
         break;
     case ACT_BACK:
-        if (pidx >= 0)
+        if (cur_path[0])
             open_now();
         break;
     default:
         break;
     }
+}
+
+static void queue_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_PREV:
+        list_move(&q_cursor, &q_top, nq, rows(), a);
+        break;
+    case ACT_PLAYPAUSE:
+        if (nq > 0)
+            play_queued(q_cursor, 1);
+        break;
+    case ACT_BACK:
+        mode = q_back == MODE_QUEUE ? MODE_HOME : q_back;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+static void menu_add(mitem_t m)
+{
+    if (menu_n < (int)(sizeof menu_items / sizeof menu_items[0]))
+        menu_items[menu_n++] = m;
+}
+
+/* Fills the menu for the entry under the cursor. Returns 0 if none. */
+static int menu_open(void)
+{
+    menu_n = 0;
+    menu_cursor = 0;
+    menu_path[0] = '\0';
+    menu_index = -1;
+    switch (mode) {
+    case MODE_BROWSE:
+        if (nents == 0 || lib_join(menu_path, sizeof menu_path, dir, ents[cursor].name) != 0)
+            return 0;
+        if (ents[cursor].is_dir) {
+            menu_add(M_ADD_FOLDER);
+        } else {
+            menu_add(M_PLAY_NEXT);
+            menu_add(M_ADD_QUEUE);
+            menu_add(M_FAV);
+        }
+        menu_add(M_SHOW_QUEUE);
+        break;
+    case MODE_FAVS:
+        if (nfav == 0)
+            return 0;
+        snprintf(menu_path, sizeof menu_path, "%s", favs[fav_cursor]);
+        menu_add(M_PLAY_NEXT);
+        menu_add(M_ADD_QUEUE);
+        menu_add(M_FAV);
+        menu_add(M_SHOW_QUEUE);
+        break;
+    case MODE_NOW:
+        if (!cur_path[0])
+            return 0;
+        snprintf(menu_path, sizeof menu_path, "%s", cur_path);
+        menu_add(M_FAV);
+        menu_add(M_SHOW_QUEUE);
+        if (nq)
+            menu_add(M_CLEAR);
+        break;
+    case MODE_QUEUE:
+        if (nq == 0)
+            return 0;
+        menu_index = q_cursor;
+        snprintf(menu_path, sizeof menu_path, "%s", uq[q_cursor]);
+        menu_add(M_PLAY_NOW);
+        menu_add(M_MOVE_TOP);
+        menu_add(M_REMOVE);
+        menu_add(M_CLEAR);
+        break;
+    default:
+        return 0;
+    }
+    menu_on = 1;
+    dirty = 1;
+    return 1;
+}
+
+static const char *menu_label(mitem_t m)
+{
+    switch (m) {
+    case M_PLAY_NEXT: return "Play next";
+    case M_ADD_QUEUE: return "Add to queue";
+    case M_FAV: return fav_index(menu_path) >= 0 ? "Remove from favourites" : "Add to favourites";
+    case M_ADD_FOLDER: return "Add folder to queue";
+    case M_SHOW_QUEUE: return "Show queue";
+    case M_PLAY_NOW: return "Play now";
+    case M_MOVE_TOP: return "Play next (move to top)";
+    case M_REMOVE: return "Remove from queue";
+    default: return "Clear queue";
+    }
+}
+
+static void menu_run(mitem_t m)
+{
+    char msg[64];
+    switch (m) {
+    case M_PLAY_NEXT:
+        q_insert(0, menu_path);
+        show_toast(nq < Q_MAX ? "Plays next" : "Queue is full");
+        queue_changed();
+        break;
+    case M_ADD_QUEUE:
+        q_insert(nq, menu_path);
+        snprintf(msg, sizeof msg, "Added to queue (%d)", nq);
+        show_toast(msg);
+        queue_changed();
+        break;
+    case M_FAV:
+        fav_toggle(menu_path);
+        break;
+    case M_ADD_FOLDER: {
+        static lib_entry_t tmp[LIB_MAX];
+        int n = lib_scan(menu_path, tmp, LIB_MAX), added = 0;
+        for (int i = 0; i < n && nq < Q_MAX; i++) {
+            char p[LIB_PATH];
+            if (!tmp[i].is_dir && lib_join(p, sizeof p, menu_path, tmp[i].name) == 0) {
+                q_insert(nq, p);
+                added++;
+            }
+        }
+        snprintf(msg, sizeof msg, "Added %d track%s to queue", added, added == 1 ? "" : "s");
+        show_toast(msg);
+        queue_changed();
+        break;
+    }
+    case M_SHOW_QUEUE:
+        q_back = mode;
+        mode = MODE_QUEUE;
+        break;
+    case M_PLAY_NOW:
+        play_queued(menu_index, 1);
+        break;
+    case M_MOVE_TOP:
+        if (menu_index > 0) {
+            char p[LIB_PATH];
+            snprintf(p, sizeof p, "%s", uq[menu_index]);
+            q_remove(menu_index);
+            q_insert(0, p);
+            q_cursor = 0;
+            queue_next();
+        }
+        break;
+    case M_REMOVE:
+        q_remove(menu_index);
+        queue_next();
+        break;
+    default:
+        nq = 0;
+        q_cursor = q_top = 0;
+        show_toast("Queue cleared");
+        queue_next();
+        break;
+    }
+    dirty = 1;
+}
+
+static void menu_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        menu_cursor = (menu_cursor + 1) % menu_n;
+        break;
+    case ACT_PREV:
+        menu_cursor = (menu_cursor + menu_n - 1) % menu_n;
+        break;
+    case ACT_PLAYPAUSE:
+        menu_on = 0;
+        menu_run(menu_items[menu_cursor]);
+        break;
+    case ACT_BACK:
+    case ACT_PLAY_HOLD:
+        menu_on = 0;
+        break;
+    default:
+        break;
+    }
+    dirty = 1;
 }
 
 static int set_count(void)
@@ -659,8 +937,7 @@ static void set_change(void)
         case 1:
             opt_repeat = (opt_repeat + 1) % 3;
             settings_save_int("repeat", opt_repeat);
-            if (pidx >= 0)
-                queue_next();
+            queue_next();
             break;
         case 2:
             opt_sleep = (opt_sleep + 1) % N_SLEEP;
@@ -730,6 +1007,10 @@ void ui_init(const char *r)
     mode = MODE_HOME;       /* every start opens Home */
     home_cursor = 0;
     pidx = -1;
+    cur_path[0] = '\0';
+    nq = q_cursor = q_top = 0;
+    from_queue = 0;
+    menu_on = 0;
     resume_path[0] = '\0';
 
     /* Reopen the folder of the last track, cursor on it, if it is still on
@@ -780,6 +1061,11 @@ int ui_favorites(void)
     return nfav;
 }
 
+int ui_queue_len(void)
+{
+    return nq;
+}
+
 void ui_action(action_t a)
 {
     if (!screen_on) {
@@ -801,11 +1087,20 @@ void ui_action(action_t a)
         set_volume(a == ACT_VOL_UP ? 1 : -1);
         return;
     }
+    if (menu_on) {
+        menu_action(a);
+        return;
+    }
+    if (a == ACT_PLAY_HOLD) {
+        menu_open();
+        return;
+    }
     switch (mode) {
     case MODE_HOME: home_action(a); break;
     case MODE_BROWSE: browse_action(a); break;
     case MODE_NOW: now_action(a); break;
     case MODE_FAVS: favs_action(a); break;
+    case MODE_QUEUE: queue_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -813,12 +1108,28 @@ void ui_action(action_t a)
 /* The engine has moved on to the queued track: follow it on screen. */
 void ui_track_advanced(void)
 {
-    if (queued < 0)
-        return;
-    pidx = queued;
     char path[LIB_PATH];
-    if (pl_path(pidx, path, sizeof path) == 0)
-        track_info(path);
+    snprintf(path, sizeof path, "%s", next_ui_path);
+    switch (next_kind) {
+    case NX_QUEUE:
+        for (int i = 0; i < nq; i++) {
+            if (strcmp(uq[i], path) == 0) {
+                q_remove(i);
+                break;
+            }
+        }
+        from_queue = 1;
+        break;
+    case NX_LIST:
+        pidx = queued;
+        from_queue = 0;
+        break;
+    case NX_SAME:
+        break;
+    default:
+        return;
+    }
+    track_info(path);
     queue_next();
     dirty = 1;
 }
@@ -828,9 +1139,10 @@ static int fail_streak;   /* tracks in a row that ended at once (unreadable) */
 void ui_track_finished(void)
 {
     fail_streak = engine_elapsed_ms() < 500 ? fail_streak + 1 : 0;
-    int next = auto_next(pidx);
-    if (next >= 0 && fail_streak <= (nplist < 20 ? nplist : 20)) {
-        play_pos(next);
+    char path[LIB_PATH];
+    int pos, kind = decide_next(1, path, sizeof path, &pos);
+    if (fail_streak <= 20 && play_next_of(kind, path, pos)) {
+        /* started */
     } else {
         fail_streak = 0;
         dirty = 1;   /* end of the list: stay on the screen, stopped */
@@ -886,7 +1198,7 @@ void ui_tick(long now_ms)
         }
         dirty = 1;
     }
-    if (pidx >= 0 && engine_state() == ENG_PLAYING && now_ms >= pos_save_at) {
+    if (cur_path[0] && engine_state() == ENG_PLAYING && now_ms >= pos_save_at) {
         pos_save_at = now_ms + POS_SAVE_MS;
         save_position();
     }
@@ -928,12 +1240,12 @@ int ui_wants_draw(void)
         return 1;
     if ((long)(time(NULL) / 60) != drawn_min)
         return 1;   /* the clock */
-    if (pidx < 0)
+    if (!cur_path[0])
         return 0;
     int state = (int)engine_state();
     if (state != drawn_state || pidx != drawn_idx || engine_volume() != drawn_vol)
         return 1;
-    if (mode == MODE_NOW || ((mode == MODE_BROWSE || mode == MODE_FAVS) && mini_on()))
+    if (mode == MODE_NOW || (mode != MODE_HOME && mini_on()))
         return (long)(engine_elapsed_ms() / 1000) != drawn_sec;
     return 0;
 }
@@ -1374,7 +1686,7 @@ static void draw_home(void)
     ribbon(hx, hy, 152, hh, 0.28f, C_ACCENT);
     slash(hx + 156 + 19, hy, 2, hh, 0.28f, C_SECOND);
     eng_state_t st = engine_state();
-    if (pidx >= 0 && st != ENG_STOPPED) {
+    if (cur_path[0] && st != ENG_STOPPED) {
         text_at(&font_g7, hx + 10, hy + 8, st == ENG_PLAYING ? "NOW PLAYING" : "PAUSED", C_FG, 0);
         char title[LIB_PATH];
         track_title(title, sizeof title);
@@ -1404,31 +1716,36 @@ static void draw_home(void)
         text_at(&font_g9, hx + 10, hy + 44, "Open the library", C_FG, 120);
     }
 
-    /* Tiles, two columns. */
-    static char subs[6][LIB_PATH];
+    /* Tiles, two columns, four rows; System spans the last row. */
+    static char subs[N_TILES][LIB_PATH];
     snprintf(subs[0], sizeof subs[0], "%s", strcmp(dir, root) == 0 ? "Card" : base_name(dir));
-    if (pidx >= 0)
+    if (cur_path[0] && from_queue)
+        snprintf(subs[1], sizeof subs[1], "From queue");
+    else if (pidx >= 0)
         snprintf(subs[1], sizeof subs[1], "%d of %d", pidx + 1, nplist);
     else if (resume_path[0])
         snprintf(subs[1], sizeof subs[1], "Resume");
     else
         snprintf(subs[1], sizeof subs[1], "Stopped");
-    snprintf(subs[2], sizeof subs[2], "%d track%s", nfav, nfav == 1 ? "" : "s");
+    snprintf(subs[2], sizeof subs[2], nq ? "%d up next" : "Empty", nq);
+    snprintf(subs[3], sizeof subs[3], "%d track%s", nfav, nfav == 1 ? "" : "s");
     if (opt_repeat == REP_OFF)
-        snprintf(subs[3], sizeof subs[3], "%s", opt_shuffle ? "Shuffle" : "In order");
+        snprintf(subs[4], sizeof subs[4], "%s", opt_shuffle ? "Shuffle" : "In order");
     else
-        snprintf(subs[3], sizeof subs[3], "%sRepeat %s", opt_shuffle ? "Shuf · " : "",
+        snprintf(subs[4], sizeof subs[4], "%sRepeat %s", opt_shuffle ? "Shuf \u00b7 " : "",
                  opt_repeat == REP_ONE ? "one" : "all");
-    snprintf(subs[4], sizeof subs[4], "Light %d · %s", opt_bright + 1,
+    snprintf(subs[5], sizeof subs[5], "Light %d \u00b7 %s", opt_bright + 1,
              timeout_names[opt_timeout]);
     if (batt_pct >= 0)
-        snprintf(subs[5], sizeof subs[5], "Battery %d%%", batt_pct);
+        snprintf(subs[6], sizeof subs[6], "Battery %d%%%s", batt_pct, batt_charging ? " \u00b7 charging" : "");
     else
-        snprintf(subs[5], sizeof subs[5], "About");
-    static const char *const labels[6] = {"Library", "Now Playing", "Favourites",
-                                          "Playback", "Display", "System"};
-    for (int i = 0; i < 6; i++) {
-        int tx = 8 + (i % 2) * 114, ty = 102 + (i / 2) * 72, tw = 110, th = 68;
+        snprintf(subs[6], sizeof subs[6], "About this player");
+    static const char *const labels[N_TILES] = {"Library", "Playing", "Queue", "Favourites",
+                                                "Playback", "Display", "System"};
+    for (int i = 0; i < N_TILES; i++) {
+        int th = 50;
+        int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 54;
+        int tw = i == N_TILES - 1 ? 224 : 110;
         int sel = i == home_cursor;
         gfx_rect(tx, ty, tw, th, sel ? C_SURFHI : C_SURF);
         if (sel) {
@@ -1437,9 +1754,9 @@ static void draw_home(void)
         }
         char idx[4];
         snprintf(idx, sizeof idx, "%02d", i + 1);
-        text_at(&font_g7, tx + 10, ty + 8, idx, sel ? C_SECOND : C_DIM, 0);
-        text_at(&font_g11b, tx + 10, ty + 22, labels[i], sel ? C_FG : C_MUTED, tw - 16);
-        text_at(&font_g9, tx + 10, ty + 44, subs[i], sel ? C_MUTED : C_DIM, tw - 16);
+        text_right(&font_g7, tx + tw - 8, ty + 7, idx, sel ? C_SECOND : C_DIM);
+        text_at(&font_g11b, tx + 10, ty + 7, labels[i], sel ? C_FG : C_MUTED, tw - 34);
+        text_at(&font_g9, tx + 10, ty + 30, subs[i], sel ? C_MUTED : C_DIM, tw - 16);
     }
 }
 
@@ -1540,9 +1857,9 @@ static void draw_settings(void)
 /* The track after this one, for the NEXT footer. */
 static void next_title(char *out, unsigned size)
 {
-    int n = auto_next(pidx);
     char path[LIB_PATH];
-    if (n >= 0 && pl_path(n, path, sizeof path) == 0)
+    int pos, kind = decide_next(1, path, sizeof path, &pos);
+    if (kind != NX_NONE)
         strip_ext(out, size, base_name(path));
     else
         snprintf(out, size, "End of list");
@@ -1583,7 +1900,10 @@ static void draw_now(void)
     ribbon(sx, sy, 74, 20, 0.35f, C_ACCENT);
     slash(sx + 78 + 7, sy, 3, 20, 0.35f, C_SECOND);
     char line[96];
-    snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
+    if (from_queue || pidx < 0)
+        snprintf(line, sizeof line, "QUEUE");
+    else
+        snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
     text_at(&font_g11b, sx + 8, sy + 2, line, C_FG, 0);
     /* Mode flags: shuffle, repeat, favourite. */
     int fx = sx + 96;
@@ -1654,10 +1974,63 @@ static void draw_now(void)
     gfx_rect(0, 295, SCREEN_W, 1, C_HAIR);
     volume_text(line, sizeof line);
     int vx = text_right(&font_g9, 230, 303, line, vol_shown ? C_FG : C_MUTED);
-    text_at(&font_g7, 10, 305, "NEXT", C_SECOND, 0);
+    text_at(&font_g7, 10, 305, nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT", C_SECOND, 0);
     char nt[LIB_PATH];
     next_title(nt, sizeof nt);
-    text_at(&font_g9, 40, 303, nt, C_DIM, vx - 48);
+    int ntx = nq && opt_repeat != REP_ONE ? 46 : 40;
+    text_at(&font_g9, ntx, 303, nt, C_DIM, vx - ntx - 8);
+}
+
+static void queue_row(int i, row_t *r)
+{
+    lib_entry_t e;
+    snprintf(e.name, sizeof e.name, "%s", base_name(uq[i]));
+    e.is_dir = 0;
+    row_text(&e, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
+    if (!r->l2[0]) {
+        char d[LIB_PATH];
+        snprintf(d, sizeof d, "%s", uq[i]);
+        char *sl = strrchr(d, '/');
+        if (sl)
+            *sl = '\0';
+        snprintf(r->l2, sizeof r->l2, "%s", base_name(d));
+    }
+    r->is_dir = 0;
+    r->right = file_codec(uq[i]);
+    r->playing = 0;
+    r->number = i + 1;
+}
+
+static void draw_queue(void)
+{
+    char info[64];
+    snprintf(info, sizeof info, "%d UP NEXT \u00b7 HOLD PLAY FOR OPTIONS", nq);
+    draw_list("QUEUE", info, nq, q_cursor, &q_top, queue_row,
+              "Empty. Hold Play on a track");
+}
+
+/* The Play-hold menu: a card over the screen. */
+static void draw_menu(void)
+{
+    int w = 208, ih = 28, h = 30 + menu_n * ih + 6;
+    int x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2;
+    gfx_rect(x + 3, y + 3, w, h, C_BG);              /* shadow */
+    gfx_rect(x, y, w, h, C_SURF);
+    ribbon(x, y, 150, 24, 0.35f, C_ACCENT);
+    slash(x + 154 + 8, y, 3, 24, 0.35f, C_SECOND);
+    char title[LIB_PATH];
+    strip_ext(title, sizeof title, base_name(menu_path));
+    text_at(&font_g9, x + 8, y + 6, title, C_FG, 132);
+    outline(x, y, w, h, C_HAIR);
+    for (int i = 0; i < menu_n; i++) {
+        int ry = y + 30 + i * ih;
+        int sel = i == menu_cursor;
+        if (sel) {
+            gfx_rect(x + 4, ry, w - 8, ih - 2, C_SURFHI);
+            gfx_rect(x + 4, ry, 3, ih - 2, C_ACCENT);
+        }
+        text_at(&font_g11, x + 14, ry + 5, menu_label(menu_items[i]), sel ? C_FG : C_MUTED, w - 24);
+    }
 }
 
 /* Start screen, shown while the card is read. */
@@ -1702,8 +2075,11 @@ void ui_draw(void)
     case MODE_BROWSE: draw_browse(); break;
     case MODE_NOW: draw_now(); break;
     case MODE_FAVS: draw_favs(); break;
+    case MODE_QUEUE: draw_queue(); break;
     default: draw_settings(); break;
     }
+    if (menu_on)
+        draw_menu();
     if (toast[0])
         draw_toast();
     drawn_sec = (long)(engine_elapsed_ms() / 1000);

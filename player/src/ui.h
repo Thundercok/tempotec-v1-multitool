@@ -13,6 +13,7 @@ void ui_set_repeat(int n);
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor (for tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
+int ui_queue_len(void);              /* tracks in the play queue (for tests) */
 void ui_shutdown(void);              /* saves the resume position; call before exit */
 /* How long main may sleep before ui_tick is due (a pending skip). */
 int ui_wait_ms(long now_ms);
