@@ -87,13 +87,35 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     check(ui_wants_draw(), "a key wakes the screen");
     check(engine_state() == ENG_PLAYING, "the waking key also acts (resumes)");
-    ui_action(ACT_PLAYPAUSE);
     ui_draw();
 
     /* 5. Back to the browser, which stays in the folder. */
     ui_action(ACT_BACK);
     ui_draw();
     shot(out, "5-back");
+
+    /* 5a. The first track ends: the engine moves to the queued MP3 by itself. */
+    int adv = 0;
+    for (int i = 0; i < 80 && !adv; i++) {
+        sleep_ms(100);
+        adv = engine_advanced();
+    }
+    check(adv, "engine moves to the queued track without a UI action");
+    check(engine_state() == ENG_PLAYING, "still playing after the switch");
+    check(engine_length_ms() > 4000 && engine_length_ms() < 6000,
+          "switched to the MP3 (length estimated from the bitrate)");
+
+    /* 5b. No key for the timeout: screen off; a key wakes it. */
+    ui_mark(1000);
+    ui_action(ACT_NEXT);                 /* a key that keeps the screen on and repaints */
+    ui_tick(1000 + SCREEN_TIMEOUT_MS - 1);
+    check(ui_wants_draw(), "screen still on just before the timeout");
+    ui_tick(1000 + SCREEN_TIMEOUT_MS);
+    check(!ui_wants_draw(), "screen off after the timeout");
+    ui_mark(40000);
+    ui_action(ACT_NEXT);
+    check(ui_wants_draw(), "a key after the timeout wakes the screen");
+    ui_draw();
 
     /* 5b. Power: a short press is screen off, a hold of 1 s is back to the browser. */
     check(power_release(200) == ACT_POWER, "short Power press is ACT_POWER");
@@ -106,6 +128,143 @@ int main(int argc, char **argv)
     engine_halt();
     sleep_ms(100);
     check(engine_state() == ENG_STOPPED, "halt stops playback");
+
+    /* A fresh start reopens the folder of the last track, cursor on it. */
+    char last[1024];
+    check(settings_load_last(last, sizeof last) == 0, "last track saved");
+    ui_init(root);
+    const char *slash = strrchr(last, '/');
+    check(slash && strncmp(ui_dir(), last, (size_t)(slash - last)) == 0 &&
+              ui_dir()[slash - last] == '\0',
+          "restart opens the last track's folder");
+    check(slash && strcmp(ui_cursor_name(), slash + 1) == 0, "cursor on the last track");
+    check(engine_state() == ENG_STOPPED, "restart does not start playback");
+
+    /* A saved path outside the card root is ignored. */
+    settings_save_last("/elsewhere/x.flac");
+    ui_init(root);
+    check(strcmp(ui_dir(), root) == 0, "a path outside the root opens the root");
+
+    /* Vietnamese names, a decomposed (NFD) file name, a long title. */
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "6-root-vi");
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "7-vi-folder");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(1200);
+    ui_draw();
+    shot(out, "8-vi-now");
+    ui_action(ACT_BACK);
+    ui_mark(100000);
+    ui_tick(100000 + 2000);     /* the volume pill has timed out */
+    ui_draw();
+    shot(out, "9-mini");
+    engine_halt();
+
+    /* Holding Next in a long folder speeds up and shows the big letter. */
+    ui_action(ACT_BACK);        /* to the root, cursor on the folder left (the last) */
+    ui_action(ACT_NEXT);        /* a press at the end wraps to the start */
+    check(strcmp(ui_cursor_name(), "Album One") == 0, "Next at the end wraps to the first entry");
+    ui_action(ACT_PREV);        /* and Prev at the top wraps to the end */
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "Prev at the top wraps to the last entry");
+    ui_action(ACT_NEXT);
+    ui_set_repeat(30);
+    ui_action(ACT_NEXT);
+    ui_set_repeat(0);
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "a held Next jumps several rows");
+    ui_draw();
+    shot(out, "10-jump");
+
+    /* Back at the card root opens Home. */
+    ui_action(ACT_BACK);
+    ui_draw();
+    shot(out, "11-home");
+
+    /* Favourites: hold Play on a track in the library adds it. */
+    ui_action(ACT_PLAYPAUSE);                 /* Home tile 1: Library */
+    ui_action(ACT_PLAYPAUSE);                 /* into the folder on the cursor */
+    check(ui_favorites() == 0, "no favourites at first");
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_favorites() == 1, "Play hold on a track adds a favourite");
+    ui_draw();
+    shot(out, "12-fav-toast");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_favorites() == 2, "a second favourite");
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_favorites() == 1, "Play hold again removes it");
+    ui_mark(200000);
+    ui_tick(200000 + 3000);                   /* the toast goes */
+
+    /* Home > Favourites lists it and plays it. */
+    ui_action(ACT_BACK);
+    ui_action(ACT_BACK);
+    for (int i = 0; i < 2; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "13-favs");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(300);
+    check(engine_state() == ENG_PLAYING, "Play in Favourites plays the track");
+
+    /* Holding Next in Now Playing seeks; a press skips after a moment. */
+    unsigned long long before = engine_elapsed_ms();
+    ui_set_repeat(0);
+    ui_action(ACT_NEXT);
+    ui_set_repeat(1);
+    ui_action(ACT_NEXT);
+    ui_set_repeat(2);
+    ui_action(ACT_NEXT);
+    ui_set_repeat(0);
+    sleep_ms(150);
+    check(engine_elapsed_ms() >= before + 3000, "held Next seeks forward");
+    ui_mark(300000);
+    ui_tick(300000 + 1000);                   /* the press does not skip later */
+    check(engine_state() == ENG_PLAYING, "still playing after the seek");
+    ui_draw();
+    shot(out, "14-seek");
+
+    /* Playback settings: shuffle and repeat are saved. */
+    ui_action(ACT_BACK);                      /* to Favourites */
+    ui_action(ACT_BACK);                      /* to Home */
+    ui_action(ACT_NEXT);                      /* tile 4: Playback */
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);                 /* Shuffle on */
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* Repeat All */
+    ui_draw();
+    shot(out, "15-playback");
+    check(settings_load_int("shuffle", 0) == 1, "shuffle saved");
+    check(settings_load_int("repeat", 0) == 1, "repeat All saved");
+    ui_action(ACT_BACK);
+    ui_action(ACT_NEXT);                      /* tile 5: Display */
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);                 /* timeout 30 s -> 1 min */
+    check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
+    ui_mark(400000);
+    ui_tick(400000 + SCREEN_TIMEOUT_MS + 1);
+    check(ui_wants_draw(), "1 min timeout: still on after 30 s");
+    ui_action(ACT_BACK);
+    ui_action(ACT_NEXT);                      /* tile 6: System */
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "16-system");
+
+    /* Resume: a fresh start plays the last track from where it was. */
+    engine_seek(2000);
+    sleep_ms(100);
+    ui_shutdown();
+    engine_halt();
+    sleep_ms(100);
+    ui_init(root);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(engine_elapsed_ms() >= 1500, "Play after a restart resumes the position");
+    engine_halt();
     engine_shutdown();
     gfx_close();
 
