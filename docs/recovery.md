@@ -256,7 +256,16 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 | `v1.3/mod-rockbox/v1.upt` (`enable-adb` + `--rockbox`, launcher that mounts the card), ran 2026-12-04 | `7c453f4e6705d27836fb5ffeaba73d1e` (2026-12-04) |
 | `v1.3/mod-rockbox-fixes/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0004), ran 2026-12-07 to 2026-12-08 | `f0f7a112e480e3217b973d20761728b4` (2026-12-07) |
 | `v1.3/mod-rockbox-async/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0005), ran 2026-12-08 13:32 to 21:59 | `e78f43454ebd18455d02c9bcb66576c8` (2026-12-08) |
-| `v1.3/mod-rockbox-blankfix/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0006), **running since 2026-12-08 21:59** | `1efe5afba85500abe6ee276c3cfc8f4b` (2026-12-08) |
+| `v1.3/mod-rockbox-blankfix/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0006), ran from 2026-12-08 21:59 | `1efe5afba85500abe6ee276c3cfc8f4b` (2026-12-08) |
+| `v1.3/mod-player/v1.upt` (`enable-adb` + `fast-boot`, `tools/device/v1-player-launcher` as `/usr/bin/hiby_player.sh`: standalone player, card as FAT only), **running** (its launcher read on the V1 2026-12-09) | `6c290d536ecdfb61dedb422911f05dc4` (2026-12-09) |
+| `v1.3/mod-player-exfat/v1.upt` (same, launcher also mounts exFAT). Not flashed. Rootfs checked against `mod-player`: of 3316 files only `hiby_player.sh` differs; kernel identical | `656524e965ba295ee5c2d79c664fbb6c` (2026-12-09) |
+
+**exFAT cards and the recovery OS (2026-12-09, read from the dump, not
+tested):** `recoveryd` mounts the card with `mount -rw /dev/<dev> /tmp/mnt/<dev>`,
+no `-t`. Busybox 1.31.1 then tries each type in `/proc/filesystems`. The
+recovery kernel (`kernel2`) is byte-identical to `kernel`, which has exfat
+built in (`/sys/fs/exfat`, no module). So an update from an exFAT card should
+work. If it does not, write `v1.upt` to a FAT32 card with a card reader.
 
 ## Updating without the player (Rockbox build), 2026-12-04
 
