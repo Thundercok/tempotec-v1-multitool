@@ -38,7 +38,11 @@ cp "$card/Album Two/Long Name Track That Goes On And On.flac" "$card/Sơn Tùng 
 echo "not music" > "$card/readme.txt"
 
 status=0
-./tests/render_ui "$card" "$out" || status=1
+# ReplayGain, outside the card so the library counts stay the same.
+ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=2:sample_rate=44100" \
+    -ac 2 -c:a flac -metadata "REPLAYGAIN_TRACK_GAIN=-6.54 dB" \
+    -metadata "REPLAYGAIN_ALBUM_GAIN=-8.00 dB" "$tmp/rg.flac"
+RG_FILE="$tmp/rg.flac" ./tests/render_ui "$card" "$out" || status=1
 python3 tests/raw_to_png.py 240 320 "$out"/*.raw >/dev/null
 ls "$out"/*.png
 echo "screens: $out"

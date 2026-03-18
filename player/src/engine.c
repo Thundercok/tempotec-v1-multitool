@@ -7,6 +7,7 @@
 #include "audio.h"
 #include "decode.h"
 #include "library.h"
+#include "tags.h"
 
 #define CHUNK 1024   /* frames per decode call */
 
@@ -35,6 +36,33 @@ static unsigned long long tone_phase;
 
 /* Owned by the engine thread only. The next track is opened ahead of time so
  * the switch at the end of a track does not wait for the file. */
+static int rg_mode;                /* 0 off, 1 track, 2 album */
+typedef struct { int track, album, has_track, has_album; } rg_t;
+static rg_t cur_rg, next_rg;       /* ReplayGain tags of the track and the next */
+
+static rg_t rg_of(const char *path)
+{
+    tags_t t;
+    rg_t r = {0, 0, 0, 0};
+    if (tags_read(path, &t) >= 0) {
+        r.track = t.rg_track;
+        r.album = t.rg_album;
+        r.has_track = t.has_rg_track;
+        r.has_album = t.has_rg_album;
+    }
+    return r;
+}
+
+/* The gain to play the track at, hundredths of a dB. Call with mu held. */
+static int gain_now(void)
+{
+    if (rg_mode == 2 && cur_rg.has_album)
+        return cur_rg.album;
+    if (rg_mode && cur_rg.has_track)
+        return cur_rg.track;
+    return 0;
+}
+
 static dec_t *dec;
 static dec_t *next_dec;
 static char next_dec_path[LIB_PATH];
@@ -72,6 +100,8 @@ static void preopen_next(void)
     next_dec = NULL;
     if (dec_open(&next_dec, path) != 0)
         next_dec = NULL;
+    else
+        next_rg = rg_of(path);
     memcpy(next_dec_path, path, sizeof next_dec_path);
 }
 
@@ -94,6 +124,7 @@ static int advance_to_next(void)
     next_dec = NULL;
     next_dec_path[0] = '\0';
     pthread_mutex_lock(&mu);
+    cur_rg = next_rg;
     rate = dec_rate(dec);
     length_frames = dec_length_frames(dec);
     pos_frames = 0;
@@ -149,6 +180,9 @@ static void *run(void *arg)
 
             close_dec();
             int ok = tone_mode ? 1 : dec_open(&dec, path) == 0;
+            rg_t rg = {0, 0, 0, 0};
+            if (ok && !tone_mode)
+                rg = rg_of(path);
             unsigned long long start = 0;
             if (ok && !tone_mode && start_ms) {
                 unsigned long long at = dec_seek(dec, start_ms * dec_rate(dec) / 1000);
@@ -157,6 +191,7 @@ static void *run(void *arg)
             }
 
             pthread_mutex_lock(&mu);
+            cur_rg = rg;
             if (ok) {
                 rate = tone_mode ? 44100 : dec_rate(dec);
                 length_frames = tone_mode ? 0 : dec_length_frames(dec);
@@ -172,10 +207,18 @@ static void *run(void *arg)
 
         /* Playing, and no request: decode and output one chunk. */
         int vol = volume;
+        int gain = gain_now();
         pthread_mutex_unlock(&mu);
-        /* DAC volume when available; samples stay untouched (full quality). */
-        if (audio_set_volume(vol, VOL_MAX))
+        /* DAC volume when available; samples stay untouched (full quality).
+         * ReplayGain goes there too, in 0.5 dB steps. */
+        int gain_hd = (gain >= 0 ? gain + 25 : gain - 25) / 50;
+        float soft = 1.0f;
+        if (audio_set_volume(vol, VOL_MAX, gain_hd))
             vol = VOL_MAX;
+        else
+            /* 0.5 dB steps by hand: powf needs a newer glibc than the V1's. */
+            for (int k = gain_hd < 0 ? -gain_hd : gain_hd; k > 0; k--)
+                soft *= gain_hd < 0 ? 0.94406088f : 1.05925373f;
 
         if (tone_mode) {
             /* Test mode (PLAYER_TONE=1): a 440 Hz square wave, no file, no decoder. */
@@ -220,11 +263,22 @@ static void *run(void *arg)
 
         /* Mono is played on both sides; volume is a linear step count. */
         unsigned ch = dec_channels(dec);
-        for (long i = 0; i < n; i++) {
-            int l = in_buf[i * ch];
-            int r = ch == 2 ? in_buf[i * 2 + 1] : l;
-            out_buf[i * 2] = (int16_t)(l * vol / VOL_MAX);
-            out_buf[i * 2 + 1] = (int16_t)(r * vol / VOL_MAX);
+        if (soft == 1.0f) {
+            for (long i = 0; i < n; i++) {
+                int l = in_buf[i * ch];
+                int r = ch == 2 ? in_buf[i * 2 + 1] : l;
+                out_buf[i * 2] = (int16_t)(l * vol / VOL_MAX);
+                out_buf[i * 2 + 1] = (int16_t)(r * vol / VOL_MAX);
+            }
+        } else {
+            /* No DAC volume: ReplayGain on the samples, clipped. */
+            float k = soft * vol / VOL_MAX;
+            for (long i = 0; i < n; i++) {
+                float l = in_buf[i * ch] * k;
+                float r = ch == 2 ? in_buf[i * 2 + 1] * k : l;
+                out_buf[i * 2] = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+                out_buf[i * 2 + 1] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+            }
         }
 
         if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
@@ -345,6 +399,21 @@ void engine_set_volume(int v)
     pthread_mutex_lock(&mu);
     volume = v < 0 ? 0 : (v > VOL_MAX ? VOL_MAX : v);
     pthread_mutex_unlock(&mu);
+}
+
+void engine_set_replaygain(int mode)
+{
+    pthread_mutex_lock(&mu);
+    rg_mode = mode;
+    pthread_mutex_unlock(&mu);
+}
+
+int engine_gain_cb(void)
+{
+    pthread_mutex_lock(&mu);
+    int g = gain_now();
+    pthread_mutex_unlock(&mu);
+    return g;
 }
 
 int engine_volume(void)

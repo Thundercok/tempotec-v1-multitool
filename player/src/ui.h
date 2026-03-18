@@ -11,6 +11,7 @@ void ui_action(action_t a);
 /* How many times the key of the next ui_action has repeated (0: a press).
  * Held Next/Prev in the browser speed up, and wrap only on a press. */
 void ui_set_repeat(int n);
+void ui_set_lock(int on);            /* key lock with the screen off (tests) */
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */

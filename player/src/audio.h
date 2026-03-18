@@ -16,6 +16,8 @@ void audio_init(void);
 /* Sets the DAC volume to `step` of `max` (0 mutes). Returns 1 if the hardware
  * took it (the caller then leaves the samples alone), 0 if the caller must
  * scale the samples itself. */
-int audio_set_volume(int step, int max);
+/* gain_hd: ReplayGain in half-dB steps (negative: quieter), added to the
+ * DAC attenuation; a boost only works below full volume. */
+int audio_set_volume(int step, int max, int gain_hd);
 
 #endif

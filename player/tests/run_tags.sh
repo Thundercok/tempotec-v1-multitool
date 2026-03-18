@@ -20,8 +20,19 @@ ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=1:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Nơi này có anh" -metadata artist="Sơn Tùng M-TP" "$tmp/vi.flac"
 ffmpeg -v error -i "$tmp/s.wav" -c:a libmp3lame -id3v2_version 3 \
     -metadata title="Chạy ngay đi" -metadata artist="Sơn Tùng M-TP" "$tmp/vi.mp3"
+# ReplayGain: Vorbis comments, ID3v2.3 and ID3v2.4 TXXX frames.
+ffmpeg -v error -i "$tmp/s.wav" -c:a flac -metadata title="RG" -metadata artist="Test" \
+    -metadata "REPLAYGAIN_TRACK_GAIN=-6.54 dB" -metadata "REPLAYGAIN_ALBUM_GAIN=+1.25 dB" "$tmp/rg.flac"
+for v in 3 4; do
+    ffmpeg -v error -i "$tmp/s.wav" -c:a libmp3lame -id3v2_version $v -metadata title="RG" \
+        -metadata artist="Test" -metadata "REPLAYGAIN_TRACK_GAIN=-6.54 dB" \
+        -metadata "REPLAYGAIN_ALBUM_GAIN=+1.25 dB" "$tmp/rg$v.mp3"
+done
 
 status=0
+RG="-654 125" ./tests/test_tags "$tmp/rg.flac" "RG" "Test" || status=1
+RG="-654 125" ./tests/test_tags "$tmp/rg3.mp3" "RG" "Test" || status=1
+RG="-654 125" ./tests/test_tags "$tmp/rg4.mp3" "RG" "Test" || status=1
 ./tests/test_tags "$tmp/a.flac" "Test Title" "Test Artist" 3 2 || status=1
 ./tests/test_tags "$tmp/v2.mp3" "Test Title" "Test Artist" 5 1 || status=1
 ./tests/test_tags "$tmp/v1.mp3" "Test Title" "Test Artist" 7 || status=1

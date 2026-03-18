@@ -104,9 +104,20 @@ int main(int argc, char **argv)
     check(engine_volume() == 8, "volume 10 -> 8 after two VOL_DOWN");
     shot(out, "4-paused");
 
-    /* 4b. Power turns the screen off; a key wakes it and keeps its action. */
+    /* 4a. Key lock (on by default): with the screen off only Power acts. */
     ui_action(ACT_POWER);
     check(!ui_wants_draw(), "screen off after POWER in Now Playing");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_VOL_UP);
+    ui_action(ACT_NEXT);
+    check(!ui_wants_draw() && engine_state() == ENG_PAUSED && engine_volume() == 8,
+          "key lock: Play, Vol and Next do nothing with the screen off");
+    ui_action(ACT_POWER);
+    check(ui_wants_draw() && engine_state() == ENG_PAUSED, "key lock: Power wakes the screen only");
+
+    /* 4b. Lock off: a key wakes the screen and keeps its action. */
+    ui_set_lock(0);
+    ui_action(ACT_POWER);
     ui_action(ACT_PLAYPAUSE);
     check(ui_wants_draw(), "a key wakes the screen");
     check(engine_state() == ENG_PLAYING, "the waking key also acts (resumes)");
@@ -614,6 +625,11 @@ int main(int argc, char **argv)
     ui_mark(t);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* Key lock */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("keylock", 1) == 0, "key lock off saved");
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("keylock", 0) == 1, "key lock on saved");
     ui_action(ACT_NEXT);                      /* USB storage */
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);                            /* the engine thread stops */
@@ -633,6 +649,27 @@ int main(int argc, char **argv)
     check(strcmp(ui_screen(), "home") == 0, "Eject on the computer gives the card back");
     check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
 
+    /* ReplayGain (default Track; Album in Playback). */
+    const char *rgf = getenv("RG_FILE");
+    if (rgf) {
+        engine_play(rgf);
+        sleep_ms(300);
+        check(engine_gain_cb() == -654, "ReplayGain: the track gain by default");
+        ui_home(9);                           /* Playback */
+        ui_action(ACT_PLAYPAUSE);
+        for (int i = 0; i < 4; i++)
+            ui_action(ACT_NEXT);              /* ReplayGain */
+        ui_action(ACT_PLAYPAUSE);             /* Track -> Album */
+        check(settings_load_int("replaygain", 1) == 2 && engine_gain_cb() == -800,
+              "ReplayGain: Album saved and used");
+        ui_draw();
+        shot(out, "34-replaygain");
+        ui_action(ACT_PLAYPAUSE);             /* Album -> Off */
+        check(engine_gain_cb() == 0, "ReplayGain: Off");
+        ui_action(ACT_BACK);
+        engine_halt();
+        sleep_ms(100);                        /* the engine thread stops */
+    }
     /* Auto power off: 10 min after the last key with nothing playing. */
     ui_home(9);                               /* Playback */
     ui_action(ACT_PLAYPAUSE);

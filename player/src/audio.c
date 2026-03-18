@@ -19,6 +19,7 @@ static const char *const names[] = {"default", "hw:0,0"};
 #define PORT_HEADSET 2
 static snd_ctl_t *ctl;
 static int hw_vol = -1;             /* last volume step written, -1 none */
+static int hw_gain;                 /* the ReplayGain it was written with */
 
 static int ctl_set(const char *name, long v)
 {
@@ -46,19 +47,22 @@ void audio_init(void)
 }
 
 /* Step 0 mutes; steps 1..max go from -3*(max-1) dB up to 0 dB in 3 dB steps. */
-int audio_set_volume(int step, int max)
+int audio_set_volume(int step, int max, int gain_hd)
 {
     if (!ctl)
         return 0;
-    if (step == hw_vol)
+    if (step == hw_vol && gain_hd == hw_gain)
         return 1;
-    long att = step <= 0 ? 255 : (long)(max - step) * 6;
+    long att = step <= 0 ? 255 : (long)(max - step) * 6 - gain_hd;
+    if (att < 0)
+        att = 0;
     if (att > 255)
         att = 255;
     if (ctl_set("Left Playback Volume", att) != 0 || ctl_set("Right Playback Volume", att) != 0)
         return 0;
     ctl_set("Mute Output", step <= 0);
     hw_vol = step;
+    hw_gain = gain_hd;
     return 1;
 }
 
@@ -146,10 +150,11 @@ void audio_close(void) { cur_rate = 0; }
 
 void audio_init(void) {}
 
-int audio_set_volume(int step, int max)
+int audio_set_volume(int step, int max, int gain_hd)
 {
     (void)step;
     (void)max;
+    (void)gain_hd;
     return 0;   /* host: the engine scales the samples */
 }
 
