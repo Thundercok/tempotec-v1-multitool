@@ -132,8 +132,9 @@ them.
 
 ## Next steps
 
-1. Try USB storage and auto power off on the V1 (push the player and
-   `v1-usbdisk`); for power off, set 10 min, unplug, pause.
+1. Done 2026-12-10: USB storage and auto power off both work on the V1
+   (`player/README.md`). The Library now keeps its folder after USB storage
+   (host test only, not yet tried on the V1).
 2. Owner listens for a long session; log what breaks.
 3. Measure CPU and RAM while idle, playing and scrolling (later).
 4. Pick the next feature (see the roadmap).
