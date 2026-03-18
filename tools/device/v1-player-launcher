@@ -1,0 +1,52 @@
+#!/bin/sh
+# Runs ON THE V1 as /usr/bin/hiby_player.sh, which S92_03_start_music_player
+# starts at boot. Starts the standalone player (/usr/data/player/bin/player)
+# with the SD card as its music folder, instead of HiBy or Rockbox.
+#
+# The player does not reboot the V1 when it exits: the script returns and the
+# V1 stays up for ADB (S90adb runs before this).
+#
+# Overridable for tests:
+PL_BIN=${PL_BIN:-/usr/data/player/bin/player}
+PL_CARD=${PL_CARD:-/usr/data/mnt/sd_0}      # the player's music root
+PL_CARD_WAIT=${PL_CARD_WAIT:-10}            # seconds to keep trying to mount the card
+PL_DEVS=${PL_DEVS:-"/dev/mmcblk0p1 /dev/mmcblk0"}
+PL_MOUNT=${PL_MOUNT:-mount}
+PL_MOUNTS=${PL_MOUNTS:-/proc/mounts}
+# The options hiby_player's mount had (read from `mount` on the V1, 2026-12-04).
+PL_OPTS=${PL_OPTS:-rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro}
+PL_LOG=${PL_LOG:-/tmp/v1-player-launcher.log}
+
+log() { echo "v1-player-launcher: $*" | tee -a "$PL_LOG" >&2; }
+
+# Mount the card at $PL_CARD, as hiby_player used to (sys_server did it).
+mount_card() {
+  if grep -q " $PL_CARD " "$PL_MOUNTS" 2>/dev/null; then
+    log "card already mounted at $PL_CARD"; return 0
+  fi
+  mkdir -p "$PL_CARD"
+  i=0
+  while :; do
+    for dev in $PL_DEVS; do
+      [ -e "$dev" ] || continue
+      if $PL_MOUNT -t vfat -o "$PL_OPTS" "$dev" "$PL_CARD" 2>>"$PL_LOG"; then
+        log "mounted $dev at $PL_CARD"; return 0
+      fi
+    done
+    [ $i -ge "$PL_CARD_WAIT" ] && break
+    sleep 1; i=$((i + 1))
+  done
+  log "could not mount the card; starting the player without it"
+  return 1
+}
+
+mount_card
+if [ ! -x "$PL_BIN" ]; then
+  log "$PL_BIN missing, not starting anything; the V1 stays up for ADB"
+  exit 0
+fi
+
+"$PL_BIN" "$PL_CARD"
+rc=$?
+log "player exited with $rc; the V1 stays up for ADB"
+exit 0
