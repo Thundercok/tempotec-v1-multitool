@@ -66,6 +66,28 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
   launcher mounts the exFAT card on its first try, no 10 s wait.
 
+## 2026-12-10: USB storage from Settings, auto power off
+
+- Settings > USB storage: playback stops (RESUME keeps the place), the
+  tag reader finishes, then `/usr/data/bin/v1-usbdisk on` hands the card
+  to the computer; ADB stays up. The screen says to eject it there.
+- When the computer ejects (the LUN file empties), the card comes back by
+  itself: `v1-usbdisk off`, the library reloads, the index reads changes.
+  Back ends it too; if not ejected yet, a second Back within 3 s is needed.
+- `v1-usbdisk` now mounts the card again as exFAT too (it was FAT only).
+  The player shows "v1-usbdisk is not installed" if it is missing;
+  `firmware/tools/v1_disk.sh status` installs it.
+- Playback > Auto power off: Off (default), 10, 20, 30, 60 min. Counts only
+  with nothing playing, no key, not charging, not in USB storage. The last
+  30 s wake the screen with a count-down; any key starts again. Then the
+  position and queue are saved, `sync`, and `/sbin/poweroff` (HiBy's own
+  player uses the same command, read from its strings).
+- Settings lost the static "Output" row to make room.
+- Host tests (fake tool and LUN): 115 checks pass.
+- **Not yet tried on the V1:** both. Check that `poweroff` really cuts
+  power (not a hang with the screen on), and the macOS eject empties the
+  LUN with this player (seen with HiBy's, `v1-usbdisk` notes).
+
 ## 2026-12-10: search, jump by letter, Recent and Top plays
 
 - Home has ten tiles in five rows: Library, Artists, Albums, Search,

@@ -13,6 +13,7 @@ void ui_action(action_t a);
 void ui_set_repeat(int n);
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
+int ui_powering_off(void);           /* 1 once auto power off has started */
 const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */

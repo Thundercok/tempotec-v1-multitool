@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "backlight.h"
@@ -565,6 +566,70 @@ int main(int argc, char **argv)
     ui_draw();
     shot(out, "27-deleted");
     rename(trashed, gone);                    /* put it back for later runs */
+
+    /* USB storage: Settings > USB storage hands the card to a fake
+     * v1-usbdisk; the computer's eject (an empty LUN) brings it back. */
+    char tool[1024], lun[1024], poff[1024], marker[1024];
+    snprintf(tool, sizeof tool, "%s/fake-usbdisk", out);
+    snprintf(lun, sizeof lun, "%s/fake-lun", out);
+    snprintf(poff, sizeof poff, "%s/fake-poweroff", out);
+    snprintf(marker, sizeof marker, "%s/powered-off", out);
+    FILE *tf = fopen(tool, "w");
+    fprintf(tf, "#!/bin/sh\ncase \"$1\" in on) echo /dev/mmcblk0 > '%s';; off) : > '%s';; esac\n",
+            lun, lun);
+    fclose(tf);
+    tf = fopen(poff, "w");
+    fprintf(tf, "#!/bin/sh\ntouch '%s'\n", marker);
+    fclose(tf);
+    chmod(tool, 0755);
+    chmod(poff, 0755);
+    setenv("PLAYER_USBDISK", tool, 1);
+    setenv("PLAYER_USB_LUN", lun, 1);
+    setenv("PLAYER_POWEROFF", poff, 1);
+    unlink(marker);
+
+    long t = 2000000;
+    ui_home(10);                              /* Settings */
+    ui_mark(t);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* USB storage */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);                            /* the engine thread stops */
+    check(strcmp(ui_screen(), "usb") == 0 && engine_state() == ENG_STOPPED,
+          "USB storage stops playback and opens its screen");
+    ui_tick(t += 1000);                       /* runs "on" */
+    ui_draw();
+    shot(out, "31-usb");
+    ui_mark(t);
+    ui_action(ACT_BACK);                      /* not ejected: warns only */
+    ui_tick(t += 200);
+    check(strcmp(ui_screen(), "usb") == 0, "Back before the eject keeps the card out");
+    tf = fopen(lun, "w");                     /* the computer ejects */
+    fclose(tf);
+    ui_tick(t += 1500);                       /* sees the eject */
+    ui_tick(t += 1500);                       /* runs "off" */
+    check(strcmp(ui_screen(), "home") == 0, "Eject on the computer gives the card back");
+
+    /* Auto power off: 10 min after the last key with nothing playing. */
+    ui_home(9);                               /* Playback */
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);                  /* Auto power off */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("autooff", 0) == 1, "auto power off 10 min saved");
+    ui_draw();
+    shot(out, "32-autooff");
+    ui_mark(t);
+    ui_tick(t + 10 * 60000 - 20000);
+    check(!ui_powering_off() && access(marker, F_OK) != 0, "20 s before: a warning only");
+    ui_draw();
+    shot(out, "33-autooff-warn");
+    ui_mark(t + 10 * 60000 - 10000);          /* a key cancels */
+    ui_tick(t + 10 * 60000 + 1000);
+    check(!ui_powering_off(), "a key starts the 10 min again");
+    ui_tick(t + 20 * 60000);
+    check(ui_powering_off() && access(marker, F_OK) == 0, "10 min idle: powers off");
     engine_shutdown();
     gfx_close();
 

@@ -67,6 +67,8 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
   plays after several plays, card hot swap, flicker while scrolling.
 - [ ] Player, measure later (owner, 2026-12-10): idle and playing CPU and
   RAM against HiBy.
+- [ ] Player, built 2026-12-10, not yet tried on the V1: USB storage from
+  Settings, auto power off (`player/README.md`).
 - [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
 
 ## Backlog (owner, 2026-12-10: after the fundamentals)
@@ -74,3 +76,6 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
 - [ ] Font fallback for glyphs that show "?" in artist names.
 - [ ] Card hot swap: mount the new card again with no reboot.
 - [ ] Headphone-unplug pause: tried once, no signal found; try again later.
+- [ ] More formats: WAV first (dr_wav, same family as dr_flac), then
+  AAC/M4A and OGG.
+- [ ] Bluetooth headphone output.
