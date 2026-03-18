@@ -17,6 +17,7 @@
 #define FB_PATH "/dev/fb0"
 #define DEFAULT_ROOT "/usr/data/mnt/sd_0"
 #define DEFAULT_STATE "/usr/data/player"
+#define SPLASH_MS 900
 
 static volatile sig_atomic_t stop_requested;
 
@@ -59,7 +60,16 @@ int main(int argc, char **argv)
     }
 
     backlight_init();
+    /* Start screen while the card is read, shown at least SPLASH_MS. */
+    long t0 = now_ms();
+    ui_splash("Reading the card\u2026");
+    gfx_present();
     ui_init(root);
+    long left = SPLASH_MS - (now_ms() - t0);
+    if (left > 0) {
+        struct timespec ts = {left / 1000, (left % 1000) * 1000000L};
+        nanosleep(&ts, NULL);
+    }
     ui_mark(now_ms());   /* the screen timeout counts from the start, not from boot */
     /* Test hook: PLAYER_AUTOPLAY=1 presses play on the first entry at start. */
     const char *autoplay = getenv("PLAYER_AUTOPLAY");
