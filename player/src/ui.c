@@ -3653,7 +3653,7 @@ static void draw_home(void)
         text_at(&font_g9, tx + 10, ty + 23, cs[i], sel ? C_SECOND : C_DIM, tw - 16);
     }
 
-    /* Card 5 (full-width): Multitool hacker deck (Sub-GHz, NFC, IR, BadUSB, Wi-Fi, HW) */
+    /* Card 5 (full-width): Multitool deck (Wi-Fi, HW probe) */
     {
         int tx = 8, ty = 192, tw = 224, th = 48;
         int sel = home_cursor == HOME_TOOLS;
@@ -3666,8 +3666,8 @@ static void draw_home(void)
             gfx_rect(tx, ty, 3, th, C_ACCENT);
         }
         text_at(&font_g11b, tx + 12, ty + 6, "Multitool", sel ? C_FG : C_MUTED, 130);
-        text_right(&font_g7, tx + tw - 10, ty + 10, "RF · NFC · HID", sel ? C_HOT : C_SECOND);
-        text_at(&font_g9, tx + 12, ty + 26, "Sub-GHz · IR · Wi-Fi · HW Probe",
+        text_right(&font_g7, tx + tw - 10, ty + 10, "WLAN · DAC", sel ? C_HOT : C_SECOND);
+        text_at(&font_g9, tx + 12, ty + 26, "Wi-Fi scan · HW Probe",
                 sel ? C_SECOND : C_DIM, tw - 22);
     }
 }
