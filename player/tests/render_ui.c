@@ -12,6 +12,7 @@
 #include "engine.h"
 #include "gfx.h"
 #include "index.h"
+#include "wifi_ui.h"
 #include "input.h"
 #include "settings.h"
 #include "ui.h"
@@ -524,10 +525,33 @@ int main(int argc, char **argv)
         ui_action(ACT_NEXT);                  /* the Shuffle all card */
     ui_draw();
     shot(out, "33-home-cards");
+
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING && ui_playlist_len() > 3,
           "the Shuffle all card plays every song");
+
+    /* Settings, page 2: the Wi-Fi row opens the list; PLAY joins a WPA2 network to the password entry. */
+    ui_home(10);                          /* the SETTINGS group, on Settings */
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_NEXT);                  /* Wi-Fi row */
+    ui_draw();
+    shot(out, "35-settings-page2");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "wifi") == 0, "Wi-Fi row opens the Wi-Fi list");
+    wifi_test_add_ap("Nha Tro Xanh C-L2", "WPA2", -50);
+    wifi_test_add_ap("Cafe", "OPEN", -70);
+    ui_draw();
+    shot(out, "35-wifi-list");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "wifi:pass") == 0, "a WPA2 network asks for a password");
+    ui_action(ACT_PLAYPAUSE);                 /* adds "a" */
+    ui_draw();
+    shot(out, "36-wifi-pass");
+    ui_action(ACT_BACK);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "settings") == 0, "Back from Wi-Fi returns to Settings");
     engine_halt();
     sleep_ms(100);
 
