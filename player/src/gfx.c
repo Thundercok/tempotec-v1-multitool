@@ -89,6 +89,21 @@ int gfx_open_device(const char *path)
 }
 #endif
 
+#ifdef PLAYER_DEVICE
+void gfx_present(void)
+{
+    if (s.fd < 0)
+        return;
+    struct fb_var_screeninfo var;
+    if (ioctl(s.fd, FBIOGET_VSCREENINFO, &var) != 0)
+        return;
+    var.yoffset = 0;
+    ioctl(s.fd, FBIOPAN_DISPLAY, &var);
+}
+#else
+void gfx_present(void) {}
+#endif
+
 void gfx_close(void)
 {
     if (s.mapped) {

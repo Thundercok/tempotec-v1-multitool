@@ -10,9 +10,10 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   track 1 advances to track 2 and stops at the end of the folder.
 - **Not yet confirmed:** the physical buttons (key injection is not possible
   over ADB here; the owner must press them), audible sound level, behaviour
-  on the real card, and the power key.
+  on the real card, and the screen-off power key (untested on the V1: the
+  backlight is set through `/sys/class/backlight/backlight_pwm0/brightness`).
 - **Not in this version:** flashing (not agreed with the owner), backlight
-  timeout and sleep, ID3/tag reading (titles come from file names), gapless
+  timeout (screen off is manual only), gapless
   MP3 (about 0.05 s of padding), headphone-unplug pause (see `docs/hardware.md`).
 
 ## Buttons
@@ -23,7 +24,7 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 | Next | cursor down | next track |
 | Prev | cursor up | previous track (restarts after 3 s) |
 | Vol+ / Vol- | volume 0-20 | volume 0-20 |
-| Power | parent folder | back to browser |
+| Power | parent folder | short press: screen off (keeps playing), any key wakes it; hold 1 s: back to browser |
 
 ## Layout
 

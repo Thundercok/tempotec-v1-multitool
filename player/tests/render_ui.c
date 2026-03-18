@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "backlight.h"
 #include "engine.h"
 #include "gfx.h"
 #include "input.h"
@@ -80,12 +81,25 @@ int main(int argc, char **argv)
     check(engine_volume() == 8, "volume 10 -> 8 after two VOL_DOWN");
     shot(out, "4-paused");
 
+    /* 4b. Power turns the screen off; a key wakes it and keeps its action. */
+    ui_action(ACT_POWER);
+    check(!ui_wants_draw(), "screen off after POWER in Now Playing");
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_wants_draw(), "a key wakes the screen");
+    check(engine_state() == ENG_PLAYING, "the waking key also acts (resumes)");
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+
     /* 5. Back to the browser, which stays in the folder. */
     ui_action(ACT_BACK);
     ui_draw();
     shot(out, "5-back");
 
-    /* 6. Saved volume is written to the settings folder. */
+    /* 5b. Power: a short press is screen off, a hold of 1 s is back to the browser. */
+    check(power_release(200) == ACT_POWER, "short Power press is ACT_POWER");
+    check(power_release(POWER_HOLD_MS) == ACT_BACK, "1 s Power hold is ACT_BACK");
+
+    /* 7. Saved volume is written to the settings folder. */
     int saved = -1;
     check(settings_load_volume(&saved) == 0 && saved == 8, "volume 8 saved");
 

@@ -6,6 +6,7 @@
 #include <sys/select.h>
 
 #include "audio.h"
+#include "backlight.h"
 #include "engine.h"
 #include "gfx.h"
 #include "input.h"
@@ -49,6 +50,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    backlight_init();
     ui_init(root);
     /* Test hook: PLAYER_AUTOPLAY=1 presses play on the first entry at start. */
     const char *autoplay = getenv("PLAYER_AUTOPLAY");
@@ -75,13 +77,16 @@ int main(int argc, char **argv)
 
         if (engine_finished())
             ui_track_finished();
-        if (ui_wants_draw())
+        if (ui_wants_draw()) {
             ui_draw();
+            gfx_present();
+        }
     }
 
     engine_halt();
     engine_shutdown();
     input_close();
+    backlight_close();
     gfx_close();
     return 0;
 }
