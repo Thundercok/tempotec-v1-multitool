@@ -17,6 +17,7 @@
 #include "tags.h"
 
 #define MAX_DEPTH 12
+#define CACHE_VERSION "#player-index 2"
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
@@ -86,6 +87,11 @@ static void load_cache(idx_t *x)
         return;
     int cap = 0;
     static char line[LIB_PATH + 4 * TAG_MAX + 64];
+    /* An older cache (no version line, tags cut at 96 bytes) is read again. */
+    if (!fgets(line, sizeof line, f) || strcmp(line, CACHE_VERSION "\n") != 0) {
+        fclose(f);
+        return;
+    }
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = '\0';
         char *fld[6];
@@ -115,6 +121,7 @@ static void save_cache(const idx_t *x)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return;
+    fprintf(f, "%s\n", CACHE_VERSION);
     for (int i = 0; i < x->n; i++) {
         const idx_track_t *t = &x->t[i];
         fprintf(f, "%lld\t%ld\t%s\t%s\t%s\t%s\n", t->size, t->mtime, t->path, t->artist,
@@ -352,4 +359,139 @@ void index_wait(void)
         pthread_join(thread, NULL);
         started = 0;   /* a later index_start scans again */
     }
+}
+
+/* ---- artist names ---- */
+
+static const char *const whole_names[] = {
+    "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Crosby, Stills & Nash",
+    "Tyler, The Creator", "Black Country, New Road", "Simon & Garfunkel",
+    "Hall & Oates", "Florence & The Machine", "Mumford & Sons", "Of Monsters and Men",
+    "Belle & Sebastian", "Chase & Status", "Above & Beyond", "Years & Years",
+    "Peter, Paul and Mary", "Emerson, Lake & Palmer", "Angus & Julia Stone",
+    "CAROLE & TUESDAY", "MYTH & ROID", "Mats & My",
+};
+
+static int starts_ci(const char *s, const char *w)
+{
+    return strncasecmp(s, w, strlen(w)) == 0;
+}
+
+/* Code points in s[a..b). */
+static int cp_count(const char *s, int a, int b)
+{
+    int n = 0;
+    for (int i = a; i < b; i++)
+        if (((unsigned char)s[i] & 0xC0) != 0x80 && s[i] != ' ')
+            n++;
+    return n;
+}
+
+static void emit(char out[][ARTIST_NAME], int *n, int max, const char *s, int a, int b)
+{
+    while (a < b && (s[a] == ' ' || s[a] == '\t'))
+        a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t'))
+        b--;
+    if (b <= a || *n >= max)
+        return;
+    char t[ARTIST_NAME];
+    int len = b - a < ARTIST_NAME - 1 ? b - a : ARTIST_NAME - 1;
+    while (len > 0 && len < b - a && ((unsigned char)s[a + len] & 0xC0) == 0x80)
+        len--;   /* do not cut a character */
+    memcpy(t, s + a, (size_t)len);
+    t[len] = '\0';
+    for (int i = 0; i < *n; i++)
+        if (strcasecmp(out[i], t) == 0)
+            return;
+    memcpy(out[(*n)++], t, (size_t)len + 1);
+}
+
+int artist_split(const char *src, char out[][ARTIST_NAME], int max)
+{
+    /* "A (feat. B)" -> "A  feat. B": the bracket only wraps the guests. */
+    char s[TAG_MAX];
+    snprintf(s, sizeof s, "%s", src);
+    for (char *p = s; *p; p++) {
+        if ((*p == '(' || *p == '[') && (starts_ci(p + 1, "feat") || starts_ci(p + 1, "ft.") ||
+                                         starts_ci(p + 1, "with "))) {
+            char close = *p == '(' ? ')' : ']';
+            *p = ' ';
+            char *c = strchr(p, close);
+            if (c)
+                *c = ' ';
+        }
+    }
+    int n = 0, start = 0, depth = 0, len = (int)strlen(s);
+    for (int i = 0; i <= len;) {
+        if (i == start) {   /* a band name with a separator in it */
+            while (s[i] == ' ')
+                i++;
+            start = i;
+            int hit = 0;
+            for (size_t k = 0; k < sizeof whole_names / sizeof whole_names[0]; k++) {
+                size_t wl = strlen(whole_names[k]);
+                if (starts_ci(s + i, whole_names[k])) {
+                    i += (int)wl;
+                    hit = 1;
+                    break;
+                }
+            }
+            if (hit)
+                continue;
+        }
+        char c = s[i];
+        if (c == '\0') {
+            emit(out, &n, max, s, start, i);
+            break;
+        }
+        if (c == '(' || c == '[') {
+            depth++;
+            i++;
+            continue;
+        }
+        if ((c == ')' || c == ']') && depth > 0) {
+            depth--;
+            i++;
+            continue;
+        }
+        int skip = 0;   /* length of a separator at i, 0 if none */
+        if (depth == 0) {
+            if (c == '&' || c == ';')
+                skip = 1;
+            else if (c == ',') {
+                const char *q = s + i + 1;
+                while (*q == ' ')
+                    q++;
+                if (!(starts_ci(q, "jr") || starts_ci(q, "sr")) ||
+                    (q[2] && q[2] != '.' && q[2] != ' ' && q[2] != ',' && q[2] != '&'))
+                    skip = 1;
+            } else if (starts_ci(s + i, "\xE3\x80\x81") || starts_ci(s + i, "\xEF\xBC\x8C"))
+                skip = 3;   /* the CJK commas */
+            else if (c == '/') {
+                /* "A / B" always; "A/B" when both sides are 3+ characters. */
+                int e = i + 1;
+                while (s[e] && s[e] != '/' && s[e] != '&' && s[e] != ',')
+                    e++;
+                if ((i > 0 && s[i - 1] == ' ') || (cp_count(s, start, i) >= 3 && cp_count(s, i + 1, e) >= 3))
+                    skip = 1;
+            } else if (c == ' ') {
+                static const char *const words[] = {" feat. ", " feat ", " ft. ", " ft ",
+                                                    " featuring ", " vs. ", " vs "};
+                for (size_t k = 0; k < sizeof words / sizeof words[0] && !skip; k++)
+                    if (starts_ci(s + i, words[k]))
+                        skip = (int)strlen(words[k]);
+                if (!skip && strncmp(s + i, " x ", 3) == 0)
+                    skip = 3;   /* lower-case only: "Lil Nas X" stays */
+            }
+        }
+        if (skip) {
+            emit(out, &n, max, s, start, i);
+            i += skip;
+            start = i;
+            continue;
+        }
+        i++;
+    }
+    return n;
 }

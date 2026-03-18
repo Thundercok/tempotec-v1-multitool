@@ -9,6 +9,7 @@
 #include "backlight.h"
 #include "engine.h"
 #include "gfx.h"
+#include "index.h"
 #include "input.h"
 #include "settings.h"
 #include "ui.h"
@@ -342,16 +343,23 @@ int main(int argc, char **argv)
     ui_action(ACT_NEXT);                      /* Library */
     ui_action(ACT_NEXT);                      /* Artists */
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "Artists: sorted, first artist");
+    check(strcmp(ui_cursor_name(), "Guest") == 0, "Artists: split from \"A & B feat. C\", sorted");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "Artists: next in order");
     ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Test Band") == 0, "Artists: the artist tag");
     ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Third") == 0, "Artists: the feat. guest");
+    ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Unknown artist") == 0, "Artists: untagged files grouped");
+    ui_action(ACT_PREV);
     ui_action(ACT_PREV);
     ui_draw();
     shot(out, "21-artists");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_cursor_name(), "All tracks") == 0, "an artist's albums start with All tracks");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Duets") == 0, "the shared track's album is under the artist");
     ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Unknown album") == 0, "then the albums");
     ui_draw();
@@ -371,6 +379,33 @@ int main(int argc, char **argv)
     engine_halt();
     sleep_ms(100);
 
+    /* The artist splitter on real tags from the card. */
+    {
+        static const struct { const char *tag; int n; const char *a, *b; } cases[] = {
+            {"Alan Walker, K-391 & Emelie Hollow", 3, "Alan Walker", "Emelie Hollow"},
+            {"Đen Vâu feat. Kimmese & Lynk Lee", 3, "Đen Vâu", "Lynk Lee"},
+            {"Anthony Ramos, Leslie Odom, Jr. & Phillipa Soo", 3, "Anthony Ramos", "Phillipa Soo"},
+            {"K/DA", 1, "K/DA", "K/DA"},
+            {"HUNTR/X, EJAE", 2, "HUNTR/X", "EJAE"},
+            {"Shihoko Hirata/Lotus Juice", 2, "Shihoko Hirata", "Lotus Juice"},
+            {"Yumi Kawamura/Shihoko Hirata/Lyn/Lotus Juice", 4, "Yumi Kawamura", "Lotus Juice"},
+            {"CAROLE & TUESDAY (Vo. Nai Br.XX & Celeina Ann)", 1, "CAROLE & TUESDAY (Vo. Nai Br.XX & Celeina Ann)",
+             "CAROLE & TUESDAY (Vo. Nai Br.XX & Celeina Ann)"},
+            {"Bradley Jaden (feat. Carrie Hope Fletcher)", 2, "Bradley Jaden", "Carrie Hope Fletcher"},
+            {"Earth, Wind & Fire", 1, "Earth, Wind & Fire", "Earth, Wind & Fire"},
+            {"Lil Nas X & Jack Harlow", 2, "Lil Nas X", "Jack Harlow"},
+            {"(여자)아이들 , Madison Beer(매디슨 비어) , Jaira Burns", 3, "(여자)아이들", "Jaira Burns"},
+        };
+        char names[ARTIST_SPLIT_MAX][ARTIST_NAME];
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            int n = artist_split(cases[i].tag, names, ARTIST_SPLIT_MAX);
+            char what[256];
+            snprintf(what, sizeof what, "split \"%s\"", cases[i].tag);
+            check(n == cases[i].n && strcmp(names[0], cases[i].a) == 0 &&
+                      strcmp(names[n - 1], cases[i].b) == 0, what);
+        }
+    }
+
     /* The queue is kept across a restart. */
     ui_init(root);
     check(ui_queue_len() == 2, "the queue is kept across a restart");
@@ -378,7 +413,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3; i++)               /* card -> Albums (tile 3) */
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "m-tp M-TP") == 0, "Albums: all albums, sorted");
+    check(strcmp(ui_cursor_name(), "Duets") == 0, "Albums: all albums, sorted");
     ui_draw();
     shot(out, "24-albums-all");
     engine_shutdown();
