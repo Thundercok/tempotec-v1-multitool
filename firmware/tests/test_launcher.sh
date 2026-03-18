@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests for tools/device/v1-launcher, run on the host with a fake Rockbox.
+# Tests for firmware/tools/device/v1-launcher, run on the host with a fake Rockbox.
 #
-#   sh tests/test_launcher.sh
+#   sh firmware/tests/test_launcher.sh
 here=$(cd "$(dirname "$0")" && pwd)
 L=$here/../tools/device/v1-launcher
 fails=0

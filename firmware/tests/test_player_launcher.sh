@@ -1,8 +1,8 @@
 #!/bin/sh
-# Tests for tools/device/v1-player-launcher, run on the host with a fake
+# Tests for firmware/tools/device/v1-player-launcher, run on the host with a fake
 # player and a fake mount.
 #
-#   sh tests/test_player_launcher.sh
+#   sh firmware/tests/test_player_launcher.sh
 here=$(cd "$(dirname "$0")" && pwd)
 L=$here/../tools/device/v1-player-launcher
 fails=0

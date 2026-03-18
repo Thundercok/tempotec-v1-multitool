@@ -27,7 +27,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
 typedef enum { PAGE_PLAYBACK, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
- * src/data/v1ReferenceData.ts). 0xRRGGBB. */
+ * prototype/src/data/v1ReferenceData.ts). 0xRRGGBB. */
 #define C_BG      RGB(0x05, 0x08, 0x11)
 #define C_CAVITY  RGB(0x08, 0x0D, 0x1B)
 #define C_SCAN    RGB(0x0B, 0x12, 0x25)
@@ -2038,7 +2038,7 @@ int ui_wants_draw(void)
 }
 
 /* ---- drawing: the Reload theme, from the theme prototype ----
- * Geometry follows src/components/V1CanvasScreen.tsx (Home, Files, Now
+ * Geometry follows prototype/src/components/V1CanvasScreen.tsx (Home, Files, Now
  * Playing, settings lists). */
 
 static void mmss(char *out, unsigned size, unsigned long long ms)

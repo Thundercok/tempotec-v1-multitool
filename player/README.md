@@ -38,7 +38,7 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 ## 2026-12-09: Reload look (replaces Mono)
 
 - Ported from the owner's theme prototype (origin/main 83e490b,
-  `src/components/V1CanvasScreen.tsx`, preset "reload"): cobalt/sky palette,
+  `prototype/src/components/V1CanvasScreen.tsx`, preset "reload"): cobalt/sky palette,
   slanted ribbon headers, Galmuri pixel font at native sizes (11 Bold, 11,
   9, 7), 18-Fixed as fallback for characters Galmuri lacks.
 - Library: ribbon header with folder name, clock, battery icon; count bar
@@ -63,7 +63,7 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   nothing is mounted at the root: exfat (`iocharset=utf8`, then no
   options), then vfat. The kernel lists exfat in `/proc/filesystems`.
   The boot script first waits its 10 s for a FAT mount.
-- `tools/device/v1-player-launcher` also tries exfat now. Flashed
+- `firmware/tools/device/v1-player-launcher` also tries exfat now. Flashed
   2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
   launcher mounts the exFAT card on its first try, no 10 s wait.
 
@@ -210,7 +210,7 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 
 - The owner rejected an anti-aliased redesign (DejaVu Sans, album tile,
   rounded shapes) the same night as "even uglier". Replaced by a 1:1 copy of
-  the Rockbox Mono theme (`rockbox/theme/v1-mono.*`): same positions,
+  the Rockbox Mono theme (`archive/rockbox/theme/v1-mono.*`): same positions,
   colours and bitmap fonts (18-Fixed, Helvetica Bold 12 and 35, from
   `work/rockbox/fonts`, made into `src/font_data.c` by `tools/gen_font.py`).
 - Browser: 22-pixel strip (folder name; clock and battery, or the volume for

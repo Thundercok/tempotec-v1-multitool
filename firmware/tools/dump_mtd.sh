@@ -7,7 +7,7 @@
 # Bad blocks are padded with 0xFF (--bb=padbad) so offsets stay correct.
 #
 # Output: <outdir>/mtdN_<name>.bin, proc_mtd.txt, SHA256SUMS.
-# Usage: ANDROID_SERIAL=<serial> tools/dump_mtd.sh [outdir]   (default work/dump/<date>)
+# Usage: ANDROID_SERIAL=<serial> firmware/tools/dump_mtd.sh [outdir]   (default work/dump/<date>)
 set -u
 out=${1:-work/dump/$(date +%Y%m%d)}
 PIECE=$((4 * 1024 * 1024))

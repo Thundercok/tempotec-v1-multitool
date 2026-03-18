@@ -15,16 +15,16 @@
 - Path A, UART: 3.3 V USB-UART adapter at **3,000,000 baud** 8N1 on `ttyS2`
   (from `/proc/cmdline`). Capture the full boot log into `docs/bootlog/`.
 - Path B, firmware mod: unpack the `.upt`, enable ADB, repack, flash from the SD card.
-  - [x] `tools/upt_pack.py`, byte-identical stock rootfs rebuild
+  - [x] `firmware/tools/upt_pack.py`, byte-identical stock rootfs rebuild
   - [x] `enable-adb` build verified offline (`work/firmware/v1.2/mod/v1.upt`)
   - [x] Write `docs/recovery.md`: A/B slots, `recovery_all.sh`, Sonix restore, USB mode conflict
   - [x] Flash `v1.3/mod-stock/v1.upt` (unpatched repack): accepted, boots (the 1.2 build failed on this 1.3 unit)
   - [x] Flash `v1.3/mod/v1.upt` (`enable-adb`), then `adb shell`: root shell (2026-12-01)
-  - [x] Dump every MTD partition, record `/proc/mtd` and hashes (`tools/dump_mtd.sh`, hashes in `recovery.md`)
+  - [x] Dump every MTD partition, record `/proc/mtd` and hashes (`firmware/tools/dump_mtd.sh`, hashes in `recovery.md`)
   - [x] `adboff` / `adbon` tested: `adboff` gives storage but double-mounts the card, `adbon` failed, and ADB stopped starting at boot (`recovery.md`, Step 4)
   - [x] Flash `v1.3/mod-usbmode/v1.upt`: "USB device mode" menu appears, Dock gives ADB
   - [x] Menu round trip: only Storage / Audio offered; Storage cannot take the UDC from ADB (card unmounted, not exported), Audio keeps ADB and the card (`recovery.md`)
-  - [x] Card over USB with ADB up: `tools/v1_disk.sh` adds mass storage to the ADB gadget at runtime, no firmware patch (`recovery.md`)
+  - [x] Card over USB with ADB up: `firmware/tools/v1_disk.sh` adds mass storage to the ADB gadget at runtime, no firmware patch (`recovery.md`)
   - [x] Read the `adbon` trace: it deletes the wrong gadget function and never starts ADB (`recovery.md`, Step 4)
 
 Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
@@ -53,7 +53,7 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
 - LVGL on `/dev/fb0`, touch input from `/dev/input/event*`.
 - Launch next to HiBy's player without replacing it.
 - [x] Rockbox replaces HiBy's player (`v1.3/mod-rockbox`, flashed 2026-12-04,
-  `rockbox.md`). Still to check: playback at 44.1 and 48 kHz, six keys,
+  `archive/rockbox/docs/rockbox.md`). Still to check: playback at 44.1 and 48 kHz, six keys,
   settings saved on power-off, CPU against HiBy.
 - [x] Own C player replaces Rockbox (`player/`, `player/README.md`).
   Flashed as `v1.3/mod-player-exfat`, running since 2026-12-09 18:13:

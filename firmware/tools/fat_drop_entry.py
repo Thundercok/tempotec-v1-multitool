@@ -8,9 +8,9 @@ sets the first byte of the entry's long-name records and its 8.3 record to
 0xE5. Its clusters are left as they are; `fsck_msdos` then reports them as
 lost clusters and frees them, without walking the garbage.
 
-    python3 -I tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox            # dry run
-    sudo python3 -I tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox --write BACKUP
-    sudo python3 -I tools/fat_drop_entry.py /dev/rdisk4s1 --restore BACKUP
+    python3 -I firmware/tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox            # dry run
+    sudo python3 -I firmware/tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox --write BACKUP
+    sudo python3 -I firmware/tools/fat_drop_entry.py /dev/rdisk4s1 --restore BACKUP
 
 --write saves every sector it changes to BACKUP first (offset + original
 bytes); --restore writes them back. The volume must not be mounted.

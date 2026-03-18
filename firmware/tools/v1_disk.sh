@@ -1,11 +1,11 @@
 #!/bin/bash
 # Copy files to the V1's microSD over the USB cable while ADB stays up (macOS).
-# Installs tools/device/v1-usbdisk on the V1 (/usr/data/bin, survives firmware
+# Installs firmware/tools/device/v1-usbdisk on the V1 (/usr/data/bin, survives firmware
 # updates) and drives it.
 #
-#   tools/v1_disk.sh on       export the card; it mounts on the Mac
-#   tools/v1_disk.sh off      eject on the Mac, give the card back, reboot the V1
-#   tools/v1_disk.sh status
+#   firmware/tools/v1_disk.sh on       export the card; it mounts on the Mac
+#   firmware/tools/v1_disk.sh off      eject on the Mac, give the card back, reboot the V1
+#   firmware/tools/v1_disk.sh status
 #
 # Needs the enable-adb firmware. Set ANDROID_SERIAL if more than one adb device.
 set -u
