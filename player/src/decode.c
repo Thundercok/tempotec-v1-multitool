@@ -26,6 +26,9 @@ struct dec {
     int16_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; /* one decoded frame */
     size_t pcm_len;       /* int16 values in pcm */
     size_t pcm_pos;       /* next int16 to hand out */
+    long data_start;      /* first byte after the ID3v2 tag */
+    long file_size;
+    unsigned kbps;        /* bitrate of the first frame; length and seek estimate */
 };
 
 static int refill(dec_t *d)
@@ -62,6 +65,7 @@ static int next_mp3_frame(dec_t *d)
             if (d->rate == 0) {
                 d->rate = (unsigned)info.hz;
                 d->channels = (unsigned)info.channels;
+                d->kbps = (unsigned)info.bitrate_kbps;
             }
             d->pcm_len = (size_t)samples * (size_t)info.channels;
             d->pcm_pos = 0;
@@ -86,6 +90,15 @@ static int open_mp3(dec_t *d, const char *path)
     d->in = malloc(IN_CHUNK);
     if (!d->in)
         return -1;
+    /* Where the audio starts (after an ID3v2 tag) and the file size, for the
+     * length and seek estimates. */
+    unsigned char h[10];
+    if (fread(h, 1, 10, d->fp) == 10 && memcmp(h, "ID3", 3) == 0)
+        d->data_start = 10 + ((long)(h[6] & 0x7F) << 21 | (long)(h[7] & 0x7F) << 14 |
+                              (long)(h[8] & 0x7F) << 7 | (long)(h[9] & 0x7F));
+    fseek(d->fp, 0, SEEK_END);
+    d->file_size = ftell(d->fp);
+    fseek(d->fp, 0, SEEK_SET);
     mp3dec_init(&d->mp3);
     /* Read the first frame so the rate and channel count are known up front. */
     if (next_mp3_frame(d) != 1 || d->rate == 0)
@@ -143,7 +156,38 @@ unsigned dec_channels(const dec_t *d) { return d->channels; }
 
 unsigned long long dec_length_frames(const dec_t *d)
 {
-    return d->flac ? (unsigned long long)d->flac->totalPCMFrameCount : 0;
+    if (d->flac)
+        return (unsigned long long)d->flac->totalPCMFrameCount;
+    if (!d->kbps || d->file_size <= d->data_start)
+        return 0;
+    /* Exact for constant bitrate, an estimate for VBR. */
+    return (unsigned long long)(d->file_size - d->data_start) * 8 * d->rate / (d->kbps * 1000ull);
+}
+
+unsigned long long dec_seek(dec_t *d, unsigned long long frame)
+{
+    if (d->flac) {
+        unsigned long long len = d->flac->totalPCMFrameCount;
+        if (len && frame >= len)
+            frame = len - 1;
+        if (!drflac_seek_to_pcm_frame(d->flac, frame))
+            return (unsigned long long)-1;
+        return frame;
+    }
+    unsigned long long len = dec_length_frames(d);
+    if (!len)
+        return (unsigned long long)-1;
+    if (frame >= len)
+        frame = len - 1;
+    long off = d->data_start + (long)((double)frame / (double)len *
+                                      (double)(d->file_size - d->data_start));
+    if (fseek(d->fp, off, SEEK_SET) != 0)
+        return (unsigned long long)-1;
+    d->in_len = d->in_pos = 0;
+    d->in_eof = 0;
+    d->pcm_len = d->pcm_pos = 0;
+    mp3dec_init(&d->mp3);   /* resyncs on the next frame header */
+    return frame;
 }
 
 long dec_read(dec_t *d, int16_t *buf, unsigned frames)
