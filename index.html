@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TempoTec V1 — Lo-Fi Pixel OS &amp; C99 Firmware Spec</title>
+    <meta
+      name="description"
+      content="Interactive 240x320 lo-fi pixel UI prototype, Flipper-adjacent USB-C toolbox, and ultra-lightweight C99 firmware specification for the TempoTec Variations V1 digital audio player."
+    />
+    <meta property="og:title" content="TempoTec V1 — Lo-Fi Pixel OS & C99 Firmware Spec" />
+    <meta
+      property="og:description"
+      content="Zero-bitmap RGB565 C99 firmware prototype, USB Hard Drive & HID toolbox, and LLM specification for the 64 MB TempoTec Variations V1."
+    />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Primary lo-fi pixel bitmap font (400 Regular + 700 Bold: EN, KR Hangul, JP Kana/Kanji, Cyrillic) -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css"
+    />
+    <!-- Full native Vietnamese pixel bitmap font (latin + latin-ext + vietnamese stacked diacritics) -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=VT323&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@fontsource/fusion-pixel-12px-proportional-jp/index.css"
+    />
+  </head>
+  <body class="bg-[#0B0C10] text-[#EEF1F7] antialiased selection:bg-[#2563EB] selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
