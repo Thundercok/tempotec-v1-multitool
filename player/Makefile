@@ -1,0 +1,43 @@
+# V1 standalone player.
+#
+#   make test            host unit tests (decoder) and the UI render check
+#   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
+#
+# Device build example, inside the colima VM with the Rockbox toolchain:
+#   make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1
+
+CC      ?= cc
+CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
+CPPFLAGS += -Isrc -Ithird_party
+OUT     ?= build/player
+
+CORE = src/decode.c src/vendor_impl.c src/font5x7.c src/gfx.c src/input.c \
+       src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/ui.c
+
+.PHONY: test device clean render
+
+# Host: the same code with the device parts stubbed out.
+tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_decode.c src/decode.c src/vendor_impl.c -lm
+
+tests/render_ui: tests/render_ui.c $(CORE)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/render_ui.c $(CORE) -lm -lpthread
+
+tests/test_tags: tests/test_tags.c src/tags.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tags.c src/tags.c
+
+test: tests/test_decode tests/render_ui tests/test_tags
+	sh tests/run_decode.sh
+	sh tests/run_tags.sh
+	sh tests/run_ui.sh
+
+render: tests/render_ui
+
+# V1: framebuffer, evdev keys, ALSA output.
+device:
+	mkdir -p $(dir $(OUT))
+	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
+	    src/main.c $(CORE) -lasound -lpthread -lm
+
+clean:
+	rm -f tests/test_decode tests/render_ui tests/test_tags build/player build/player.v1
