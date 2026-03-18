@@ -7,10 +7,12 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "backlight.h"
 #include "engine.h"
 #include "gfx.h"
+#include "index.h"
 #include "library.h"
 #include "settings.h"
 #include "tags.h"
@@ -18,9 +20,10 @@
 #define SCREEN_W 240
 #define SCREEN_H 320
 
-/* Screens: Home (tiles), the library, Now Playing, Favourites, and the
- * three settings pages. */
-typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE } mode_t_;
+/* Screens: Home (tiles), the library, Now Playing, Favourites, the queue,
+ * Artists / Albums / their tracks, and the three settings pages. */
+typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
+               MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
@@ -52,7 +55,7 @@ typedef enum { PAGE_PLAYBACK, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 7
+#define N_TILES 8   /* Home: the Now Playing card is item 0, the tiles 1-8 */
 
 enum { REP_OFF, REP_ALL, REP_ONE };
 
@@ -62,12 +65,13 @@ static lib_entry_t ents[LIB_MAX];
 static int nents;
 static int cursor, top;
 
-/* What is playing: the files of one folder, or the favourites. order[] is
- * the play order (shuffled or not); pidx is the position in it. */
-enum { SRC_FOLDER, SRC_FAVS };
+/* What is playing: the files of one folder, or a list of paths (the
+ * favourites, an artist, an album). order[] is the play order (shuffled or
+ * not); pidx is the position in it. */
+enum { SRC_FOLDER, SRC_PATHS };
 static int psrc = SRC_FOLDER;
 static lib_entry_t plist[LIB_MAX];   /* SRC_FOLDER: files of pdir */
-static char pfav[FAV_MAX][LIB_PATH]; /* SRC_FAVS: copy of the favourites */
+static char ppaths[LIB_MAX][LIB_PATH]; /* SRC_PATHS: the paths, copied */
 static int nplist;
 static int order[LIB_MAX];
 static int pidx = -1;
@@ -79,6 +83,7 @@ static char pdir[LIB_PATH];
 static char uq[Q_MAX][LIB_PATH];
 static int nq, q_cursor, q_top;
 static int from_queue;               /* the loaded track came from the queue */
+static int q_dirty;                  /* changed since it was last saved */
 static mode_t_ q_back = MODE_HOME;   /* where Back leaves the queue to */
 enum { NX_NONE, NX_SAME, NX_QUEUE, NX_LIST };
 static int next_kind;                /* what the engine will move to next */
@@ -86,7 +91,7 @@ static char next_ui_path[LIB_PATH];
 
 /* Play hold opens a small menu of what can be done with the entry. */
 typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
-               M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR } mitem_t;
+               M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static mitem_t menu_items[6];
 static char menu_path[LIB_PATH];
@@ -253,8 +258,8 @@ static int pl_path(int pos, char *out, unsigned size)
     if (pos < 0 || pos >= nplist)
         return -1;
     int i = order[pos];
-    if (psrc == SRC_FAVS) {
-        snprintf(out, size, "%s", pfav[i]);
+    if (psrc == SRC_PATHS) {
+        snprintf(out, size, "%s", ppaths[i]);
         return 0;
     }
     return lib_join(out, size, pdir, plist[i].name);
@@ -300,9 +305,9 @@ static void load_folder_playlist(void)
 
 static void load_fav_playlist(void)
 {
-    psrc = SRC_FAVS;
+    psrc = SRC_PATHS;
     nplist = nfav;
-    memcpy(pfav, favs, sizeof pfav);
+    memcpy(ppaths, favs, (size_t)nfav * LIB_PATH);
     pdir[0] = '\0';
 }
 
@@ -333,6 +338,7 @@ static void q_insert(int at, const char *path)
     memmove(uq[at + 1], uq[at], (size_t)(nq - at) * LIB_PATH);
     snprintf(uq[at], LIB_PATH, "%s", path);
     nq++;
+    q_dirty = 1;
 }
 
 static void q_remove(int i)
@@ -341,8 +347,50 @@ static void q_remove(int i)
         return;
     memmove(uq[i], uq[i + 1], (size_t)(nq - i - 1) * LIB_PATH);
     nq--;
+    q_dirty = 1;
     if (q_cursor >= nq && q_cursor > 0)
         q_cursor = nq - 1;
+}
+
+/* The queue is kept in the settings folder (file "queue"), one path a
+ * line, so a restart keeps it. */
+static void q_save(void)
+{
+    size_t cap = (size_t)nq * (LIB_PATH + 1) + 1, n = 0;
+    char *text = malloc(cap);
+    if (!text)
+        return;
+    text[0] = '\0';
+    for (int i = 0; i < nq; i++)
+        n += (size_t)snprintf(text + n, cap - n, "%s\n", uq[i]);
+    if (settings_write("queue", text) == 0)
+        q_dirty = 0;
+    free(text);
+}
+
+/* Reads it back; drops tracks that are gone or outside the card root. */
+static void q_load(void)
+{
+    nq = q_cursor = q_top = 0;
+    q_dirty = 0;
+    char p[1024];
+    settings_path(p, sizeof p, "queue");
+    FILE *f = fopen(p, "r");
+    if (!f)
+        return;
+    size_t rl = strlen(root);
+    char line[LIB_PATH + 2];
+    while (nq < Q_MAX && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        size_t ll = strlen(line);
+        if (ll >= LIB_PATH || strncmp(line, root, rl) != 0 || line[rl] != '/' ||
+            access(line, F_OK) != 0) {
+            q_dirty = 1;
+            continue;
+        }
+        memcpy(uq[nq++], line, ll + 1);
+    }
+    fclose(f);
 }
 
 /* What plays after the current track: on its own at the end (at_end) or
@@ -540,6 +588,233 @@ static void open_now(void)
     dirty = 1;
 }
 
+/* ---- Artists and Albums, from the card index ----
+ * Lists hold indexes into index_get(); they are rebuilt whenever a newer
+ * index arrives. Filters are copies of names, so they survive that. */
+
+typedef struct {
+    int rep;      /* a track of the group; -1: the "All tracks" row */
+    int count;    /* tracks */
+    int sub;      /* artists: albums; albums: 1 if several artists */
+} grp_t;
+
+static int v_ids[IDX_MAX];
+static grp_t art[IDX_MAX], alb[IDX_MAX + 1];
+static int nart, nalb, n_albums_all;
+static int trk[IDX_MAX], ntrk;
+static char f_artist[TAG_MAX], f_album[TAG_MAX];   /* "" = all */
+static int art_cursor, art_top, alb_cursor, alb_top, trk_cursor, trk_top;
+static mode_t_ alb_back = MODE_HOME;
+static char menu_artist[TAG_MAX], menu_album[TAG_MAX];
+static int menu_group;               /* the menu is for a whole artist or album */
+static long idx_drawn_at;
+
+static const idx_track_t *ix(int i)
+{
+    return &index_get()->t[i];
+}
+
+static int cmp_artist(const void *a, const void *b)
+{
+    const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
+    int c = strcasecmp(x->artist, y->artist);
+    if (!c)
+        c = strcasecmp(x->album, y->album);
+    return c ? c : strcmp(x->path, y->path);
+}
+
+static int cmp_album(const void *a, const void *b)
+{
+    const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
+    int c = strcasecmp(x->album, y->album);
+    return c ? c : strcmp(x->path, y->path);
+}
+
+/* Tracks of `artist` ("" = any) and `album` ("" = any), by album then
+ * file name (file names usually start with the track number). */
+static int select_ids(const char *artist, const char *album, int *out)
+{
+    const idx_t *x = index_get();
+    int n = 0;
+    for (int i = 0; i < x->n; i++) {
+        if (artist[0] && strcasecmp(x->t[i].artist, artist) != 0)
+            continue;
+        if (album[0] && strcasecmp(x->t[i].album, album) != 0)
+            continue;
+        out[n++] = i;
+    }
+    qsort(out, (size_t)n, sizeof out[0], cmp_album);
+    return n;
+}
+
+static void build_artists(void)
+{
+    const idx_t *x = index_get();
+    for (int i = 0; i < x->n; i++)
+        v_ids[i] = i;
+    qsort(v_ids, (size_t)x->n, sizeof v_ids[0], cmp_artist);
+    nart = 0;
+    for (int k = 0; k < x->n; k++) {
+        const idx_track_t *t = ix(v_ids[k]);
+        if (nart && strcasecmp(ix(art[nart - 1].rep)->artist, t->artist) == 0) {
+            art[nart - 1].count++;
+            if (strcasecmp(ix(v_ids[k - 1])->album, t->album) != 0)
+                art[nart - 1].sub++;
+        } else {
+            art[nart++] = (grp_t){v_ids[k], 1, 1};
+        }
+    }
+}
+
+static int group_albums(int n)
+{
+    int na = 0;
+    for (int k = 0; k < n; k++) {
+        const idx_track_t *t = ix(v_ids[k]);
+        if (na && alb[na - 1].rep >= 0 && strcasecmp(ix(alb[na - 1].rep)->album, t->album) == 0) {
+            alb[na - 1].count++;
+            if (strcasecmp(ix(alb[na - 1].rep)->artist, t->artist) != 0)
+                alb[na - 1].sub = 1;
+        } else {
+            alb[na++] = (grp_t){v_ids[k], 1, 0};
+        }
+    }
+    return na;
+}
+
+static void build_albums(void)
+{
+    int n = select_ids(f_artist, "", v_ids);
+    nalb = group_albums(n);
+    if (f_artist[0] && n) {
+        /* An artist's albums start with "All tracks". */
+        memmove(alb + 1, alb, (size_t)nalb * sizeof alb[0]);
+        alb[0] = (grp_t){-1, n, 0};
+        nalb++;
+    }
+}
+
+static void build_tracks(void)
+{
+    ntrk = select_ids(f_artist, f_album, trk);
+}
+
+static void clamp_cursor(int *cur, int *tp, int n)
+{
+    if (*cur >= n)
+        *cur = n > 0 ? n - 1 : 0;
+    if (*tp > *cur)
+        *tp = *cur;
+}
+
+/* A newer index: rebuild every list, keep the cursors where they can be. */
+static void index_refresh(void)
+{
+    build_artists();
+    int n = select_ids("", "", v_ids);
+    n_albums_all = group_albums(n);
+    build_albums();
+    build_tracks();
+    clamp_cursor(&art_cursor, &art_top, nart);
+    clamp_cursor(&alb_cursor, &alb_top, nalb);
+    clamp_cursor(&trk_cursor, &trk_top, ntrk);
+    dirty = 1;
+}
+
+static void open_albums(const char *artist, mode_t_ back)
+{
+    snprintf(f_artist, sizeof f_artist, "%s", artist);
+    f_album[0] = '\0';
+    build_albums();
+    alb_cursor = alb_top = 0;
+    alb_back = back;
+    mode = MODE_ALBUMS;
+    dirty = 1;
+}
+
+static void artists_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_PREV:
+        list_move(&art_cursor, &art_top, nart, rows(), a);
+        break;
+    case ACT_PLAYPAUSE:
+        if (nart)
+            open_albums(ix(art[art_cursor].rep)->artist, MODE_ARTISTS);
+        break;
+    case ACT_BACK:
+        mode = MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+static void albums_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_PREV:
+        list_move(&alb_cursor, &alb_top, nalb, rows(), a);
+        break;
+    case ACT_PLAYPAUSE:
+        if (!nalb)
+            break;
+        if (alb[alb_cursor].rep < 0)
+            f_album[0] = '\0';
+        else
+            snprintf(f_album, sizeof f_album, "%s", ix(alb[alb_cursor].rep)->album);
+        build_tracks();
+        trk_cursor = trk_top = 0;
+        mode = MODE_TRACKS;
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        mode = alb_back;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+static void tracks_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_PREV:
+        list_move(&trk_cursor, &trk_top, ntrk, rows(), a);
+        break;
+    case ACT_PLAYPAUSE: {
+        if (!ntrk)
+            break;
+        const char *path = ix(trk[trk_cursor])->path;
+        if (strcmp(cur_path, path) == 0 && engine_state() != ENG_STOPPED) {
+            open_now();
+            break;
+        }
+        /* The list on screen becomes the playlist. */
+        psrc = SRC_PATHS;
+        nplist = 0;
+        for (int i = 0; i < ntrk && nplist < LIB_MAX; i++)
+            snprintf(ppaths[nplist++], LIB_PATH, "%s", ix(trk[i])->path);
+        pdir[0] = '\0';
+        int pos;
+        build_order(trk_cursor < nplist ? trk_cursor : 0, &pos);
+        play_pos(pos);
+        break;
+    }
+    case ACT_BACK:
+        mode = MODE_ALBUMS;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
 static void browse_action(action_t a)
 {
     switch (a) {
@@ -575,7 +850,7 @@ static void browse_action(action_t a)
     case ACT_BACK: {
         if (strcmp(dir, root) == 0) {
             mode = MODE_HOME;
-            home_cursor = 0;
+            home_cursor = 1;   /* the Library tile */
             dirty = 1;
             break;
         }
@@ -604,7 +879,7 @@ static void favs_action(action_t a)
     case ACT_PLAYPAUSE:
         if (nfav == 0)
             break;
-        if (psrc == SRC_FAVS && strcmp(cur_path, favs[fav_cursor]) == 0 &&
+        if (psrc == SRC_PATHS && strcmp(cur_path, favs[fav_cursor]) == 0 &&
             engine_state() != ENG_STOPPED) {
             open_now();
         } else {
@@ -702,21 +977,28 @@ static void home_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        home_cursor = (home_cursor + 1) % N_TILES;
+        home_cursor = (home_cursor + 1) % (N_TILES + 1);
         dirty = 1;
         break;
     case ACT_PREV:
-        home_cursor = (home_cursor + N_TILES - 1) % N_TILES;
+        home_cursor = (home_cursor + N_TILES) % (N_TILES + 1);
         dirty = 1;
         break;
     case ACT_PLAYPAUSE:
         switch (home_cursor) {
-        case 0: mode = MODE_BROWSE; break;
-        case 1: open_now(); break;
-        case 2: mode = MODE_QUEUE; q_back = MODE_HOME; break;
-        case 3: mode = MODE_FAVS; break;
-        case 4: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
-        case 5: mode = MODE_SETTINGS; page = PAGE_DISPLAY; set_cursor = 0; break;
+        case 0:   /* the Now Playing card */
+            if (cur_path[0] || resume_path[0])
+                open_now();
+            else
+                mode = MODE_BROWSE;
+            break;
+        case 1: mode = MODE_BROWSE; break;
+        case 2: mode = MODE_ARTISTS; break;
+        case 3: open_albums("", MODE_HOME); break;
+        case 4: mode = MODE_QUEUE; q_back = MODE_HOME; break;
+        case 5: mode = MODE_FAVS; break;
+        case 6: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
+        case 7: mode = MODE_SETTINGS; page = PAGE_DISPLAY; set_cursor = 0; break;
         default: mode = MODE_SETTINGS; page = PAGE_SYSTEM; set_cursor = 0; break;
         }
         dirty = 1;
@@ -763,7 +1045,42 @@ static int menu_open(void)
     menu_cursor = 0;
     menu_path[0] = '\0';
     menu_index = -1;
+    menu_group = 0;
     switch (mode) {
+    case MODE_ARTISTS:
+        if (!nart)
+            return 0;
+        snprintf(menu_artist, sizeof menu_artist, "%s", ix(art[art_cursor].rep)->artist);
+        menu_album[0] = '\0';
+        snprintf(menu_path, sizeof menu_path, "%s", menu_artist);
+        menu_group = 1;
+        menu_add(M_ADD_ALL);
+        menu_add(M_SHOW_QUEUE);
+        break;
+    case MODE_ALBUMS:
+        if (!nalb)
+            return 0;
+        snprintf(menu_artist, sizeof menu_artist, "%s", f_artist);
+        if (alb[alb_cursor].rep < 0) {
+            menu_album[0] = '\0';
+            snprintf(menu_path, sizeof menu_path, "%s", f_artist);
+        } else {
+            snprintf(menu_album, sizeof menu_album, "%s", ix(alb[alb_cursor].rep)->album);
+            snprintf(menu_path, sizeof menu_path, "%s", menu_album);
+        }
+        menu_group = 1;
+        menu_add(M_ADD_ALL);
+        menu_add(M_SHOW_QUEUE);
+        break;
+    case MODE_TRACKS:
+        if (!ntrk)
+            return 0;
+        snprintf(menu_path, sizeof menu_path, "%s", ix(trk[trk_cursor])->path);
+        menu_add(M_PLAY_NEXT);
+        menu_add(M_ADD_QUEUE);
+        menu_add(M_FAV);
+        menu_add(M_SHOW_QUEUE);
+        break;
     case MODE_BROWSE:
         if (nents == 0 || lib_join(menu_path, sizeof menu_path, dir, ents[cursor].name) != 0)
             return 0;
@@ -820,6 +1137,7 @@ static const char *menu_label(mitem_t m)
     case M_FAV: return fav_index(menu_path) >= 0 ? "Remove from favourites" : "Add to favourites";
     case M_ADD_FOLDER: return "Add folder to queue";
     case M_SHOW_QUEUE: return "Show queue";
+    case M_ADD_ALL: return "Add all to queue";
     case M_PLAY_NOW: return "Play now";
     case M_MOVE_TOP: return "Play next (move to top)";
     case M_REMOVE: return "Remove from queue";
@@ -860,6 +1178,15 @@ static void menu_run(mitem_t m)
         queue_changed();
         break;
     }
+    case M_ADD_ALL: {
+        int n = select_ids(menu_artist, menu_album, v_ids), added = 0;
+        for (int i = 0; i < n && nq < Q_MAX; i++, added++)
+            q_insert(nq, ix(v_ids[i])->path);
+        snprintf(msg, sizeof msg, "Added %d track%s to queue", added, added == 1 ? "" : "s");
+        show_toast(msg);
+        queue_changed();
+        break;
+    }
     case M_SHOW_QUEUE:
         q_back = mode;
         mode = MODE_QUEUE;
@@ -884,6 +1211,7 @@ static void menu_run(mitem_t m)
     default:
         nq = 0;
         q_cursor = q_top = 0;
+        q_dirty = 1;
         show_toast("Queue cleared");
         queue_next();
         break;
@@ -1005,10 +1333,11 @@ void ui_init(const char *r)
         opt_bright = 3;
     favs_load();
     mode = MODE_HOME;       /* every start opens Home */
-    home_cursor = 0;
+    home_cursor = 1;        /* Library; the card (0) when there is a track to resume */
+    index_start(root);
     pidx = -1;
     cur_path[0] = '\0';
-    nq = q_cursor = q_top = 0;
+    q_load();
     from_queue = 0;
     menu_on = 0;
     resume_path[0] = '\0';
@@ -1028,7 +1357,7 @@ void ui_init(const char *r)
             snprintf(dir, sizeof dir, "%s", last);
             reload(slash + 1);
             if (nents > 0 && strcmp(ents[cursor].name, slash + 1) == 0) {
-                home_cursor = 1;   /* Now Playing tile: Play resumes */
+                home_cursor = 0;   /* the Now Playing card: Play resumes */
                 return;
             }
             resume_path[0] = '\0';   /* the track is gone */
@@ -1044,6 +1373,8 @@ void ui_init(const char *r)
 void ui_shutdown(void)
 {
     save_position();
+    if (q_dirty)
+        q_save();
 }
 
 const char *ui_dir(void)
@@ -1053,7 +1384,16 @@ const char *ui_dir(void)
 
 const char *ui_cursor_name(void)
 {
-    return nents > 0 ? ents[cursor].name : "";
+    switch (mode) {
+    case MODE_ARTISTS:
+        return nart ? ix(art[art_cursor].rep)->artist : "";
+    case MODE_ALBUMS:
+        return !nalb ? "" : alb[alb_cursor].rep < 0 ? "All tracks" : ix(alb[alb_cursor].rep)->album;
+    case MODE_TRACKS:
+        return ntrk ? ix(trk[trk_cursor])->title : "";
+    default:
+        return nents > 0 ? ents[cursor].name : "";
+    }
 }
 
 int ui_favorites(void)
@@ -1064,6 +1404,13 @@ int ui_favorites(void)
 int ui_queue_len(void)
 {
     return nq;
+}
+
+void ui_index_wait(void)
+{
+    index_wait();
+    if (index_poll())
+        index_refresh();
 }
 
 void ui_action(action_t a)
@@ -1101,6 +1448,9 @@ void ui_action(action_t a)
     case MODE_NOW: now_action(a); break;
     case MODE_FAVS: favs_action(a); break;
     case MODE_QUEUE: queue_action(a); break;
+    case MODE_ARTISTS: artists_action(a); break;
+    case MODE_ALBUMS: albums_action(a); break;
+    case MODE_TRACKS: tracks_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -1166,6 +1516,16 @@ int ui_wait_ms(long now_ms)
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
+    if (q_dirty)
+        q_save();
+    if (index_poll())
+        index_refresh();
+    /* While the first index is built, the lists show how far it got. */
+    if (!nart && index_busy() && now_ms - idx_drawn_at >= 1000 &&
+        (mode == MODE_HOME || mode == MODE_ARTISTS || mode == MODE_ALBUMS)) {
+        idx_drawn_at = now_ms;
+        dirty = 1;
+    }
     int tmo = timeout_ms[opt_timeout];
     if (screen_on && tmo && now_ms - last_key_ms >= tmo) {
         screen_on = 0;
@@ -1484,7 +1844,7 @@ static void row_text(const lib_entry_t *e, char *l1, unsigned s1, char *l2, unsi
 
 typedef struct {
     char l1[LIB_PATH], l2[LIB_PATH];
-    const char *right;   /* codec, or NULL for a folder (chevron) */
+    const char *right;   /* codec, or NULL for a chevron (folder, artist, album) */
     int is_dir, playing, number;
 } row_t;
 
@@ -1597,7 +1957,7 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
                 icon_play(13, y + 22, 5, C_SECOND);
             else
                 icon_pause(15, y + 22, 5, C_SECOND);
-        } else {
+        } else if (r.number > 0) {
             char num[12];
             snprintf(num, sizeof num, "%d", r.number);
             text_center(&font_g7, 4, 22, y + 17, num, C_DIM);
@@ -1605,7 +1965,7 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
 
         /* Right: chevron for folders, codec for files; a star if a favourite. */
         int text_r;
-        if (r.is_dir)
+        if (!r.right)
             text_r = text_right(&font_g11, right - 8, y + 14, "›", sel ? C_FG : C_DIM);
         else
             text_r = text_right(&font_g7, right - 8, y + 17, r.right, sel ? C_SECOND : C_DIM);
@@ -1645,6 +2005,87 @@ static void draw_browse(void)
               browse_row, "No music in this folder");
 }
 
+static void artist_row(int i, row_t *r)
+{
+    snprintf(r->l1, sizeof r->l1, "%s", ix(art[i].rep)->artist);
+    if (art[i].sub > 1)
+        snprintf(r->l2, sizeof r->l2, "%d albums · %d tracks", art[i].sub, art[i].count);
+    else
+        snprintf(r->l2, sizeof r->l2, "%d track%s", art[i].count, art[i].count == 1 ? "" : "s");
+    r->right = NULL;
+    r->is_dir = 0;
+    r->playing = 0;
+    r->number = i + 1;
+}
+
+static void album_row(int i, row_t *r)
+{
+    const grp_t *g = &alb[i];
+    if (g->rep < 0) {
+        snprintf(r->l1, sizeof r->l1, "All tracks");
+        snprintf(r->l2, sizeof r->l2, "%d track%s", g->count, g->count == 1 ? "" : "s");
+    } else {
+        snprintf(r->l1, sizeof r->l1, "%s", ix(g->rep)->album);
+        if (f_artist[0])
+            snprintf(r->l2, sizeof r->l2, "%d track%s", g->count, g->count == 1 ? "" : "s");
+        else
+            snprintf(r->l2, sizeof r->l2, "%s · %d", g->sub ? "Various artists" : ix(g->rep)->artist,
+                     g->count);
+    }
+    r->right = NULL;
+    r->is_dir = 0;
+    r->playing = 0;
+    r->number = f_artist[0] ? i : i + 1;   /* "All tracks" has no number */
+}
+
+static void track_row(int i, row_t *r)
+{
+    const idx_track_t *t = ix(trk[i]);
+    snprintf(r->l1, sizeof r->l1, "%s", t->title);
+    /* An album shows each track's artist; all of an artist's tracks show the album. */
+    snprintf(r->l2, sizeof r->l2, "%s", f_album[0] ? t->artist : t->album);
+    r->right = file_codec(t->path);
+    r->is_dir = 0;
+    r->playing = is_current(t->path);
+    r->number = i + 1;
+}
+
+/* Count bar text for the index lists: the count, or how far the scan got. */
+static void index_info(char *out, unsigned size, int n, const char *what)
+{
+    if (!n && index_busy())
+        snprintf(out, size, "READING TAGS · %d FILES", index_seen());
+    else if (index_busy())
+        snprintf(out, size, "%d %s · UPDATING", n, what);
+    else
+        snprintf(out, size, "%d %s", n, what);
+}
+
+static void draw_artists(void)
+{
+    char info[64];
+    index_info(info, sizeof info, nart, nart == 1 ? "ARTIST" : "ARTISTS");
+    draw_list("ARTISTS", info, nart, art_cursor, &art_top, artist_row,
+              index_busy() ? "Reading the tags…" : "No music on the card");
+}
+
+static void draw_albums(void)
+{
+    char info[64];
+    int n = nalb - (f_artist[0] && nalb ? 1 : 0);
+    index_info(info, sizeof info, n, n == 1 ? "ALBUM" : "ALBUMS");
+    draw_list(f_artist[0] ? f_artist : "ALBUMS", info, nalb, alb_cursor, &alb_top, album_row,
+              index_busy() ? "Reading the tags…" : "No albums");
+}
+
+static void draw_tracks(void)
+{
+    char info[64];
+    snprintf(info, sizeof info, "%d TRACK%s · HOLD PLAY FOR OPTIONS", ntrk, ntrk == 1 ? "" : "S");
+    draw_list(f_album[0] ? f_album : f_artist[0] ? f_artist : "TRACKS", info, ntrk, trk_cursor,
+              &trk_top, track_row, "No tracks");
+}
+
 static void draw_favs(void)
 {
     char info[64];
@@ -1682,6 +2123,10 @@ static void draw_home(void)
 
     /* Now Playing card. */
     int hx = 8, hy = 26, hw = 224, hh = 68;
+    if (home_cursor == 0) {   /* selected: a sky frame around it */
+        gfx_rect(hx - 3, hy - 3, hw + 6, hh + 6, C_SECOND);
+        gfx_rect(hx - 1, hy - 1, hw + 2, hh + 2, C_BG);
+    }
     gfx_rect(hx, hy, hw, hh, C_CAVITY);
     ribbon(hx, hy, 152, hh, 0.28f, C_ACCENT);
     slash(hx + 156 + 19, hy, 2, hh, 0.28f, C_SECOND);
@@ -1716,37 +2161,36 @@ static void draw_home(void)
         text_at(&font_g9, hx + 10, hy + 44, "Open the library", C_FG, 120);
     }
 
-    /* Tiles, two columns, four rows; System spans the last row. */
+    /* Tiles, two columns, four rows. */
     static char subs[N_TILES][LIB_PATH];
     snprintf(subs[0], sizeof subs[0], "%s", strcmp(dir, root) == 0 ? "Card" : base_name(dir));
-    if (cur_path[0] && from_queue)
-        snprintf(subs[1], sizeof subs[1], "From queue");
-    else if (pidx >= 0)
-        snprintf(subs[1], sizeof subs[1], "%d of %d", pidx + 1, nplist);
-    else if (resume_path[0])
-        snprintf(subs[1], sizeof subs[1], "Resume");
+    if (nart)
+        snprintf(subs[1], sizeof subs[1], "%d artist%s", nart, nart == 1 ? "" : "s");
     else
-        snprintf(subs[1], sizeof subs[1], "Stopped");
-    snprintf(subs[2], sizeof subs[2], nq ? "%d up next" : "Empty", nq);
-    snprintf(subs[3], sizeof subs[3], "%d track%s", nfav, nfav == 1 ? "" : "s");
+        snprintf(subs[1], sizeof subs[1], "%s", index_busy() ? "Reading tags…" : "None");
+    if (n_albums_all)
+        snprintf(subs[2], sizeof subs[2], "%d album%s", n_albums_all, n_albums_all == 1 ? "" : "s");
+    else
+        snprintf(subs[2], sizeof subs[2], "%s", index_busy() ? "Reading tags…" : "None");
+    snprintf(subs[3], sizeof subs[3], nq ? "%d up next" : "Empty", nq);
+    snprintf(subs[4], sizeof subs[4], "%d track%s", nfav, nfav == 1 ? "" : "s");
     if (opt_repeat == REP_OFF)
-        snprintf(subs[4], sizeof subs[4], "%s", opt_shuffle ? "Shuffle" : "In order");
+        snprintf(subs[5], sizeof subs[5], "%s", opt_shuffle ? "Shuffle" : "In order");
     else
-        snprintf(subs[4], sizeof subs[4], "%sRepeat %s", opt_shuffle ? "Shuf \u00b7 " : "",
+        snprintf(subs[5], sizeof subs[5], "%sRepeat %s", opt_shuffle ? "Shuf · " : "",
                  opt_repeat == REP_ONE ? "one" : "all");
-    snprintf(subs[5], sizeof subs[5], "Light %d \u00b7 %s", opt_bright + 1,
+    snprintf(subs[6], sizeof subs[6], "Light %d · %s", opt_bright + 1,
              timeout_names[opt_timeout]);
     if (batt_pct >= 0)
-        snprintf(subs[6], sizeof subs[6], "Battery %d%%%s", batt_pct, batt_charging ? " \u00b7 charging" : "");
+        snprintf(subs[7], sizeof subs[7], "Battery %d%%", batt_pct);
     else
-        snprintf(subs[6], sizeof subs[6], "About this player");
-    static const char *const labels[N_TILES] = {"Library", "Playing", "Queue", "Favourites",
-                                                "Playback", "Display", "System"};
+        snprintf(subs[7], sizeof subs[7], "About");
+    static const char *const labels[N_TILES] = {"Library", "Artists", "Albums", "Queue",
+                                                "Favourites", "Playback", "Display", "System"};
     for (int i = 0; i < N_TILES; i++) {
-        int th = 50;
+        int th = 50, tw = 110;
         int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 54;
-        int tw = i == N_TILES - 1 ? 224 : 110;
-        int sel = i == home_cursor;
+        int sel = i + 1 == home_cursor;
         gfx_rect(tx, ty, tw, th, sel ? C_SURFHI : C_SURF);
         if (sel) {
             gfx_rect(tx, ty, 3, th, C_ACCENT);
@@ -2019,7 +2463,10 @@ static void draw_menu(void)
     ribbon(x, y, 150, 24, 0.35f, C_ACCENT);
     slash(x + 154 + 8, y, 3, 24, 0.35f, C_SECOND);
     char title[LIB_PATH];
-    strip_ext(title, sizeof title, base_name(menu_path));
+    if (menu_group)
+        snprintf(title, sizeof title, "%s", menu_path);   /* an artist or album name */
+    else
+        strip_ext(title, sizeof title, base_name(menu_path));
     text_at(&font_g9, x + 8, y + 6, title, C_FG, 132);
     outline(x, y, w, h, C_HAIR);
     for (int i = 0; i < menu_n; i++) {
@@ -2076,6 +2523,9 @@ void ui_draw(void)
     case MODE_NOW: draw_now(); break;
     case MODE_FAVS: draw_favs(); break;
     case MODE_QUEUE: draw_queue(); break;
+    case MODE_ARTISTS: draw_artists(); break;
+    case MODE_ALBUMS: draw_albums(); break;
+    case MODE_TRACKS: draw_tracks(); break;
     default: draw_settings(); break;
     }
     if (menu_on)

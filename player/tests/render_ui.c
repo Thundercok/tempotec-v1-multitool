@@ -227,7 +227,7 @@ int main(int argc, char **argv)
     /* Home > Favourites lists it and plays it. */
     ui_action(ACT_BACK);
     ui_action(ACT_BACK);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)               /* Library -> Favourites (tile 5) */
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
@@ -256,7 +256,7 @@ int main(int argc, char **argv)
     /* Playback settings: shuffle and repeat are saved. */
     ui_action(ACT_BACK);                      /* to Favourites */
     ui_action(ACT_BACK);                      /* to Home */
-    ui_action(ACT_NEXT);                      /* tile 4: Playback */
+    ui_action(ACT_NEXT);                      /* tile 6: Playback */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* Shuffle on */
     ui_action(ACT_NEXT);
@@ -268,7 +268,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);                 /* Repeat One */
     ui_action(ACT_PLAYPAUSE);                 /* Repeat Off, so the queue test ends */
     ui_action(ACT_BACK);
-    ui_action(ACT_NEXT);                      /* tile 5: Display */
+    ui_action(ACT_NEXT);                      /* tile 7: Display */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* timeout 30 s -> 1 min */
     check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
@@ -276,14 +276,15 @@ int main(int argc, char **argv)
     ui_tick(400000 + SCREEN_TIMEOUT_MS + 1);
     check(ui_wants_draw(), "1 min timeout: still on after 30 s");
     ui_action(ACT_BACK);
-    ui_action(ACT_NEXT);                      /* tile 6: System */
+    ui_action(ACT_NEXT);                      /* tile 8: System */
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
     shot(out, "16-system");
 
     /* Queue: from the library, "Add to queue" and "Play next". */
     ui_action(ACT_BACK);                      /* Home, cursor on System */
-    ui_action(ACT_NEXT);                      /* wraps to Library */
+    ui_action(ACT_NEXT);                      /* wraps to the Now Playing card */
+    ui_action(ACT_NEXT);                      /* Library */
     ui_action(ACT_PLAYPAUSE);                 /* the card root, cursor on the last folder */
     ui_action(ACT_NEXT);                      /* wraps to Album One */
     ui_action(ACT_PLAYPAUSE);
@@ -330,6 +331,56 @@ int main(int argc, char **argv)
     check(engine_state() == ENG_PLAYING, "Play on Home after a restart resumes");
     check(engine_elapsed_ms() >= 1500, "and from the saved position");
     engine_halt();
+    sleep_ms(100);
+
+    /* Artists and Albums, from the card index (built in the background). */
+    ui_index_wait();
+    ui_init(root);
+    ui_index_wait();
+    ui_draw();
+    shot(out, "20-home-index");
+    ui_action(ACT_NEXT);                      /* Library */
+    ui_action(ACT_NEXT);                      /* Artists */
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_cursor_name(), "Sơn Tùng M-TP") == 0, "Artists: sorted, first artist");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Test Band") == 0, "Artists: the artist tag");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Unknown artist") == 0, "Artists: untagged files grouped");
+    ui_action(ACT_PREV);
+    ui_draw();
+    shot(out, "21-artists");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_cursor_name(), "All tracks") == 0, "an artist's albums start with All tracks");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Unknown album") == 0, "then the albums");
+    ui_draw();
+    shot(out, "22-albums");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_cursor_name(), "A Sine Tone") == 0, "album tracks by file name, tag titles");
+    ui_draw();
+    shot(out, "23-tracks");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(engine_state() == ENG_PLAYING, "Play on an album track plays it");
+    ui_action(ACT_BACK);                      /* Now Playing -> tracks */
+    ui_action(ACT_BACK);                      /* -> albums, on Unknown album */
+    menu_pick(0);                             /* Add all to queue */
+    check(ui_queue_len() == 2, "Add all to queue adds the album");
+    ui_shutdown();
+    engine_halt();
+    sleep_ms(100);
+
+    /* The queue is kept across a restart. */
+    ui_init(root);
+    check(ui_queue_len() == 2, "the queue is kept across a restart");
+    ui_index_wait();
+    for (int i = 0; i < 3; i++)               /* card -> Albums (tile 3) */
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_cursor_name(), "m-tp M-TP") == 0, "Albums: all albums, sorted");
+    ui_draw();
+    shot(out, "24-albums-all");
     engine_shutdown();
     gfx_close();
 
