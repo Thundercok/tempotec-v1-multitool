@@ -52,6 +52,21 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   visualiser.
 - Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
 
+## 2026-12-09: track numbers, exFAT cards
+
+- Albums play in tag order: disc, then track number (FLAC TRACKNUMBER /
+  DISCNUMBER, ID3 TRCK / TPOS, ID3v1.1), then file name. Untagged tracks
+  go last. Index cache version 3 (one full re-read).
+- On the V1 (2026-12-09 17:2x): 2093 of 2171 files have a track number.
+- exFAT cards: the boot script in the V1's system image (read-only
+  squashfs) mounts FAT only. The player now mounts the card itself when
+  nothing is mounted at the root: exfat (`iocharset=utf8`, then no
+  options), then vfat. The kernel lists exfat in `/proc/filesystems`.
+  **Not yet tried with an exFAT card in the V1.** With one, the boot
+  script first waits its 10 s for a FAT mount.
+- `tools/device/v1-player-launcher` also tries exfat now, for the next
+  firmware build; the V1 still runs the old copy.
+
 ## 2026-12-09: artists split ("A & B", "feat.")
 
 - A track is listed under each artist its tag names: "A & B", "A, B",

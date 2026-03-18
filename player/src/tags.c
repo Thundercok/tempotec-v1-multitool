@@ -101,6 +101,18 @@ static unsigned le32(const unsigned char *p)
     return (unsigned)p[3] << 24 | (unsigned)p[2] << 16 | (unsigned)p[1] << 8 | p[0];
 }
 
+/* "3", "03", "3/12": the leading number, 0 if none. */
+static int lead_number(const unsigned char *p, size_t len)
+{
+    size_t i = 0;
+    while (i < len && p[i] == ' ')
+        i++;
+    int n = 0;
+    for (; i < len && p[i] >= '0' && p[i] <= '9' && n < 100000; i++)
+        n = n * 10 + (p[i] - '0');
+    return n;
+}
+
 static int id3v2(FILE *f, tags_t *t)
 {
     unsigned char h[10];
@@ -143,6 +155,14 @@ static int id3v2(FILE *f, tags_t *t)
         if (dst && fsz > 1) {
             decode_text(dst, TAG_MAX, body + 1, fsz - 1, body[0]);
             found |= dst[0] != '\0';
+        } else if ((memcmp(id, "TRCK", 4) == 0 || memcmp(id, "TPOS", 4) == 0) && fsz > 1) {
+            char num[16];
+            decode_text(num, sizeof num, body + 1, fsz - 1, body[0]);
+            int v = lead_number((const unsigned char *)num, strlen(num));
+            if (id[1] == 'R')
+                t->track = v;
+            else
+                t->disc = v;
         }
         pos += 10 + fsz;
     }
@@ -160,6 +180,8 @@ static int id3v1(FILE *f, tags_t *t)
     decode_text(t->title, TAG_MAX, b + 3, 30, 0);
     decode_text(t->artist, TAG_MAX, b + 33, 30, 0);
     decode_text(t->album, TAG_MAX, b + 63, 30, 0);
+    if (b[125] == 0 && b[126] != 0)
+        t->track = b[126];   /* ID3v1.1 */
     return t->title[0] || t->artist[0];
 }
 
@@ -203,6 +225,10 @@ static int flac_tags(FILE *f, tags_t *t)
                             found |= t->artist[0] != '\0';
                         } else if (clen > 6 && strncasecmp(c, "ALBUM=", 6) == 0) {
                             decode_text(t->album, TAG_MAX, (const unsigned char *)c + 6, clen - 6, 3);
+                        } else if (clen > 12 && strncasecmp(c, "TRACKNUMBER=", 12) == 0) {
+                            t->track = lead_number((const unsigned char *)c + 12, clen - 12);
+                        } else if (clen > 11 && strncasecmp(c, "DISCNUMBER=", 11) == 0) {
+                            t->disc = lead_number((const unsigned char *)c + 11, clen - 11);
                         }
                         pos += clen;
                     }
@@ -223,6 +249,7 @@ int tags_read(const char *path, tags_t *t)
     t->title[0] = '\0';
     t->artist[0] = '\0';
     t->album[0] = '\0';
+    t->track = t->disc = 0;
     FILE *f = fopen(path, "rb");
     if (!f)
         return -1;

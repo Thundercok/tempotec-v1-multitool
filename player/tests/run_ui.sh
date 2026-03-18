@@ -24,7 +24,11 @@ ffmpeg -v error -f lavfi -i "sine=frequency=330:duration=5:sample_rate=44100" \
 # One track by three artists, for the artist split.
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=2:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Duet" -metadata artist="Test Band & Guest feat. Third" \
-    -metadata album="Duets" "$card/Album Two/Duet.flac"
+    -metadata album="Duets" -metadata track=1 "$card/Album Two/Duet.flac"
+# Track 2 of the same album; its file name sorts first, the track number puts it second.
+ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=2:sample_rate=44100" \
+    -ac 2 -c:a flac -metadata title="Second Song" -metadata artist="Test Band" \
+    -metadata album="Duets" -metadata track=2 "$card/Album Two/A Second.flac"
 mkdir -p "$card/Sơn Tùng M-TP"
 ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=5:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Nơi này có anh (Acoustic Version)" -metadata artist="Sơn Tùng M-TP" \
