@@ -135,8 +135,15 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/
 render: tests/render_ui
 
 # tools/bt-dac.sh against stub bluealsa/bluetoothctl/amixer; ~40 s (real sleeps).
+# The script and the test read /proc, so on a host without it (macOS) the test
+# runs in an Alpine container under BusyBox sh, as on the V1. Needs Docker.
 check-bt-dac:
+ifeq ($(wildcard /proc/self/status),)
+	docker run --rm -v "$(CURDIR)":/p:ro alpine \
+		sh -c 'cp -r /p /w && busybox sh /w/tests/test_bt_dac.sh "busybox sh"'
+else
 	sh tests/test_bt_dac.sh
+endif
 
 # V1: framebuffer, evdev keys, ALSA output.
 device:
