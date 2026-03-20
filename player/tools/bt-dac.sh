@@ -23,10 +23,13 @@ PROC=${BT_DAC_PROC:-/proc}
 HCI=${BT_DAC_HCI:-hci0}
 PCM=${BT_DAC_PCM:-plughw:0,0}
 CARD=${BT_DAC_CARD:-0}
-PCM_STATUS=${BT_DAC_PCM_STATUS:-/proc/asound/card0/pcm0p/sub0/status}
-PCM_PARAMS=${BT_DAC_PCM_PARAMS:-/proc/asound/card0/pcm0p/sub0/hw_params}
+# The V1 kernel has no /proc/asound, so the holder is found by who has this open.
+PCM_DEV=${BT_DAC_PCM_DEV:-/dev/snd/pcmC${CARD}D0p}
 CODECS=${BT_DAC_CODECS-SBC AAC aptX aptX-HD LDAC}
-SUFFIX=${BT_DAC_DBUS_SUFFIX-sink}
+# Empty by default: the V1's D-Bus policy lets a second bluealsa own
+# org.bluealsa.<suffix> but not receive calls, so bluealsa-aplay cannot open the
+# PCM (docs/bt-dac.md). Set BT_DAC_DBUS_SUFFIX=sink to run beside the stock source.
+SUFFIX=${BT_DAC_DBUS_SUFFIX-}
 PLAYER_COMM=${BT_DAC_PLAYER_COMM:-player}
 SETTLE=${BT_DAC_SETTLE:-2}
 # "Output Port Switch" boots at 0 and the V1 restarted during playback while it
@@ -114,12 +117,18 @@ mixer_set() {    # $1 control name, $2 value
     amixer -c "$CARD" cset name="$1" "$2" >/dev/null 2>&1
 }
 
-# Who holds the DAC's playback substream. Prints the owner pid, nothing if closed.
+# Who holds the DAC's playback substream: the pid with PCM_DEV open (scans
+# /proc/*/fd). Prints the owner pid, nothing if closed.
 pcm_owner() {
-    [ -r "$PCM_STATUS" ] || return 0
-    head -n 1 "$PCM_STATUS" | grep -q closed && return 0
-    o=$(sed -n 's/^owner_pid[[:space:]]*:[[:space:]]*//p' "$PCM_STATUS" | head -n 1)
-    alive "$o" && echo "$o"
+    for f in "$PROC"/[0-9]*/fd/*; do
+        [ "$(readlink "$f" 2>/dev/null)" = "$PCM_DEV" ] || continue
+        o=${f#"$PROC"/}
+        o=${o%%/*}
+        if alive "$o"; then
+            echo "$o"
+            return 0
+        fi
+    done
     return 0
 }
 
@@ -233,8 +242,8 @@ cmd_start() {
     fi
     [ "$(powered)" = yes ] || die "could not power $HCI (Powered: $(powered))"
 
-    # 3. bluealsa as sink. Beside the stock source first (own D-Bus name);
-    #    if that fails, in place of it. All codecs first, bluealsa's own
+    # 3. bluealsa as sink, in place of the stock source. With
+    #    BT_DAC_DBUS_SUFFIX set, beside it first (own D-Bus name). All codecs first, bluealsa's own
     #    default set next.
     ok=1
     for try_codecs in "$CODECS" ""; do
@@ -292,7 +301,6 @@ cmd_status() {
     owner=$(pcm_owner)
     if [ -n "$owner" ]; then
         echo "DAC:            held by pid $owner ($(comm_of "$owner"))"
-        [ -r "$PCM_PARAMS" ] && sed 's/^/  /' "$PCM_PARAMS"
     else
         echo "DAC:            closed"
     fi

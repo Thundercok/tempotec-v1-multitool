@@ -1,7 +1,8 @@
 #!/bin/sh
 # Host test for player/tools/bt-dac.sh with stub bluealsa, bluealsa-aplay,
-# bluetoothctl, amixer and hciconfig. Real processes, real /proc; the DAC's
-# /proc/asound status file is a fake one the test writes.
+# bluetoothctl, amixer and hciconfig. Real processes, real /proc; the DAC is a
+# plain file, and "holding it" means a stub process has it open (as on the V1,
+# which has no /proc/asound).
 #
 #   sh player/tests/test_bt_dac.sh [shell]     e.g. "busybox sh" (default sh)
 # shellcheck disable=SC2319  # ok() takes the status of the test before it
@@ -67,12 +68,14 @@ echo "hciconfig $*" >> "$STUB_LOG"
 EOF
 
 stub player <<'EOF'
-while :; do sleep 1; done
+exec 3<"$BT_DAC_PCM_DEV"
+while :; do sleep 1 3<&-; done
 EOF
 
 export PATH="$STUB:$PATH"
 export STUB_LOG="$T/calls.log" STUB_BT="$T/bt.power"
-export BT_DAC_PCM_STATUS="$T/pcm.status" BT_DAC_PCM_PARAMS="$T/pcm.params"
+export BT_DAC_PCM_DEV="$T/pcmC0D0p"
+: > "$BT_DAC_PCM_DEV"
 export BT_DAC_SETTLE=1
 
 reset() {
@@ -83,13 +86,12 @@ reset() {
     rm -rf "$T/state" "$STUB_LOG"
     : > "$STUB_LOG"
     echo no > "$STUB_BT"
-    echo closed > "$BT_DAC_PCM_STATUS"
     export BT_DAC_STATE="$T/state"
-    unset STUB_NO_SUFFIX STUB_REJECT_CODECS STUB_AMIXER_FAIL STUB_APLAY_FAIL
+    unset BT_DAC_DBUS_SUFFIX STUB_NO_SUFFIX STUB_REJECT_CODECS STUB_AMIXER_FAIL STUB_APLAY_FAIL
 }
 
-hold_dac() {     # $1 pid
-    printf 'state: RUNNING\nowner_pid   : %s\n' "$1" > "$BT_DAC_PCM_STATUS"
+hold_dac() {     # $1 pid; the process has to open the device itself
+    sleep 1
 }
 
 start_source() {
@@ -128,13 +130,14 @@ run start
 
 # 3. DAC held by something else, --take: refuse
 reset
-sleep 30 & OTHER=$!; BG="$BG $OTHER"
+(exec 3<"$BT_DAC_PCM_DEV"; exec sleep 30) & OTHER=$!; BG="$BG $OTHER"
 hold_dac "$OTHER"
 run start --take
 [ "$rc" != 0 ] && has "not touching" && kill -0 "$OTHER" 2>/dev/null; ok $? "--take never stops a process that is not the player"
 
-# 4. full start --take beside the stock source, then stop
+# 4. full start --take beside the stock source (opt-in suffix), then stop
 reset
+export BT_DAC_DBUS_SUFFIX=sink
 start_source
 "$STUB/player" & PL=$!; BG="$BG $PL"
 hold_dac "$PL"
@@ -155,23 +158,33 @@ kill -0 "$SRC" 2>/dev/null; ok $? "stop leaves the stock source running"
 [ "$(cat "$STUB_BT")" = no ] && [ "$(cat "$STUB_BT.disc")" = no ]; ok $? "stop restores power off and not discoverable"
 has "adb reboot"; ok $? "stop says to reboot for the stopped player"
 
-# 5. a second bluealsa cannot take its own D-Bus name: replace the stock one
+# 5. default: no suffix, the stock source is replaced
 reset
 start_source
-export STUB_NO_SUFFIX=1
 run start
-[ "$rc" = 0 ] && ! kill -0 "$SRC" 2>/dev/null; ok $? "falls back to replacing the stock source"
-logged "bluealsa -p a2dp-sink -c SBC"; ok $? "sink without suffix after fallback"
-logged "bluealsa-aplay -v -D plughw:0,0"; ok $? "aplay without suffix after fallback"
+[ "$rc" = 0 ] && ! kill -0 "$SRC" 2>/dev/null; ok $? "default start replaces the stock source"
+logged "bluealsa -p a2dp-sink -c SBC"; ok $? "default sink has no D-Bus suffix"
+! logged "bluealsa -p a2dp-sink -B"; ok $? "default never tries a D-Bus suffix"
+logged "bluealsa-aplay -v -D plughw:0,0"; ok $? "default aplay has no suffix"
 run stop
 sleep 1
 running bluealsa "-p a2dp-source --a2dp-volume"; ok $? "stop restarts the stock source with its argv"
+
+# 5b. opt-in suffix that cannot take its D-Bus name: replace the stock one
+reset
+export BT_DAC_DBUS_SUFFIX=sink
+start_source
+export STUB_NO_SUFFIX=1
+run start
+[ "$rc" = 0 ] && ! kill -0 "$SRC" 2>/dev/null; ok $? "suffix refused: falls back to replacing the stock source"
+logged "bluealsa -p a2dp-sink -c SBC"; ok $? "sink without suffix after fallback"
+run stop
 
 # 6. codecs refused: bluealsa's defaults
 reset
 export STUB_REJECT_CODECS=1
 run start
-[ "$rc" = 0 ] && logged "bluealsa -p a2dp-sink -B sink$"; ok $? "retries without -c when a codec is refused"
+[ "$rc" = 0 ] && logged "bluealsa -p a2dp-sink$"; ok $? "retries without -c when a codec is refused"
 run stop
 
 # 7. something restarts the stock source: give up cleanly
