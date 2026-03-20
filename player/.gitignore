@@ -16,6 +16,7 @@ tests/test_cue
 tests/test_toolbox
 tests/test_remote
 tests/test_usbplug
+tests/test_btdac
 tests/test_bookmark
 tests/test_netdiag
 tests/test_serial
