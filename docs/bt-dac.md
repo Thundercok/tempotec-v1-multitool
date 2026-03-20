@@ -2,10 +2,10 @@
 
 The V1 receives audio from a phone over Bluetooth and plays it on its own DAC.
 
-**Status (2026-12-14):** stage 1, `player/tools/bt-dac.sh`, passes its host test
-(`make -C player check-bt-dac`, stub daemons). It has **not** run on a V1 yet.
-Stage 2, a Bluetooth DAC screen in the player with automatic pairing, is not
-written.
+**Status (2026-12-15):** stage 1, `player/tools/bt-dac.sh`, ran on a V1 with a
+phone (AAC, 44.1 kHz; transport running, DAC held by `bluealsa-aplay`; nobody
+has confirmed by ear). Stage 2, the player screen with automatic pairing,
+is written and host-tested but has **not** run on a V1.
 
 ## What the V1 has (probes over ADB, 2026-12-14)
 
@@ -111,10 +111,38 @@ playing: transport `Running`, AAC S16_LE 44.1 kHz stereo, `bluealsa-aplay`
 holding the DAC. Phone volume is bluealsa's software volume; there is no
 `Master` mixer, so `bluealsa-aplay` logs "Mixer element not found" (harmless).
 
-## Stage 2 (planned)
+## Stage 2: Bluetooth DAC screen
 
-- A Bluetooth DAC screen beside USB DAC: the player closes its PCM, starts the
-  helpers, shows the phone's name, codec and rate, and takes the PCM back on exit.
-- An agent for pairing without `bluetoothctl` (NoInputNoOutput, accept, trust).
-  Open: whether `libdbus-1` is on the device to `dlopen`.
+**Status (2026-12-15):** written, host-tested (`tests/test_btdac.c`, stub
+scripts, in `make check`). **Not run on a V1 yet.**
+
+Audio Lab > Bluetooth DAC (tile 30, `player/src/btdac.c`). PLAY starts, PLAY
+again stops, BACK stops and leaves.
+
+- Start: the player stops playback, saves its position, closes its PCM
+  (`engine_halt`, `audio_close`), then runs `bt-dac.sh start` in a child (no
+  `--take`: the player already let go). If the USB DAC is live it refuses.
+- Pairing agent: no `libdbus` needed. The player runs `bluetoothctl` as a
+  child, sends `agent NoInputNoOutput`, `default-agent`, `pairable on`,
+  `discoverable on`, answers `yes` to every `(yes/no)` prompt and sends
+  `trust <mac>` when a phone shows `Paired: yes`. The agent lives only while
+  the screen is on, so pairing is open exactly then (any phone in range can
+  pair; the screen says so).
+- Link: every 2 s the player runs `bluealsa-aplay -L` into a file and shows the
+  first A2DP device's name, codec and rate. The `-L` line format is parsed
+  tolerantly (name before the first `, `, `A2DP (codec)`, `N Hz` or `N kHz`)
+  and is unverified on the V1: if the name or rate is blank there, fix
+  `btdac_parse_list`.
+- Auto-off is held while the sink is on.
+- Stop: kills the agent, runs `bt-dac.sh stop`. The next track you play opens
+  the PCM again.
+- Paths: `/usr/data/player/bin/bt-dac.sh` (push it there, see stage 1);
+  `BTDAC_SCRIPT`, `BTDAC_BTCTL`, `BTDAC_APLAY`, `BTDAC_TMP` override.
+
+Still open:
+
 - Phone volume to the DAC's own attenuation instead of software scaling.
+- Whether `bluetoothctl` reads piped stdin without a tty on the V1 (BlueZ
+  5.54 does on desktops; try it).
+- Reconnecting a trusted phone with the screen off: the agent is not running,
+  and the stock source is back, so it will not play.
