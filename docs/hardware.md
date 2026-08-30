@@ -33,7 +33,7 @@ VID:PID, not on the presence of a disk.**
 |---|---|---|
 | Kernel | `4.4.94+ #120 PREEMPT Tue Oct 13 19:21:28 CST 2026` (the 1.3 kernel) | `/proc/version` |
 | Serial console | **`ttyS2` at 3,000,000 baud 8N1** | `/proc/cmdline` |
-| RAM | 64 MB (`mem=64M@0x0`), ~57 MB to Linux, ~23 MB available with the player running | `/proc/cmdline`, `free` |
+| RAM | 64 MB (`mem=64M@0x0`), ~57 MB to Linux; ~27 MB available with the player running (breakdown below, 2026-12-02) | `/proc/cmdline`, `free` |
 | Flash | NAND (`flashtype=nand`), 7 MTD partitions, 125 MiB in total, 128 KiB erase blocks | `/proc/mtd` |
 | Root | `root=/dev/mtdblock_bbt_ro2` (mtd2), squashfs, read-only | `/proc/cmdline`, `/proc/mounts` |
 | `/usr/data` | UBIFS on `ubi1_0` (mtd6 `userdata`), mounted `sync` | `/proc/mounts` |
@@ -49,6 +49,31 @@ VID:PID, not on the presence of a disk.**
 | 4 | `rootfs` (same name as mtd2) | **24 MiB** | recovery rootfs: too small for the 35.7 MB main rootfs |
 | 5 | `ota` | 512 KiB | boot selector, `ota:kernel` padded with spaces |
 | 6 | `userdata` | 45 MiB | UBIFS, `/usr/data` |
+
+### Memory, input, display and radios, 2026-12-02
+
+Measured on the running `mod-usbmode` build, player idle, ADB connected.
+
+| Item | Value | Source |
+|---|---|---|
+| Memory | MemTotal 56,936 kB; MemAvailable 27,100 kB; MemFree 1,344 kB; Buffers 16,848 kB + Cached 9,812 kB (reclaimable); AnonPages 7,868 kB; Slab 7,872 kB; no swap (`swapon -a` in inittab finds nothing) | `/proc/meminfo` |
+| Biggest process | `hiby_player` (main thread named `system_main_thr`): **RSS 12,064 kB**, VmData 216 MB reserved but not resident, 29 threads | `/proc/1004/status` |
+| Other processes | `adbd` 1.7 MB, `sys_server` 1.7 MB, `bt_init` 1.1 MB, `dbus-daemon` 0.9 MB, `brcm_patchram_plus` 0.8 MB, shells ~1 MB each | `VmRSS` |
+| Fragmentation | free blocks by order 0–14: `8 14 8 2 0 1 0 0 1 0 0 0 0 0 0`. Nothing above order 8 (1 MiB), so the audio driver's order-11 (8 MiB) buffer cannot be found after boot | `/proc/buddyinfo` |
+| Buttons | 6. ADC ladder on channel 0 (`keyboard_adc.ko`): `KEY_PLAYPAUSE` 0 mV, `KEY_NEXTSONG` 2200, `KEY_VOLUMEUP` 1750, `KEY_VOLUMEDOWN` 1115 (±100). GPIO (`keyboard_gpio_add.ko`): `KEY_POWER` PC31 active-low, `KEY_PREVIOUSSONG` PC28 active-high. Both wake the device | `module_driver/keyboard_*.sh` in the rootfs |
+| Display | ST7789, 8080 8-bit bus (`lcd_st7789_8080_8bit`), mode `U:240x320p-60`, 16 bpp, stride 480, virtual 240×640 (double buffer) on `/dev/fb0` | `/sys/class/graphics/fb0`, `lsmod` |
+| Touch | `cst8xx_touch` (Hynitron CST8xx) | `lsmod` |
+| Wi-Fi/BT | Broadcom/Cypress **BCM43438 A1 / CYW43438** (AP6212A-class module) on SDIO, FullMAC driver `cywdhd`; Wi-Fi firmware `fw_bcm43438a1.bin`, BT patch `BCM4343A1_*.hcd` loaded by `brcm_patchram_plus`. The kernel log also prints "Adding CYW43364 firmware … by CIS" | `/lib/firmware`, `dmesg`, `lsmod` |
+| DAC driver | `codec_cs43198_dual` (two Cirrus CS43198), behind `sa_sound_hbc3000` | `lsmod` |
+| Battery | `axp2101` PMIC, `cw2015` fuel gauge | `lsmod`, `dmesg` |
+
+The `AIC_POWER` / `aic_combo` strings in `sys_server` are for other HiBy
+models' radio chips; `soc_aic` here is Ingenic's audio interface (AIC), not
+an AICSemi radio.
+
+What this means: the player is not what fills RAM. Replacing it would free
+about 10 MB at most. The tight resource is **contiguous** memory, not total
+memory.
 
 ### Writing large files over USB storage mode, 2026-12-01
 
@@ -73,7 +98,7 @@ a card reader for firmware files, and always read back the md5 after a remount.
 | Claim | Source | How to confirm |
 |---|---|---|
 | SoC is Ingenic X1600 family (firmware confirms X1600; E variant / 64 MB RAM still unconfirmed) | [HiFi Oasis review](https://www.hifioasis.com/reviews/tempotec-variations-v1-review/), kernel module names | Read the chip marking after opening the case |
-| DACs: 2× Cirrus Logic CS43131 | same review | Chip markings |
+| DACs: 2× Cirrus Logic CS43131 (the firmware loads `codec_cs43198_dual`, so CS43198 is more likely, 2026-12-02) | same review | Chip markings |
 | Ingenic boot-ROM USB boot mode is reachable | general Ingenic behaviour ([thingino wiki](https://github.com/themactep/thingino-firmware/wiki/USB-Boot-Mode)) | Find the boot-select pin or button combo, look for a new USB ID with vendor `a108` |
 | Firmware update is a HiBy `.upt` placed on the SD card root | other HiBy OS players | Get the official V1 firmware, run `binwalk` |
 
