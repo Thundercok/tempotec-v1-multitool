@@ -165,6 +165,7 @@ Why it works this way:
   largest free block was 1 MiB, and this kernel has no
   `/proc/sys/vm/compact_memory`. Only a reboot fixes it, so `off` reboots.
   Rule: on this device never restart `hiby_player` without a reboot.
+  Confirmed 2026-12-01: after the reboot, playback is clean (no static).
 - Unbinding `adb_demo` makes adbd rebind it on its own (FunctionFS sees the
   disconnect), so the script waits for that and binds only as a fallback.
   Unlinking a function from a bound config unbinds the gadget in the kernel.
