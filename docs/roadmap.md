@@ -17,8 +17,11 @@
 - Path B, firmware mod: unpack the `.upt`, enable ADB, repack, flash from the SD card.
   - [x] `tools/upt_pack.py`, byte-identical stock rootfs rebuild
   - [x] `enable-adb` build verified offline (`work/firmware/v1.2/mod/v1.upt`)
-  - [ ] Write `docs/recovery.md`: A/B slot fallback, `recovery_all.sh`, how Sonix restores
-  - [ ] Flash, then `adb shell`; check USB storage mode still works
+  - [x] Write `docs/recovery.md`: A/B slots, `recovery_all.sh`, Sonix restore, USB mode conflict
+  - [ ] Flash `mod-stock/v1.upt` (unpatched repack), confirm it boots
+  - [ ] Flash `mod/v1.upt` (`enable-adb`), then `adb shell`
+  - [ ] Dump every MTD partition, record `/proc/mtd` and hashes
+  - [ ] `adboff` / `adbon`: confirm USB storage and ADB switch back and forth
 
 Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
 
