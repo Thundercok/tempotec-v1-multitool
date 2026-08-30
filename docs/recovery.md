@@ -250,12 +250,33 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   reapplies at boot by calling `adboff`. Not confirmed, because there was no
   shell left to look.
 - Way back without a shell: flash `v1.3/mod-usbmode/v1.upt` (`enable-adb` +
-  `usb-mode-menu`) and pick "Dock" in the menu it reveals. **Done
-  2026-12-01**: the update was accepted, System settings shows "USB device
-  mode", and with Dock the V1 enumerates as `18d1:d002` again
-  (`set_functions.json` on the device reads `{"usb_mode":1}`). No file in
-  `/usr/data` contains `usb_mode` as text, so where the player saves the mode
-  is still unknown.
+  `usb-mode-menu`). **Done 2026-12-01**: the update was accepted, System
+  settings shows "USB device mode", and ADB is back after boot
+  (`set_functions.json` on the device reads `{"usb_mode":1}`).
+
+### The "USB device mode" menu with `enable-adb`, 2026-12-01
+
+- The menu lists only **Storage** and **Audio**. Dock is not offered (the
+  player probably adds it only after a "smart accessory" check, see
+  `set_sa_verification` in `dmesg`). `set_functions.json` decides whether the
+  menu appears, not its items.
+- The player applies the mode when a cable is connected while it runs, not at
+  boot. At boot `S90adb` binds the UDC first, so **every boot gives ADB**,
+  whatever the menu says.
+- **Storage**: on replug the player unmounts the card, points
+  `android0/functions/mass_storage.0` at `/dev/mmcblk0` and tries to bind
+  the UDC. `adb_demo` holds it, so the bind fails silently: **the card is
+  neither mounted on the V1 nor exported**, and ADB stays up. Leaving Storage
+  remounts the card. Don't use Storage on this build.
+- **Audio**: on replug the card stays mounted, ADB stays up, and the player
+  removes `android0`. **Use Audio as the normal setting** on the `enable-adb`
+  build (USB DAC itself does not work while ADB holds the UDC).
+- Copy files with a card reader. A Storage mode that works together with ADB
+  needs a patch: a composite `storage,adb` gadget, or making the player's
+  Storage path stop ADB first.
+- `dmesg` shows `FAT-fs (mmcblk0p1): Volume was not properly unmounted` on
+  each remount: the dirty bit left by restarts with the card mounted. A
+  read-only `fsck_msdos -n` from the Mac found no errors.
 
 ## Leads
 
