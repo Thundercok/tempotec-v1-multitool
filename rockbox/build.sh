@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build Rockbox for the V1 in the colima VM with the toolchain from
 # rockbox/toolchain.sh. Output: work/rockbox/build-v1/rockbox.v1 (the
-# program) and rockbox.zip (the .rockbox/ data folder for the card).
+# program), rockbox.zip (the .rockbox/ data folder for the card) and
+# extra-fonts/ (fonts the V1 theme needs that the zip does not include).
 #
 #   rockbox/build.sh            # configure if needed, then build
 #   rockbox/build.sh clean      # start from an empty build directory
@@ -26,6 +27,10 @@ mkdir -p "$B" && cd "$B"
 grep -qs '^export ROOTDIR=/rb$' Makefile || ../tools/configure --target=tempotecv1 --type=n
 make -j"$(nproc)"
 make zip
+# Fonts the theme uses that make zip leaves out (rockbox/theme/v1-lite.cfg).
+mkdir -p extra-fonts
+[ extra-fonts/convbdf -nt ../tools/convbdf.c ] || gcc -O2 -o extra-fonts/convbdf ../tools/convbdf.c
+extra-fonts/convbdf -f -o extra-fonts/18-Fixed.fnt ../fonts/18-Fixed.bdf
 file rockbox.v1
 ls -l rockbox.v1 rockbox.zip
 EOF
