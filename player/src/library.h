@@ -1,0 +1,21 @@
+/* Lists one folder of the card: subfolders, then FLAC and MP3 files, sorted. */
+#ifndef PLAYER_LIBRARY_H
+#define PLAYER_LIBRARY_H
+
+#define LIB_MAX 512        /* entries per folder; more are dropped (counted in lib_dropped) */
+#define LIB_NAME 128       /* names longer than this are cut */
+#define LIB_PATH 512
+
+typedef struct {
+    char name[LIB_NAME];
+    int is_dir;
+} lib_entry_t;
+
+/* Fills `out` for `dir`. Returns the count, or -1 if the folder cannot be read. */
+int lib_scan(const char *dir, lib_entry_t *out, int max);
+/* Joins a folder and a name into `out`. Returns 0, or -1 if it does not fit. */
+int lib_join(char *out, unsigned size, const char *dir, const char *name);
+/* 1 if the name ends in .flac or .mp3 (any case). */
+int lib_is_audio(const char *name);
+
+#endif

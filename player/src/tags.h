@@ -1,0 +1,19 @@
+/* Title and artist from the file's own tags: FLAC Vorbis comments, MP3 ID3v2
+ * (TIT2, TPE1; v2.3 and v2.4) with an ID3v1 fallback. Text is reduced to
+ * printable ASCII, since the screen font has no other characters. */
+#ifndef PLAYER_TAGS_H
+#define PLAYER_TAGS_H
+
+#define TAG_MAX 96
+
+typedef struct {
+    char title[TAG_MAX];
+    char artist[TAG_MAX];
+} tags_t;
+
+/* Fills `t` (empty strings when a tag is missing). Returns 1 if any tag was
+ * found, 0 if none, -1 if the file cannot be read. Reads only the header and
+ * tag blocks, never the audio. */
+int tags_read(const char *path, tags_t *t);
+
+#endif
