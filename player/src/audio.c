@@ -9,20 +9,75 @@ static unsigned cur_rate, cur_ch;
 /* The device's ALSA names (docs/hardware.md: pcmC0D0p). "default" first. */
 static const char *const names[] = {"default", "hw:0,0"};
 
+/* DAC controls, as Rockbox's hibylinux_codec.c sets them (amixer -c0
+ * contents on the V1, 2026-12-09). "Output Port Switch" boots at 0; Rockbox
+ * sets 2 (headset) before playing, and notes that a HiBy R3 Pro II crashes on
+ * playback without it. The V1 restarted during playback while it was 0.
+ * "Left/Right Playback Volume" is attenuation in 0.5 dB steps (0 = 0 dB,
+ * the boot value, full level). Writes reach the codec (register 0x090001/2
+ * read back 0x78 after writing 120) but the ALSA readback is always 0. */
+#define PORT_HEADSET 2
+static snd_ctl_t *ctl;
+static int hw_vol = -1;             /* last volume step written, -1 none */
+
+static int ctl_set(const char *name, long v)
+{
+    if (!ctl)
+        return -1;
+    snd_ctl_elem_id_t *id;
+    snd_ctl_elem_value_t *val;
+    snd_ctl_elem_id_alloca(&id);
+    snd_ctl_elem_value_alloca(&val);
+    snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+    snd_ctl_elem_id_set_name(id, name);
+    snd_ctl_elem_value_set_id(val, id);
+    snd_ctl_elem_value_set_integer(val, 0, v);   /* booleans take 0/1 here too */
+    return snd_ctl_elem_write(ctl, val) < 0 ? -1 : 0;
+}
+
+void audio_init(void)
+{
+    if (!ctl && snd_ctl_open(&ctl, "hw:0", 0) < 0)
+        ctl = NULL;
+    ctl_set("DOP_EN", 0);
+    ctl_set("Output Port Switch", PORT_HEADSET);
+    ctl_set("Mute Output", 0);
+    hw_vol = -1;
+}
+
+/* Step 0 mutes; steps 1..max go from -3*(max-1) dB up to 0 dB in 3 dB steps. */
+int audio_set_volume(int step, int max)
+{
+    if (!ctl)
+        return 0;
+    if (step == hw_vol)
+        return 1;
+    long att = step <= 0 ? 255 : (long)(max - step) * 6;
+    if (att > 255)
+        att = 255;
+    if (ctl_set("Left Playback Volume", att) != 0 || ctl_set("Right Playback Volume", att) != 0)
+        return 0;
+    ctl_set("Mute Output", step <= 0);
+    hw_vol = step;
+    return 1;
+}
+
 int audio_open(unsigned rate, unsigned channels)
 {
     if (pcm && rate == cur_rate && channels == cur_ch)
         return 0;
     audio_close();
+    ctl_set("Output Port Switch", PORT_HEADSET);   /* again, in case a reset cleared it */
     for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
         if (snd_pcm_open(&pcm, names[i], SND_PCM_STREAM_PLAYBACK, 0) < 0) {
             pcm = NULL;
             continue;
         }
-        /* 0.3 s of latency: enough to ride out the card's occasional stalls. */
+        /* 0.1 s of latency: pause and skip take effect quickly. Shorter than
+         * before, so a slow SD read may stutter; test on the V1. */
         if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE,
                                SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate,
-                               1, 300000) == 0) {
+                               1, 100000) == 0) {
             cur_rate = rate;
             cur_ch = channels;
             return 0;
@@ -88,5 +143,14 @@ int audio_write(const int16_t *buf, unsigned frames)
 }
 
 void audio_close(void) { cur_rate = 0; }
+
+void audio_init(void) {}
+
+int audio_set_volume(int step, int max)
+{
+    (void)step;
+    (void)max;
+    return 0;   /* host: the engine scales the samples */
+}
 
 #endif
