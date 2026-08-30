@@ -27,6 +27,29 @@ enumerated with the same `22e1:0101` (new IORegistry entry, so it
 re-enumerated). Probably the player left USB-storage mode. **Match on
 VID:PID, not on the presence of a disk.**
 
+### From a root shell (ADB, enable-adb 1.3 build), 2026-12-01
+
+| Item | Value | Source |
+|---|---|---|
+| Kernel | `4.4.94+ #120 PREEMPT Tue Oct 13 19:21:28 CST 2026` (the 1.3 kernel) | `/proc/version` |
+| Serial console | **`ttyS2` at 3,000,000 baud 8N1** | `/proc/cmdline` |
+| RAM | 64 MB (`mem=64M@0x0`), ~57 MB to Linux, ~23 MB available with the player running | `/proc/cmdline`, `free` |
+| Flash | NAND (`flashtype=nand`), 7 MTD partitions, 125 MiB in total, 128 KiB erase blocks | `/proc/mtd` |
+| Root | `root=/dev/mtdblock_bbt_ro2` (mtd2), squashfs, read-only | `/proc/cmdline`, `/proc/mounts` |
+| `/usr/data` | UBIFS on `ubi1_0` (mtd6 `userdata`), mounted `sync` | `/proc/mounts` |
+| ADB gadget | `18d1:d002`, product `composite-adb`, serial `ingenic_2233`, **12 Mb/s** (full speed) | `system_profiler` |
+| adbd | old Ingenic build: `shell` and `pull` work, `exec-out` does not; long shells drop with `error: closed` now and then | observed |
+
+| mtd | Name | Size | Role |
+|---|---|---|---|
+| 0 | `uboot` | 512 KiB | bootloader |
+| 1 | `kernel` | 5 MiB | main OS kernel |
+| 2 | `rootfs` | 45 MiB | main OS rootfs (running) |
+| 3 | `kernel2` | 5 MiB | recovery kernel |
+| 4 | `rootfs` (same name as mtd2) | **24 MiB** | recovery rootfs: too small for the 35.7 MB main rootfs |
+| 5 | `ota` | 512 KiB | boot selector, `ota:kernel` padded with spaces |
+| 6 | `userdata` | 45 MiB | UBIFS, `/usr/data` |
+
 ### Writing large files over USB storage mode, 2026-12-01
 
 Copying a 40 MB `.upt` to the card through the V1 failed three times: the
@@ -62,6 +85,6 @@ Answered by [firmware.md](firmware.md) (2026-12-01, firmware 1.2):
 - ~~libc?~~ glibc 2.22, MIPS32r2 o32.
 
 Still open:
-1. Where are the UART pads, and what baud rate? (inittab gives a root shell on the console)
+1. Where are the UART2 pads? (Baud rate known: 3 Mbaud, `ttyS2`. inittab gives a root shell on the console. Needs a USB-UART adapter that does 3 Mbaud, e.g. FT232H/CP2102N.)
 2. Does the board supply 5 V VBUS on the USB-C port in host mode?
 3. Exact DAC part: the firmware loads `codec_cs43198_dual`, while reviews say CS43131.

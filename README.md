@@ -20,14 +20,16 @@ coprocessor). The radio features are closer to Flipper Zero.
 
 ## Status
 
-Phase 1: an ADB-enabled firmware is built and checked offline, and the recovery
-plan is written ([docs/recovery.md](docs/recovery.md)). Nothing on the device
-has been modified yet.
+Phase 1 reached its exit criterion on 2026-12-01: the V1 runs our
+`enable-adb` build of firmware 1.3 and gives a root shell over ADB, and all
+seven NAND partitions are backed up off-device with their hashes in
+[docs/recovery.md](docs/recovery.md). Still to test: switching back to USB
+storage with `adboff`.
 
 | Phase | Goal | State |
 |---|---|---|
 | 0 | Identify hardware and firmware format | firmware done, board not opened |
-| 1 | Get a shell (UART or modified firmware) | ready to flash |
+| 1 | Get a shell (UART or modified firmware) | done: root shell over ADB, NAND backed up |
 | 2 | Confirm USB host or find an internal UART for the coprocessor | not started |
 | 3 | Build the ESP32-S3 radio board and protocol | not started |
 | 4 | UI app on the V1 | not started |
@@ -44,6 +46,8 @@ python3 -I tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/imag
                                    # reassemble kernel + rootfs from a .upt, verifying MD5s
 python3 -I tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1.upt --patch enable-adb
                                    # rebuild a .upt with patches (needs brew squashfs, xorriso)
+ANDROID_SERIAL=ingenic_2233 tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
+                                   # back up every NAND partition over ADB (read-only)
 ```
 
 Firmware findings: [docs/firmware.md](docs/firmware.md).

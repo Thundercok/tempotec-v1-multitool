@@ -1,8 +1,8 @@
 # Recovery and safe flashing
 
 Written 2026-12-01 from firmware 1.2's scripts (`work/firmware/v1.2/rootfs`)
-and the Sonix README. Nothing here has been tested on the device yet. Each
-claim says where it comes from.
+and the Sonix README, then checked on the device the same day (root shell and
+a full NAND dump). Each claim says where it comes from.
 
 ## What an SD-card update can and cannot touch
 
@@ -44,8 +44,35 @@ So the likely SD-update flow is: the player finds `v1.upt` → writes
 updater writes `kernel`/`rootfs` (the main OS) and points `ota` back at
 `kernel`. That recovery OS is not in any `.upt` we have, so its checks are
 unknown, and it has not been seen running. If this is right, a bad main-OS
-image leaves recovery intact. Confirm it with `cat /proc/mtd` and by dumping
-`rootfs2` once there is a shell.
+image leaves recovery intact.
+
+**Confirmed 2026-12-01 from `/proc/mtd` (`hardware.md`):** mtd4, the "slot
+B" rootfs, is only 24 MiB and is named `rootfs` (not `rootfs2`). The 35.7 MB
+main rootfs cannot fit there, and the main OS's `mtd_name_to_dev rootfs2`
+finds nothing, so the main-OS copy of `local_ota_update.sh` cannot run. Slot B is a
+separate recovery OS, and SD updates are applied from it. mtd5 read
+`ota:kernel` after the enable-adb update, and the running root is mtd2.
+
+**Confirmed 2026-12-01 from the NAND dump (`work/dump/20261201/`):**
+
+- mtd4 holds a squashfs (lzo, 1897 inodes, ~10 MB used, built
+  2026-10-13): Buildroot 2020.02.1 with `S92_03_start_recovery` →
+  `/usr/bin/recoveryd` ("Linux recovery updater. Version: 1.0") instead of
+  `hiby_player`. Its `etc/ota_bin/` is byte-identical to the 1.3 main OS.
+- `recoveryd` mounts `<sd>/<name>.upt` (or `update.upt`) as ISO 9660, reads
+  `ota_v<N>/ota_compatibility.in` and refuses the package if the file is
+  missing or `compatibility=` is not the built-in `tempotec_v1_x1600_auto`
+  ("OTA compatibility file not found" / "OTA compatibility mismatch"). This
+  explains the 1.2 failure. Then it runs `local_ota_update.sh` and
+  `bootmode.sh Normal`.
+- mtd3 (`kernel2`) is byte-identical to mtd1 (`kernel`): both are the 1.3
+  `xImage` (md5 `15eb90c0…`) followed by 0xFF. Recovery boots the same kernel
+  with a different root.
+- mtd2 is exactly our `enable-adb` rootfs (md5 `13b0a5e4…`, 35,778,560 B)
+  followed by 0xFF, so the updater writes the image as is.
+- The recovery rootfs also has `T90adb` (ADB off) and the same
+  `console::respawn:-/bin/sh`, so the serial console gives a root shell there
+  too.
 
 ### The player's "Recovery" entry
 
@@ -139,6 +166,26 @@ Before starting:
 After step 3 a full flash backup exists, which closes the main gap above
 (nothing to write back over boot-ROM USB).
 
+### Flash backup, 2026-12-01
+
+Taken with `tools/dump_mtd.sh` over ADB on the `enable-adb` 1.3 build
+(`nanddump --bb=padbad`, each 4 MiB piece checked by MD5 on both sides). Kept in
+`work/dump/20261201/` (gitignored, never commit), together with `proc_mtd.txt`
+and `SHA256SUMS`. **Copy that folder somewhere outside this machine too.**
+
+| File | Bytes | sha256 | Contents |
+|---|---|---|---|
+| `mtd0_uboot.bin` | 524,288 | `ab1dd078a1f8ce8f8321ce8010196853580115d0a8a5439cc8a198119eab20e5` | u-boot (SPL header `06 05 04 03`) |
+| `mtd1_kernel.bin` | 5,242,880 | `59ceb6a14c10af0555aea79fa6917e3b67aed7a2e7ab5c1480582bf9fb46c349` | 1.3 `xImage` + 0xFF |
+| `mtd2_rootfs.bin` | 47,185,920 | `83af64a4729036f33d77ef9cec65644ecfc1dad8a7cc93b35a1f24a4c55ac115` | `enable-adb` rootfs + 0xFF |
+| `mtd3_kernel2.bin` | 5,242,880 | `59ceb6a14c10af0555aea79fa6917e3b67aed7a2e7ab5c1480582bf9fb46c349` | same as mtd1 |
+| `mtd4_rootfs.bin` | 25,165,824 | `76b1ec4fc426ce18d694be7b31c933b9bfea9ef84a99d8501bc3b20201770e86` | recovery OS squashfs |
+| `mtd5_ota.bin` | 524,288 | `554654eab3e87e329d6b3ea96223e484ab065d8e9506eaeeb4435b699eed1617` | `ota:kernel` + padding |
+| `mtd6_userdata.bin` | 47,185,920 | `ea89ca049173fbe018bd8ecb8fa99b231a74d95d81b9adbb9762fbdc8e1991a4` | UBI (`UBI#`), settings and player data |
+
+The userdata image was read while UBIFS was mounted, so it may not be
+consistent. It is personal data, and restoring it is the last thing to try.
+
 Copy each image to the SD root as **`v1.upt`** (the player mounts
 `<sd>/<name>.upt`) together with its `v1_md5.txt`. Remove or rename any
 other `.upt` first. `upt_pack.py` builds are not byte-reproducible at the ISO
@@ -159,12 +206,15 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   after remount) on a unit running **1.3** → **"Update failed"**; the player
   came back. Packages built from 1.2 lack `ota_v0/ota_compatibility.in`,
   which 1.3 added. The updater scripts are identical in 1.2 and 1.3, so the
-  main OS does not block downgrades. The likely cause is the recovery OS
-  requiring the compatibility file (not confirmed).
+  main OS does not block downgrades. Cause confirmed from the dump:
+  `recoveryd` refuses packages without `ota_compatibility.in`.
 - 2026-12-01: `v1.3/mod-stock/v1.upt` (md5 `6176be1e…`, verified on the card)
   → update accepted, the player booted normally. This build is byte-identical
   to stock 1.3, so it proves only that the device accepts the container,
   not that anything was written. Step 2 shows that.
+- 2026-12-01: `v1.3/mod/v1.upt` (`enable-adb`, md5 `00390691…`) → update
+  accepted, the player booted, and the device enumerates as `18d1:d002`.
+  `adb shell` gives `uid=0(root)`. This proves the SD updater writes our rootfs.
 - Copying through the V1's USB storage mode failed three times (see
   `hardware.md`). Use a card reader.
 
