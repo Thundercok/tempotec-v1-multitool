@@ -1,4 +1,5 @@
-/* Screens: Home, the folder browser, Now Playing, Favourites, settings. */
+/* Screens: Home, the folder browser, Artists, Albums, Now Playing,
+ * Favourites, the queue, settings. */
 #ifndef PLAYER_UI_H
 #define PLAYER_UI_H
 
@@ -11,9 +12,10 @@ void ui_action(action_t a);
  * Held Next/Prev in the browser speed up, and wrap only on a press. */
 void ui_set_repeat(int n);
 const char *ui_dir(void);            /* folder on screen (for tests) */
-const char *ui_cursor_name(void);    /* entry under the cursor (for tests) */
+const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
 int ui_queue_len(void);              /* tracks in the play queue (for tests) */
+void ui_index_wait(void);            /* waits for the card index and takes it (tests) */
 void ui_shutdown(void);              /* saves the resume position; call before exit */
 /* How long main may sleep before ui_tick is due (a pending skip). */
 int ui_wait_ms(long now_ms);

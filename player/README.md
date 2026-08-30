@@ -52,6 +52,36 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   visualiser.
 - Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
 
+## 2026-12-09: Artists, Albums, saved queue, faster start
+
+- Home: the Now Playing card is item 0 and can be selected (sky frame).
+  Play on it opens Now Playing, resumes the last track, or opens the
+  library when there is nothing. A start with a track to resume puts the
+  cursor on it. Tiles: Library, Artists, Albums, Queue, Favourites,
+  Playback, Display, System (the Playing tile is gone).
+- Artists > albums ("All tracks" first) > tracks; Albums lists every album.
+  Tracks are sorted by album, then file name. Play plays the list on
+  screen. Hold Play on an artist or album: Add all to queue.
+- Tags come from a card index, built by a background thread at low
+  priority and cached in `/usr/data/player/index`. Missing tags: artist
+  from "Artist - Title" file names, else "Unknown artist" / "Unknown album".
+- A file already in the cache is not read again, even if its tags change
+  (on FAT each `stat` searches the whole folder: 15 s for 2171 files).
+  Delete `index` to read every file again.
+- The queue is saved in `/usr/data/player/queue` and kept across restarts.
+- Start: the folder listing takes the file type from `readdir` instead of
+  a `stat` per file. Splash minimum 0.9 s -> 0.25 s.
+- On the V1 (2026-12-09 16:17-16:20), measured:
+  - card read in 67 ms, Home 250 ms after the player starts;
+  - first index: ~25 s for 2171 files, 894 artists, 1032 albums;
+  - later starts: cached lists at once, re-check under 2 s;
+  - RSS 2.4 MB.
+  - Artists > artist > tracks seen on the panel (keys sent by ADB).
+- Host tests cover Artists, Albums, Add all and the saved queue.
+- Restart over ADB: `start-stop-daemon -S -b -x /usr/data/player/start.sh`
+  (a two-line script on the V1 that runs `/usr/bin/hiby_player.sh` with its
+  output in `/tmp/player.log`).
+
 ## 2026-12-09: play queue
 
 - Hold Play (0.7 s) opens an options menu instead of toggling a favourite:
@@ -137,7 +167,8 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - `src/engine.c`: playback thread; `src/audio.c`: ALSA (device) or paced stub (host)
 - `src/gfx.c`, `src/font_data.c`: framebuffer (`/dev/fb0`, RGB565) and bitmap fonts
 - `src/input.c`: evdev keys on `event0`, `event2`, `event3` (`docs/hardware.md`)
-- `src/ui.c`: browser and Now Playing; `src/library.c`: folder listing
+- `src/ui.c`: all screens; `src/library.c`: folder listing
+- `src/index.c`: card index of tags for Artists and Albums (background thread)
 
 ## Build and test
 

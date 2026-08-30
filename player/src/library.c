@@ -40,13 +40,18 @@ int lib_scan(const char *dir, lib_entry_t *out, int max)
         const char *name = de->d_name;
         if (name[0] == '.')
             continue;                       /* hidden, "." and ".." */
-        char path[LIB_PATH];
-        if (lib_join(path, sizeof path, dir, name) != 0)
-            continue;
-        struct stat st;
-        if (stat(path, &st) != 0)
-            continue;
-        int is_dir = S_ISDIR(st.st_mode);
+        /* The type from the folder listing saves a stat per file (FAT gives
+         * it); stat only when it is unknown or a link. */
+        int is_dir = de->d_type == DT_DIR;
+        if (de->d_type == DT_UNKNOWN || de->d_type == DT_LNK) {
+            char path[LIB_PATH];
+            if (lib_join(path, sizeof path, dir, name) != 0)
+                continue;
+            struct stat st;
+            if (stat(path, &st) != 0)
+                continue;
+            is_dir = S_ISDIR(st.st_mode);
+        }
         if (!is_dir && !lib_is_audio(name))
             continue;
         if (count >= max)
