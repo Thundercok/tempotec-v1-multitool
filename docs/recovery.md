@@ -183,6 +183,8 @@ From cheapest to most invasive:
    `v1_md5.txt` to the card root with a card reader, put the card back, and run
    the player's firmware update. The new firmware lands in the other slot. This
    works as long as the player UI starts. Sonix documents the same restore path.
+   **On the Rockbox build (since 2026-12-04) there is no HiBy player**, so
+   start the update over ADB instead, see "Updating without the player" below.
 2. **ADB shell** (on the `enable-adb` build). Don't use `adboff` for storage
    (see "Step 4"). Flip slots with
    `flash_erase /dev/mtd5 0 1; printf "%-256s" ota:kernel | nandwrite -s 0 -p /dev/mtd5 -`
@@ -246,11 +248,46 @@ level (xorriso timestamps), so check the md5 against that build's
 **Build from the firmware the device runs.** The unit runs 1.3. All builds
 are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 
-| Build | md5 (2026-12-01) |
+| Build | md5 |
 |---|---|
-| `v1.3/mod-stock/v1.upt` (unpatched, all 83 ISO files identical to stock 1.3) | `6176be1e8b70b50bef85be8182f7329c` |
-| `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` |
-| `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`), **running since 2026-12-01** | `4b389fb01c152646e0b5717368e95769` |
+| `v1.3/mod-stock/v1.upt` (unpatched, all 83 ISO files identical to stock 1.3) | `6176be1e8b70b50bef85be8182f7329c` (2026-12-01) |
+| `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` (2026-12-01) |
+| `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`), ran 2026-12-01 to 2026-12-04. A copy is on the card as `hiby-usbmode-v1.upt.bak` | `4b389fb01c152646e0b5717368e95769` (2026-12-01) |
+| `v1.3/mod-rockbox/v1.upt` (`enable-adb` + `--rockbox`, launcher that mounts the card), ran 2026-12-04 | `7c453f4e6705d27836fb5ffeaba73d1e` (2026-12-04) |
+| `v1.3/mod-rockbox-fixes/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0004), **running since 2026-12-07** | `f0f7a112e480e3217b973d20761728b4` (2026-12-07) |
+
+## Updating without the player (Rockbox build), 2026-12-04
+
+The Rockbox build has no `hiby_player`, so there is no update menu. The
+player's update only set the boot flag and rebooted; `recoveryd` in the
+recovery OS then finds `<sd>/v1.upt` on its own (its strings:
+`%s/%s.upt`, fallback `update.upt`). So the same update can be started over
+ADB. Done twice on 2026-12-04, both accepted and booted:
+
+```bash
+# copy under a temporary name, check the md5 from the card, then rename
+adb push v1.upt /usr/data/mnt/sd_0/v1.upt.part
+adb shell 'cd /usr/data/mnt/sd_0 && sync && echo 3 > /proc/sys/vm/drop_caches && md5sum v1.upt.part'
+adb shell 'cd /usr/data/mnt/sd_0 && mv v1.upt.part v1.upt'   # and v1_md5.txt
+# set the flag, check it reads ota:kernel2, reboot detached
+adb shell '/usr/bin/bootmode.sh Recovery; nanddump -q -l 2048 /dev/mtd5 | head -c 16; echo'
+adb shell 'setsid sh -c "sleep 2; sync; reboot" </dev/null >/dev/null 2>&1 & sleep 1'
+```
+
+- **Reboot detached.** `(sleep 1; reboot) &` was killed when `adb shell`
+  returned: the flag was set but the V1 did not reboot. `setsid` works.
+- **ADB drops for a few seconds whenever Rockbox starts**, because Rockbox
+  sets up the USB gadget again (serial then reads `0123456789ABCDEF`). A
+  command sent then fails with "no devices"; check its output and retry.
+- `echo 3 > drop_caches` before `md5sum`, or the check may read the page
+  cache instead of the card.
+- The whole update (recovery boot, write, reboot) took under a minute for the
+  23 MB package.
+- **Back to HiBy:** rename `hiby-usbmode-v1.upt.bak` (and its `_md5.txt.bak`)
+  to `v1.upt` / `v1_md5.txt` and run the same commands. Not tried yet.
+- Not confirmed: what `recoveryd` does if it finds no `.upt` or cannot read the
+  card. If it reboots into recovery again (ADB is off there), a card with a
+  good `v1.upt` written on a card reader should get it out.
 
 ## Attempt log
 

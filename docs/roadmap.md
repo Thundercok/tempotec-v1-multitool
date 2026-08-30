@@ -46,3 +46,6 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
 - Cross toolchain for `mipsel` matching the device's libc.
 - LVGL on `/dev/fb0`, touch input from `/dev/input/event*`.
 - Launch next to HiBy's player without replacing it.
+- [x] Rockbox replaces HiBy's player (`v1.3/mod-rockbox`, flashed 2026-12-04,
+  `rockbox.md`). Still to check: playback at 44.1 and 48 kHz, six keys,
+  settings saved on power-off, CPU against HiBy.

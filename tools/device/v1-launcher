@@ -10,7 +10,12 @@
 # Overridable for tests (tests/test_launcher.sh):
 RB_BIN=${RB_BIN:-/usr/bin/rockbox}
 RB_CARD=${RB_CARD:-/usr/data/mnt/sd_0}      # Rockbox's PIVOT_ROOT
-RB_CARD_WAIT=${RB_CARD_WAIT:-20}            # seconds to wait for sys_server's mount
+RB_CARD_WAIT=${RB_CARD_WAIT:-10}            # seconds to keep trying to mount the card
+RB_DEVS=${RB_DEVS:-"/dev/mmcblk0p1 /dev/mmcblk0"}
+RB_MOUNT=${RB_MOUNT:-mount}
+RB_MOUNTS=${RB_MOUNTS:-/proc/mounts}
+# The options hiby_player's mount had (read from `mount` on the V1, 2026-12-04).
+RB_OPTS=${RB_OPTS:-rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro}
 RB_STATE=${RB_STATE:-/usr/data/rockbox-crashes}
 RB_REBOOT=${RB_REBOOT:-reboot}
 RB_WINDOW=${RB_WINDOW:-60}                  # a run shorter than this is a fast failure
@@ -19,12 +24,28 @@ RB_LOG=${RB_LOG:-/tmp/v1-launcher.log}
 
 log() { echo "v1-launcher: $*" | tee -a "$RB_LOG" >&2; }
 
-# sys_server mounts the card after boot; Rockbox needs $RB_CARD/.rockbox.
-wait_card() {
+# Mount the card for Rockbox, which needs $RB_CARD/.rockbox. On the stock
+# firmware hiby_player asks sys_server to mount it; nothing else does, and
+# Rockbox only mounts it again after USB storage (disk_mount_all). Found on
+# the first flashed boot, 2026-12-04: Rockbox ran with no card.
+mount_card() {
+  if grep -q " $RB_CARD " "$RB_MOUNTS" 2>/dev/null; then
+    log "card already mounted at $RB_CARD"; return 0
+  fi
+  mkdir -p "$RB_CARD"
   i=0
-  while [ ! -d "$RB_CARD/.rockbox" ] && [ $i -lt "$RB_CARD_WAIT" ]; do
+  while :; do
+    for dev in $RB_DEVS; do
+      [ -e "$dev" ] || continue
+      if $RB_MOUNT -t vfat -o "$RB_OPTS" "$dev" "$RB_CARD" 2>>"$RB_LOG"; then
+        log "mounted $dev at $RB_CARD"; return 0
+      fi
+    done
+    [ $i -ge "$RB_CARD_WAIT" ] && break
     sleep 1; i=$((i + 1))
   done
+  log "could not mount the card; starting Rockbox without it"
+  return 1
 }
 
 # Decide whether to reboot after Rockbox exited with code $1 after running
@@ -45,7 +66,7 @@ should_reboot() {
   [ "$count" -lt "$RB_MAX" ]
 }
 
-wait_card
+mount_card
 if [ ! -x "$RB_BIN" ]; then
   log "$RB_BIN missing, not starting anything; the V1 stays up for ADB"
   exit 0
