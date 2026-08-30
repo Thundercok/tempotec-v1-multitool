@@ -4,7 +4,8 @@
 
 #include "input.h"
 
-void ui_init(const char *root);      /* browse from the card root */
+void ui_splash(const char *status);  /* start screen; draws, does not present */
+void ui_init(const char *root);      /* reads settings and the last folder; opens Home */
 void ui_action(action_t a);
 /* How many times the key of the next ui_action has repeated (0: a press).
  * Held Next/Prev in the browser speed up, and wrap only on a press. */

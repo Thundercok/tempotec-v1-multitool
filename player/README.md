@@ -52,6 +52,17 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   visualiser.
 - Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
 
+## 2026-12-09: start screen, opens on Home
+
+- A start screen (pixel "V1" on the ribbon) is drawn at once, before the
+  card is read, for at least 0.9 s. Before, the panel kept the last
+  picture of the previous run until the first draw.
+- Every start opens Home. If the last track is still on the card, the
+  card shows RESUME and the cursor sits on Now Playing: Play resumes it
+  from the saved position.
+- On the V1 (2026-12-09 15:51): start screen at 1 s, Home by 3 s.
+  Keys of the new screens tried by the owner: "felt damn good".
+
 ## 2026-12-09: Home, favourites, settings, seek, resume
 
 - Home (Back at the card root): Now Playing card and six tiles: Library,
