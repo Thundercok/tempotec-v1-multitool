@@ -17,10 +17,13 @@ RB=$1 mode=$2
 export PATH=/opt/rockbox/bin:$PATH
 command -v mipsel-rockbox-linux-gnu-gcc >/dev/null ||
   { echo "no toolchain in /opt/rockbox: run rockbox/toolchain.sh" >&2; exit 1; }
-B=$RB/build-v1
+# Build through a short path: with the long macOS home path, the command that
+# writes make.dep exceeds Linux's argument size limit ("Argument list too long").
+sudo ln -sfn "$RB" /rb
+B=/rb/build-v1
 [ "$mode" = clean ] && rm -rf "$B"
 mkdir -p "$B" && cd "$B"
-[ -f Makefile ] || ../tools/configure --target=tempotecv1 --type=n
+grep -qs '^export ROOTDIR=/rb$' Makefile || ../tools/configure --target=tempotecv1 --type=n
 make -j"$(nproc)"
 make zip
 file rockbox.v1
