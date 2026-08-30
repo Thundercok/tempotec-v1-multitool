@@ -1,35 +1,68 @@
 # Mono, Now Playing for the TempoTec V1 (240x320). Written for this repo.
-# Redone 2026-12-08 after feedback that the first version looked generic
-# (small grey caps labels, a cyan accent, playlist counter, codec line).
-# Now: title, artist, progress, clock and battery. One font (18-Fixed,
-# covers CJK and Vietnamese), one text colour, no album art, no bitmaps.
+# 2026-12-08, second pass: the first overhaul removed too much, so the
+# track position, codec line and volume/shuffle row are back, in small dim
+# text, with a label on each. Fonts: 18-Fixed (font 1, names; covers CJK
+# and Vietnamese), 12-Adobe-Helvetica-Bold (font 2, small labels and clock),
+# 35-Adobe-Helvetica-Bold (font 3, elapsed time: digits only, built by
+# rockbox/build.sh). No album art, no bitmaps.
 #
 # %wd: no status bar from the .sbs here.
 %wd
 %X(d)
+%Fl(2,12-Adobe-Helvetica-Bold.fnt)
+%Fl(3,35-Adobe-Helvetica-Bold.fnt)
 #
-# Clock left, battery right; "paused" in the middle only while paused
-%V(12,8,216,20,1)
-%Vf(EDEDED)
+# Strip: clock left, battery right, "paused" in the middle only while paused
+%V(0,0,240,28,1)
+%Vf(8C8C8C)
+%Vb(000000)
+%dr(0,27,240,1,2A2A2A)
+%V(16,6,208,18,2)
+%Vf(8C8C8C)
 %Vb(000000)
 %al%cH:%cM%ac%?mp<||paused||>%ar%bl%%
 #
-# Title and artist, scrolling if long
-%V(12,112,216,20,1)
-%Vf(EDEDED)
+# Where in the playlist: "Track 4 of 12"
+%V(16,34,208,14,2)
+%Vf(8C8C8C)
 %Vb(000000)
-%s%?it<%it|%fn>
-%V(12,140,216,20,1)
-%Vf(EDEDED)
-%Vb(000000)
-%s%?ia<%ia|%?iA<%iA|>>
+%al Track %pp of %pe
 #
-# Progress: a thin bar, elapsed left, length right
-%V(12,272,216,3,1)
-%Vf(EDEDED)
-%Vb(333333)
-%pb(0,0,216,3,-,noborder)
-%V(12,284,216,20,1)
+# Elapsed time, large and centred
+%V(0,62,240,44,3)
 %Vf(EDEDED)
 %Vb(000000)
-%al%pc%ar%pt
+%ac%pc
+#
+# Title and artist, centred, scrolling if long (no album line: on this
+# card the album tag often repeats the title)
+%V(16,130,208,22,1)
+%Vf(EDEDED)
+%Vb(000000)
+%ac%s%?it<%it|%fn>
+%V(16,156,208,20,1)
+%Vf(8C8C8C)
+%Vb(000000)
+%ac%s%?ia<%ia|%?iA<%iA|>>
+#
+# Format: codec, sample rate, bitrate
+%V(16,186,208,14,2)
+%Vf(8C8C8C)
+%Vb(000000)
+%ac%fc  %fk kHz  %fb kbps
+#
+# Progress: amber bar on a dark track; remaining left, length right
+%V(16,230,208,4,1)
+%Vf(E8A33D)
+%Vb(2A2A2A)
+%pb(0,0,208,4,-,noborder)
+%V(16,242,208,14,2)
+%Vf(8C8C8C)
+%Vb(000000)
+%al-%pr%ar%pt
+#
+# Bottom row: volume left, shuffle right (only when on)
+%V(16,280,208,14,2)
+%Vf(8C8C8C)
+%Vb(000000)
+%al Vol %pv%ar%?ps<Shuffle|>

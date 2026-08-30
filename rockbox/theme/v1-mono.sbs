@@ -7,11 +7,11 @@
 # No %wi: the built-in status bar is not drawn under this one.
 %Fl(2,12-Adobe-Helvetica-Bold.fnt)
 #
-# Strip, with a line under it
+# Strip, with a thin amber line under it (the accent colour of the theme)
 %V(0,0,240,22,1)
 %Vf(EDEDED)
 %Vb(121212)
-%dr(0,21,240,1,2A2A2A)
+%dr(0,21,240,1,E8A33D)
 #
 # Screen title (folder or menu name), scrolling if it is long
 %V(4,2,146,18,1)
