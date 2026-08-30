@@ -96,6 +96,11 @@ No skins, backdrop or album art, so little is loaded or drawn. Plain lists in
 
 ### Mono (`theme/v1-mono.wps`, `.sbs`, `.cfg`)
 
+Overhaul on 2026-12-08 (not yet seen on the V1): amber accent, a large
+elapsed time in 35-Adobe-Helvetica-Bold (built by `build.sh`), centred title
+and artist. `checkwps` passes both skins. The description below is the
+previous version.
+
 Written for this repo on 2026-12-08. Text on black, one accent colour (the
 list selection bar), with no album art and no bitmaps, so a track change decodes nothing extra.
 

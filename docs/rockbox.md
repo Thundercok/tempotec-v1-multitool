@@ -256,6 +256,18 @@ A text-only theme written for this repo, now the default of
   (`rockbox/README.md`, "Mono"). The new `v1-mono.wps` was written to the
   card at 13:33 (one file, md5 checked) and showed after a reboot.
 
+## Mono overhaul, 2026-12-08 (not on the V1)
+
+- Changed: amber accent (list selection, progress bar, strip line); large
+  elapsed time (35-Adobe-Helvetica-Bold, digits only); title and artist
+  centred; clock and battery moved to a strip at the top of Now Playing.
+- Built on the Mac: `rockbox/build.sh` (new font line), `checkwps` passes
+  both skins. Not seen on the V1 yet.
+- Not done: nothing written to the card (it is failing). Not flashed. The
+  build re-linked `rockbox.v1`, so it is not byte-identical to the flashed
+  `1efe5afb…` build.
+- Previous Mono is in git history (`v1-mono.*` before this change).
+
 ## "Dir buffer is full!", fixed 2026-12-08
 
 Reported by the owner on 2026-12-08: the message came up all the time.
