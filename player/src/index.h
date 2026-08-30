@@ -12,6 +12,7 @@ typedef struct {
     char *path, *artist, *album, *title;   /* never empty: "Unknown ..." fallbacks */
     long long size;
     long mtime;
+    int track, disc;   /* from the tags; 0 when not tagged */
 } idx_track_t;
 
 typedef struct {

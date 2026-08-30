@@ -17,7 +17,7 @@
 #include "tags.h"
 
 #define MAX_DEPTH 12
-#define CACHE_VERSION "#player-index 2"
+#define CACHE_VERSION "#player-index 3"   /* 3: track and disc numbers */
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
@@ -29,7 +29,8 @@ static char scan_root[LIB_PATH];
 /* ---- one track: the four strings in one block ---- */
 
 static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
-                     const char *album, const char *title, long long size, long mtime)
+                     const char *album, const char *title, long long size, long mtime,
+                     int track, int disc)
 {
     if (x->n >= IDX_MAX)
         return -1;
@@ -52,6 +53,8 @@ static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
     t->title = memcpy(m + lp + la + lb, title, lt);
     t->size = size;
     t->mtime = mtime;
+    t->track = track;
+    t->disc = disc;
     return 0;
 }
 
@@ -94,10 +97,10 @@ static void load_cache(idx_t *x)
     }
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = '\0';
-        char *fld[6];
+        char *fld[8];
         int k = 0;
         char *s = line;
-        while (k < 6) {
+        while (k < 8) {
             fld[k++] = s;
             char *tab = strchr(s, '\t');
             if (!tab)
@@ -105,9 +108,10 @@ static void load_cache(idx_t *x)
             *tab = '\0';
             s = tab + 1;
         }
-        if (k != 6 || !fld[2][0])
+        if (k != 8 || !fld[4][0])
             continue;
-        add_track(x, &cap, fld[2], fld[3], fld[4], fld[5], atoll(fld[0]), atol(fld[1]));
+        add_track(x, &cap, fld[4], fld[5], fld[6], fld[7], atoll(fld[0]), atol(fld[1]),
+                  atoi(fld[2]), atoi(fld[3]));
     }
     fclose(f);
     qsort(x->t, (size_t)x->n, sizeof x->t[0], by_path);
@@ -124,8 +128,8 @@ static void save_cache(const idx_t *x)
     fprintf(f, "%s\n", CACHE_VERSION);
     for (int i = 0; i < x->n; i++) {
         const idx_track_t *t = &x->t[i];
-        fprintf(f, "%lld\t%ld\t%s\t%s\t%s\t%s\n", t->size, t->mtime, t->path, t->artist,
-                t->album, t->title);
+        fprintf(f, "%lld\t%ld\t%d\t%d\t%s\t%s\t%s\t%s\n", t->size, t->mtime, t->track,
+                t->disc, t->path, t->artist, t->album, t->title);
     }
     if (fclose(f) == 0)
         rename(tmp, p);
@@ -232,7 +236,8 @@ static void walk(scan_t *s, const char *dir, int depth)
          * old ones until it is renamed or the "index" file is deleted. */
         const idx_track_t *c = find(s->cache, path);
         if (c) {
-            add_track(&s->out, &s->cap, path, c->artist, c->album, c->title, c->size, c->mtime);
+            add_track(&s->out, &s->cap, path, c->artist, c->album, c->title, c->size, c->mtime,
+                      c->track, c->disc);
             continue;
         }
         struct stat st;
@@ -243,7 +248,7 @@ static void walk(scan_t *s, const char *dir, int depth)
         tags_read(path, &t);
         resolve(path, &t);
         add_track(&s->out, &s->cap, path, t.artist, t.album, t.title, (long long)st.st_size,
-                  (long)st.st_mtime);
+                  (long)st.st_mtime, t.track, t.disc);
         s->changed = 1;
     }
     closedir(d);

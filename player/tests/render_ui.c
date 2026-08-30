@@ -360,6 +360,13 @@ int main(int argc, char **argv)
     check(strcmp(ui_cursor_name(), "All tracks") == 0, "an artist's albums start with All tracks");
     ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Duets") == 0, "the shared track's album is under the artist");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_cursor_name(), "Duet") == 0, "album tracks by track number, not file name");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Second Song") == 0, "track 2 after track 1");
+    ui_draw();
+    shot(out, "22b-tracknum");
+    ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Unknown album") == 0, "then the albums");
     ui_draw();

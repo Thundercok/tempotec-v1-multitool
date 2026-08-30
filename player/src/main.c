@@ -4,7 +4,12 @@
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/select.h>
+#ifdef PLAYER_DEVICE
+#include <sys/mount.h>
+#include <sys/stat.h>
+#endif
 
 #include "audio.h"
 #include "backlight.h"
@@ -27,6 +32,48 @@ static long now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+
+#ifdef PLAYER_DEVICE
+/* The boot script in the V1's read-only system image mounts the card as
+ * FAT only. An exFAT card (most cards over 32 GB) is left unmounted, so the
+ * player mounts it here. Returns 1 if the root is mounted afterwards. */
+static int is_mounted(const char *root)
+{
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f)
+        return 0;
+    char line[512], pat[300];
+    snprintf(pat, sizeof pat, " %s ", root);
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f))
+        found = strstr(line, pat) != NULL;
+    fclose(f);
+    return found;
+}
+
+static int card_mount(const char *root)
+{
+    if (is_mounted(root))
+        return 1;
+    static const char *const devs[] = {"/dev/mmcblk0p1", "/dev/mmcblk0"};
+    static const char *const opts[] = {"iocharset=utf8", ""};
+    mkdir(root, 0755);
+    for (int d = 0; d < 2; d++) {
+        for (int o = 0; o < 2; o++) {
+            if (mount(devs[d], root, "exfat", MS_NOATIME, opts[o]) == 0) {
+                fprintf(stderr, "player: mounted %s (exfat) at %s\n", devs[d], root);
+                return 1;
+            }
+        }
+        if (mount(devs[d], root, "vfat", MS_NOATIME, "iocharset=utf8") == 0) {
+            fprintf(stderr, "player: mounted %s (vfat) at %s\n", devs[d], root);
+            return 1;
+        }
+    }
+    fprintf(stderr, "player: no card mounted at %s\n", root);
+    return 0;
+}
+#endif
 
 static void on_signal(int sig)
 {
@@ -64,6 +111,9 @@ int main(int argc, char **argv)
     long t0 = now_ms();
     ui_splash("Reading the card\u2026");
     gfx_present();
+#ifdef PLAYER_DEVICE
+    card_mount(root);
+#endif
     ui_init(root);
     fprintf(stderr, "player: card read in %ld ms\n", now_ms() - t0);
     long left = SPLASH_MS - (now_ms() - t0);
