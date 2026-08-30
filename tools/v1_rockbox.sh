@@ -2,7 +2,10 @@
 # Try Rockbox on the V1 over ADB without flashing, and measure it against
 # HiBy (the gate in docs/superpowers/plans/2026-12-02-rockbox-v1.md, Task 4).
 #
-#   tools/v1_rockbox.sh push [BUILD]   copy rockbox.v1, .rockbox/ and the theme
+#   tools/v1_rockbox.sh push [BUILD]   copy rockbox.v1 to the V1's flash over ADB
+#   tools/v1_rockbox.sh card MOUNT [BUILD]
+#                                      copy .rockbox/ and the theme to the card,
+#                                      inserted in this Mac's reader at MOUNT
 #   tools/v1_rockbox.sh run            stop HiBy, start Rockbox in the background
 #   tools/v1_rockbox.sh stop           stop Rockbox and reboot (HiBy comes back)
 #   tools/v1_rockbox.sh measure LABEL [SECONDS]
@@ -24,19 +27,43 @@ LOG=$root/work/logs/$(date +%Y%m%d)_rockbox_vs_hiby.txt
 
 sh_() { adb shell "$1" </dev/null | tr -d '\r'; }
 
+need_build() {
+  [ -f "$1/rockbox.v1" ] && [ -f "$1/rockbox.zip" ] ||
+    { echo "no rockbox.v1/rockbox.zip in $1 (rockbox/build.sh)" >&2; exit 1; }
+}
+
+# Only the program goes over ADB: it lives in internal flash, not on the card.
 push() {
   build=${1:-$root/work/rockbox/build-v1}
-  [ -f "$build/rockbox.v1" ] && [ -f "$build/rockbox.zip" ] ||
-    { echo "no rockbox.v1/rockbox.zip in $build (rockbox/build.sh)" >&2; exit 1; }
+  need_build "$build"
+  sh_ "mkdir -p ${BIN%/*}"
+  adb push "$build/rockbox.v1" "$BIN" </dev/null
+  sh_ "chmod 755 $BIN; sync; ls -la $BIN"
+}
+
+# .rockbox/ is thousands of small files. Writing them through the V1 reset
+# the card and corrupted /.rockbox on 2026-12-02 (docs/hardware.md), so copy
+# them with the card in this Mac's reader, then compare every file.
+card() {
+  mnt=${1%/} build=${2:-$root/work/rockbox/build-v1}
+  need_build "$build"
+  mount | grep -q " on $mnt (msdos" ||
+    { echo "$mnt is not a mounted FAT card" >&2; exit 1; }
+  [ -e "$mnt/.rockbox" ] &&
+    { echo "$mnt/.rockbox exists; remove it yourself first" >&2; exit 1; }
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   unzip -q "$build/rockbox.zip" -d "$stage"
   cp "$root/rockbox/theme/v1-lite.cfg" "$stage/.rockbox/config.cfg"
-  sh_ "mkdir -p ${BIN%/*}"
-  adb push "$build/rockbox.v1" "$BIN" </dev/null
-  sh_ "chmod 755 $BIN"
-  adb push "$stage/.rockbox" "$CARD/" </dev/null
-  sh_ "sync; ls -la $BIN; du -sh $CARD/.rockbox"
+  # -X: no ._ AppleDouble files for extended attributes on FAT.
+  cp -RX "$stage/.rockbox" "$mnt/"
+  sync
+  # Compare after the cache is gone, so the check reads the card, not RAM.
+  dev=$(diskutil info "$mnt" | awk -F': *' '/Device Node/ {print $2}')
+  diskutil unmount "$mnt" >/dev/null && diskutil mount "$dev" >/dev/null
+  mnt=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}')
+  diff -r "$stage/.rockbox" "$mnt/.rockbox" &&
+    echo "copied and verified: $(find "$mnt/.rockbox" -type f | wc -l | tr -d ' ') files in $mnt"
 }
 
 # Same order as tools/device/v1-usbdisk: hiby_player.sh reboots the V1 when
@@ -88,8 +115,9 @@ measure() {
 
 case "${1:-}" in
   push) push "${2:-}" ;;
+  card) [ -n "${2:-}" ] || { echo "card needs the card's mount point" >&2; exit 1; }; card "$2" "${3:-}" ;;
   run) run ;;
   stop) stop ;;
   measure) [ -n "${2:-}" ] || { echo "measure needs a label" >&2; exit 1; }; measure "$2" "${3:-30}" ;;
-  *) sed -n '5,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '5,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
