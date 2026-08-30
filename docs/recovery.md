@@ -29,9 +29,23 @@ The `ota` MTD partition (`/dev/mtd5` in `bootmode.sh`) holds a 256-byte,
 space-padded string: `ota:kernel2` selects B, anything else selects A. Read it
 with `nanddump` (`mtd_read_str ota` in `ota_utils.sh`).
 
-The slots are symmetric A/B, not "main + recovery". Each update writes the
-other slot and flips the pointer, so after one update the previous firmware is
-still intact in the other slot.
+**Revised 2026-12-01 (evening): slot B is probably a separate recovery OS.**
+The scripts alone read like symmetric A/B, but:
+
+- No binary in the 1.2 or 1.3 rootfs runs `local_ota_update.sh`. In
+  `hiby_player` the only update strings are `%s/sd_0/%s.upt` and
+  `/usr/bin/bootmode.sh Recovery`.
+- `ota_bin/` also has `network_main_os_update_recovery.sh` and
+  `network_recovery_update_main_os.sh`, and a separate `recovery_version` in
+  `/usr/data/.recovery/`.
+
+So the likely SD-update flow is: the player finds `v1.upt` → writes
+`ota:kernel2` → reboots into a **recovery OS in `kernel2`/`rootfs2`** → its
+updater writes `kernel`/`rootfs` (the main OS) and points `ota` back at
+`kernel`. That recovery OS is not in any `.upt` we have, so its checks are
+unknown, and it has not been seen running. If this is right, a bad main-OS
+image leaves recovery intact. Confirm it with `cat /proc/mtd` and by dumping
+`rootfs2` once there is a shell.
 
 ### The player's "Recovery" entry
 
@@ -116,8 +130,8 @@ Before starting:
 
 | Step | Image | Check |
 |---|---|---|
-| 1 | `work/firmware/v1.2/mod-stock/v1.upt`: unpatched repack, rootfs byte-identical to stock | The update is accepted and the player boots as before. This tests `upt_pack.py`'s container on real hardware with no functional change |
-| 2 | `work/firmware/v1.2/mod/v1.upt`: `enable-adb` | `python3 tools/probe_v1.py` shows `18d1:d002` and `adb devices` lists the V1. USB storage is expected to be missing |
+| 1 | `work/firmware/v1.3/mod-stock/v1.upt`: unpatched repack, every file byte-identical to stock 1.3 | The update is accepted and the player boots as before. This tests `upt_pack.py`'s container on real hardware with no functional change |
+| 2 | `work/firmware/v1.3/mod/v1.upt`: `enable-adb` | `python3 tools/probe_v1.py` shows `18d1:d002` and `adb devices` lists the V1. USB storage is expected to be missing |
 | 3 | On the device, over `adb shell` | Save `cat /proc/mtd`, the `ota` string, `uname -a` and `dmesg` to `docs/`. `nanddump` every MTD partition to the SD card, copy the dumps into `work/dump/`, record their sha256 here |
 | 4 | `adboff`, then `adbon` | USB storage comes back, then ADB comes back |
 | 5 | (optional) vendor `v1.upt` | Returns to stock, proving rung 1 |
@@ -131,15 +145,27 @@ other `.upt` first. `upt_pack.py` builds are not byte-reproducible at the ISO
 level (xorriso timestamps), so check the md5 against that build's
 `v1_md5.txt`, not against an older note.
 
+**Build from the firmware the device runs.** The unit runs 1.3. All builds
+are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
+
 | Build | md5 (2026-12-01) |
 |---|---|
-| `mod-stock/v1.upt` | `18c0e90ef8d918155ab950593533ad39` |
-| `mod/v1.upt` (`enable-adb`) | `ae03170742a7199121f601de7548b582` |
+| `v1.3/mod-stock/v1.upt` (unpatched, all 83 ISO files identical to stock 1.3) | `6176be1e8b70b50bef85be8182f7329c` |
+| `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` |
+
+## Attempt log
+
+- 2026-12-01: `v1.2/mod-stock/v1.upt` (md5 `18c0e90e…`, verified on the card
+  after remount) on a unit running **1.3** → **"Update failed"**; the player
+  came back. Packages built from 1.2 lack `ota_v0/ota_compatibility.in`,
+  which 1.3 added. The updater scripts are identical in 1.2 and 1.3, so the
+  main OS does not block downgrades. The likely cause is the recovery OS
+  requiring the compatibility file (not confirmed).
+- Copying through the V1's USB storage mode failed three times (see
+  `hardware.md`). Use a card reader.
 
 ## Leads
 
-- Sonix mentions an official **V1 firmware 1.3**. This repo has analysed 1.2.
-  Check whether 1.3 changes the updater or the ADB scripts before switching.
 - Sonix runs ADB together with its own USB sharing ("Live USB" over WebUSB). Its
   gadget setup shows one way to combine ADB and storage in a single composite
   gadget (`storage,adb` also appears in `hiby_player`).
