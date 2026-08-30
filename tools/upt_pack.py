@@ -6,6 +6,9 @@ owners, modes, setuid bits and file data without needing root), patched, and
 rebuilt with the stock mksquashfs parameters. Rebuilding firmware 1.2 without
 patches reproduces its rootfs byte for byte.
 
+Besides the same-length --patch edits, files can be added (--add) and removed
+(--remove), and --rockbox swaps the HiBy player for Rockbox.
+
 The kernel is copied unchanged. Both images are packed because the updater
 writes them to the inactive A/B slot together (see docs/firmware.md).
 
@@ -21,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,6 +44,21 @@ PATCHES = {
     # /usr/bin/adbon, which gives a switch to ADB from the UI.
     "usb-mode-menu": (b'{"usb_mode":0}', b'{"usb_mode":1}'),
 }
+
+# `unsquashfs -pf` writes one header line per entry, then this line, then the
+# file data; an `R` line ends with "<size> <offset into the data> 0".
+DATA_MARK = b"#\n# START OF DATA - DO NOT MODIFY\n#\n"
+
+# Directories in /usr/resource that only hiby_player reads (checked with
+# `strings` over every binary in the 1.3 rootfs, 2026-12-02).
+PLAYER_RESOURCES = ("fonts", "litegui", "str", "layout", "unicode", "hl_json", "coordinate")
+
+
+@dataclass(frozen=True)
+class Add:
+    src: Path
+    dest: str       # absolute path in the rootfs
+    mode: int
 
 
 def md5(data: bytes) -> str:
@@ -66,13 +85,83 @@ def patch_pseudo(pseudo: bytes, old: bytes, new: bytes) -> bytes:
     return pseudo.replace(old, new, 1)
 
 
-def rebuild_rootfs(stock: Path, out: Path, patches: list[str], work: Path) -> None:
+def entry_path(line: bytes) -> bytes:
+    """The path at the start of a pseudo header line ("usr/bin/x", "/" for the root)."""
+    if not line.startswith(b'"'):
+        return line.split(b" ", 1)[0]
+    path, i = bytearray(), 1          # quoted: backslash escapes the next byte
+    while line[i] != ord('"'):
+        i += line[i] == ord("\\")
+        path.append(line[i])
+        i += 1
+    return bytes(path)
+
+
+def edit_pseudo(pseudo: bytes, add: list[Add], remove: list[str]) -> bytes:
+    """Remove entries (whole trees for directories) and add files in a pseudo dump.
+
+    New file data is appended after the existing data, so every existing
+    offset stays valid. Removed files' data stays in the dump unreferenced;
+    mksquashfs only reads what a header line points at.
+    """
+    header, mark, data = pseudo.partition(DATA_MARK)
+    if not mark:
+        raise SystemExit("unsquashfs -pf output has no data marker")
+    lines = header.split(b"\n")[:-1]
+    paths = [entry_path(line) for line in lines]
+    mtime = lines[paths.index(b"/")].split()[2]
+
+    def rel(path: str) -> bytes:
+        if not path.startswith("/") or path == "/" or any(c in path for c in ' "\\\n'):
+            raise SystemExit(f"{path!r}: need an absolute path without spaces or quotes")
+        return path.strip("/").encode()
+
+    def under(path: bytes, top: bytes) -> bool:
+        return path == top or path.startswith(top + b"/")
+
+    for path in remove:
+        top = rel(path)
+        keep = [not under(p, top) for p in paths]
+        if all(keep):
+            raise SystemExit(f"--remove {path}: not in the rootfs")
+        lines = [line for line, k in zip(lines, keep) if k]
+        paths = [p for p, k in zip(paths, keep) if k]
+
+    data = bytearray(data)
+    for a in add:
+        dest = rel(a.dest)
+        if dest in paths:
+            i = paths.index(dest)
+            if lines[i].split()[1] == b"D":
+                raise SystemExit(f"--add {a.dest}: is a directory in the rootfs")
+            del lines[i], paths[i]
+        parts = dest.split(b"/")
+        for depth in range(1, len(parts)):          # create missing parent dirs
+            parent = b"/".join(parts[:depth])
+            if parent not in paths:
+                lines.append(b"%s D %s 755 0 0" % (parent, mtime))
+                paths.append(parent)
+        content = a.src.read_bytes()
+        lines.append(b"%s R %s %o 0 0 %d %d 0" % (dest, mtime, a.mode, len(content), len(data)))
+        paths.append(dest)
+        data += content
+    return b"\n".join(lines) + b"\n" + mark + bytes(data)
+
+
+def rebuild_rootfs(stock: Path, out: Path, patches: list[str], work: Path,
+                   add: list[Add] = (), remove: list[str] = ()) -> None:
+    """Rebuild `stock` into `out` with patches, then removals, then additions.
+
+    Raises SystemExit before writing `out` if an edit cannot be applied.
+    """
     pseudo_path = work / "rootfs.pseudo"
     subprocess.run(["unsquashfs", "-pf", str(pseudo_path), str(stock)],
                    check=True, capture_output=True)
     pseudo = pseudo_path.read_bytes()
     for name in patches:
         pseudo = patch_pseudo(pseudo, *PATCHES[name])
+    if add or remove:
+        pseudo = edit_pseudo(pseudo, list(add), list(remove))
     pseudo_path.write_bytes(pseudo)
     subprocess.run(["mksquashfs", "-", str(out), "-pf", str(pseudo_path), "-noappend",
                     "-quiet", "-no-progress", *squashfs_params(stock)],
@@ -137,19 +226,59 @@ def build_upt(images: dict[str, tuple[str, bytes]], out: Path, work: Path,
                     "-quiet", "-o", str(out), str(root)], check=True)
 
 
+def parse_add(spec: str) -> Add:
+    """SRC:DEST[:MODE] -> Add. MODE is octal; without it, SRC's own mode is kept."""
+    parts = spec.split(":")
+    if len(parts) not in (2, 3) or not parts[1].startswith("/"):
+        raise SystemExit(f"--add {spec}: expected SRC:/ABS/DEST[:MODE]")
+    src = Path(parts[0])
+    if not src.is_file():
+        raise SystemExit(f"--add {spec}: {src} is not a file")
+    mode = int(parts[2], 8) if len(parts) == 3 else src.stat().st_mode & 0o7777
+    return Add(src, parts[1], mode)
+
+
+def rockbox_edits(build_dir: Path) -> tuple[list[Add], list[str]]:
+    """Replace the HiBy player with Rockbox (docs/rockbox.md).
+
+    The launcher takes over /usr/bin/hiby_player.sh, which the boot script
+    S92_03_start_music_player runs. Rockbox's data (.rockbox/) goes on the
+    card, not in the rootfs.
+
+    Only the player's own resources go (~23 MB). The small files next to them
+    stay: wifi_on.sh reads /usr/resource/hostname, bt_init reads bt_name.
+    """
+    launcher = Path(__file__).resolve().parent / "device" / "v1-launcher"
+    return ([Add(build_dir / "rockbox.v1", "/usr/bin/rockbox", 0o755),
+             Add(launcher, "/usr/bin/hiby_player.sh", 0o755)],
+            ["/usr/bin/hiby_player"] + [f"/usr/resource/{d}" for d in PLAYER_RESOURCES])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stock", type=Path, help="stock v1.upt")
     ap.add_argument("out", type=Path, help="output .upt")
     ap.add_argument("--patch", action="append", default=[], choices=sorted(PATCHES))
+    ap.add_argument("--add", action="append", default=[], type=parse_add, metavar="SRC:DEST[:MODE]",
+                    help="put file SRC at DEST in the rootfs (replaces DEST if it exists)")
+    ap.add_argument("--remove", action="append", default=[], metavar="PATH",
+                    help="remove a file or a whole directory from the rootfs")
+    ap.add_argument("--rockbox", type=Path, metavar="BUILD_DIR",
+                    help="replace hiby_player with BUILD_DIR/rockbox.v1 and the launcher")
     args = ap.parse_args()
+    if args.rockbox:
+        adds, removes = rockbox_edits(args.rockbox)
+        if not adds[0].src.is_file():
+            raise SystemExit(f"{adds[0].src}: no Rockbox build there (rockbox/build.sh)")
+        args.add[:0], args.remove[:0] = adds, removes
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         stock_imgs = work / "stock"
         unpack(args.stock, stock_imgs)
         rootfs = work / "rootfs.squashfs"
-        rebuild_rootfs(stock_imgs / "rootfs.squashfs", rootfs, args.patch, work)
+        rebuild_rootfs(stock_imgs / "rootfs.squashfs", rootfs, args.patch, work,
+                       args.add, args.remove)
         extras = stock_extras(args.stock)
         build_upt({
             "kernel": ("xImage", (stock_imgs / "xImage").read_bytes()),
@@ -158,6 +287,8 @@ def main() -> int:
     out_md5 = md5(args.out.read_bytes())
     args.out.with_name(args.out.stem + "_md5.txt").write_text(f"{out_md5}  {args.out.name}\n")
     print(f"{args.out}: md5 {out_md5}, patches: {', '.join(args.patch) or 'none'}, "
+          f"added: {', '.join(a.dest for a in args.add) or 'none'}, "
+          f"removed: {', '.join(args.remove) or 'none'}, "
           f"carried over: {', '.join(sorted(extras)) or 'none'}")
     return 0
 
