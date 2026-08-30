@@ -185,7 +185,8 @@ second instead of 100 each, and the V1 no longer opens the missing
   file list was showing and the setting was at 0 dB (maximum), so the test
   said nothing.
 - ALSA prints `snd_pcm_recover) underrun occurred` 3 to 4 times per run.
-  Whether that is audible is unknown.
+  Whether that is audible is unknown. *Cause found and fixed on
+  2026-12-08: see "ALSA underrun on screen wake".*
 - `lcd-linuxfb.c` pans with `FB_ACTIVATE_NOW` instead of `FB_ACTIVATE_VBL`.
   This change was found in the tree on 2026-12-07 with no note of who made
   it or why. Every build tested since has it; it is in patch 0004.
@@ -251,6 +252,9 @@ A text-only theme written for this repo, now the default of
   directories, so the theme is an unlikely cause.
 - Not yet checked: the USB screen, the quick screen, pop-up menus and
   plugins.
+- Now Playing redone on 2026-12-08 after feedback that it looked generic
+  (`rockbox/README.md`, "Mono"). The new `v1-mono.wps` was written to the
+  card at 13:33 (one file, md5 checked) and showed after a reboot.
 
 ## "Dir buffer is full!", fixed 2026-12-08
 
@@ -270,3 +274,68 @@ Reported by the owner on 2026-12-08: the message came up all the time.
   from boot. Not checked: scrolling to the last file.
 - The screen still stays black for about 20 s after Rockbox starts (seen on
   both boots after the change), so that delay is not caused by this limit.
+
+## ALSA underrun on screen wake, fixed 2026-12-08 (patch 0005, flashed)
+
+**Confirmed cause.** The underruns came from waking the screen, nothing
+else:
+
+| Check on the V1, 2026-12-08 | Underruns |
+|---|---|
+| 2 min of FLAC, nothing touched | 0 |
+| Pause/resume, hold-power off and on, 5 keys with the screen lit | 0 |
+| First key after the backlight timed out | 4/4, about 0.27 s after the key |
+
+- `tempotecv1.h` includes `hibylinux.h`, which defines `HAVE_LCD_ENABLE`. So
+  each wake runs `lcd_enable(true)`, which calls `ioctl(FBIOBLANK, UNBLANK)`
+  on the main thread.
+- The kernel takes 241.5 ms for that (6/6 runs; stack
+  `jzfb_blank` → `st7789_8080_8bit_power_on`). Writing `0` to
+  `/sys/class/graphics/fb0/blank` takes the same, from blank 1 or 4.
+  Blanking takes 13–38 ms.
+- The main thread also refills ALSA from its SIGIO handler, and the ALSA
+  buffer holds 85 ms (4096 frames at 48 kHz).
+- A pan issued during the unblank waits for it (243–258 ms). A normal pan
+  takes 16.8 ms (it waits for the panel frame).
+
+**Fix:** `BACKLIGHT_ASYNC_BLANK` (in `tempotecv1.h`;
+`target/hosted/backlight-unix.c`, `lcd-linuxfb.c`).
+
+- The main thread only records the blank and PWM state it wants.
+- A detached thread with all signals blocked writes `fb0/blank` and the
+  PWM. Going dark: PWM first. Lighting up: unblank, pan, then PWM.
+- `lcd_enable()` no longer calls `FBIOBLANK`; `redraw()` skips its pan
+  while the unblank runs, and the helper pans once it is done.
+
+**Checked on the V1 (build run from `/tmp`, 2026-12-08):**
+
+- 3 wakes after the backlight timeout: 0 underruns (before: 3/3 with the
+  same script). 3 keys with the screen lit: 0.
+- The backlight came back on after each wake.
+- During a wake the helper thread sits in `jzfb_blank`; the main thread is
+  never in D state (`work/tools/wchanlog`).
+
+**Not checked yet:**
+
+- With eyes on the screen: that the first frame after a wake is right and
+  nothing flashes. Only the framebuffer memory was read.
+- Changing the brightness setting while the screen wakes.
+
+**Flashed 2026-12-08, 13:32,** as in `docs/recovery.md` ("Updating without
+the player"): `work/firmware/v1.3/mod-rockbox-async/v1.upt` (md5
+`e78f4345…`), packed with `--patch enable-adb --patch fast-boot --rockbox
+work/rockbox/build-v1` from patches 0001–0005 (they rebuild the exact
+`work/rockbox` tree). Battery 92 %, charging. The md5 read back from the
+card matched before the rename. Back in Rockbox about 35 s after the
+reboot. Checked after boot: `/usr/bin/rockbox` md5 `c15aa055…` matches
+the build tested from `/tmp`; the launcher matches; the boot flag reads
+`ota:kernel`; 3 threads (main, tick, backlight helper); no `I/O error` in
+`dmesg`. Underruns were not measured again on the flashed copy: the
+flashed Rockbox's output is not logged, and the binary is the one tested.
+
+**Wrong turns, for the record:** moving only the sysfs write to the helper
+changed nothing (3/3 underruns), because the ioctl in `lcd_enable()` ran
+first. The second try also left the backlight dark after some wakes; the
+likely cause (not proven) is the ioctl changing the blank state behind the
+helper's back. Not seen again once the ioctl was removed.
+

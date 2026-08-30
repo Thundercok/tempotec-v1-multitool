@@ -96,18 +96,20 @@ No skins, backdrop or album art, so little is loaded or drawn. Plain lists in
 
 ### Mono (`theme/v1-mono.wps`, `.sbs`, `.cfg`)
 
-Written for this repo on 2026-12-08. Text and one accent colour on black,
-with no album art and no bitmaps, so a track change decodes nothing extra.
+Written for this repo on 2026-12-08. Text on black, one accent colour (the
+list selection bar), with no album art and no bitmaps, so a track change decodes nothing extra.
 
-- Now Playing: a strip with play state, volume, clock and battery; playlist
-  position, shuffle and repeat; title, artist and album in 18-Fixed (it
-  covers CJK and Vietnamese); elapsed and remaining time, a flat bar, codec,
-  bitrate and sample rate; the next track at the bottom.
+- Now Playing (redone 2026-12-08 after feedback that it looked generic):
+  clock and battery at the top, "paused" between them only while paused;
+  title and artist; a thin bar with elapsed time and length. One font
+  (18-Fixed, it covers CJK and Vietnamese), one text colour, no labels.
+  Seen on the V1 the same day, playing and paused, with the file
+  bind-mounted from `/tmp`. On the card since 13:33 the same day.
 - Other screens: a 22-pixel strip with the screen title on the left and the
   clock and battery on the right; lists start under it, with a thin
   scrollbar and a muted blue selection bar.
-- Fonts: 18-Fixed (built by `build.sh`), 12-Adobe-Helvetica-Bold and
-  18-Adobe-Helvetica (both in `rockbox.zip`).
+- Fonts: 18-Fixed (built by `build.sh`); the `.sbs` also uses
+  12-Adobe-Helvetica-Bold (in `rockbox.zip`).
 
 Checked on the V1 on 2026-12-08, with the files bind-mounted over the
 card's so nothing was written to it: Now Playing, the main menu, the file
