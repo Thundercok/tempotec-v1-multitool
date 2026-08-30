@@ -1,9 +1,24 @@
 #include "input.h"
 
+action_t power_release(long held_ms)
+{
+    return held_ms >= POWER_HOLD_MS ? ACT_BACK : ACT_POWER;
+}
+
 #ifdef PLAYER_DEVICE
 #include <fcntl.h>
 #include <linux/input.h>
+#include <time.h>
 #include <unistd.h>
+
+static long now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static long power_down = -1;         /* when POWER went down, -1 if not held */
 
 /* Key codes as the V1 reports them (docs/hardware.md, 2026-12-02):
  * event0 "md-gpio-keys" (power, previous), event2 "jz adc keyboard"
@@ -45,7 +60,6 @@ static action_t map_key(unsigned code, int *repeatable)
     case KEY_PLAYPAUSE:    return ACT_PLAYPAUSE;
     case KEY_NEXTSONG:     *repeatable = 1; return ACT_NEXT;
     case KEY_PREVIOUSSONG: *repeatable = 1; return ACT_PREV;
-    case KEY_POWER:        return ACT_BACK;
     case KEY_VOLUMEUP:     *repeatable = 1; return ACT_VOL_UP;
     case KEY_VOLUMEDOWN:   *repeatable = 1; return ACT_VOL_DOWN;
     default:               return ACT_NONE;
@@ -59,6 +73,17 @@ int input_read(action_t *act)
         while (read(fds[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
             if (ev.type != EV_KEY)
                 continue;
+            if (ev.code == KEY_POWER) {
+                if (ev.value == 1) {
+                    power_down = now_ms();
+                } else if (ev.value == 0 && power_down >= 0) {
+                    long held = now_ms() - power_down;
+                    power_down = -1;
+                    *act = power_release(held);
+                    return 1;
+                }
+                continue;
+            }
             int repeatable;
             action_t a = map_key(ev.code, &repeatable);
             if (a == ACT_NONE)

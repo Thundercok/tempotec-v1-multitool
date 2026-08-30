@@ -9,6 +9,9 @@
 int gfx_open_device(const char *path);   /* device build only */
 int gfx_open_memory(int w, int h);       /* host tests: draws into RAM */
 void gfx_close(void);
+/* Shows the drawn frame on the panel. The panel only updates on a pan (as
+ * Rockbox does); drawing alone leaves the old picture on screen. */
+void gfx_present(void);
 
 int gfx_width(void);
 int gfx_height(void);

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "backlight.h"
 #include "engine.h"
 #include "gfx.h"
 #include "library.h"
@@ -34,6 +35,7 @@ static char pdir[LIB_PATH];
 
 static mode_t_ mode = MODE_BROWSE;
 static int dirty = 1;
+static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
 
 static void colours(void)
 {
@@ -215,6 +217,20 @@ void ui_init(const char *r)
 
 void ui_action(action_t a)
 {
+    if (!screen_on) {
+        /* Any key wakes the screen. Power only wakes; the other keys also act. */
+        screen_on = 1;
+        backlight_set(1);
+        dirty = 1;
+        if (a == ACT_POWER)
+            return;
+    } else if (a == ACT_POWER && mode == MODE_NOW) {
+        screen_on = 0;
+        backlight_set(0);
+        return;
+    }
+    if (a == ACT_POWER)
+        a = ACT_BACK;
     if (mode == MODE_BROWSE)
         browse_action(a);
     else
@@ -231,7 +247,7 @@ void ui_track_finished(void)
 
 int ui_wants_draw(void)
 {
-    return dirty || mode == MODE_NOW;
+    return screen_on && (dirty || mode == MODE_NOW);
 }
 
 /* Fits `s` into `chars` characters, ending in ".." if cut. */
@@ -361,6 +377,8 @@ static void draw_now(void)
 
 void ui_draw(void)
 {
+    if (!screen_on)
+        return;
     if (mode == MODE_BROWSE)
         draw_browse();
     else
