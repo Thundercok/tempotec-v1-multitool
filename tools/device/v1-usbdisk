@@ -1,0 +1,131 @@
+#!/bin/sh
+# Runs ON THE V1 (enable-adb firmware). Export the microSD card over USB while
+# ADB stays up, by adding a mass-storage function to S440adb's gadget
+# (`adb_demo`): one USB device with two interfaces, ADB and a disk.
+#
+# The player's own Storage mode cannot do this: it builds a separate gadget
+# (`android0`) and cannot bind it while ADB holds the only UDC (docs/recovery.md).
+#
+#   v1-usbdisk on      unmount the card on the V1, export it to the host
+#   v1-usbdisk off     stop exporting, mount the card on the V1 again
+#   v1-usbdisk status
+#
+# Rebinding the UDC drops the current adb connection, so `on`/`off` detach
+# and log to /tmp/v1-usbdisk.log. Use tools/v1_disk.sh on the host, which
+# ejects the disk on the host before `off`.
+G=/sys/kernel/config/usb_gadget/adb_demo
+F=$G/functions/mass_storage.0
+DEV=/dev/mmcblk0
+PART=/dev/mmcblk0p1
+MNT=/usr/data/mnt/sd_0
+# Options the firmware itself mounts the card with (seen in /proc/mounts).
+OPTS=rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro
+LOG=/tmp/v1-usbdisk.log
+
+STOPPED=/tmp/v1-usbdisk.player-stopped
+
+mounted() { grep -q "^$PART $MNT " /proc/mounts; }
+exported() { [ -d $F ] && [ -n "$(cat $F/lun.0/file)" ]; }
+
+# hiby_player keeps .temp/most_played.db open on the card, so the card cannot
+# be unmounted while it runs. Its wrapper, hiby_player.sh, reboots the V1 when
+# the player exits, so stop the wrapper first, then the player (SQLite's
+# journal makes SIGTERM safe for the DB). The UI is off while exported.
+stop_player() {
+  pid=$(pidof hiby_player) || return 0
+  ppid=$(awk '/^PPid/{print $2}' /proc/$pid/status)
+  # Kill exactly the player's parent, and only if it is the wrapper.
+  case "$(tr '\0' ' ' < /proc/$ppid/cmdline)" in
+    *hiby_player.sh*) kill $ppid ;;
+    *) echo "player's parent is not hiby_player.sh, not stopping it"; return 1 ;;
+  esac
+  sleep 1
+  # Still alive, it would reboot the V1 once the player exits.
+  [ -d /proc/$ppid ] && { echo "hiby_player.sh did not exit, not stopping the player"; return 1; }
+  killall hiby_player
+  for i in 1 2 3 4 5; do sleep 1; pidof hiby_player >/dev/null || break; done
+  pidof hiby_player >/dev/null && killall -9 hiby_player && sleep 1
+  touch $STOPPED
+}
+
+start_player() {
+  [ -f $STOPPED ] || return 0
+  rm -f $STOPPED
+  setsid /usr/bin/hiby_player.sh </dev/null >/dev/null 2>&1 &
+}
+
+# Give the card back to the V1 after a failed `on`.
+restore() {
+  mounted || mount -t vfat -o $OPTS $PART $MNT
+  start_player
+}
+
+# Unbind, then let adbd rebind (it does so on its own when FunctionFS sees the
+# disconnect). Bind ourselves only if it has not happened after a few seconds.
+rebind() {
+  udc=$(ls /sys/class/udc/)
+  # ENODEV here just means the kernel already unbound it (unlinking a
+  # function from a bound config does that).
+  echo "" > $G/UDC 2>/dev/null
+  for i in 1 2 3 4 5; do
+    sleep 1
+    [ -n "$(cat $G/UDC)" ] && return 0
+  done
+  echo $udc > $G/UDC
+}
+
+do_on() {
+  [ -d $G ] || { echo "no adb_demo gadget: is this the enable-adb firmware?"; exit 1; }
+  exported && { echo "already exported"; exit 0; }
+  sync
+  if mounted; then
+    stop_player || exit 1
+    umount $MNT || { echo "card still busy on the V1, not exporting"; restore; exit 1; }
+  fi
+  mkdir -p $F
+  echo 1 > $F/lun.0/removable
+  echo 0 > $F/lun.0/ro
+  echo $DEV > $F/lun.0/file || { echo "could not set the LUN"; restore; exit 1; }
+  [ -e $G/configs/c.1/mass_storage.0 ] || ln -s $F $G/configs/c.1/
+  rebind
+  echo "on: $DEV exported, UDC=$(cat $G/UDC)"
+}
+
+do_off() {
+  if [ -d $F ]; then
+    echo "" > $F/lun.0/file
+    rm -f $G/configs/c.1/mass_storage.0
+    rmdir $F
+    rebind
+  fi
+  mounted || mount -t vfat -o $OPTS $PART $MNT
+  mounted || { echo "off: card NOT mounted, player left stopped"; exit 1; }
+  echo "off: card mounted on the V1 again"
+  start_player
+}
+
+case "$1" in
+  on|off)
+    if [ "$2" != "--detached" ]; then
+      # Survive the adb connection dropping: new session, short delay so that
+      # `adb shell` can return before the UDC is rebound.
+      setsid sh "$0" "$1" --detached </dev/null >$LOG 2>&1 &
+      sleep 1
+      echo "started, log in $LOG"
+      exit 0
+    fi
+    sleep 2
+    date
+    if [ "$1" = on ]; then do_on; else do_off; fi
+    ;;
+  status)
+    # The host ejecting a removable LUN clears lun.0/file, so the function
+    # can still be there with nothing exported.
+    if exported; then echo "exported: $(cat $F/lun.0/file)"
+    elif [ -d $F ]; then echo "not exported (empty mass_storage function left, 'off' removes it)"
+    else echo "not exported"; fi
+    mounted && echo "card mounted on the V1 at $MNT" || echo "card not mounted on the V1"
+    ;;
+  *)
+    echo "usage: $0 on|off|status"; exit 1 ;;
+esac
