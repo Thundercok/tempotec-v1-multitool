@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include "dr_flac.h"
 #include "minimp3.h"
@@ -26,8 +27,8 @@ struct dec {
     int16_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; /* one decoded frame */
     size_t pcm_len;       /* int16 values in pcm */
     size_t pcm_pos;       /* next int16 to hand out */
-    long data_start;      /* first byte after the ID3v2 tag */
-    long file_size;
+    off_t data_start;     /* first byte after the ID3v2 tag */
+    off_t file_size;
     unsigned kbps;        /* bitrate of the first frame; length and seek estimate */
 };
 
@@ -94,11 +95,11 @@ static int open_mp3(dec_t *d, const char *path)
      * length and seek estimates. */
     unsigned char h[10];
     if (fread(h, 1, 10, d->fp) == 10 && memcmp(h, "ID3", 3) == 0)
-        d->data_start = 10 + ((long)(h[6] & 0x7F) << 21 | (long)(h[7] & 0x7F) << 14 |
-                              (long)(h[8] & 0x7F) << 7 | (long)(h[9] & 0x7F));
-    fseek(d->fp, 0, SEEK_END);
-    d->file_size = ftell(d->fp);
-    fseek(d->fp, 0, SEEK_SET);
+        d->data_start = 10 + ((off_t)(h[6] & 0x7F) << 21 | (off_t)(h[7] & 0x7F) << 14 |
+                              (off_t)(h[8] & 0x7F) << 7 | (off_t)(h[9] & 0x7F));
+    fseeko(d->fp, 0, SEEK_END);
+    d->file_size = ftello(d->fp);
+    fseeko(d->fp, 0, SEEK_SET);
     mp3dec_init(&d->mp3);
     /* Read the first frame so the rate and channel count are known up front. */
     if (next_mp3_frame(d) != 1 || d->rate == 0)
@@ -106,9 +107,34 @@ static int open_mp3(dec_t *d, const char *path)
     return 0;
 }
 
+/* dr_flac's own file callbacks use ftell, which fails past 2 GiB on the
+ * 32-bit V1 (a 2.5 GB FLAC would not open). These use 64-bit offsets. */
+static size_t flac_read(void *f, void *buf, size_t n)
+{
+    return fread(buf, 1, n, (FILE *)f);
+}
+
+static drflac_bool32 flac_seek(void *f, int off, drflac_seek_origin origin)
+{
+    int whence = origin == DRFLAC_SEEK_CUR ? SEEK_CUR : origin == DRFLAC_SEEK_END ? SEEK_END : SEEK_SET;
+    return fseeko((FILE *)f, (off_t)off, whence) == 0;
+}
+
+static drflac_bool32 flac_tell(void *f, drflac_int64 *pos)
+{
+    off_t p = ftello((FILE *)f);
+    if (p < 0)
+        return DRFLAC_FALSE;
+    *pos = (drflac_int64)p;
+    return DRFLAC_TRUE;
+}
+
 static int open_flac(dec_t *d, const char *path)
 {
-    d->flac = drflac_open_file(path, NULL);
+    d->fp = fopen(path, "rb");
+    if (!d->fp)
+        return -1;
+    d->flac = drflac_open(flac_read, flac_seek, flac_tell, d->fp, NULL);
     if (!d->flac)
         return -1;
     d->rate = d->flac->sampleRate;
@@ -179,9 +205,9 @@ unsigned long long dec_seek(dec_t *d, unsigned long long frame)
         return (unsigned long long)-1;
     if (frame >= len)
         frame = len - 1;
-    long off = d->data_start + (long)((double)frame / (double)len *
-                                      (double)(d->file_size - d->data_start));
-    if (fseek(d->fp, off, SEEK_SET) != 0)
+    off_t off = d->data_start + (off_t)((double)frame / (double)len *
+                                        (double)(d->file_size - d->data_start));
+    if (fseeko(d->fp, off, SEEK_SET) != 0)
         return (unsigned long long)-1;
     d->in_len = d->in_pos = 0;
     d->in_eof = 0;

@@ -8,7 +8,9 @@
 
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
-CPPFLAGS += -Isrc -Ithird_party
+# 64-bit file offsets: stat and fopen fail on files over 2 GiB otherwise
+# (32-bit V1; a 2.5 GB FLAC was missing from the library).
+CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
