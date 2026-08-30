@@ -115,8 +115,14 @@ Conflicts, read from the scripts:
   so **USB storage and USB DAC are expected not to work while ADB is up**.
 - The vendor's own switches, `/usr/bin/adbon` and `/usr/bin/adboff`, treat the
   two as exclusive. `adbon` stops storage and starts ADB, and `adboff` does the
-  reverse. `hiby_player` also contains `adb.dlg` / `vg_dialog_adb`, so a hidden
-  stock ADB toggle may exist (not found yet).
+  reverse. Tested 2026-12-01, see "Step 4" below: `adboff` works but is
+  unsafe, `adbon` failed.
+- **The player's own switch is System settings > "USB device mode"**
+  (Storage / Audio / **Dock**; Dock = ADB, the player calls `adbon`/`adboff`
+  itself). The V1 hides this menu: `usr/resource/set_functions.json`, the
+  player's per-model menu list, has `{"usb_mode":0}`. The visible "USB working
+  mode" menu is a different setting (Device / OTG = USB device or host). Patch
+  `usb-mode-menu` flips the flag.
 - `/usr/data/disableadb` stops `S440adb` from starting. It is on the
   `userdata` partition, so it survives firmware updates.
 
@@ -132,8 +138,8 @@ From cheapest to most invasive:
    `v1_md5.txt` to the card root with a card reader, put the card back, and run
    the player's firmware update. The new firmware lands in the other slot. This
    works as long as the player UI starts. Sonix documents the same restore path.
-2. **ADB shell** (on the `enable-adb` build): `adboff` brings back USB storage.
-   Flip slots with
+2. **ADB shell** (on the `enable-adb` build). Don't use `adboff` for storage
+   (see "Step 4"). Flip slots with
    `flash_erase /dev/mtd5 0 1; printf "%-256s" ota:kernel | nandwrite -s 0 -p /dev/mtd5 -`
    (or `ota:kernel2`). **Check that `mtd5` is named `ota` in `/proc/mtd` first.**
 3. **Player "Recovery" entry**: selects slot B (see above). Its location in the
@@ -199,6 +205,7 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 |---|---|
 | `v1.3/mod-stock/v1.upt` (unpatched, all 83 ISO files identical to stock 1.3) | `6176be1e8b70b50bef85be8182f7329c` |
 | `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` |
+| `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`) | `4b389fb01c152646e0b5717368e95769` |
 
 ## Attempt log
 
@@ -217,6 +224,28 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   `adb shell` gives `uid=0(root)`. This proves the SD updater writes our rootfs.
 - Copying through the V1's USB storage mode failed three times (see
   `hardware.md`). Use a card reader.
+
+### Step 4: `adboff` / `adbon`, 2026-12-01
+
+- Run from `adb shell` directly, `adboff` killed its own shell partway
+  through: `S440adb stop` ran, storage never started, and the V1 dropped off
+  USB until a reboot. Detach it (`setsid sh -c "sleep 2; adboff"`) so the
+  shell can return first.
+- Detached, `adboff` works: the Mac sees the **whole card** (`/dev/mmcblk0`)
+  as `File-Stor Gadget` (124.8 GB). **Unsafe**: the player still has
+  `mmcblk0p1` mounted rw at `/usr/data/mnt/sd_0`, so the card is mounted on
+  two hosts at once. The player's own Storage mode (`V1 U-DISK`) unmounts
+  first and exports `mmcblk0p1`.
+- `adbon` 30 s later did not bring ADB back. Its log is in
+  `/usr/data/adbtest.log` (not read yet).
+- After that, every boot came up in the player's Storage mode
+  (`22e1:0101`, now with strings `TempoTec`/`V1`/`TempoTec V1`), with or
+  without the cable at boot, so it is not a boot race. Something persistent
+  in `/usr/data` changed; most likely the player's saved USB mode, which it
+  reapplies at boot by calling `adboff`. Not confirmed, because there was no
+  shell left to look.
+- Way back without a shell: flash `v1.3/mod-usbmode/v1.upt` (`enable-adb` +
+  `usb-mode-menu`) and pick "Dock" in the menu it reveals.
 
 ## Leads
 

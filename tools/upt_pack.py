@@ -29,9 +29,16 @@ from upt_unpack import unpack  # noqa: E402
 CHUNK = 512 * 1024
 SQUASHFS_COMP = {1: "gzip", 2: "lzma", 3: "lzo", 4: "xz", 5: "lz4", 6: "zstd"}
 
-# Same-length renames keep the pseudo file's data offsets valid.
+# Each patch is a same-length byte replacement in the `unsquashfs -pf` dump
+# (header lines and file data together), so its data offsets stay valid. The
+# old bytes must occur exactly once in the whole dump.
 PATCHES = {
-    "enable-adb": ("etc/init.d/T90adb", "etc/init.d/S90adb"),
+    # rcS only runs S??* scripts, so this starts ADB at boot.
+    "enable-adb": (b"\netc/init.d/T90adb R ", b"\netc/init.d/S90adb R "),
+    # set_functions.json is the player's per-model menu list. The V1 hides
+    # System settings > "USB device mode" (Storage / Audio / Dock); Dock runs
+    # /usr/bin/adbon, which gives a switch to ADB from the UI.
+    "usb-mode-menu": (b'{"usb_mode":0}', b'{"usb_mode":1}'),
 }
 
 
@@ -50,14 +57,13 @@ def squashfs_params(img: Path) -> list[str]:
             "-no-tailends", "-mkfs-time", str(mkfs_time)]
 
 
-def patch_pseudo(pseudo: bytes, old: str, new: str) -> bytes:
-    """Rename one regular file in an `unsquashfs -pf` dump (header line only)."""
+def patch_pseudo(pseudo: bytes, old: bytes, new: bytes) -> bytes:
+    """Replace one unique byte string in an `unsquashfs -pf` dump."""
     if len(old) != len(new):
-        raise ValueError("renames must keep the path length")
-    needle = f"\n{old} R ".encode()
-    if pseudo.count(needle) != 1:
-        raise SystemExit(f"expected exactly one pseudo entry for {old}")
-    return pseudo.replace(needle, f"\n{new} R ".encode(), 1)
+        raise ValueError("patches must keep the length")
+    if (n := pseudo.count(old)) != 1:
+        raise SystemExit(f"expected {old!r} exactly once in the rootfs dump, found {n}")
+    return pseudo.replace(old, new, 1)
 
 
 def rebuild_rootfs(stock: Path, out: Path, patches: list[str], work: Path) -> None:
