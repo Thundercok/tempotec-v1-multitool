@@ -21,6 +21,12 @@ ffmpeg -v error -f lavfi -i "sine=frequency=660:duration=5:sample_rate=44100" \
 lame -s 44.1 -b 192 -q 2 --id3v2-only --tt "Tone E660" --ta "Test Band" "$tmp/tone.wav" "$card/Album One/02 Tone.mp3" 2>/dev/null
 ffmpeg -v error -f lavfi -i "sine=frequency=330:duration=5:sample_rate=44100" \
     -ac 2 -c:a flac "$card/Album Two/Long Name Track That Goes On And On.flac"
+mkdir -p "$card/Sơn Tùng M-TP"
+ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=5:sample_rate=44100" \
+    -ac 2 -c:a flac -metadata title="Nơi này có anh (Acoustic Version)" -metadata artist="Sơn Tùng M-TP" \
+    -metadata album="m-tp M-TP" "$card/Sơn Tùng M-TP/01 Nơi này có anh.flac"
+# A decomposed (NFD) name, as macOS writes them.
+cp "$card/Album Two/Long Name Track That Goes On And On.flac" "$card/Sơn Tùng M-TP/$(printf '02 Ca\314\201i gi\314\200 thi\314\200 t.flac')"
 echo "not music" > "$card/readme.txt"
 
 status=0

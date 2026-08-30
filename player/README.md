@@ -16,6 +16,81 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   timeout (screen off is manual only), gapless
   MP3 (about 0.05 s of padding), headphone-unplug pause (see `docs/hardware.md`).
 
+## 2026-12-09: restarts during playback, DAC setup
+
+- **Cause (likely, not proven):** the DAC's `Output Port Switch` boots at 0.
+  Rockbox sets 2 (headset) before playing; its comment says a HiBy R3 Pro II
+  crashes on playback without it. The player never set it.
+- **Fix:** `audio_init()` sets `Output Port Switch`=2, `Mute Output` off,
+  `DOP_EN` off at start and again before each PCM open.
+- **Volume is now the DAC's** (`Left/Right Playback Volume`, 0.5 dB steps of
+  attenuation, 0 = full level). Step N of 20 = -(20-N)*3 dB; 0 mutes. Samples
+  are no longer scaled. ALSA reads these back as 0 always; register reads
+  (`work/tools/csreg`, read only) show the writes land (0x5a at step 5).
+- **Confirmed on the V1 (2026-12-09, by ADB):** a quiet tone and both test
+  files played about 2 min, track 1 advanced to 2, no restart; after reboot the
+  launcher starts the player on the card and the port reads 2.
+- **Not yet confirmed:** sound heard by the owner, real FLACs from the card,
+  the buttons, a long session.
+- **Start-up:** the player reopens the folder of the last track played
+  (`/usr/data/player/last`), cursor on it. Playback waits for Play.
+
+## 2026-12-09: Reload look (replaces Mono)
+
+- Ported from the owner's theme prototype (origin/main 83e490b,
+  `src/components/V1CanvasScreen.tsx`, preset "reload"): cobalt/sky palette,
+  slanted ribbon headers, Galmuri pixel font at native sizes (11 Bold, 11,
+  9, 7), 18-Fixed as fallback for characters Galmuri lacks.
+- Library: ribbon header with folder name, clock, battery icon; count bar
+  ("N FOLDERS · N TRACKS", cursor/total); 46-pixel two-line rows (files
+  named "Artist - Title" split in two, tags are not read for lists); mini
+  Now Playing bar with progress while a track is loaded (5 rows then).
+- Now Playing: stage box (track N/M, kbps, codec and rate, elapsed/total),
+  title and artist, progress with needle, prev / play-pause / next deck,
+  NEXT track and volume footer.
+- Left out because the player lacks them: shuffle, repeat, filters,
+  visualiser.
+- Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
+
+## 2026-12-09: Home, favourites, settings, seek, resume
+
+- Home (Back at the card root): Now Playing card and six tiles: Library,
+  Now Playing, Favourites, Playback, Display, System.
+- Favourites: hold Play (0.7 s) on a track in the library or in Now
+  Playing to add or remove it. Saved in `/usr/data/player/favorites`.
+  Play acts on release now, so a hold can mean something else.
+- Playback: shuffle, repeat (off / all / one), sleep timer (15-90 min,
+  pauses), resume position (saved every 30 s, on pause and on exit).
+- Display: screen timeout (15 s to never), brightness (6 levels).
+- System: battery, card free space, volume, favourites, build date.
+- Now Playing: press Next/Prev skips (after 0.42 s); hold seeks
+  (3, then 8, then 20 s steps). Header flags SHUF / REP / FAV.
+- Volume keys work on every screen.
+- Host tests cover all of this (46 checks). On the V1: only that the
+  build runs and draws. Keys for the new screens not yet tried there.
+
+## 2026-12-09: Mono look
+
+- The owner rejected an anti-aliased redesign (DejaVu Sans, album tile,
+  rounded shapes) the same night as "even uglier". Replaced by a 1:1 copy of
+  the Rockbox Mono theme (`rockbox/theme/v1-mono.*`): same positions,
+  colours and bitmap fonts (18-Fixed, Helvetica Bold 12 and 35, from
+  `work/rockbox/fonts`, made into `src/font_data.c` by `tools/gen_font.py`).
+- Browser: 22-pixel strip (folder name; clock and battery, or the volume for
+  1.5 s after a volume key), amber selection bar, 13 rows, thin scroll bar.
+- Now Playing: clock / "paused" / battery, "Track N of M", big elapsed time,
+  title and artist, codec, rate and bitrate, amber progress, volume in dB.
+- Text: UTF-8, Vietnamese and CJK (18-Fixed has 31,441 glyphs); decomposed
+  macOS names (accents, Hangul) are composed. Tags are UTF-8; album is read.
+- Play on the track that is playing shows Now Playing (no restart).
+- Holding Next/Prev repeats and speeds up (1, 3, 8, 25 rows); a press at
+  either end wraps. Held skip in Now Playing does nothing.
+- Folder cap 512 -> 4096 (`Music/` has 2171 files). Binary 1.6 MB, RSS 4 MB.
+- Fixes: the screen timeout counted from boot (a late start stayed dark);
+  the backlight is turned on at start.
+- **Confirmed on the V1 (by ADB, 2026-12-09):** browser and Now Playing draw
+  as above with real files. **Not confirmed:** the keys and hold-to-scroll.
+
 ## Buttons
 
 | Key | Browser | Now Playing |
@@ -30,7 +105,7 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 
 - `src/decode.c`, `src/vendor_impl.c`: FLAC and MP3 (`third_party/`, see its README)
 - `src/engine.c`: playback thread; `src/audio.c`: ALSA (device) or paced stub (host)
-- `src/gfx.c`, `src/font5x7.c`: framebuffer (`/dev/fb0`, RGB565) and a 5x7 font
+- `src/gfx.c`, `src/font_data.c`: framebuffer (`/dev/fb0`, RGB565) and bitmap fonts
 - `src/input.c`: evdev keys on `event0`, `event2`, `event3` (`docs/hardware.md`)
 - `src/ui.c`: browser and Now Playing; `src/library.c`: folder listing
 

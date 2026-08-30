@@ -8,16 +8,29 @@
 #define MAX_BLOCK (64 * 1024)     /* tag data larger than this is skipped */
 #define MAX_ID3 (256 * 1024)
 
-/* Appends one character to out, keeping it printable ASCII or '?'. */
-static void put_char(char *out, size_t size, size_t *n, unsigned c)
+/* Appends code point c to out as UTF-8, if it fits whole. Control
+ * characters become spaces. */
+static void put_cp(char *out, size_t size, size_t *n, unsigned c)
 {
-    if (*n + 1 >= size)
+    unsigned char u[4];
+    size_t k;
+    if (c < 32 || c == 127)
+        c = ' ';
+    if (c >= 0xD800 && c <= 0xDFFF)
+        c = '?';
+    if (c < 0x80) { u[0] = (unsigned char)c; k = 1; }
+    else if (c < 0x800) { u[0] = 0xC0 | c >> 6; u[1] = 0x80 | (c & 0x3F); k = 2; }
+    else if (c < 0x10000) { u[0] = 0xE0 | c >> 12; u[1] = 0x80 | ((c >> 6) & 0x3F); u[2] = 0x80 | (c & 0x3F); k = 3; }
+    else if (c < 0x110000) { u[0] = 0xF0 | c >> 18; u[1] = 0x80 | ((c >> 12) & 0x3F); u[2] = 0x80 | ((c >> 6) & 0x3F); u[3] = 0x80 | (c & 0x3F); k = 4; }
+    else { u[0] = '?'; k = 1; }
+    if (*n + k + 1 > size)
         return;
-    out[(*n)++] = (c >= 32 && c <= 126) ? (char)c : '?';
+    memcpy(out + *n, u, k);
+    *n += k;
     out[*n] = '\0';
 }
 
-/* Decodes an ID3 text payload (encoding byte already removed). */
+/* Decodes an ID3 text payload (encoding byte already removed) into UTF-8. */
 static void decode_text(char *out, size_t size, const unsigned char *p, size_t len, int enc)
 {
     size_t n = 0;
@@ -32,26 +45,40 @@ static void decode_text(char *out, size_t size, const unsigned char *p, size_t l
             unsigned u = be ? (p[i] << 8 | p[i + 1]) : (p[i + 1] << 8 | p[i]);
             if (u == 0)
                 break;
-            put_char(out, size, &n, u < 128 ? u : '?');
+            if (u >= 0xD800 && u <= 0xDBFF && i + 3 < len) {   /* surrogate pair */
+                unsigned lo = be ? (p[i + 2] << 8 | p[i + 3]) : (p[i + 3] << 8 | p[i + 2]);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 2;
+                }
+            }
+            put_cp(out, size, &n, u);
         }
-    } else {
-        /* 0 = ISO-8859-1, 3 = UTF-8. Bytes >= 128 are one character each in
-         * Latin-1; in UTF-8 a sequence is one character, so skip its tail. */
-        int utf8 = enc == 3;
-        for (size_t i = 0; i < len; i++) {
-            unsigned c = p[i];
-            if (c == 0)
-                break;
-            if (c < 128) {
-                put_char(out, size, &n, c);
-            } else if (utf8) {
-                if (c >= 0xC0)
-                    put_char(out, size, &n, '?');
-                /* continuation bytes 0x80..0xBF add nothing */
+    } else if (enc == 3) {
+        /* UTF-8: copy valid sequences, '?' for broken bytes. */
+        size_t i = 0;
+        while (i < len && p[i]) {
+            unsigned c = p[i], k = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 :
+                                               (c & 0xF8) == 0xF0 ? 4 : 0;
+            unsigned cp = k == 1 ? c : k == 2 ? (c & 0x1F) : k == 3 ? (c & 0x0F) : (c & 0x07);
+            int ok = k > 0 && i + k <= len;
+            for (unsigned j = 1; ok && j < k; j++) {
+                if ((p[i + j] & 0xC0) != 0x80)
+                    ok = 0;
+                else
+                    cp = cp << 6 | (p[i + j] & 0x3F);
+            }
+            if (ok) {
+                put_cp(out, size, &n, cp);
+                i += k;
             } else {
-                put_char(out, size, &n, '?');
+                put_cp(out, size, &n, '?');
+                i++;
             }
         }
+    } else {
+        for (size_t i = 0; i < len && p[i]; i++)   /* ISO-8859-1 */
+            put_cp(out, size, &n, p[i]);
     }
     /* Trim trailing spaces. */
     while (n > 0 && out[n - 1] == ' ')
@@ -111,6 +138,8 @@ static int id3v2(FILE *f, tags_t *t)
             dst = t->title;
         else if (memcmp(id, "TPE1", 4) == 0)
             dst = t->artist;
+        else if (memcmp(id, "TALB", 4) == 0)
+            dst = t->album;
         if (dst && fsz > 1) {
             decode_text(dst, TAG_MAX, body + 1, fsz - 1, body[0]);
             found |= dst[0] != '\0';
@@ -130,6 +159,7 @@ static int id3v1(FILE *f, tags_t *t)
         return 0;
     decode_text(t->title, TAG_MAX, b + 3, 30, 0);
     decode_text(t->artist, TAG_MAX, b + 33, 30, 0);
+    decode_text(t->album, TAG_MAX, b + 63, 30, 0);
     return t->title[0] || t->artist[0];
 }
 
@@ -171,6 +201,8 @@ static int flac_tags(FILE *f, tags_t *t)
                         } else if (clen > 7 && strncasecmp(c, "ARTIST=", 7) == 0) {
                             decode_text(t->artist, TAG_MAX, (const unsigned char *)c + 7, clen - 7, 3);
                             found |= t->artist[0] != '\0';
+                        } else if (clen > 6 && strncasecmp(c, "ALBUM=", 6) == 0) {
+                            decode_text(t->album, TAG_MAX, (const unsigned char *)c + 6, clen - 6, 3);
                         }
                         pos += clen;
                     }
@@ -190,6 +222,7 @@ int tags_read(const char *path, tags_t *t)
 {
     t->title[0] = '\0';
     t->artist[0] = '\0';
+    t->album[0] = '\0';
     FILE *f = fopen(path, "rb");
     if (!f)
         return -1;

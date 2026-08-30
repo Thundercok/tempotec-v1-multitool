@@ -19,6 +19,17 @@ static long now_ms(void)
 }
 
 static long power_down = -1;         /* when POWER went down, -1 if not held */
+static long play_down = -1;          /* when PLAY went down, -1 if not held */
+static int play_fired;               /* ACT_PLAY_HOLD already sent for this hold */
+
+/* Software repeat of the held key. */
+#define REPEAT_FIRST_MS 380
+#define REPEAT_LIST_MS 70
+#define REPEAT_VOL_MS 150
+static unsigned held_code;           /* 0: none */
+static action_t held_act;
+static long next_repeat;
+static int repeats;
 
 /* Key codes as the V1 reports them (docs/hardware.md, 2026-12-02):
  * event0 "md-gpio-keys" (power, previous), event2 "jz adc keyboard"
@@ -66,6 +77,27 @@ static action_t map_key(unsigned code, int *repeatable)
     }
 }
 
+int input_repeats(void)
+{
+    return repeats;
+}
+
+int input_wait_ms(void)
+{
+    long w = 200;
+    if (held_code) {
+        long d = next_repeat - now_ms();
+        if (d < w)
+            w = d;
+    }
+    if (play_down >= 0 && !play_fired) {
+        long d = play_down + PLAY_HOLD_MS - now_ms();
+        if (d < w)
+            w = d;
+    }
+    return w < 5 ? 5 : (int)w;
+}
+
 int input_read(action_t *act)
 {
     struct input_event ev;
@@ -84,16 +116,53 @@ int input_read(action_t *act)
                 }
                 continue;
             }
+            if (ev.code == KEY_PLAYPAUSE) {
+                /* Acts on release, so a hold can mean something else. */
+                if (ev.value == 1) {
+                    play_down = now_ms();
+                    play_fired = 0;
+                } else if (ev.value == 0 && play_down >= 0) {
+                    play_down = -1;
+                    if (!play_fired) {
+                        repeats = 0;
+                        *act = ACT_PLAYPAUSE;
+                        return 1;
+                    }
+                }
+                continue;
+            }
             int repeatable;
             action_t a = map_key(ev.code, &repeatable);
             if (a == ACT_NONE)
                 continue;
-            /* value: 0 release, 1 press, 2 autorepeat */
-            if (ev.value == 1 || (ev.value == 2 && repeatable)) {
+            /* value: 0 release, 1 press, 2 kernel autorepeat (ignored:
+             * the repeat below is the same on every key) */
+            if (ev.value == 1) {
+                if (repeatable) {
+                    held_code = ev.code;
+                    held_act = a;
+                    next_repeat = now_ms() + REPEAT_FIRST_MS;
+                }
+                repeats = 0;
                 *act = a;
                 return 1;
             }
+            if (ev.value == 0 && ev.code == held_code)
+                held_code = 0;
         }
+    }
+    if (play_down >= 0 && !play_fired && now_ms() - play_down >= PLAY_HOLD_MS) {
+        play_fired = 1;
+        repeats = 0;
+        *act = ACT_PLAY_HOLD;
+        return 1;
+    }
+    if (held_code && now_ms() >= next_repeat) {
+        int vol = held_act == ACT_VOL_UP || held_act == ACT_VOL_DOWN;
+        next_repeat = now_ms() + (vol ? REPEAT_VOL_MS : REPEAT_LIST_MS);
+        repeats++;
+        *act = held_act;
+        return 1;
     }
     return 0;
 }
@@ -110,6 +179,8 @@ void input_close(void)
 int input_open(void) { return 0; }
 int input_fds(int *out, int max) { (void)out; (void)max; return 0; }
 int input_read(action_t *act) { (void)act; return 0; }
+int input_repeats(void) { return 0; }
+int input_wait_ms(void) { return 200; }
 void input_close(void) {}
 
 #endif

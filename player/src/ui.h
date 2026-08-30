@@ -1,4 +1,4 @@
-/* Two screens: the folder browser, and Now Playing. */
+/* Screens: Home, the folder browser, Now Playing, Favourites, settings. */
 #ifndef PLAYER_UI_H
 #define PLAYER_UI_H
 
@@ -6,8 +6,24 @@
 
 void ui_init(const char *root);      /* browse from the card root */
 void ui_action(action_t a);
+/* How many times the key of the next ui_action has repeated (0: a press).
+ * Held Next/Prev in the browser speed up, and wrap only on a press. */
+void ui_set_repeat(int n);
+const char *ui_dir(void);            /* folder on screen (for tests) */
+const char *ui_cursor_name(void);    /* entry under the cursor (for tests) */
+int ui_favorites(void);              /* number of favourites (for tests) */
+void ui_shutdown(void);              /* saves the resume position; call before exit */
+/* How long main may sleep before ui_tick is due (a pending skip). */
+int ui_wait_ms(long now_ms);
+void ui_track_advanced(void);        /* the engine switched to the queued track */
 void ui_track_finished(void);        /* the engine ended a track: play the next */
 int ui_wants_draw(void);             /* 1 when the screen needs repainting */
 void ui_draw(void);
+/* Screen timeout: call ui_mark(now) on every key and ui_tick(now) each loop.
+ * After the timeout (default SCREEN_TIMEOUT_MS, set in Display) with no
+ * key, the screen goes dark; playback goes on. */
+#define SCREEN_TIMEOUT_MS 30000
+void ui_mark(long now_ms);
+void ui_tick(long now_ms);
 
 #endif
