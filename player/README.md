@@ -52,6 +52,25 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   visualiser.
 - Seen on the V1 panel (Now Playing, 2026-12-09 12:49 and 13:02).
 
+## 2026-12-09: play queue
+
+- Hold Play (0.7 s) opens an options menu instead of toggling a favourite:
+  - Library or Favourites, on a track: Play next, Add to queue,
+    favourite, Show queue.
+  - Library, on a folder: Add folder to queue, Show queue.
+  - Now Playing: favourite, Show queue, Clear queue.
+  - Queue: Play now, Move to top, Remove, Clear queue.
+- Queued tracks play before the list goes on; gapless, like the list.
+  Up to 512 tracks. Not saved: a restart empties the queue.
+- Home has a seventh tile, Queue. The Now Playing tile is now "Playing".
+- Now Playing shows QUEUE on the ribbon and in the next-track footer when
+  the track came from, or the next one comes from, the queue.
+- Host tests: 54 checks pass. On the V1 (2026-12-09 16:04): new Home with
+  the Queue tile draws. Queue keys not yet tried there.
+- Restart note (16:00): after a reboot, `nohup ... &` from `adb shell` was
+  killed when the shell closed. `start-stop-daemon -S -b -x
+  /usr/bin/hiby_player.sh` keeps it running.
+
 ## 2026-12-09: start screen, opens on Home
 
 - A start screen (pixel "V1" on the ribbon) is drawn at once, before the

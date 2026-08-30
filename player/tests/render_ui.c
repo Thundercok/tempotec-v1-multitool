@@ -22,6 +22,15 @@ static void check(int ok, const char *what)
         fails++;
 }
 
+/* Play hold opens the options menu; pick item i. */
+static void menu_pick(int i)
+{
+    ui_action(ACT_PLAY_HOLD);
+    for (int k = 0; k < i; k++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+}
+
 static void sleep_ms(long ms)
 {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
@@ -196,21 +205,29 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);                 /* into the folder on the cursor */
     check(ui_favorites() == 0, "no favourites at first");
     ui_action(ACT_PLAY_HOLD);
-    check(ui_favorites() == 1, "Play hold on a track adds a favourite");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "12-menu");
+    ui_action(ACT_PLAYPAUSE);                 /* menu: Add to favourites */
+    check(ui_favorites() == 1, "menu adds a favourite");
     ui_draw();
     shot(out, "12-fav-toast");
     ui_action(ACT_NEXT);
-    ui_action(ACT_PLAY_HOLD);
+    menu_pick(2);
     check(ui_favorites() == 2, "a second favourite");
+    menu_pick(2);
+    check(ui_favorites() == 1, "the menu again removes it");
     ui_action(ACT_PLAY_HOLD);
-    check(ui_favorites() == 1, "Play hold again removes it");
+    ui_action(ACT_BACK);                      /* Back closes the menu, no change */
+    check(ui_favorites() == 1, "Back closes the menu");
     ui_mark(200000);
     ui_tick(200000 + 3000);                   /* the toast goes */
 
     /* Home > Favourites lists it and plays it. */
     ui_action(ACT_BACK);
     ui_action(ACT_BACK);
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 3; i++)
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
@@ -248,6 +265,8 @@ int main(int argc, char **argv)
     shot(out, "15-playback");
     check(settings_load_int("shuffle", 0) == 1, "shuffle saved");
     check(settings_load_int("repeat", 0) == 1, "repeat All saved");
+    ui_action(ACT_PLAYPAUSE);                 /* Repeat One */
+    ui_action(ACT_PLAYPAUSE);                 /* Repeat Off, so the queue test ends */
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);                      /* tile 5: Display */
     ui_action(ACT_PLAYPAUSE);
@@ -261,6 +280,41 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
     shot(out, "16-system");
+
+    /* Queue: from the library, "Add to queue" and "Play next". */
+    ui_action(ACT_BACK);                      /* Home, cursor on System */
+    ui_action(ACT_NEXT);                      /* wraps to Library */
+    ui_action(ACT_PLAYPAUSE);                 /* the card root, cursor on the last folder */
+    ui_action(ACT_NEXT);                      /* wraps to Album One */
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);                      /* 02 Tone.mp3 */
+    check(strcmp(ui_cursor_name(), "02 Tone.mp3") == 0, "in Album One on 02");
+    menu_pick(1);
+    check(ui_queue_len() == 1, "Add to queue");
+    ui_action(ACT_PREV);                      /* 01 */
+    menu_pick(0);
+    check(ui_queue_len() == 2, "Play next");
+    menu_pick(3);                             /* Show queue */
+    ui_mark(500000);
+    ui_tick(500000 + 2000);
+    ui_draw();
+    shot(out, "18-queue");
+    ui_action(ACT_PLAYPAUSE);                 /* plays the first now */
+    sleep_ms(200);
+    check(ui_queue_len() == 1, "Play in the queue takes the track out");
+    check(engine_state() == ENG_PLAYING, "and plays it");
+    ui_draw();
+    shot(out, "19-now-queue");
+    /* At the end of the track the next one comes from the queue. */
+    int qadv = 0;
+    for (int i = 0; i < 80 && !qadv; i++) {
+        sleep_ms(100);
+        qadv = engine_advanced();
+    }
+    if (qadv)
+        ui_track_advanced();
+    check(qadv && ui_queue_len() == 0, "the queue plays next at the end of a track");
+    ui_action(ACT_BACK);                      /* Now Playing -> queue */
 
     /* Resume: a fresh start plays the last track from where it was. */
     engine_seek(2000);
