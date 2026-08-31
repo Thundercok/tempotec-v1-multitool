@@ -526,6 +526,7 @@ async function startServer() {
     'modem',
     'ir',
     'siggen',
+    'vault',
     'hex',
     'autoeq',
     'cue',
@@ -539,7 +540,7 @@ async function startServer() {
     }
     try {
       const st = await playerSim.openTool(
-        body.tool as 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
+        body.tool as 'modem' | 'ir' | 'siggen' | 'vault' | 'hex' | 'autoeq' | 'cue',
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json(st);
@@ -673,6 +674,31 @@ async function startServer() {
       res.json(st);
     } catch {
       res.status(500).json({ error: 'Failed to control SigGen' });
+    }
+  });
+
+  app.post('/api/sim/vault', async (req, res) => {
+    const body = req.body as { open?: unknown; index?: unknown; qr?: unknown } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Vault payload' });
+      return;
+    }
+    const opts: { open?: boolean; index?: number; qr?: boolean } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.qr === 'boolean') opts.qr = body.qr;
+    if (body.index !== undefined) {
+      if (typeof body.index !== 'number' || !Number.isInteger(body.index) || body.index < 0 || body.index > 15) {
+        res.status(400).json({ error: 'Vault index must be 0..15' });
+        return;
+      }
+      opts.index = body.index;
+    }
+    try {
+      const st = await playerSim.vaultControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control 2FA Vault' });
     }
   });
 

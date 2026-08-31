@@ -75,6 +75,24 @@ static int roundtrip(const modem_cfg_t *c, const uint8_t *data, unsigned len,
     return r;
 }
 
+typedef struct {
+    int16_t *dst;
+    unsigned pos;
+    unsigned cap;
+    unsigned calls;
+} stream_sink_ctx_t;
+
+static int stream_copy_sink(const int16_t *st, unsigned n, void *ctx)
+{
+    stream_sink_ctx_t *s = (stream_sink_ctx_t *)ctx;
+    if (s->pos + n > s->cap)
+        return -1;
+    memcpy(s->dst + (size_t)s->pos * 2u, st, (size_t)n * 2u * sizeof *st);
+    s->pos += n;
+    s->calls++;
+    return 0;
+}
+
 int main(void)
 {
     modem_cfg_t c;
@@ -206,6 +224,48 @@ int main(void)
         int16_t m[4];
         unsigned k = modem_stereo_to_mono(st, 4, m, 4);
         check(k == 4 && m[0] == 1 && m[1] == 3 && m[2] == 5 && m[3] == 7, "stereo->mono takes left");
+    }
+
+    /* streaming modulator matches flat modem_modulate sample-for-sample */
+    {
+        const char *msg = "Stream-OK";
+        unsigned len = (unsigned)strlen(msg);
+        unsigned frames = modem_frame_frames(len);
+        int16_t *flat = malloc((size_t)frames * 2 * sizeof *flat);
+        int16_t *streamed = malloc((size_t)frames * 2 * sizeof *streamed);
+        unsigned got_flat = modem_modulate(&c, (const uint8_t *)msg, len, flat, frames);
+        stream_sink_ctx_t sctx = { streamed, 0, frames, 0 };
+        unsigned got_stream = modem_modulate_stream(&c, (const uint8_t *)msg, len,
+                                                    stream_copy_sink, &sctx);
+        check(got_stream == got_flat && sctx.pos == frames && sctx.calls == frames / MODEM_SYM,
+              "modem_modulate_stream emits exact frame count in 1-symbol chunks");
+        check(memcmp(flat, streamed, (size_t)frames * 2 * sizeof *flat) == 0,
+              "modem_modulate_stream is bit-identical to modem_modulate");
+        free(flat);
+        free(streamed);
+    }
+
+    /* /card/modem.txt parser (BOM, comments, pipe, tab, plain, empty skip) */
+    {
+        const char *txt =
+            "\xEF\xBB\xBF"
+            "# comment line\n"
+            "\n"
+            "  Beacon | V1-NODE-01  \r\n"
+            "WiFiKey\tSSID=Lab;PASS=43131\n"
+            "Plain payload only\n"
+            "EmptyAfterPipe |   \n";
+        modem_msg_t msgs[MODEM_MAX_MSGS];
+        int n = modem_parse_messages(txt, msgs, MODEM_MAX_MSGS);
+        check(n == 3, "modem_parse_messages parses 3 valid messages");
+        check(strcmp(msgs[0].label, "Beacon") == 0 && strcmp(msgs[0].text, "V1-NODE-01") == 0,
+              "pipe format trims label and payload");
+        check(strcmp(msgs[1].label, "WiFiKey") == 0 && strcmp(msgs[1].text, "SSID=Lab;PASS=43131") == 0,
+              "tab format parses label and payload");
+        check(strcmp(msgs[2].label, "Msg 3") == 0 && strcmp(msgs[2].text, "Plain payload only") == 0,
+              "plain line auto-labels as Msg 3");
+        check(modem_load_card("/nonexistent/v1/path", msgs, MODEM_MAX_MSGS) == -1,
+              "modem_load_card returns -1 when file is absent");
     }
 
     printf(fails ? "modem: %d FAILED\n" : "modem: all checks OK\n", fails);

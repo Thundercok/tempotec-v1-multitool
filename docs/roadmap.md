@@ -165,10 +165,11 @@ and utilities over adding large dependencies.
 
 ### Audio & 3.5 mm hardware-lab utilities
 
-- [x] Offline file-integrity, IR, & signal primitives (`player/src/toolbox.c`, host-tested):
-  FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, Flipper `.ir` parser +
-  TV-B-Gone power sweep, and sine/square/pink/20Hz–20kHz log-sweep signal
-  generator with L/R polarity inversion and channel isolation.
+- [x] Offline crypto, QR, IR, & signal primitives (`player/src/toolbox.c`, host-tested):
+  FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, RFC 4648 Base32 +
+  RFC 6238 6-digit TOTP generator, ISO/IEC 18004 Version 3-L 29×29 QR encoder,
+  Flipper `.ir` parser + TV-B-Gone power sweep, and sine/square/pink/20Hz–20kHz
+  log-sweep signal generator with L/R polarity inversion and channel isolation.
 - [x] Audio-to-IR Remote Blaster (`Tools > IR Blaster`, `MODE_IR` in `ui.c` +
   `toolbox.c`, host-tested): 24 built-in TV/Projector presets (NEC/NEC16/
   SIRC-12/RC-5), Flipper `/card/ir/*.ir` loader, one-button Power Sweep
@@ -180,7 +181,8 @@ and utilities over adding large dependencies.
 - [x] Audio Lab Signal & Sweep Generator (`Tools > Signal Gen`, `MODE_SIGGEN` in
   `ui.c` + `toolbox.c`, host-tested): sine, square, pink noise, 20 Hz–20 kHz
   log sweep, `L=-R` phase inversion check, and live oscilloscope preview.
-- [x] MicroSD Hex Viewer & SHA-256 Verifier (`Tools > Hex / SHA-256`,
+- [x] Offline TOTP 2FA Vault & QR Display (`Tools > 2FA Vault`, `MODE_VAULT`)
+  and MicroSD Hex Viewer & SHA-256 Verifier (`Tools > Hex / SHA-256`,
   `MODE_HEX`, host-tested on 240×320 LCD).
 - [ ] Read-Only ISO / Rescue Disk mode: mount `.iso` / `.img` files from
   microSD as a read-only ConfigFS USB mass-storage image.

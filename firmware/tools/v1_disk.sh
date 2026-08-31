@@ -3,7 +3,7 @@
 # Installs firmware/tools/device/v1-usbdisk on the V1 (/usr/data/bin, survives firmware
 # updates) and drives it.
 #
-#   firmware/tools/v1_disk.sh on       export the card; it mounts on the Mac
+#   firmware/tools/v1_disk.sh on [--ro]  export the card; it mounts on the Mac
 #   firmware/tools/v1_disk.sh off      eject on the Mac, give the card back, reboot the V1
 #   firmware/tools/v1_disk.sh status
 #
@@ -43,7 +43,10 @@ install() {
 case "${1:-}" in
   on)
     wait_adb && install
-    sh_ "$DST on"
+    ro_flag=""
+    [ "${2:-}" = "--ro" ] && ro_flag=" --ro"
+    [ "${2:-}" = "--rw" ] && ro_flag=" --rw"
+    sh_ "$DST on$ro_flag"
     for _ in $(seq 1 20); do d=$(v1_disk); [ -n "$d" ] && break; sleep 1; done
     wait_adb; sh_ "cat /tmp/v1-usbdisk.log"
     [ -n "${d:-}" ] || { echo "no disk appeared"; exit 1; }

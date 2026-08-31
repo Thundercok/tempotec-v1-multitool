@@ -593,10 +593,10 @@ int v1_usb_format_cmd(V1UsbMode mode, char *out_buf, size_t out_cap) {
     const char *cmd = "/usr/data/bin/v1-usbdisk off --detached";
     switch (mode) {
         case V1_USB_MODE_MSC_RO:
-            cmd = "echo 1 > /sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/ro && /usr/data/bin/v1-usbdisk on --detached";
+            cmd = "/usr/data/bin/v1-usbdisk on --detached --ro";
             break;
         case V1_USB_MODE_MSC_RW:
-            cmd = "echo 0 > /sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/ro && /usr/data/bin/v1-usbdisk on --detached";
+            cmd = "/usr/data/bin/v1-usbdisk on --detached --rw";
             break;
         case V1_USB_MODE_HID:
             cmd = "# configfs hid.usb0 -> /dev/hidg0 (shares single UDC)";

@@ -16,6 +16,11 @@ static inline uint32_t rotr32(uint32_t x, unsigned n)
     return (x >> n) | (x << (32u - n));
 }
 
+static inline uint32_t rotl32(uint32_t x, unsigned n)
+{
+    return (x << n) | (x >> (32u - n));
+}
+
 /* ---- 1. SHA-256 (FIPS 180-4) ---- */
 
 static const uint32_t sha256_k[64] = {
@@ -65,50 +70,127 @@ static void sha256_compress(uint32_t s[8], const uint8_t blk[64])
     s[4] += e; s[5] += f; s[6] += g; s[7] += h;
 }
 
-void v1_sha256(const uint8_t *data, size_t len, uint8_t out[32])
+void v1_sha256_init(v1_sha256_ctx_t *ctx)
 {
-    uint32_t s[8] = {
-        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
-        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
-    };
-    uint8_t blk[64];
-    size_t pos = 0;
-    while (pos + 64 <= len) {
-        sha256_compress(s, data + pos);
-        pos += 64;
-    }
-    size_t rem = len - pos;
-    memset(blk, 0, sizeof blk);
-    if (rem > 0)
-        memcpy(blk, data + pos, rem);
-    blk[rem] = 0x80;
-    if (rem >= 56) {
-        sha256_compress(s, blk);
-        memset(blk, 0, sizeof blk);
-    }
-    uint64_t bits = (uint64_t)len * 8ULL;
-    for (int i = 0; i < 8; i++)
-        blk[56 + i] = (uint8_t)(bits >> (56 - i * 8));
-    sha256_compress(s, blk);
+    ctx->state[0] = 0x6a09e667u;
+    ctx->state[1] = 0xbb67ae85u;
+    ctx->state[2] = 0x3c6ef372u;
+    ctx->state[3] = 0xa54ff53au;
+    ctx->state[4] = 0x510e527fu;
+    ctx->state[5] = 0x9b05688cu;
+    ctx->state[6] = 0x1f83d9abu;
+    ctx->state[7] = 0x5be0cd19u;
+    ctx->total_len = 0;
+    ctx->buf_len = 0;
+}
 
-    for (int i = 0; i < 8; i++) {
-        out[i * 4]     = (uint8_t)(s[i] >> 24);
-        out[i * 4 + 1] = (uint8_t)(s[i] >> 16);
-        out[i * 4 + 2] = (uint8_t)(s[i] >> 8);
-        out[i * 4 + 3] = (uint8_t)s[i];
+void v1_sha256_update(v1_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
+{
+    if (!ctx || (!data && len > 0))
+        return;
+    ctx->total_len += (uint64_t)len;
+    size_t pos = 0;
+    if (ctx->buf_len > 0) {
+        size_t take = 64u - ctx->buf_len;
+        if (take > len)
+            take = len;
+        memcpy(ctx->buf + ctx->buf_len, data, take);
+        ctx->buf_len += take;
+        pos += take;
+        if (ctx->buf_len == 64u) {
+            sha256_compress(ctx->state, ctx->buf);
+            ctx->buf_len = 0;
+        }
+    }
+    while (pos + 64u <= len) {
+        sha256_compress(ctx->state, data + pos);
+        pos += 64u;
+    }
+    if (pos < len) {
+        ctx->buf_len = len - pos;
+        memcpy(ctx->buf, data + pos, ctx->buf_len);
     }
 }
 
-void v1_sha256_hex(const uint8_t *data, size_t len, char out_hex[65])
+void v1_sha256_final(v1_sha256_ctx_t *ctx, uint8_t out[32])
+{
+    uint8_t blk[64];
+    memset(blk, 0, sizeof blk);
+    if (ctx->buf_len > 0)
+        memcpy(blk, ctx->buf, ctx->buf_len);
+    blk[ctx->buf_len] = 0x80;
+    if (ctx->buf_len >= 56u) {
+        sha256_compress(ctx->state, blk);
+        memset(blk, 0, sizeof blk);
+    }
+    uint64_t bits = ctx->total_len * 8ULL;
+    for (int i = 0; i < 8; i++)
+        blk[56 + i] = (uint8_t)(bits >> (56 - i * 8));
+    sha256_compress(ctx->state, blk);
+
+    for (int i = 0; i < 8; i++) {
+        out[i * 4]     = (uint8_t)(ctx->state[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(ctx->state[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(ctx->state[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)ctx->state[i];
+    }
+    ctx->buf_len = 0;
+}
+
+void v1_sha256_final_hex(v1_sha256_ctx_t *ctx, char out_hex[65])
 {
     static const char hex[] = "0123456789abcdef";
     uint8_t digest[32];
-    v1_sha256(data, len, digest);
+    v1_sha256_final(ctx, digest);
     for (int i = 0; i < 32; i++) {
         out_hex[i * 2]     = hex[digest[i] >> 4];
         out_hex[i * 2 + 1] = hex[digest[i] & 0x0f];
     }
     out_hex[64] = '\0';
+}
+
+int v1_sha256_file_hex(const char *path, char out_hex[65])
+{
+    if (!out_hex)
+        return -1;
+    out_hex[0] = '\0';
+    if (!path || !path[0])
+        return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    v1_sha256_ctx_t ctx;
+    v1_sha256_init(&ctx);
+    uint8_t chunk[8192];
+    for (;;) {
+        size_t rd = fread(chunk, 1, sizeof chunk, f);
+        if (rd > 0)
+            v1_sha256_update(&ctx, chunk, rd);
+        if (rd < sizeof chunk)
+            break;
+    }
+    int io_err = ferror(f);
+    fclose(f);
+    if (io_err)
+        return -1;
+    v1_sha256_final_hex(&ctx, out_hex);
+    return 0;
+}
+
+void v1_sha256(const uint8_t *data, size_t len, uint8_t out[32])
+{
+    v1_sha256_ctx_t ctx;
+    v1_sha256_init(&ctx);
+    v1_sha256_update(&ctx, data, len);
+    v1_sha256_final(&ctx, out);
+}
+
+void v1_sha256_hex(const uint8_t *data, size_t len, char out_hex[65])
+{
+    v1_sha256_ctx_t ctx;
+    v1_sha256_init(&ctx);
+    v1_sha256_update(&ctx, data, len);
+    v1_sha256_final_hex(&ctx, out_hex);
 }
 
 void v1_hex_format_line(uint32_t offset, const uint8_t *bytes, size_t n,
@@ -133,6 +215,145 @@ void v1_hex_format_line(uint32_t offset, const uint8_t *bytes, size_t n,
     }
     ascpart[8] = '\0';
     snprintf(out, out_cap, "%08X  %s|%s|", (unsigned)offset, hexpart, ascpart);
+}
+
+/* ---- 2. SHA-1 + HMAC-SHA1 + Base32 + RFC 6238 TOTP ---- */
+
+static void sha1_compress(uint32_t s[5], const uint8_t blk[64])
+{
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++) {
+        w[i] = ((uint32_t)blk[i * 4] << 24) | ((uint32_t)blk[i * 4 + 1] << 16) |
+               ((uint32_t)blk[i * 4 + 2] << 8) | (uint32_t)blk[i * 4 + 3];
+    }
+    for (int i = 16; i < 80; i++)
+        w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+
+    uint32_t a = s[0], b = s[1], c = s[2], d = s[3], e = s[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20)      { f = (b & c) | ((~b) & d);           k = 0x5A827999u; }
+        else if (i < 40) { f = b ^ c ^ d;                      k = 0x6ED9EBA1u; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d);    k = 0x8F1BBCDCu; }
+        else             { f = b ^ c ^ d;                      k = 0xCA62C1D6u; }
+        uint32_t t = rotl32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rotl32(b, 30); b = a; a = t;
+    }
+    s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e;
+}
+
+static void sha1_calc(const uint8_t *data, size_t len, uint8_t out[20])
+{
+    uint32_t s[5] = {
+        0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u
+    };
+    uint8_t blk[64];
+    size_t pos = 0;
+    while (pos + 64 <= len) {
+        sha1_compress(s, data + pos);
+        pos += 64;
+    }
+    size_t rem = len - pos;
+    memset(blk, 0, sizeof blk);
+    if (rem > 0)
+        memcpy(blk, data + pos, rem);
+    blk[rem] = 0x80;
+    if (rem >= 56) {
+        sha1_compress(s, blk);
+        memset(blk, 0, sizeof blk);
+    }
+    uint64_t bits = (uint64_t)len * 8ULL;
+    for (int i = 0; i < 8; i++)
+        blk[56 + i] = (uint8_t)(bits >> (56 - i * 8));
+    sha1_compress(s, blk);
+    for (int i = 0; i < 5; i++) {
+        out[i * 4]     = (uint8_t)(s[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(s[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(s[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)s[i];
+    }
+}
+
+static void hmac_sha1(const uint8_t *key, size_t key_len,
+                      const uint8_t *msg, size_t msg_len, uint8_t out[20])
+{
+    uint8_t kblk[64];
+    memset(kblk, 0, sizeof kblk);
+    if (key_len > 64)
+        sha1_calc(key, key_len, kblk);
+    else if (key_len > 0)
+        memcpy(kblk, key, key_len);
+
+    uint8_t inner[64 + 64];
+    if (msg_len > 64)
+        msg_len = 64;
+    for (int i = 0; i < 64; i++)
+        inner[i] = kblk[i] ^ 0x36;
+    if (msg_len > 0)
+        memcpy(inner + 64, msg, msg_len);
+    uint8_t ihash[20];
+    sha1_calc(inner, 64 + msg_len, ihash);
+
+    uint8_t outer[64 + 20];
+    for (int i = 0; i < 64; i++)
+        outer[i] = kblk[i] ^ 0x5C;
+    memcpy(outer + 64, ihash, 20);
+    sha1_calc(outer, sizeof outer, out);
+}
+
+int v1_base32_decode(const char *b32, uint8_t *out, size_t out_cap)
+{
+    if (!b32 || !out)
+        return -1;
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (const char *p = b32; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == ' ' || c == '-' || c == '=' || c == '\r' || c == '\n')
+            continue;
+        int v = -1;
+        if (c >= 'A' && c <= 'Z')      v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a';
+        else if (c >= '2' && c <= '7') v = (c - '2') + 26;
+        else return -1;
+
+        acc = (acc << 5) | (uint32_t)v;
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n >= out_cap)
+                return -1;
+            out[n++] = (uint8_t)((acc >> bits) & 0xFFu);
+        }
+    }
+    return (int)n;
+}
+
+int v1_totp_generate(const uint8_t *secret, size_t secret_len,
+                     uint64_t unix_sec, uint32_t step_sec)
+{
+    if (!secret || secret_len == 0 || step_sec == 0)
+        return -1;
+    uint64_t counter = unix_sec / (uint64_t)step_sec;
+    uint8_t msg[8];
+    for (int i = 7; i >= 0; i--) {
+        msg[i] = (uint8_t)(counter & 0xFFu);
+        counter >>= 8;
+    }
+    uint8_t mac[20];
+    hmac_sha1(secret, secret_len, msg, sizeof msg, mac);
+    int off = mac[19] & 0x0F;
+    uint32_t bin = ((uint32_t)(mac[off] & 0x7Fu) << 24) |
+                   ((uint32_t)mac[off + 1] << 16) |
+                   ((uint32_t)mac[off + 2] << 8) |
+                   (uint32_t)mac[off + 3];
+    return (int)(bin % 1000000u);
+}
+
+int v1_totp_clock_valid(int64_t unix_sec)
+{
+    return unix_sec >= V1_TOTP_MIN_VALID_EPOCH ? 1 : 0;
 }
 
 /* ---- 3. Audio-to-IR Stereo Half-Carrier Modulator & Preset Library ---- */
@@ -810,3 +1031,422 @@ void v1_siggen_fill(v1_siggen_t *g, int16_t *stereo_out, unsigned frames)
     }
 }
 
+/* ---- 5. Zero-Dependency QR Code Version 3-L (29x29, ISO/IEC 18004) ---- */
+
+static uint8_t qr_gf_mul(uint8_t a, uint8_t b)
+{
+    uint8_t p = 0;
+    for (int i = 0; i < 8; i++) {
+        if (b & 1u)
+            p ^= a;
+        uint8_t hi = (uint8_t)(a & 0x80u);
+        a <<= 1;
+        if (hi)
+            a ^= 0x1Du; /* primitive poly x^8 + x^4 + x^3 + x^2 + 1 */
+        b >>= 1;
+    }
+    return p;
+}
+
+static void qr_rs_ecc(const uint8_t *data, int data_len, uint8_t *ec, int ec_len)
+{
+    uint8_t gen[32];
+    memset(gen, 0, sizeof gen);
+    gen[0] = 1;
+    uint8_t root = 1;
+    for (int i = 0; i < ec_len; i++) {
+        for (int j = i + 1; j >= 1; j--)
+            gen[j] = (uint8_t)(gen[j] ^ qr_gf_mul(gen[j - 1], root));
+        root = qr_gf_mul(root, 2);
+    }
+    memset(ec, 0, (size_t)ec_len);
+    for (int i = 0; i < data_len; i++) {
+        uint8_t factor = (uint8_t)(data[i] ^ ec[0]);
+        memmove(ec, ec + 1, (size_t)(ec_len - 1));
+        ec[ec_len - 1] = 0;
+        for (int j = 0; j < ec_len; j++)
+            ec[j] ^= qr_gf_mul(gen[j + 1], factor);
+    }
+}
+
+static void qr_set_fn(uint8_t mod[V1_QR_SIZE * V1_QR_SIZE],
+                      uint8_t is_fn[V1_QR_SIZE * V1_QR_SIZE],
+                      int x, int y, uint8_t dark)
+{
+    if (x < 0 || y < 0 || x >= V1_QR_SIZE || y >= V1_QR_SIZE)
+        return;
+    mod[y * V1_QR_SIZE + x] = dark ? 1u : 0u;
+    is_fn[y * V1_QR_SIZE + x] = 1u;
+}
+
+static void qr_draw_finder(uint8_t mod[V1_QR_SIZE * V1_QR_SIZE],
+                           uint8_t is_fn[V1_QR_SIZE * V1_QR_SIZE],
+                           int ox, int oy)
+{
+    for (int dy = -1; dy <= 7; dy++) {
+        for (int dx = -1; dx <= 7; dx++) {
+            int x = ox + dx, y = oy + dy;
+            if (x < 0 || y < 0 || x >= V1_QR_SIZE || y >= V1_QR_SIZE)
+                continue;
+            int dark = 0;
+            if (dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6) {
+                if (dx == 0 || dx == 6 || dy == 0 || dy == 6 ||
+                    (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4))
+                    dark = 1;
+            }
+            qr_set_fn(mod, is_fn, x, y, (uint8_t)dark);
+        }
+    }
+}
+
+static void qr_draw_alignment(uint8_t mod[V1_QR_SIZE * V1_QR_SIZE],
+                              uint8_t is_fn[V1_QR_SIZE * V1_QR_SIZE],
+                              int cx, int cy)
+{
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            int dist = (dx < 0 ? -dx : dx);
+            int dy_a = (dy < 0 ? -dy : dy);
+            if (dy_a > dist) dist = dy_a;
+            qr_set_fn(mod, is_fn, cx + dx, cy + dy, (dist == 0 || dist == 2) ? 1u : 0u);
+        }
+    }
+}
+
+static uint16_t qr_format_bits(uint16_t ec_bits, uint16_t mask_bits)
+{
+    uint16_t data = (uint16_t)((ec_bits << 3) | (mask_bits & 7u));
+    uint16_t rem = (uint16_t)(data << 10);
+    for (int i = 14; i >= 10; i--) {
+        if ((rem >> i) & 1u)
+            rem ^= (uint16_t)(0x537u << (i - 10));
+    }
+    return (uint16_t)(((data << 10) | rem) ^ 0x5412u);
+}
+
+int v1_qr_encode(const char *text, uint8_t out_modules[V1_QR_SIZE * V1_QR_SIZE])
+{
+    if (!text || !out_modules)
+        return 0;
+    size_t len = strlen(text);
+    if (len == 0 || len > V1_QR_MAX_BYTES)
+        return 0;
+
+    /* Version 3-L: 55 data codewords + 15 RS ECC codewords = 70 codewords */
+    uint8_t codewords[70];
+    memset(codewords, 0, sizeof codewords);
+    int bit_pos = 0;
+
+    /* Helper macro to push MSB-first bits into codewords */
+    #define QR_PUSH_BITS(val, nbits) do { \
+        for (int _b = (nbits) - 1; _b >= 0; _b--) { \
+            if (((val) >> _b) & 1u) \
+                codewords[bit_pos >> 3] |= (uint8_t)(1u << (7 - (bit_pos & 7))); \
+            bit_pos++; \
+        } \
+    } while (0)
+
+    QR_PUSH_BITS(0x4u, 4);               /* Byte mode indicator */
+    QR_PUSH_BITS((unsigned)len, 8);      /* Character count */
+    for (size_t i = 0; i < len; i++)
+        QR_PUSH_BITS((unsigned)(uint8_t)text[i], 8);
+    int max_bits = 55 * 8;
+    int term = max_bits - bit_pos;
+    if (term > 4) term = 4;
+    QR_PUSH_BITS(0u, term);
+    while (bit_pos & 7)
+        QR_PUSH_BITS(0u, 1);
+    int pad_idx = 0;
+    while (bit_pos < max_bits) {
+        QR_PUSH_BITS((pad_idx & 1) ? 0x11u : 0xECu, 8);
+        pad_idx++;
+    }
+    #undef QR_PUSH_BITS
+
+    qr_rs_ecc(codewords, 55, codewords + 55, 15);
+
+    uint8_t is_fn[V1_QR_SIZE * V1_QR_SIZE];
+    memset(out_modules, 0, V1_QR_SIZE * V1_QR_SIZE);
+    memset(is_fn, 0, sizeof is_fn);
+
+    /* Finder patterns, alignment pattern (22,22), timing patterns, dark module */
+    qr_draw_finder(out_modules, is_fn, 0, 0);
+    qr_draw_finder(out_modules, is_fn, V1_QR_SIZE - 7, 0);
+    qr_draw_finder(out_modules, is_fn, 0, V1_QR_SIZE - 7);
+    qr_draw_alignment(out_modules, is_fn, 22, 22);
+    for (int i = 8; i < V1_QR_SIZE - 8; i++) {
+        qr_set_fn(out_modules, is_fn, i, 6, (i % 2 == 0) ? 1u : 0u);
+        qr_set_fn(out_modules, is_fn, 6, i, (i % 2 == 0) ? 1u : 0u);
+    }
+    qr_set_fn(out_modules, is_fn, 8, V1_QR_SIZE - 8, 1u);
+
+    /* Reserve format info cells (written with Mask 0 after data placement) */
+    uint16_t fmt = qr_format_bits(0x01u, 0x00u); /* EC Level L = 01, Mask = 000 */
+    static const int fmt_tl_x[15] = { 0,1,2,3,4,5,7,8, 8,8,8,8,8,8,8 };
+    static const int fmt_tl_y[15] = { 8,8,8,8,8,8,8,8, 7,5,4,3,2,1,0 };
+    for (int i = 0; i < 15; i++) {
+        uint8_t b = (uint8_t)((fmt >> (14 - i)) & 1u);
+        qr_set_fn(out_modules, is_fn, fmt_tl_x[i], fmt_tl_y[i], b);
+        if (i < 7)
+            qr_set_fn(out_modules, is_fn, 8, V1_QR_SIZE - 1 - i, b);
+        else
+            qr_set_fn(out_modules, is_fn, V1_QR_SIZE - 15 + i, 8, b);
+    }
+
+    /* Place 70 codewords (560 bits) in standard upward/downward 2-col zigzag + Mask 0 */
+    int total_bits = 70 * 8;
+    int bi = 0;
+    int upward = 1;
+    for (int right = V1_QR_SIZE - 1; right >= 1; right -= 2) {
+        if (right == 6)
+            right = 5;
+        for (int step = 0; step < V1_QR_SIZE; step++) {
+            int y = upward ? (V1_QR_SIZE - 1 - step) : step;
+            for (int dx = 0; dx < 2; dx++) {
+                int x = right - dx;
+                if (is_fn[y * V1_QR_SIZE + x])
+                    continue;
+                uint8_t bit = 0;
+                if (bi < total_bits) {
+                    bit = (uint8_t)((codewords[bi >> 3] >> (7 - (bi & 7))) & 1u);
+                    bi++;
+                }
+                if (((x + y) & 1) == 0) /* Mask 0: (row + col) % 2 == 0 */
+                    bit ^= 1u;
+                out_modules[y * V1_QR_SIZE + x] = bit;
+            }
+        }
+        upward = !upward;
+    }
+    return V1_QR_SIZE;
+}
+
+/* ---- 6. MicroSD /card/vault.txt 2FA Vault Parser ---- */
+
+static int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void url_decode_copy(const char *src, size_t src_len, char *dst, size_t dst_cap)
+{
+    if (!dst || dst_cap == 0)
+        return;
+    size_t o = 0;
+    for (size_t i = 0; i < src_len && o + 1 < dst_cap; i++) {
+        if (src[i] == '%' && i + 2 < src_len) {
+            int hi = hex_nibble(src[i + 1]);
+            int lo = hex_nibble(src[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                char ch = (char)((hi << 4) | lo);
+                dst[o++] = (ch >= 0x20 && ch < 0x7F) ? ch : ' ';
+                i += 2;
+                continue;
+            }
+        }
+        if (src[i] == '+')
+            dst[o++] = ' ';
+        else
+            dst[o++] = src[i];
+    }
+    dst[o] = '\0';
+    trim_right(dst);
+}
+
+static void vault_clean_secret(const char *src, char *dst, size_t dst_cap)
+{
+    size_t o = 0;
+    for (const char *p = src; *p && o + 1 < dst_cap; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == ' ' || c == '-' || c == '\t')
+            continue;
+        if (c >= 'a' && c <= 'z')
+            c = (unsigned char)(c - 'a' + 'A');
+        dst[o++] = (char)c;
+    }
+    dst[o] = '\0';
+}
+
+static void vault_default_qr_payload(const char *label, const char *b32_secret,
+                                     char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return;
+    /* Build compact URI-safe label (no spaces) for otpauth://totp/<lbl>?secret=<sec> */
+    char clean[24];
+    size_t cl = 0;
+    for (const char *p = label; *p && cl + 1 < sizeof clean; p++) {
+        unsigned char c = (unsigned char)*p;
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == ':' || c == '-' || c == '_' || c == '.')
+            clean[cl++] = (char)c;
+    }
+    clean[cl] = '\0';
+    if (cl == 0)
+        snprintf(clean, sizeof clean, "V1");
+
+    char uri[96];
+    int n = snprintf(uri, sizeof uri, "otpauth://totp/%s?secret=%s", clean, b32_secret);
+    if (n > 0 && n <= V1_QR_MAX_BYTES) {
+        snprintf(out, out_cap, "%s", uri);
+        return;
+    }
+    n = snprintf(uri, sizeof uri, "otpauth://totp/V1?secret=%s", b32_secret);
+    if (n > 0 && n <= V1_QR_MAX_BYTES) {
+        snprintf(out, out_cap, "%s", uri);
+        return;
+    }
+    snprintf(out, out_cap, "%.*s", V1_QR_MAX_BYTES, b32_secret);
+}
+
+static int vault_parse_otpauth(const char *s, v1_vault_entry_t *e)
+{
+    /* otpauth://totp/<label>?secret=<b32>[&issuer=<iss>] */
+    const char *prefix = "otpauth://totp/";
+    size_t plen = strlen(prefix);
+    if (strncmp(s, prefix, plen) != 0)
+        return 0;
+    const char *rest = s + plen;
+    const char *q = strchr(rest, '?');
+    if (!q || q == rest)
+        return 0;
+
+    char raw_label[64];
+    url_decode_copy(rest, (size_t)(q - rest), raw_label, sizeof raw_label);
+
+    char secret_raw[96] = "";
+    char issuer_raw[48] = "";
+    const char *p = q + 1;
+    while (*p) {
+        const char *amp = strchr(p, '&');
+        size_t kv_len = amp ? (size_t)(amp - p) : strlen(p);
+        const char *eq = memchr(p, '=', kv_len);
+        if (eq) {
+            size_t klen = (size_t)(eq - p);
+            const char *val = eq + 1;
+            size_t vlen = kv_len - klen - 1;
+            if (klen == 6 && strncmp(p, "secret", 6) == 0)
+                url_decode_copy(val, vlen, secret_raw, sizeof secret_raw);
+            else if (klen == 6 && strncmp(p, "issuer", 6) == 0)
+                url_decode_copy(val, vlen, issuer_raw, sizeof issuer_raw);
+        }
+        if (!amp)
+            break;
+        p = amp + 1;
+    }
+
+    char clean_sec[64];
+    vault_clean_secret(secret_raw, clean_sec, sizeof clean_sec);
+    uint8_t dec[40];
+    if (v1_base32_decode(clean_sec, dec, sizeof dec) <= 0)
+        return 0;
+
+    memset(e, 0, sizeof *e);
+    snprintf(e->label, sizeof e->label, "%s", *raw_label ? raw_label : "Account");
+    snprintf(e->issuer, sizeof e->issuer, "%s", *issuer_raw ? issuer_raw : "RFC 6238 · SHA1");
+    snprintf(e->b32_secret, sizeof e->b32_secret, "%s", clean_sec);
+    snprintf(e->qr_title, sizeof e->qr_title, "TOTP Provision");
+    if (strlen(s) <= V1_QR_MAX_BYTES)
+        snprintf(e->qr_payload, sizeof e->qr_payload, "%s", s);
+    else
+        vault_default_qr_payload(e->label, e->b32_secret, e->qr_payload, sizeof e->qr_payload);
+    return 1;
+}
+
+int v1_vault_parse(const char *text, v1_vault_entry_t *out, int max_out)
+{
+    if (!text || !out || max_out <= 0)
+        return 0;
+    int count = 0;
+    const char *p = text;
+    while (*p && count < max_out) {
+        char line[256];
+        size_t len = 0;
+        while (*p && *p != '\n' && len + 1 < sizeof line)
+            line[len++] = *p++;
+        while (*p && *p != '\n')
+            p++;
+        if (*p == '\n')
+            p++;
+        line[len] = '\0';
+        trim_right(line);
+        const char *s = skip_ws(line);
+        if (!*s || *s == '#')
+            continue;
+
+        v1_vault_entry_t e;
+        if (strncmp(s, "otpauth://totp/", 15) == 0) {
+            if (vault_parse_otpauth(s, &e))
+                out[count++] = e;
+            continue;
+        }
+
+        /* Split on '|' if present, otherwise '\t' */
+        char sep = strchr(s, '|') ? '|' : '\t';
+        const char *fields[5] = {NULL, NULL, NULL, NULL, NULL};
+        char work[256];
+        snprintf(work, sizeof work, "%s", s);
+        int nf = 0;
+        char *cur = work;
+        while (nf < 5) {
+            char *next = strchr(cur, sep);
+            if (next)
+                *next = '\0';
+            trim_right(cur);
+            fields[nf++] = skip_ws(cur);
+            if (!next)
+                break;
+            cur = next + 1;
+        }
+        if (nf < 2 || !*fields[0] || !*fields[1])
+            continue;
+
+        char clean_sec[64];
+        vault_clean_secret(fields[1], clean_sec, sizeof clean_sec);
+        uint8_t dec[40];
+        if (v1_base32_decode(clean_sec, dec, sizeof dec) <= 0)
+            continue;
+
+        memset(&e, 0, sizeof e);
+        snprintf(e.label, sizeof e.label, "%s", fields[0]);
+        snprintf(e.b32_secret, sizeof e.b32_secret, "%s", clean_sec);
+        snprintf(e.issuer, sizeof e.issuer, "%s",
+                 (nf >= 3 && *fields[2]) ? fields[2] : "RFC 6238 · SHA1");
+        if (nf >= 4 && *fields[3]) {
+            snprintf(e.qr_payload, sizeof e.qr_payload, "%s", fields[3]);
+            snprintf(e.qr_title, sizeof e.qr_title, "%s",
+                     (nf >= 5 && *fields[4]) ? fields[4] : e.label);
+        } else {
+            snprintf(e.qr_title, sizeof e.qr_title, "%s",
+                     (nf >= 5 && *fields[4]) ? fields[4] : "TOTP Provision");
+            vault_default_qr_payload(e.label, e.b32_secret, e.qr_payload, sizeof e.qr_payload);
+        }
+        out[count++] = e;
+    }
+    return count;
+}
+
+int v1_vault_load_card(const char *card_root, v1_vault_entry_t *out, int max_out)
+{
+    if (!card_root || !*card_root || !out || max_out <= 0)
+        return -1;
+    char fpath[768];
+    snprintf(fpath, sizeof fpath, "%s/vault.txt", card_root);
+    FILE *f = fopen(fpath, "rb");
+    if (!f)
+        return -1;
+    char *buf = (char *)malloc(65536u);
+    if (!buf) {
+        fclose(f);
+        return -1;
+    }
+    size_t rd = fread(buf, 1, 65535u, f);
+    buf[rd] = '\0';
+    fclose(f);
+    int n = v1_vault_parse(buf, out, max_out);
+    free(buf);
+    return n;
+}

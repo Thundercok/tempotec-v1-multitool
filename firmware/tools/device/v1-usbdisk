@@ -6,8 +6,8 @@
 # The player's own Storage mode cannot do this: it builds a separate gadget
 # (`android0`) and cannot bind it while ADB holds the only UDC (docs/recovery.md).
 #
-#   v1-usbdisk on      unmount the card on the V1, export it to the host
-#   v1-usbdisk off     stop exporting, mount the card on the V1 again
+#   v1-usbdisk on [--ro|--rw]  unmount the card on the V1, export it to the host
+#   v1-usbdisk off             stop exporting, mount the card on the V1 again
 #   v1-usbdisk status
 #
 # Rebinding the UDC drops the current adb connection, so `on`/`off` detach
@@ -98,11 +98,11 @@ do_on() {
   fi
   mkdir -p $F
   echo 1 > $F/lun.0/removable
-  echo 0 > $F/lun.0/ro
-  echo $DEV > $F/lun.0/file || { echo "could not set the LUN"; restore; exit 1; }
+  echo "$RO" > $F/lun.0/ro || { echo "could not set lun.0/ro=$RO"; rmdir $F 2>/dev/null; restore; exit 1; }
+  echo $DEV > $F/lun.0/file || { echo "could not set the LUN"; rmdir $F 2>/dev/null; restore; exit 1; }
   [ -e $G/configs/c.1/mass_storage.0 ] || ln -s $F $G/configs/c.1/
   rebind
-  echo "on: $DEV exported, UDC=$(cat $G/UDC)"
+  echo "on: $DEV exported (ro=$RO), UDC=$(cat $G/UDC)"
 }
 
 do_off() {
@@ -119,28 +119,45 @@ do_off() {
   echo "off: card mounted on the V1 again"
 }
 
-case "$1" in
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+DETACHED=0
+RO="${V1_USB_RO:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --detached) DETACHED=1 ;;
+    --ro)       RO=1 ;;
+    --rw)       RO=0 ;;
+    *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+  esac
+done
+
+case "$CMD" in
   on|off)
-    if [ "$2" != "--detached" ]; then
+    if [ "$DETACHED" -ne 1 ]; then
       # Survive the adb connection dropping: new session, short delay so that
       # `adb shell` can return before the UDC is rebound.
-      setsid sh "$0" "$1" --detached </dev/null >$LOG 2>&1 &
+      if [ "$CMD" = on ] && [ "$RO" = "1" ]; then
+        setsid sh "$0" "$CMD" --detached --ro </dev/null >$LOG 2>&1 &
+      else
+        setsid sh "$0" "$CMD" --detached </dev/null >$LOG 2>&1 &
+      fi
       sleep 1
       echo "started, log in $LOG"
       exit 0
     fi
     sleep 2
     date
-    if [ "$1" = on ]; then do_on; else do_off; fi
+    if [ "$CMD" = on ]; then do_on; else do_off; fi
     ;;
   status)
     # The host ejecting a removable LUN clears lun.0/file, so the function
     # can still be there with nothing exported.
-    if exported; then echo "exported: $(cat $F/lun.0/file)"
+    if exported; then echo "exported: $(cat $F/lun.0/file) (ro=$(cat $F/lun.0/ro 2>/dev/null || echo ?))"
     elif [ -d $F ]; then echo "not exported (empty mass_storage function left, 'off' removes it)"
     else echo "not exported"; fi
     mounted && echo "card mounted on the V1 at $MNT" || echo "card not mounted on the V1"
     ;;
   *)
-    echo "usage: $0 on|off|status"; exit 1 ;;
+    echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
 esac

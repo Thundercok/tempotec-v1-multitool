@@ -128,6 +128,15 @@ export interface SimStatus {
   sig_invert?: number;
   sig_level?: number;
   sig_tx_count?: number;
+  vault_idx?: number;
+  vault_count?: number;
+  vault_from_card?: number;
+  vault_clock_synced?: number;
+  vault_qr?: number;
+  vault_code?: number;
+  vault_rem?: number;
+  vault_label?: string;
+  vault_qr_text?: string;
   hex_idx?: number;
   hex_count?: number;
   hex_offset?: number;
@@ -259,11 +268,28 @@ export const IR_SWEEP_SCOPES = [
   },
 ] as const;
 
+export const VAULT_ACCOUNTS = [
+  { id: 0 as const, label: 'GitHub Ops' },
+  { id: 1 as const, label: 'Lab SSH Root' },
+  { id: 2 as const, label: 'HomeLab VPN' },
+] as const;
+
 export const REPLAYGAIN_MODES = [
   { id: 0 as const, label: 'Off' },
   { id: 1 as const, label: 'Track' },
   { id: 2 as const, label: 'Album' },
 ] as const;
+
+export function formatTotpCode(code?: number): string {
+  if (typeof code === 'number' && Number.isFinite(code) && code < 0) {
+    return '--- ---';
+  }
+  const safe = typeof code === 'number' && Number.isFinite(code)
+    ? Math.abs(Math.trunc(code)) % 1000000
+    : 0;
+  const s = String(safe).padStart(6, '0');
+  return `${s.slice(0, 3)} ${s.slice(3)}`;
+}
 
 export function formatSigGenSummary(
   wave?: number,
@@ -490,6 +516,7 @@ export function formatScreenLabel(screen?: string): string {
     modem: 'Audio Modem',
     ir: 'IR Blaster',
     siggen: 'SigGen Lab',
+    vault: '2FA Vault & QR',
     hex: 'Hex / SHA-256',
     cue: 'CUE Album',
     autoeq: 'AutoEQ',

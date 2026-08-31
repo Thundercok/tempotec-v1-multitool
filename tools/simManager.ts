@@ -125,6 +125,15 @@ export interface SimState {
   sig_invert: number;
   sig_level: number;
   sig_tx_count: number;
+  vault_idx: number;
+  vault_count: number;
+  vault_from_card: number;
+  vault_clock_synced: number;
+  vault_qr: number;
+  vault_code: number;
+  vault_rem: number;
+  vault_label: string;
+  vault_qr_text: string;
   hex_idx: number;
   hex_count: number;
   hex_offset: number;
@@ -225,6 +234,15 @@ class PlayerSimManager {
     sig_invert: 0,
     sig_level: 0,
     sig_tx_count: 0,
+    vault_idx: 0,
+    vault_count: 3,
+    vault_from_card: 0,
+    vault_clock_synced: 1,
+    vault_qr: 0,
+    vault_code: 0,
+    vault_rem: 30,
+    vault_label: 'GitHub Ops',
+    vault_qr_text: 'WIFI:T:WPA;S:V1-AudioLab;P:CS43131-V1;;',
     hex_idx: 0,
     hex_count: 0,
     hex_offset: 0,
@@ -412,10 +430,25 @@ class PlayerSimManager {
     const simUsbdiskScript = [
       '#!/bin/sh',
       `LUN="${SIM_USB_LUN_PATH}"`,
-      'case "$1" in',
-      '  on)  printf "/dev/mmcblk0\\n" > "$LUN" ;;',
-      '  off) : > "$LUN" ;;',
-      '  *)   exit 1 ;;',
+      `RO_FILE="${SIM_USB_RO_PATH}"`,
+      'CMD="$1"',
+      '[ $# -gt 0 ] && shift',
+      'RO=0',
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      '    --ro) RO=1 ;;',
+      '    --rw) RO=0 ;;',
+      '  esac',
+      'done',
+      'case "$CMD" in',
+      '  on)',
+      '    printf "%d\\n" "$RO" > "$RO_FILE"',
+      '    printf "/dev/mmcblk0\\n" > "$LUN"',
+      '    ;;',
+      '  off)',
+      '    : > "$LUN"',
+      '    ;;',
+      '  *) exit 1 ;;',
       'esac',
       'exit 0',
       '',
@@ -512,6 +545,16 @@ class PlayerSimManager {
       '',
     ].join('\n');
     await fs.writeFile(path.join(p3Dir, '00 Midnight Session.cue'), cueSample, 'utf8');
+
+    // Seed custom /card/modem.txt payloads for the 3.5 mm FSK Audio Modem
+    const modemSample = [
+      '# TempoTec V1 Audio FSK Modem payloads (Label | Payload)',
+      'Lab Ping | V1-PING-CS43131',
+      'Node Sync | NODE=V1-01;MODE=FSK',
+      'Hello | Hello V1',
+      '',
+    ].join('\n');
+    await fs.writeFile(path.join(SIM_CARD_DIR, 'modem.txt'), modemSample, 'utf8');
 
     const startedAt = Date.now();
     try {
@@ -707,7 +750,7 @@ class PlayerSimManager {
   }
 
   public async openTool(
-    tool: 'modem' | 'ir' | 'siggen' | 'hex' | 'autoeq' | 'cue',
+    tool: 'modem' | 'ir' | 'siggen' | 'vault' | 'hex' | 'autoeq' | 'cue',
   ): Promise<SimState> {
     if (!this.proc || !this.status.running) {
       await this.ensureStarted();
@@ -720,6 +763,7 @@ class PlayerSimManager {
       modem: 'TOOL MODEM\n',
       ir: 'TOOL IR\n',
       siggen: 'TOOL SIGGEN\n',
+      vault: 'TOOL VAULT\n',
       hex: 'TOOL HEX\n',
       autoeq: 'TOOL AUTOEQ\n',
       cue: 'TOOL CUE\n',
@@ -806,6 +850,29 @@ class PlayerSimManager {
     for (const cmd of cmds) {
       const waitMs = cmd.startsWith('SIGGEN BURST') ? 1200 : 350;
       const wait = this.waitForNextUpdate(waitMs);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async vaultControl(opts: {
+    open?: boolean;
+    index?: number;
+    qr?: boolean;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.open) cmds.push('VAULT OPEN\n');
+    if (typeof opts.index === 'number' && Number.isInteger(opts.index) && opts.index >= 0 && opts.index < 16) {
+      cmds.push(`VAULT SELECT ${opts.index}\n`);
+    }
+    if (typeof opts.qr === 'boolean') {
+      cmds.push(`VAULT QR ${opts.qr ? 1 : 0}\n`);
+    }
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(300);
       this.proc.stdin.write(cmd);
       await wait;
     }

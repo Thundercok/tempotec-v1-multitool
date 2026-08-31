@@ -42,9 +42,9 @@ const LIVE_MODULES = [
   },
   {
     name: 'player/src/toolbox.c',
-    area: 'Audio & 3.5mm Lab Primitives',
+    area: 'Pocket Lab Primitives',
     state: 'Active · C99',
-    notes: 'Zero-dependency FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, 24-code Audio-to-IR + Flipper .ir parser + TV-B-Gone sweep, and 20Hz–20kHz SigGen with L=-R inversion.',
+    notes: 'Zero-dependency FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, RFC 6238 6-digit TOTP, ISO/IEC 18004 QR v3-L (29×29), 24-code Audio-to-IR + Flipper .ir parser + TV-B-Gone sweep, and 20Hz–20kHz SigGen with L=-R inversion.',
   },
   {
     name: 'player/src/v1_display.c',
@@ -100,11 +100,13 @@ const OVERHAUL_PHASES: RoadmapPhase[] = [
   },
   {
     index: '05',
-    title: 'MicroSD Hex Viewer & SHA-256 Inspector',
+    title: 'Offline TOTP 2FA Vault, QR Display & Hex/SHA-256 Inspector',
     status: 'Implemented · Host',
-    summary: 'Self-contained read-only file integrity utility rendered crisply on the 240×320 pixel LCD.',
+    summary: 'Self-contained offline security and file-integrity utilities rendered crisply on the 240×320 pixel LCD with zero external dependencies.',
     details: [
+      'Tools > 2FA Vault renders live RFC 6238 6-digit TOTP codes, 30s countdown bar, and a real 29×29 Version 3-L QR code',
       'Tools > Hex / SHA-256 browses microSD files in scrollable 8-byte hex/ASCII rows and verifies full FIPS 180-4 SHA-256 digests',
+      'Still open on physical device: custom user-provided TOTP seed import from microSD',
     ],
   },
   {

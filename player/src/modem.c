@@ -1,5 +1,7 @@
 #include "modem.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "eq.h"    /* eq_cos, for the one-time wave table (no libm) */
@@ -151,6 +153,30 @@ static void put_symbol(const modem_cfg_t *c, int bin, int16_t *out)
     }
 }
 
+#define MODEM_MAX_BITBUF ((16u + MODEM_PREAMBLE_BITS + 16u * (3u + MODEM_MAX_PAYLOAD) + 7u) / 8u + 1u)
+
+static unsigned build_frame_bits(const uint8_t *data, unsigned len,
+                                 uint8_t bits[MODEM_MAX_BITBUF])
+{
+    /* Build the body byte stream: [len][payload...][crc hi][crc lo]. */
+    uint8_t body[1 + MODEM_MAX_PAYLOAD + 2];
+    body[0] = (uint8_t)len;
+    for (unsigned i = 0; i < len; i++)
+        body[1 + i] = data[i];
+    uint16_t crc = modem_crc16(body, 1 + len);
+    body[1 + len] = (uint8_t)(crc >> 8);
+    body[2 + len] = (uint8_t)(crc & 0xff);
+
+    memset(bits, 0, MODEM_MAX_BITBUF);
+    bitw_t w = {bits, MODEM_MAX_BITBUF * 8u, 0};
+    for (unsigned i = 0; i < MODEM_PREAMBLE_BITS; i++)
+        bw_put(&w, (i & 1) == 0 ? 1 : 0);          /* 1010... */
+    bw_put_bits(&w, MODEM_SYNC, 16);
+    for (unsigned i = 0; i < 1u + len + 2u; i++)
+        bw_put_byte_coded(&w, body[i]);
+    return w.n;
+}
+
 unsigned modem_modulate(const modem_cfg_t *c, const uint8_t *data, unsigned len,
                         int16_t *out, unsigned out_cap_frames)
 {
@@ -161,33 +187,128 @@ unsigned modem_modulate(const modem_cfg_t *c, const uint8_t *data, unsigned len,
         return 0;
     modem_init();
 
-    /* Build the body byte stream: [len][payload...][crc hi][crc lo]. */
-    uint8_t body[1 + MODEM_MAX_PAYLOAD + 2];
-    body[0] = (uint8_t)len;
-    for (unsigned i = 0; i < len; i++)
-        body[1 + i] = data[i];
-    uint16_t crc = modem_crc16(body, 1 + len);
-    body[1 + len] = (uint8_t)(crc >> 8);
-    body[2 + len] = (uint8_t)(crc & 0xff);
-
-    /* Build the bit stream. */
-    static uint8_t bits[(16u + MODEM_PREAMBLE_BITS + 16u * (3u + MODEM_MAX_PAYLOAD) + 7u) / 8u + 1u];
-    memset(bits, 0, sizeof bits);
-    bitw_t w = {bits, sizeof bits * 8u, 0};
-    for (unsigned i = 0; i < MODEM_PREAMBLE_BITS; i++)
-        bw_put(&w, (i & 1) == 0 ? 1 : 0);          /* 1010... */
-    bw_put_bits(&w, MODEM_SYNC, 16);
-    for (unsigned i = 0; i < 1u + len + 2u; i++)
-        bw_put_byte_coded(&w, body[i]);
+    static uint8_t bits[MODEM_MAX_BITBUF];
+    unsigned nbits = build_frame_bits(data, len, bits);
 
     /* Modulate each bit as one symbol. */
-    unsigned nbits = w.n;
     for (unsigned i = 0; i < nbits; i++) {
         unsigned byte = i >> 3, off = 7 - (i & 7);
         int bit = (bits[byte] >> off) & 1;
         put_symbol(c, bit ? c->bin_mark : c->bin_space, out + (size_t)i * MODEM_SYM * 2);
     }
     return nbits * MODEM_SYM;
+}
+
+unsigned modem_modulate_stream(const modem_cfg_t *c, const uint8_t *data, unsigned len,
+                               modem_sink_fn sink, void *ctx)
+{
+    if (!c || !sink || len > MODEM_MAX_PAYLOAD || (!data && len))
+        return 0;
+    unsigned need = modem_frame_frames(len);
+    if (need == 0)
+        return 0;
+    modem_init();
+
+    static uint8_t bits[MODEM_MAX_BITBUF];
+    static int16_t sym[MODEM_SYM * 2];
+    unsigned nbits = build_frame_bits(data, len, bits);
+    for (unsigned i = 0; i < nbits; i++) {
+        unsigned byte = i >> 3, off = 7 - (i & 7);
+        int bit = (bits[byte] >> off) & 1;
+        put_symbol(c, bit ? c->bin_mark : c->bin_space, sym);
+        if (sink(sym, MODEM_SYM, ctx) != 0)
+            return 0;
+    }
+    return nbits * MODEM_SYM;
+}
+
+static void trim_copy(const char *src, size_t len, char *dst, size_t cap)
+{
+    while (len > 0 && (*src == ' ' || *src == '\t' || *src == '\r')) {
+        src++;
+        len--;
+    }
+    while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' || src[len - 1] == '\r'))
+        len--;
+    if (cap == 0)
+        return;
+    if (len >= cap)
+        len = cap - 1;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+int modem_parse_messages(const char *text, modem_msg_t *out, int max_out)
+{
+    if (!text || !out || max_out <= 0)
+        return 0;
+    if ((unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB &&
+        (unsigned char)text[2] == 0xBF)
+        text += 3;
+
+    int count = 0;
+    const char *p = text;
+    while (*p && count < max_out) {
+        const char *eol = strchr(p, '\n');
+        size_t lraw = eol ? (size_t)(eol - p) : strlen(p);
+        const char *next = eol ? eol + 1 : p + lraw;
+
+        const char *s = p;
+        size_t slen = lraw;
+        while (slen > 0 && (*s == ' ' || *s == '\t' || *s == '\r')) {
+            s++;
+            slen--;
+        }
+        while (slen > 0 && (s[slen - 1] == ' ' || s[slen - 1] == '\t' || s[slen - 1] == '\r'))
+            slen--;
+        p = next;
+        if (slen == 0 || s[0] == '#')
+            continue;
+
+        modem_msg_t m;
+        memset(&m, 0, sizeof m);
+        const char *sep = NULL;
+        for (size_t i = 0; i < slen; i++) {
+            if (s[i] == '|' || s[i] == '\t') {
+                sep = s + i;
+                break;
+            }
+        }
+        if (sep) {
+            trim_copy(s, (size_t)(sep - s), m.label, sizeof m.label);
+            trim_copy(sep + 1, slen - (size_t)(sep - s) - 1u, m.text, sizeof m.text);
+        } else {
+            trim_copy(s, slen, m.text, sizeof m.text);
+        }
+        if (!m.text[0])
+            continue;
+        if (!m.label[0])
+            snprintf(m.label, sizeof m.label, "Msg %d", count + 1);
+        out[count++] = m;
+    }
+    return count;
+}
+
+int modem_load_card(const char *card_root, modem_msg_t *out, int max_out)
+{
+    if (!card_root || !*card_root || !out || max_out <= 0)
+        return -1;
+    char fpath[768];
+    snprintf(fpath, sizeof fpath, "%s/modem.txt", card_root);
+    FILE *f = fopen(fpath, "rb");
+    if (!f)
+        return -1;
+    char *buf = (char *)malloc(32768u);
+    if (!buf) {
+        fclose(f);
+        return -1;
+    }
+    size_t rd = fread(buf, 1, 32767u, f);
+    buf[rd] = '\0';
+    fclose(f);
+    int n = modem_parse_messages(buf, out, max_out);
+    free(buf);
+    return n;
 }
 
 unsigned modem_stereo_to_mono(const int16_t *stereo, unsigned frames,

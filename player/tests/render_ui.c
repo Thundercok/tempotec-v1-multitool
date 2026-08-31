@@ -17,7 +17,7 @@
 #include "wifi_ui.h"
 #include "input.h"
 #include "settings.h"
-#include "cover.h"
+#include "toolbox.h"
 #include "ui.h"
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
@@ -644,14 +644,23 @@ int main(int argc, char **argv)
 
     /* USB storage: Settings > USB storage hands the card to a fake
      * v1-usbdisk; the computer's eject (an empty LUN) brings it back. */
-    char tool[1024], lun[1024], poff[1024], marker[1024];
+    char tool[1024], lun[1024], rof[1024], poff[1024], marker[1024];
     snprintf(tool, sizeof tool, "%s/fake-usbdisk", out);
     snprintf(lun, sizeof lun, "%s/fake-lun", out);
+    snprintf(rof, sizeof rof, "%s/fake-ro", out);
     snprintf(poff, sizeof poff, "%s/fake-poweroff", out);
     snprintf(marker, sizeof marker, "%s/powered-off", out);
     FILE *tf = fopen(tool, "w");
-    fprintf(tf, "#!/bin/sh\ncase \"$1\" in on) echo /dev/mmcblk0 > '%s';; off) : > '%s';; esac\n",
-            lun, lun);
+    fprintf(tf,
+            "#!/bin/sh\n"
+            "cmd=\"$1\"; shift\n"
+            "ro=0\n"
+            "for a in \"$@\"; do [ \"$a\" = --ro ] && ro=1; done\n"
+            "case \"$cmd\" in\n"
+            "  on) printf '%%d\\n' \"$ro\" > '%s'; echo /dev/mmcblk0 > '%s' ;;\n"
+            "  off) : > '%s' ;;\n"
+            "esac\n",
+            rof, lun, lun);
     fclose(tf);
     tf = fopen(poff, "w");
     fprintf(tf, "#!/bin/sh\ntouch '%s'\n", marker);
@@ -660,11 +669,13 @@ int main(int argc, char **argv)
     chmod(poff, 0755);
     setenv("PLAYER_USBDISK", tool, 1);
     setenv("PLAYER_USB_LUN", lun, 1);
+    setenv("PLAYER_USB_RO", rof, 1);
     setenv("PLAYER_POWEROFF", poff, 1);
     unlink(marker);
+    unlink(rof);
 
-    /* Key lock in Settings, then Tools > USB storage hands the card to a fake
-     * v1-usbdisk; the computer's eject (an empty LUN) brings it back. */
+    /* Key lock + USB storage RO toggle in Settings, then Tools > USB storage
+     * hands the card to fake v1-usbdisk with --ro; eject brings it back. */
     char usb_dir[1024];
     snprintf(usb_dir, sizeof usb_dir, "%s", ui_dir());
     long t = 2000000;
@@ -677,13 +688,34 @@ int main(int argc, char **argv)
     check(settings_load_int("keylock", 1) == 0, "key lock off saved");
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("keylock", 0) == 1, "key lock on saved");
+    for (int i = 0; i < 6; i++)
+        ui_action(ACT_NEXT);                  /* row 8: USB storage */
+    check(strcmp(ui_setting_row(), "USB storage: Read/write") == 0,
+          "Settings: USB storage row defaults to Read/write");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_setting_row(), "USB storage: Read-only") == 0 &&
+              ui_usb_get_ro() == 1 && settings_load_int("usb_ro", 0) == 1,
+          "Settings: USB storage Read-only toggled and saved");
+    unlink(rof);                              /* confirm v1-usbdisk writes ro=1 on export */
     ui_home(12);                              /* Tools > USB storage */
     ui_mark(t);
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);                            /* the engine thread stops */
     check(strcmp(ui_screen(), "usb") == 0 && engine_state() == ENG_STOPPED,
           "Tools > USB storage stops playback and opens its screen");
-    ui_tick(t += 1000);                       /* runs "on" */
+    ui_tick(t += 1000);                       /* runs "on --detached --ro" */
+    {
+        char robuf[16] = "";
+        FILE *rf = fopen(rof, "r");
+        if (rf) {
+            if (!fgets(robuf, sizeof robuf, rf))
+                robuf[0] = '\0';
+            fclose(rf);
+        }
+        check(robuf[0] == '1', "v1-usbdisk receives --ro and writes lun.0/ro=1");
+    }
+    check(ui_usb_set_ro(0) == -1 && ui_usb_get_ro() == 1,
+          "USB Read-only cannot be mutated while card is exported");
     ui_draw();
     shot(out, "31-usb");
     ui_mark(t);
@@ -695,6 +727,8 @@ int main(int argc, char **argv)
     ui_tick(t += 1500);                       /* sees the eject */
     ui_tick(t += 1500);                       /* runs "off" */
     check(strcmp(ui_screen(), "home") == 0, "Eject on the computer gives the card back");
+    check(ui_usb_set_ro(0) == 0 && ui_usb_get_ro() == 0,
+          "USB Read/write restores cleanly after eject");
     check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
 
     /* ReplayGain (default Track; Album in Playback). */
@@ -1501,11 +1535,40 @@ int main(int argc, char **argv)
         check(strcmp(ui_screen(), "home") == 0, "Back leaves IR Blaster to Home");
     }
 
-    /* Hardware-Lab Screens: Audio Modem, SigGen, Hex/SHA-256, CUE + ReplayGain */
+    /* Hardware-Lab Screens: Audio Modem, SigGen, 2FA Vault + QR, Hex/SHA-256, CUE + ReplayGain */
     {
         ui_modem_open();
         check(strcmp(ui_screen(), "modem") == 0, "Audio Modem screen opens");
-        ui_draw();
+        check(ui_modem_from_card() == 0 && ui_modem_count() == 1,
+              "Audio Modem falls back to built-in default when /card/modem.txt is absent");
+        {
+            char mpath[1024];
+            snprintf(mpath, sizeof mpath, "%s/modem.txt", root);
+            FILE *mf = fopen(mpath, "w");
+            if (mf) {
+                fprintf(mf,
+                    "# Audio Modem TX presets\n"
+                    "Lab Ping | V1-PING-43131\n"
+                    "Drop Key\tKEY=ALPHA-99\n");
+                fclose(mf);
+            }
+            check(ui_modem_reload() == 2 && ui_modem_from_card() == 1,
+                  "Audio Modem loads custom messages from /card/modem.txt");
+            check(ui_modem_select(1) == 0, "Audio Modem selects second custom message");
+            (void)audio_host_peak();
+            check(ui_modem_tx() == 0, "Audio Modem streams FSK TX for selected card message");
+            int midx = -1, mcnt = 0, mcard = 0;
+            unsigned mtx = 0, mfr = 0;
+            char mlbl[32] = "", mtxt[64] = "";
+            ui_modem_status(&midx, &mcnt, &mcard, &mtx, &mfr, mlbl, sizeof mlbl, mtxt, sizeof mtxt);
+            check(midx == 1 && mcnt == 2 && mcard == 1 && mtx == 1 && mfr > 0 &&
+                  strcmp(mlbl, "Drop Key") == 0 && strcmp(mtxt, "KEY=ALPHA-99") == 0 &&
+                  audio_host_peak() > 1000,
+                  "Audio Modem reports TX counter, frames, selected payload, and real FSK audio");
+            ui_draw();
+            unlink(mpath);
+            (void)ui_modem_reload();
+        }
         ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "home") == 0, "Back leaves Audio Modem to Home");
 
@@ -1518,6 +1581,91 @@ int main(int argc, char **argv)
         ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "home") == 0, "Back leaves SigGen to Home");
 
+        ui_vault_open();
+        check(strcmp(ui_screen(), "vault") == 0, "2FA Vault screen opens");
+        check(ui_vault_from_card() == 0 && ui_vault_count() == 3,
+              "2FA Vault falls back to 3 demo entries when /card/vault.txt is absent");
+        int v_idx = -1, v_qr = -1, v_code = -1, v_rem = -1;
+        ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, NULL, 0, NULL, 0);
+        check(ui_vault_clock_synced() == 1 && v_code >= 0 && v_code < 1000000 && v_rem >= 1 && v_rem <= 30,
+              "2FA Vault computes valid 6-digit RFC 6238 TOTP and countdown");
+        ui_draw();
+        shot(out, "67-vault-totp");
+
+        /* Unsynced clock warning */
+        ui_vault_set_clock_override(1, 1000LL);
+        ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, NULL, 0, NULL, 0);
+        check(ui_vault_clock_synced() == 0 && v_code == -1 && v_rem == 0,
+              "2FA Vault flags unsynced clock and suppresses bogus TOTP");
+        ui_draw();
+        shot(out, "67b-vault-unsync");
+        ui_vault_set_clock_override(0, 0);
+
+        /* Load real entries from <root>/vault.txt (>3 entries to verify sliding window) */
+        char vault_path[1024];
+        snprintf(vault_path, sizeof vault_path, "%s/vault.txt", root);
+        FILE *vf = fopen(vault_path, "w");
+        if (vf) {
+            fprintf(vf,
+                "# V1 card vault\n"
+                "CardKey1 | GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ | RFC Test\n"
+                "CardKey2 | JBSWY3DPEHPK3PXP | Lab\n"
+                "CardKey3 | MFRGGZDFMZTWQ2LK | VPN\n"
+                "otpauth://totp/CardKey4?secret=JBSWY3DPEHPK3PXP&issuer=AutoURI\n");
+            fclose(vf);
+        }
+        check(ui_vault_reload() == 4 && ui_vault_from_card() == 1 && ui_vault_count() == 4,
+              "2FA Vault loads 4 entries from /card/vault.txt");
+        char vlbl[40] = "";
+        check(ui_vault_select(3) == 0, "2FA Vault selects 4th card entry");
+        ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, vlbl, sizeof vlbl, NULL, 0);
+        check(v_idx == 3 && strcmp(vlbl, "CardKey4") == 0,
+              "2FA Vault displays otpauth:// card entry in sliding list");
+        ui_draw();
+        shot(out, "67c-vault-card");
+
+        /* QR mode with widened 20px (5-module) pure-white quiet zone */
+        check(ui_vault_select(0) == 0 && ui_vault_set_qr(1) == 0,
+              "2FA Vault toggles 29x29 QR mode");
+        ui_draw();
+        shot(out, "68-vault-qr");
+        {
+            char qr_raw[1024];
+            snprintf(qr_raw, sizeof qr_raw, "%s/68-vault-qr.raw", out);
+            FILE *qf = fopen(qr_raw, "rb");
+            int quiet_white_ok = 0;
+            if (qf) {
+                uint16_t *fb = malloc(240u * 320u * sizeof(uint16_t));
+                if (fb && fread(fb, sizeof(uint16_t), 240u * 320u, qf) == 240u * 320u) {
+                    /* Box is x=42..197, y=62..217 (156x156), quiet=20px on all 4 sides */
+                    quiet_white_ok = 1;
+                    for (int y = 62; y < 82; y++)
+                        for (int x = 42; x < 198; x++)
+                            if (fb[y * 240 + x] != 0xFFFFu) quiet_white_ok = 0;
+                    for (int y = 198; y < 218; y++)
+                        for (int x = 42; x < 198; x++)
+                            if (fb[y * 240 + x] != 0xFFFFu) quiet_white_ok = 0;
+                    for (int y = 62; y < 218; y++) {
+                        for (int x = 42; x < 62; x++)
+                            if (fb[y * 240 + x] != 0xFFFFu) quiet_white_ok = 0;
+                        for (int x = 178; x < 198; x++)
+                            if (fb[y * 240 + x] != 0xFFFFu) quiet_white_ok = 0;
+                    }
+                    /* Verify top-left finder corner module (0,0) is dark at (62,82) */
+                    if (fb[82 * 240 + 62] != 0x0000u)
+                        quiet_white_ok = 0;
+                }
+                free(fb);
+                fclose(qf);
+            }
+            check(quiet_white_ok, "2FA Vault QR renders clean 20px (5-module) white quiet zone");
+        }
+        (void)ui_vault_set_qr(0);
+        unlink(vault_path);
+        (void)ui_vault_reload();
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "home") == 0, "Back leaves 2FA Vault to Home");
+
         ui_hex_open();
         check(strcmp(ui_screen(), "hex") == 0, "Hex Viewer screen opens");
         char hsha[68] = "";
@@ -1526,6 +1674,49 @@ int main(int argc, char **argv)
         check(strlen(hsha) == 64, "Hex Viewer SHA-256 digest is 64 hex characters");
         ui_draw();
         shot(out, "70-hex-sha");
+
+        /* Verify Hex Viewer streams full >4 MiB file without 4 MiB truncation */
+        {
+            char big_path[1024];
+            snprintf(big_path, sizeof big_path, "%s/big_5mib.bin", root);
+            FILE *bf = fopen(big_path, "wb");
+            if (bf) {
+                uint8_t blk_a[4096], blk_b[4096];
+                memset(blk_a, 'A', sizeof blk_a);
+                memset(blk_b, 'B', sizeof blk_b);
+                for (int i = 0; i < 1024; i++)
+                    fwrite(blk_a, 1, sizeof blk_a, bf);
+                for (int i = 0; i < 256; i++)
+                    fwrite(blk_b, 1, sizeof blk_b, bf);
+                fclose(bf);
+            }
+            char exp_big[65] = "", exp_4m[65] = "";
+            (void)v1_sha256_file_hex(big_path, exp_big);
+            {
+                v1_sha256_ctx_t c4;
+                uint8_t blk_a[4096];
+                memset(blk_a, 'A', sizeof blk_a);
+                v1_sha256_init(&c4);
+                for (int i = 0; i < 1024; i++)
+                    v1_sha256_update(&c4, blk_a, sizeof blk_a);
+                v1_sha256_final_hex(&c4, exp_4m);
+            }
+            ui_hex_open();
+            int hcount = 0, found_big = -1;
+            ui_hex_status(NULL, &hcount, NULL, NULL, NULL, 0, NULL, 0);
+            for (int i = 0; i < hcount; i++) {
+                char hname[64] = "";
+                ui_hex_select(i);
+                ui_hex_status(NULL, NULL, NULL, NULL, hname, sizeof hname, hsha, sizeof hsha);
+                if (strcmp(hname, "big_5mib.bin") == 0) {
+                    found_big = i;
+                    break;
+                }
+            }
+            check(found_big >= 0 && strcmp(hsha, exp_big) == 0 && strcmp(hsha, exp_4m) != 0,
+                  "Hex Viewer hashes full 5 MiB card file without 4 MiB truncation");
+            unlink(big_path);
+        }
 
         /* ReplayGain API + CUE album splitting */
         ui_replaygain_set(2);
@@ -1544,16 +1735,53 @@ int main(int argc, char **argv)
                 "    INDEX 01 00:00:00\n"
                 "  TRACK 02 AUDIO\n"
                 "    TITLE \"Part Two\"\n"
-                "    INDEX 01 00:02:00\n");
+                "    INDEX 01 00:01:00\n"
+                "  TRACK 03 AUDIO\n"
+                "    TITLE \"Part Three\"\n"
+                "    INDEX 01 00:03:00\n");
             fclose(cf);
         }
         check(ui_cue_open_path(cue_path) == 0 && strcmp(ui_screen(), "cue") == 0,
               "CUE Splitter opens single-file album .cue sheet");
         ui_draw();
         shot(out, "71-cue-split");
-        check(ui_cue_play_track(1) == 0, "CUE Splitter starts playback at chapter 2 timestamp");
-        sleep_ms(200);
-        check(engine_state() == ENG_PLAYING, "CUE chapter 2 plays backing FLAC");
+        check(ui_cue_play_track(0) == 0 && strcmp(ui_now_title(), "01. Part One") == 0,
+              "CUE Splitter starts playback at chapter 1 with track title");
+        long ct = 2500000;
+        ui_mark(ct);
+        for (int w = 0; w < 35 && engine_elapsed_ms() < 1150ULL; w++) {
+            sleep_ms(50);
+            ct += 50;
+            ui_tick(ct);
+        }
+        int c_act = 0, c_nt = 0, c_cur = -1;
+        char c_trk[64] = "";
+        ui_cue_status(&c_act, &c_nt, &c_cur, NULL, 0, c_trk, sizeof c_trk);
+        check(engine_state() == ENG_PLAYING && c_cur == 1 &&
+              strcmp(c_trk, "Part Two") == 0 &&
+              strcmp(ui_now_title(), "02. Part Two") == 0,
+              "CUE live tracking updates title and cursor on chapter boundary crossing");
+        /* Next skips from chapter 2 -> chapter 3 */
+        ui_mark(ct);
+        ui_action(ACT_NEXT);
+        ct += SKIP_WAIT_TEST_MS;
+        ui_tick(ct);
+        sleep_ms(120);
+        ui_cue_status(&c_act, &c_nt, &c_cur, NULL, 0, c_trk, sizeof c_trk);
+        check(c_cur == 2 && strcmp(ui_now_title(), "03. Part Three") == 0 &&
+              engine_elapsed_ms() >= 2800ULL,
+              "CUE Next skip jumps to chapter 3 timestamp and title");
+        /* Prev within 3s of chapter 3 start skips back to chapter 2 */
+        ui_mark(ct);
+        ui_action(ACT_PREV);
+        ct += SKIP_WAIT_TEST_MS;
+        ui_tick(ct);
+        sleep_ms(120);
+        ui_cue_status(&c_act, &c_nt, &c_cur, NULL, 0, c_trk, sizeof c_trk);
+        check(c_cur == 1 && strcmp(ui_now_title(), "02. Part Two") == 0 &&
+              engine_elapsed_ms() < 2800ULL,
+              "CUE Prev skip jumps back to chapter 2");
+        ui_draw();
         engine_halt();
         sleep_ms(100);
         unlink(cue_path);
