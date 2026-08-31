@@ -39,7 +39,7 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
   (`link/`: flat-JSON parser and builder, line framing, fake board in the
   test). `make -C link test`: 51 checks pass on the Mac (2026-12-09). Not run
   on the V1 or against a real board; the transport is still undecided.
-- [ ] Buy the ESP32-S3 board and radio modules (none owned yet, 2026-12-09)
+- [ ] Buy the ESP32-S3 board and radio modules (none owned yet, 2026-12-09); draft parts and pins in `parts.md`
 
 ## Phase 3: Radio board (ESP32-S3)
 
