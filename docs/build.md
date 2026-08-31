@@ -55,9 +55,10 @@ From the repository root:
 make -C player clean
 make -C player test
 
-# Device build, from the Colima Linux VM where the cross-compiler is installed
+# Device build with the glibc 2.22 toolchain (see "glibc 2.22 toolchain")
 cd player
-make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1
+make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
+make elf-report OUT=build/player.v1
 ```
 
 The device target compiles the sources listed in `player/Makefile` with
@@ -88,6 +89,62 @@ against this sysroot as unsuitable for deployment until a compatible build
 environment has been established. The archived
 `archive/rockbox/check_glibc.sh` checks a binary against GLIBC_2.22 using
 `readelf`; it does not make an incompatible sysroot safe.
+
+## glibc 2.22 toolchain
+
+Added 2026-12-14. `player/tools/toolchain/` builds a cross toolchain whose
+sysroot holds glibc 2.22, the V1's version, so a device build links against
+the same symbol versions the V1 has:
+
+```sh
+cd player
+sh tools/toolchain/fetch_sources.sh ~/v1-src          # git, ~2 GB on disk
+sh tools/toolchain/build_v1_toolchain.sh ~/v1-src ~/x-tools/v1
+make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
+make elf-report OUT=build/player.v1
+```
+
+Host packages (Ubuntu 24.04): `build-essential gawk bison flex texinfo m4
+autoconf automake libtool libgmp-dev libmpfr-dev libmpc-dev
+binutils-mipsel-linux-gnu git`.
+
+| Part | Version | Source |
+|---|---|---|
+| gcc | 9.5.0 (C only) | `gcc-mirror/gcc` tag `releases/gcc-9.5.0` |
+| glibc | 2.22, `--enable-kernel=3.2` | `bminor/glibc` tag `glibc-2.22` |
+| Linux headers | 4.4.94 (the V1's kernel) | `gregkh/linux` tag `v4.4.94` |
+| alsa-lib | 1.0.26 (as the Rockbox sysroot) | `alsa-project/alsa-lib` tag `v1.0.26` |
+| binutils | 2.42 | Ubuntu `binutils-mipsel-linux-gnu` |
+
+ABI: o32, hard-float, FP32, `-march=mips32r2`. Reason: the Rockbox toolchain
+(`rockboxdev.sh` target `y`) passes no float or arch option, so it is a
+default hard-float `mipsel-linux-gnu` gcc, and player builds from it ran on
+the V1 on 2026-12-09/10. glibc 2.21 and later refuse to load objects whose
+FP ABI does not match, so a soft-float build would most likely not start.
+Whether the X1600 has an FPU is still unconfirmed; without one, the kernel
+emulates FP instructions, as it already did for the Rockbox builds.
+
+Two fixes the old sources need with newer tools:
+`glibc-2.22-fixes.patch` (libpthread's vfork alias, rejected by binutils
+2.29 and later) and `-fgnu89-inline` for alsa-lib 1.0.26. glibc is built
+without its manual (texinfo 7 crashes on it).
+
+Seen on 2026-12-14 in a cloud x86_64 Ubuntu 24.04 container (not the
+Colima VM), with this repository at `b7b45f8`:
+
+- `build_v1_toolchain.sh` from an empty prefix: rc 0, 670 s on 4 cores.
+- `make device` with this toolchain: rc 0.
+- `make elf-report`: `ELF32 little endian, MIPS R3000, flags 0x70001007,
+  noreorder, pic, cpic, o32, mips32r2`, interpreter `/lib/ld.so.1`, needed
+  `libasound.so.2 libpthread.so.0 libm.so.6 libc.so.6`, glibc versions
+  `2.0 2.2 2.3 2.3.2 2.7 2.17`, ALSA `ALSA_0.9`, "ok: nothing newer than
+  GLIBC_2.22", rc 0. `readelf -A`: FP ABI hard float (double precision).
+- The unit tests in `make check`, built with this toolchain and run under
+  `qemu-mipsel` with the sysroot's `ld-2.22.so` and `libc-2.22.so`: all pass.
+
+Not seen yet: this binary on the V1. qemu is not the X1600, and the V1's
+own `libasound` version is still unknown (the build only asks for
+`ALSA_0.9`).
 
 ## Verify the toolchain and binary
 
@@ -168,12 +225,13 @@ update for a firmware update, or vice versa.
 
 ## What is not yet reproducible from the repository alone
 
-- A compatible glibc 2.22 (or older-compatible) target sysroot and its
-  provenance.
-- Exact ALSA library/header version and build inputs in the installed sysroot.
-- Exact compiler build configuration and provenance of the installed
-  cross-toolchain.
-- A clean toolchain bootstrap independent of the archived Rockbox checkout.
+- ~~A compatible glibc 2.22 target sysroot and its provenance.~~ Built by
+  `player/tools/toolchain/` (2026-12-14), see "glibc 2.22 toolchain".
+- The ALSA library version on the V1 itself.
+- Exact compiler build configuration and provenance of the Rockbox toolchain
+  in the Colima VM (no longer needed for player builds).
+- A run of the glibc 2.22 toolchain build inside the Colima VM (aarch64);
+  so far it has only been built on x86_64.
 - A recorded ELF report and SHA-256 for the currently flashed player binary.
 
 These are open evidence gaps, not assumed facts. Capture them before calling

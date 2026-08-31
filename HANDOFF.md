@@ -98,7 +98,8 @@ test was incomplete, so do not call it impossible). No filters.
 ```sh
 cd player
 make test                              # host: decoder, UI render, 100+ checks
-make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
+make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1   # glibc 2.22 toolchain, docs/build.md
+make elf-report OUT=build/player.v1    # must say "ok: nothing newer than GLIBC_2.22"
 firmware/tests/test_player_launcher.sh          # launcher checks (from repo root)
 ```
 
@@ -108,7 +109,7 @@ Restart on the V1 over ADB, without a reboot:
 `/usr/data/player/bin/player`; restart as above. Only launcher or system
 changes need a new image: build and flash it as in `docs/recovery.md`,
 "Updating without the player". Device build needs glibc
-2.7 at most.
+2.22 at most.
 
 ## Dangers
 
