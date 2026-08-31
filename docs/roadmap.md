@@ -1,83 +1,165 @@
 # Roadmap
 
-## Phase 0: Identify (no risk)
+The project is now software-first: make the existing TempoTec V1 a useful
+pocket Linux research device, with a music player worth keeping. No ESP32,
+radio modules, or other hardware purchases are required for the core project.
 
-- [x] USB enumeration in normal mode (see `hardware.md`)
-- [x] Download the official V1 firmware into `work/firmware/`, record its sha256
-- [x] Unpack the firmware: ISO + MD5 hash chain, no signature, SquashFS rootfs (see `firmware.md`)
-- [ ] Decide the coprocessor link: USB HID (`hidraw` built in), Wi-Fi, or internal UART
-- [ ] Open the case, photograph both sides of the board into `work/photos/`
-- [ ] Read markings: SoC, flash (NAND or eMMC), Bluetooth chip, PMIC
-- [ ] Locate candidate UART pads (TX/RX/GND near the SoC)
+The order matters: preserve the device, validate the audio path, finish the
+player, then build the research toolbox around the Linux system already on it.
 
-## Phase 1: Shell
+## Current baseline
 
-- Path A, UART: 3.3 V USB-UART adapter at **3,000,000 baud** 8N1 on `ttyS2`
-  (from `/proc/cmdline`). Capture the full boot log into `docs/bootlog/`.
-- Path B, firmware mod: unpack the `.upt`, enable ADB, repack, flash from the SD card.
-  - [x] `firmware/tools/upt_pack.py`, byte-identical stock rootfs rebuild
-  - [x] `enable-adb` build verified offline (`work/firmware/v1.2/mod/v1.upt`)
-  - [x] Write `docs/recovery.md`: A/B slots, `recovery_all.sh`, Sonix restore, USB mode conflict
-  - [x] Flash `v1.3/mod-stock/v1.upt` (unpatched repack): accepted, boots (the 1.2 build failed on this 1.3 unit)
-  - [x] Flash `v1.3/mod/v1.upt` (`enable-adb`), then `adb shell`: root shell (2026-12-01)
-  - [x] Dump every MTD partition, record `/proc/mtd` and hashes (`firmware/tools/dump_mtd.sh`, hashes in `recovery.md`)
-  - [x] `adboff` / `adbon` tested: `adboff` gives storage but double-mounts the card, `adbon` failed, and ADB stopped starting at boot (`recovery.md`, Step 4)
-  - [x] Flash `v1.3/mod-usbmode/v1.upt`: "USB device mode" menu appears, Dock gives ADB
-  - [x] Menu round trip: only Storage / Audio offered; Storage cannot take the UDC from ADB (card unmounted, not exported), Audio keeps ADB and the card (`recovery.md`)
-  - [x] Card over USB with ADB up: `firmware/tools/v1_disk.sh` adds mass storage to the ADB gadget at runtime, no firmware patch (`recovery.md`)
-  - [x] Read the `adbon` trace: it deletes the wrong gadget function and never starts ADB (`recovery.md`, Step 4)
+- [x] Root ADB shell on the modified 1.3 firmware.
+- [x] Back up all seven NAND partitions off-device and record hashes.
+- [x] Document firmware unpack/repack, recovery, and USB behaviour.
+- [x] Build and run the standalone C player from the V1's internal storage.
+- [x] Play FLAC and MP3 from the microSD card, including exFAT and files over
+  2 GiB.
+- [x] Implement library browsing, Artists, Albums, queue, favourites, resume,
+  search, Recent, Top plays, shuffle, ReplayGain support, and DAC volume.
+- [x] Verify physical keys, USB storage export/eject, and automatic power-off
+  on the device.
+- [x] Keep the V1-to-coprocessor line protocol and client as an independent
+  experiment in `link/`; they are not a dependency of the main project.
 
-Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
+See [recovery.md](recovery.md), [hardware.md](hardware.md), and
+[the player notes](../player/README.md) for evidence and implementation detail.
 
-## Phase 2: Link to the coprocessor
+## P0 — Protect the device and make work reproducible
 
-- Test USB host: OTG adapter + USB stick, watch `dmesg`.
-- If USB host works and `cdc_acm` exists, use `/dev/ttyACM0`.
-- Otherwise use a spare SoC UART on an internal test pad.
+- [ ] Keep verified firmware images, partition dumps, and hashes in at least
+  two safe locations outside the device.
+- [ ] Write down the exact build environment, cross-compiler, libc target,
+  build command, and deploy/restart procedure.
+- [ ] Record the currently flashed firmware and player build identifiers.
+- [ ] Keep recovery instructions current whenever the launcher or firmware
+  image changes.
+- [ ] Avoid experiments that write to the microSD card known to have shown
+  corruption. Use a known-good card for further device testing.
 
-- [x] Line protocol drafted (`protocol.md`) and a V1-side client written in C
-  (`link/`: flat-JSON parser and builder, line framing, fake board in the
-  test). `make -C link test`: 51 checks pass on the Mac (2026-12-09). Not run
-  on the V1 or against a real board; the transport is still undecided.
-- [ ] Buy the ESP32-S3 board and radio modules (none owned yet, 2026-12-09); draft parts and pins in `parts.md`
+**Exit condition:** a reproducible player build and a documented recovery
+path that does not depend on guesswork.
 
-## Phase 3: Radio board (ESP32-S3)
+## P1 — Make the music player trustworthy
 
-- CC1101 (SPI), PN532 (I2C/SPI), RDM6300 (UART), IR LED and receiver.
-- Line protocol over serial, one JSON object per line. Its spec goes in `docs/protocol.md`.
-- Firmware in `coprocessor/`. Bruce or GhostESP can serve as references.
+Feature support is not the same as verified audio quality. The goal here is
+to understand and validate the complete path from file to headphone output,
+not to claim "audiophile" performance or bit-perfect playback without proof.
 
-## Phase 4: UI app on the V1
+### Playback reliability
 
-- Cross toolchain for `mipsel` matching the device's libc.
-- LVGL on `/dev/fb0`, touch input from `/dev/input/event*`.
-- Launch next to HiBy's player without replacing it.
-- [x] Rockbox replaces HiBy's player (`v1.3/mod-rockbox`, flashed 2026-12-04,
-  `archive/rockbox/docs/rockbox.md`). Still to check: playback at 44.1 and 48 kHz, six keys,
-  settings saved on power-off, CPU against HiBy.
-- [x] Own C player replaces Rockbox (`player/`, `player/README.md`).
-  Flashed as `v1.3/mod-player-exfat`, running since 2026-12-09 18:13:
-  FLAC and MP3, gapless, files over 2 GiB, exFAT card, Artists, Albums,
-  saved queue, favourites, resume, Reload theme.
-- [x] Player features added 2026-12-10, binary pushed to `/usr/data`, no
-  reflash: delete to trash, shuffle all, scrolling titles, search, jump by
-  letter, Recent and Top plays, one Settings page.
-- [x] Physical keys: the owner says they work (2026-12-10).
-- [ ] Player, still to check on the V1: sound over a long session, Top
-  plays after several plays, card hot swap, flicker while scrolling.
-- [ ] Player, measure later (owner, 2026-12-10): idle and playing CPU and
-  RAM against HiBy.
-- [x] USB storage from Settings and auto power off: tried on the V1
-  2026-12-10, both work (`player/README.md`).
-- [x] Fewer Home cards (groups), Shuffle all card, key lock, ReplayGain
-  (2026-12-10, `player/README.md`). Bigger cards: layout not redone yet.
-- [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
+- [ ] Run real FLAC and MP3 albums for extended sessions; check for crashes,
+  restarts, dropouts, clicks, and track-transition problems.
+- [ ] Test gapless transitions with suitable albums and inspect the playback
+  path for unintended pauses or reinitialisation.
+- [ ] Test seeking, pause/resume, queue transitions, and repeat/shuffle during
+  playback.
+- [ ] Confirm Recent and Top plays survive multiple plays and a full reboot.
+- [ ] Measure idle and playing CPU use, RSS, and memory pressure; compare with
+  HiBy where the comparison is meaningful.
+- [ ] Check scrolling and list animations on the physical panel for flicker.
 
-## Backlog (owner, 2026-12-10: after the fundamentals)
+### Audio-path investigation
 
-- [ ] Font fallback for glyphs that show "?" in artist names.
-- [ ] Card hot swap: mount the new card again with no reboot.
-- [ ] Headphone-unplug pause: tried once, no signal found; try again later.
-- [ ] More formats: WAV first (dr_wav, same family as dr_flac), then
-  AAC/M4A and OGG.
-- [ ] Bluetooth headphone output.
+- [ ] Document the ALSA device, format, channel count, sample rates, and
+  buffer/period configuration actually used by the player.
+- [ ] Trace whether each source rate reaches the DAC unchanged or is converted
+  by ALSA, the kernel driver, or another layer.
+- [ ] Check for underruns and log them in a way that can be reproduced.
+- [ ] Verify DAC initialisation, output selection, mute state, volume
+  attenuation, and behaviour across track changes and reboot.
+- [ ] Verify ReplayGain parsing and attenuation with tagged test files,
+  including positive gain and clipping protection.
+- [ ] Compare objective checks (format/rate, register state, underruns,
+  clipping headroom) separately from listening impressions.
+
+Do not describe playback as bit-perfect until the full route, including
+mixing/resampling and hardware configuration, has been demonstrated.
+
+### Player polish
+
+- [ ] Fix missing glyphs with a tested font fallback that fits the device's
+  memory and display constraints.
+- [ ] Test Top plays persistence and ranking with a larger set of real tracks.
+- [ ] Investigate card replacement/remount safely; do not attempt hot swap
+  until the mount and card-reset behaviour are understood.
+- [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
+  be identified; current investigations have not found one.
+- [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
+  stable and measured.
+- [ ] Consider Bluetooth headphone output only after confirming the device's
+  actual Bluetooth audio support and available software stack.
+
+**Exit condition:** long-session playback is stable, the audio path is
+documented, and remaining limitations are explicit.
+
+## P2 — Build the pocket Linux research toolbox
+
+Keep tools small, fast, and usable on the V1's constrained Linux 4.4 system
+(64 MB configured RAM, old MIPS userspace). Prefer existing system interfaces
+and utilities over adding large dependencies.
+
+### System inspector
+
+- [ ] Show kernel and firmware build, uptime, CPU information, memory,
+  processes, loaded modules, mounts, and filesystem usage.
+- [ ] Display battery and charging state using the interfaces already exposed
+  by the PMIC and fuel-gauge drivers.
+- [ ] Show process memory and CPU snapshots without leaving large background
+  services running.
+
+### Hardware and interface inspector
+
+- [ ] Inventory display, input devices, audio devices, storage, Wi-Fi, and
+  Bluetooth from sysfs, procfs, device nodes, and kernel logs.
+- [ ] Show which interfaces and drivers are actually present rather than
+  assuming a feature exists from a chipset name.
+- [ ] Make hardware findings exportable with their source and confidence
+  (observed, inferred, or unknown).
+
+### Network and diagnostics
+
+- [ ] Inspect available Wi-Fi interfaces and scan networks using tools and
+  driver capabilities confirmed on the device.
+- [ ] Add basic network diagnostics: interface state, addresses, routes,
+  connectivity checks, and DNS lookup where supported.
+- [ ] Provide a readable log viewer for kernel and system logs.
+- [ ] Capture a diagnostic snapshot containing system, memory, process,
+  mount, interface, and recent-log information.
+- [ ] Export snapshots to the microSD card or over the existing ADB workflow.
+
+### Storage explorer
+
+- [ ] Show mounted filesystems, capacity, free space, and mount options.
+- [ ] Browse files and inspect basic metadata without modifying user data.
+- [ ] Make destructive actions opt-in and clearly distinguish read-only
+  inspection from writes.
+
+**Exit condition:** the V1 can answer useful questions about its own system
+and export enough evidence to investigate problems elsewhere.
+
+## P3 — Optional experiments, not core dependencies
+
+- [ ] Continue the existing coprocessor protocol/client experiment in
+  `link/` only when it serves a concrete research goal.
+- [ ] Revisit an external ESP32 or radio board only if the core device,
+  player, and toolbox are already useful and there is a specific capability
+  the V1 cannot provide.
+- [ ] Keep CC1101, NFC/RFID, IR, and other external-radio work out of the
+  default build and main milestone path.
+
+No purchase is needed to complete the core roadmap.
+
+## Constraints and working rules
+
+- Target the V1 as it exists: Ingenic X1600-family platform, MIPS32r2 o32,
+  glibc 2.22, Linux 4.4, 240×320 display, and limited RAM.
+- Treat hardware details as confirmed only when observed on this unit; label
+  third-party claims and deductions as unconfirmed.
+- Prefer read-only inspection. Back up before firmware, flash, filesystem,
+  or partition changes.
+- Keep the music library untouched: no silent transcoding, destructive tag
+  edits, or automatic file changes.
+- Avoid heavyweight frameworks and persistent background services.
+- Every important claim should have a reproducible test, a measurement, or
+  an explicit uncertainty label.
