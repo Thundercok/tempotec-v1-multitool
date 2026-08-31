@@ -3,18 +3,17 @@
 Written in C for the V1, no Rockbox code. Plays FLAC and MP3 from the card,
 read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 
-## Status (2026-12-08)
+## Status (2026-12-10)
 
-- **Confirmed on the V1** (screen capture, log, and playback by ADB):
-  browser and Now Playing draw; FLAC and MP3 decode and play through ALSA;
-  track 1 advances to track 2 and stops at the end of the folder.
-- **Not yet confirmed:** the physical buttons (key injection is not possible
-  over ADB here; the owner must press them), audible sound level, behaviour
-  on the real card, and the screen-off power key (untested on the V1: the
-  backlight is set through `/sys/class/backlight/backlight_pwm0/brightness`).
-- **Not in this version:** flashing (not agreed with the owner), backlight
-  timeout (screen off is manual only), gapless
-  MP3 (about 0.05 s of padding), headphone-unplug pause (see `docs/hardware.md`).
+- **Runs on the V1** from `/usr/data/player/bin/player`, started by the
+  launcher in the flashed image `mod-player-exfat` (`docs/recovery.md`).
+- **Confirmed:** playback of FLAC and MP3 from the 256 GB exFAT card;
+  the dated sections below say what was seen and how. The owner says the
+  physical keys work (2026-12-10).
+- **Not yet confirmed:** sound over a long session heard by the owner,
+  card hot swap, CPU and RAM against HiBy.
+- **Not in this version:** headphone-unplug pause (see
+  `docs/hardware.md`), visualiser, filters.
 
 ## 2026-12-09: restarts during playback, DAC setup
 
@@ -285,18 +284,20 @@ make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
 
 Device build needs glibc 2.7 at most (the V1 has 2.22). Checked 2026-12-08.
 
-## Run on the V1 (manual, not flashed)
+## Run on the V1
 
-Stops Rockbox, so the player owns the screen and audio. Reboot to return to
-the flashed Rockbox.
+The flashed launcher starts `/usr/data/player/bin/player` with the card as
+its music root. To try a new build, push it there and restart:
 
 ```sh
 adb push build/player.v1 /usr/data/player/bin/player
-adb shell 'chmod 755 /usr/data/player/bin/player; kill <rockbox pid>; cd /usr/data/player; \
-  PLAYER_STATE_DIR=/usr/data/player nohup ./bin/player /usr/data/player/music </dev/null >/tmp/player.log 2>&1 &'
+adb shell 'chmod 755 /usr/data/player/bin/player'
+adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'
 ```
 
-`PLAYER_AUTOPLAY=1` starts playback on the first entry (test hook).
+Stop the running player first. `nohup ... &` from `adb shell` dies when the
+shell closes. `PLAYER_AUTOPLAY=1` starts playback on the first entry (test
+hook).
 
 ## Test music on the V1 (2026-12-08)
 

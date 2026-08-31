@@ -1,6 +1,6 @@
 # Handoff: standalone C player on the TempoTec V1
 
-Rewritten 2026-12-09. Read this first, then `player/README.md` (full log of
+Rewritten 2026-12-10. Read this first, then `player/README.md` (full log of
 what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
 
 ## Where things stand
@@ -14,60 +14,80 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
   since 2026-12-09 18:13. A copy is on the card as
   `mod-player-exfat-v1.upt.bak`. The previous image is `mod-player`
   (`6c290d53…`, FAT only).
-- **Not on GitHub.** No remote; the owner said not to push yet. Their email
-  is in every commit.
+- **The player binary is not in the image.** The launcher runs
+  `/usr/data/player/bin/player` (internal flash). New player builds are
+  pushed there over ADB; no reflash is needed. The 2026-12-10 features run
+  this way.
+- **On GitHub** as `Thundercok/tempotec-v1-multitool` (pushed 2026-12-09).
+  Push only when the owner asks. Their email is in every commit.
 - **Commits are backdated** by the owner. Ask for the date; commit only when
   asked. No AI names in commits or PRs.
 
 ## What the player does
 
-C, FLAC and MP3, read-only on the card. State goes to `/usr/data/player`.
+C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
+`<card>/.trash/`). State goes to `/usr/data/player`.
 
 | Area | State |
 |---|---|
 | Decode and playback | FLAC, MP3 through ALSA; gapless; files over 2 GiB |
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
-| Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK |
-| Screens | Home tiles, Library, Artists, Albums, Queue, Favourites, Playback, Display, System, Now Playing |
+| Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
+| Home | Now Playing card and ten tiles: Library, Artists, Albums, Search, Recent, Top plays, Queue, Favourites, Playback, Settings |
 | Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
 | Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
+| Search | Letter strip, live results over title, artist, album, file name |
+| Lists | Held Next/Prev jumps a letter at a time (Library, Artists, Albums) |
+| Plays | Recent (100) and Top plays (100); a track counts after 30 s or half |
+| Shuffle | Shuffle all songs (hold Play on Home) and in every list menu |
+| Delete | Hold Play on a track; confirm starts on Cancel; file goes to `.trash` |
 | Card | exFAT or FAT; the player mounts it itself if nothing is mounted |
 | Resume | Position saved every 30 s, on pause and on exit; Home shows RESUME |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
-card read 25 ms, Home 251 ms after start, RSS about 2.4 MB.
+card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:
+`top` showed the player at 17% CPU while scrolling.
+
+## Confirmed
+
+- 2026-12-10: the owner says the physical keys work ("thử phím is fine").
+- 2026-12-10 (keys injected over ADB): search, Recent, jump by letter,
+  shuffle all, delete to trash (`player/README.md`).
 
 ## Not confirmed yet
 
 1. **Sound heard by the owner** after the DAC fix; a long listening session.
-2. **Physical buttons** on the newest screens. Key injection over ADB works
-   only through `/dev/input/event2` (memory note `v1-adb-restart-and-keys`).
-3. **Queue, options menu, settings keys** tried on the V1.
-4. **Hot swap of the card.** The old mount goes stale; reboot after changing
+2. **Top plays** after several plays; Recent and plays after a restart.
+3. **Hot swap of the card.** The old mount goes stale; reboot after changing
    cards.
-5. **Idle CPU and RAM against HiBy** (the Rockbox numbers are in
-   `work/logs/20261202_rockbox_vs_hiby.txt`).
-6. Cause of the old track restarts is "likely" the DAC port, not proven.
+4. **Idle CPU and RAM against HiBy** (the Rockbox numbers are in
+   `work/logs/20261202_rockbox_vs_hiby.txt`). Put off by the owner on
+   2026-12-10.
+5. **Flicker** while scrolling or sliding, not checked by eye.
+6. Some artist names show "?" for glyphs the fonts lack.
+7. Cause of the old track restarts is "likely" the DAC port, not proven.
 
 ## Not in the player
 
-Backlight timeout is set in Display, but headphone-unplug pause is not done
-(`docs/hardware.md`: no signal found; the test was incomplete, so do not call
-it impossible). No visualiser, no filters.
+Headphone-unplug pause is not done (`docs/hardware.md`: no signal found; the
+test was incomplete, so do not call it impossible). No visualiser, no
+filters.
 
 ## Commands
 
 ```sh
 cd player
-make test                              # host: decoder, UI render, 54+ checks
+make test                              # host: decoder, UI render, 100+ checks
 make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
 firmware/tests/test_player_launcher.sh          # launcher checks (from repo root)
 ```
 
 Restart on the V1 over ADB, without a reboot:
 `adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'`
-(`nohup ... &` dies when the shell closes). Rebuild and flash the image as in
-`docs/recovery.md`, "Updating without the player". Device build needs glibc
+(`nohup ... &` dies when the shell closes). A new player build goes to
+`/usr/data/player/bin/player`; restart as above. Only launcher or system
+changes need a new image: build and flash it as in `docs/recovery.md`,
+"Updating without the player". Device build needs glibc
 2.7 at most.
 
 ## Dangers
@@ -110,6 +130,6 @@ them.
 
 ## Next steps
 
-1. Owner listens and presses every key; log what breaks.
-2. Measure CPU and RAM while playing and scrolling.
-3. Update `docs/roadmap.md` and `README.md` for the player.
+1. Owner listens for a long session; log what breaks.
+2. Measure CPU and RAM while idle, playing and scrolling (later).
+3. Pick the next feature (see the roadmap).
