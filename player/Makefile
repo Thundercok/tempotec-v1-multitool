@@ -16,7 +16,7 @@ OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
-       src/index.c src/cover.c src/jpeg.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
+       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/ducky.c src/hidkbd.c src/modem.c src/ui.c
 
 .PHONY: test test-drivers check device elf-report clean render
@@ -49,8 +49,8 @@ tests/test_lyrics: tests/test_lyrics.c src/lyrics.c src/tags.c
 tests/test_playlist: tests/test_playlist.c src/playlist.c src/library.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_playlist.c src/playlist.c src/library.c
 
-tests/test_jpeg: tests/test_jpeg.c src/jpeg.c src/cover.c src/tags.c
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_jpeg.c src/jpeg.c src/cover.c src/tags.c -lpthread
+tests/test_jpeg: tests/test_jpeg.c src/jpeg.c src/png.c src/cover.c src/tags.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_jpeg.c src/jpeg.c src/png.c src/cover.c src/tags.c -lpthread
 
 tests/test_drivers_tools: tests/test_drivers_tools.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/gfx.c src/font_data.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_drivers_tools.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/gfx.c src/font_data.c -lm

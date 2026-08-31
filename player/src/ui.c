@@ -19,6 +19,7 @@
 #include "gfx.h"
 #include "index.h"
 #include "jpeg.h"
+#include "png.h"
 #include "library.h"
 #include "lyrics.h"
 #include "playlist.h"
@@ -439,6 +440,30 @@ static void lyr_sync(void)
  * when the file changed. A new folder hides the old picture until the
  * answer comes. */
 static char cov_track[LIB_PATH];
+
+static int cover_is_png(const uint8_t *p, size_t n)
+{
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    return n >= 8 && memcmp(p, sig, 8) == 0;
+}
+
+static int cover_file_decode(const char *path, int min_w, int min_h, cover_img_t *out)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    uint8_t sig[8] = {0};
+    size_t n = fread(sig, 1, 8, f);
+    fclose(f);
+    return cover_is_png(sig, n) ? png_decode_file(path, min_w, min_h, out)
+                                : jpeg_decode_file(path, min_w, min_h, out);
+}
+
+static int cover_mem_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_img_t *out)
+{
+    return cover_is_png(data, size) ? png_decode(data, size, min_w, min_h, out)
+                                    : jpeg_decode(data, size, min_w, min_h, out);
+}
 
 static void cover_sync(void)
 {
@@ -3892,8 +3917,8 @@ void ui_init(const char *r)
     opt_view = settings_load_int("np_view", settings_load_int("lyrics", 0) ? VIEW_LYRICS : VIEW_SPECTRUM);
     if (opt_view < 0 || opt_view >= N_VIEWS)
         opt_view = VIEW_SPECTRUM;
-    cover_set_decoder(jpeg_decode_file);
-    cover_set_mem_decoder(jpeg_decode);
+    cover_set_decoder(cover_file_decode);
+    cover_set_mem_decoder(cover_mem_decode);
     opt_aa_list = settings_load_int("aa_list", 0) != 0;
     if (opt_fade < 0 || opt_fade >= N_FADE)
         opt_fade = 0;

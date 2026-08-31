@@ -9,6 +9,7 @@
 
 #include "cover.h"
 #include "jpeg.h"
+#include "png.h"
 #include "tags.h"
 
 static int fails;
@@ -164,6 +165,80 @@ static int write_mp3_with_cover(const char *path, const char *jpg_path, unsigned
     return 1;
 }
 
+static int test_file_decode(const char *path, int min_w, int min_h, cover_img_t *out)
+{
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    uint8_t h[8] = {0};
+    size_t n = fread(h, 1, 8, f);
+    fclose(f);
+    if (n >= 8 && memcmp(h, sig, 8) == 0)
+        return png_decode_file(path, min_w, min_h, out);
+    return jpeg_decode_file(path, min_w, min_h, out);
+}
+
+static int test_mem_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_img_t *out)
+{
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    if (size >= 8 && memcmp(data, sig, 8) == 0)
+        return png_decode(data, size, min_w, min_h, out);
+    return jpeg_decode(data, size, min_w, min_h, out);
+}
+
+static size_t make_png_2x2(uint8_t *out, int rgba)
+{
+    /* 2x2 PNG using uncompressed DEFLATE (BTYPE=0) and filter=0 (RGB) or filter=1 (RGBA). */
+    uint8_t raw[2 * (1 + 2 * 4)];
+    size_t rlen;
+    if (!rgba) {
+        uint8_t rgb[14] = {
+            0, 0xFF, 0x00, 0x00,  0x00, 0xFF, 0x00,
+            0, 0x00, 0x00, 0xFF,  0xFF, 0xFF, 0xFF,
+        };
+        memcpy(raw, rgb, sizeof rgb);
+        rlen = sizeof rgb;
+    } else {
+        /* Row 0: filter=1 (Sub): (200,100,0,255), delta (0,0,0,0) -> (200,100,0,255)
+         * Row 1: filter=0 (None): (100,0,0,128), (0,255,0,255) */
+        uint8_t a[18] = {
+            1, 200, 100, 0, 255,  0, 0, 0, 0,
+            0, 100, 0, 0, 128,    0, 255, 0, 255,
+        };
+        memcpy(raw, a, sizeof a);
+        rlen = sizeof a;
+    }
+    size_t idat_len = 2 + 5 + rlen + 4;
+    size_t p = 0;
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    memcpy(out + p, sig, 8); p += 8;
+    /* IHDR */
+    put_be32(out + p, 13); p += 4;
+    memcpy(out + p, "IHDR", 4); p += 4;
+    put_be32(out + p, 2); p += 4;
+    put_be32(out + p, 2); p += 4;
+    out[p++] = 8;
+    out[p++] = (uint8_t)(rgba ? 6 : 2);
+    out[p++] = 0; out[p++] = 0; out[p++] = 0;
+    put_be32(out + p, 0); p += 4; /* CRC ignored by decoder */
+    /* IDAT */
+    put_be32(out + p, (unsigned)idat_len); p += 4;
+    memcpy(out + p, "IDAT", 4); p += 4;
+    out[p++] = 0x78; out[p++] = 0x01; /* zlib header */
+    out[p++] = 0x01; /* BFINAL=1, BTYPE=0 */
+    out[p++] = (uint8_t)(rlen & 0xFF); out[p++] = (uint8_t)(rlen >> 8);
+    out[p++] = (uint8_t)(~rlen & 0xFF); out[p++] = (uint8_t)((~rlen >> 8) & 0xFF);
+    memcpy(out + p, raw, rlen); p += rlen;
+    put_be32(out + p, 0); p += 4; /* adler32 ignored */
+    put_be32(out + p, 0); p += 4; /* CRC */
+    /* IEND */
+    put_be32(out + p, 0); p += 4;
+    memcpy(out + p, "IEND", 4); p += 4;
+    put_be32(out + p, 0); p += 4;
+    return p;
+}
+
 int main(void)
 {
     static const struct {
@@ -291,19 +366,19 @@ int main(void)
         CHECK(!cover_find(track, found, sizeof found), "no cover file: none found");
         snprintf(p, sizeof p, "%s/._cover.jpg", dir);
         touch(p);
-        snprintf(p, sizeof p, "%s/cover.png", dir);
+        snprintf(p, sizeof p, "%s/cover.gif", dir);
         touch(p);
         snprintf(p, sizeof p, "%s/Front.JPEG", dir);
         CHECK(copy("tests/jpeg/s444.jpg", p), "made Front.JPEG");
         CHECK(cover_find(track, found, sizeof found) && strstr(found, "/Front.JPEG"),
-              "Front.JPEG found, ._cover.jpg and cover.png skipped: %s", found);
+              "Front.JPEG found, ._cover.jpg and cover.gif skipped: %s", found);
         snprintf(p, sizeof p, "%s/Folder.jpg", dir);
         CHECK(copy("tests/jpeg/progressive.jpg", p), "made Folder.jpg");
         CHECK(cover_find(track, found, sizeof found) && strstr(found, "/Folder.jpg"), "folder comes before front: %s",
               found);
 
-        cover_set_decoder(jpeg_decode_file);
-        cover_set_mem_decoder(jpeg_decode);
+        cover_set_decoder(test_file_decode);
+        cover_set_mem_decoder(test_mem_decode);
         cover_want(track, 122, 122);
         cover_wait();
         CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
@@ -359,6 +434,59 @@ int main(void)
         CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
               "MP3 progressive embedded cover shows as unreadable");
 
+        /* PNG decoding + embedded PNG in FLAC */
+        uint8_t png_rgb[128], png_rgba[128];
+        size_t png_rgb_sz = make_png_2x2(png_rgb, 0);
+        size_t png_rgba_sz = make_png_2x2(png_rgba, 1);
+        cover_img_t pimg = {0, 0, NULL};
+        CHECK(png_decode(png_rgb, png_rgb_sz, 0, 0, &pimg) == 0 && pimg.w == 2 && pimg.h == 2 &&
+                  pimg.px[0] == 0xFF0000 && pimg.px[1] == 0x00FF00 &&
+                  pimg.px[2] == 0x0000FF && pimg.px[3] == 0xFFFFFF,
+              "png_decode decodes 2x2 RGB PNG");
+        cover_free(&pimg);
+        CHECK(png_decode(png_rgba, png_rgba_sz, 0, 0, &pimg) == 0 && pimg.w == 2 && pimg.h == 2 &&
+                  pimg.px[0] == 0xC86400 && pimg.px[1] == 0xC86400 && pimg.px[3] == 0x00FF00,
+              "png_decode decodes 2x2 RGBA PNG with Sub filter");
+        cover_free(&pimg);
+        CHECK(png_decode(png_rgb, 12, 0, 0, &pimg) == -1, "truncated PNG is refused");
+
+        char png_tmp[512], epng[512];
+        snprintf(png_tmp, sizeof png_tmp, "%s/tmp.png", dir);
+        snprintf(epng, sizeof epng, "%s/06 Png.flac", dir);
+        FILE *pf = fopen(png_tmp, "wb");
+        if (pf) {
+            fwrite(png_rgb, 1, png_rgb_sz, pf);
+            fclose(pf);
+        }
+        CHECK(write_flac_with_cover(epng, png_tmp, 3), "wrote FLAC with embedded PNG");
+        cover_want(epng, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 122,
+              "FLAC embedded PNG (2x2) loads fitted to 122x122");
+
+        /* Folder cover.png discovery and decoding */
+        snprintf(p, sizeof p, "%s/cover.png", dir);
+        CHECK(copy(png_tmp, p), "made folder cover.png");
+        CHECK(cover_find(track, found, sizeof found) && strstr(found, "/cover.png"),
+              "cover.png found in folder: %s", found);
+        cover_want(track, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 122,
+              "folder cover.png (2x2) loads fitted to 122x122");
+        unlink(p);
+
+        /* Broken folder cover falls back to embedded cover */
+        snprintf(p, sizeof p, "%s/Folder.jpg", dir);
+        CHECK(copy("tests/jpeg/progressive.jpg", p), "made unreadable Folder.jpg for fallback");
+        cover_want(eflac, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 92,
+              "unreadable folder cover falls back to FLAC embedded art");
+        unlink(p);
+
+        unlink(png_tmp);
+        unlink(epng);
+
         cover_stop();
 
         unlink(eflac);
@@ -368,7 +496,7 @@ int main(void)
         unlink(track2);
         snprintf(p, sizeof p, "%s/._cover.jpg", dir);
         unlink(p);
-        snprintf(p, sizeof p, "%s/cover.png", dir);
+        snprintf(p, sizeof p, "%s/cover.gif", dir);
         unlink(p);
         rmdir(dir);
     }
