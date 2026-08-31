@@ -2820,7 +2820,7 @@ static void ir_action(action_t a)
     }
 }
 
-void ui_ir_open(void) { open_ir(); }
+void ui_ir_open(void) { home_group = -1; open_ir(); }
 
 int ui_ir_reload_custom(void)
 {
@@ -3016,7 +3016,7 @@ static void siggen_action(action_t a)
     }
 }
 
-void ui_siggen_open(void) { open_siggen(); }
+void ui_siggen_open(void) { home_group = -1; open_siggen(); }
 
 int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx)
 {
@@ -3118,7 +3118,7 @@ static void vault_action(action_t a)
     }
 }
 
-void ui_vault_open(void) { open_vault(); }
+void ui_vault_open(void) { home_group = -1; open_vault(); }
 
 int ui_vault_select(int idx)
 {
@@ -3253,7 +3253,7 @@ static void usbnet_action(action_t a)
     }
 }
 
-void ui_usbnet_open(void) { open_usbnet(); }
+void ui_usbnet_open(void) { home_group = -1; open_usbnet(); }
 
 void ui_usbnet_status(int *active, int *http_on, unsigned *drop_count,
                       char *diag, size_t dcap)
@@ -3435,7 +3435,7 @@ static void hex_action(action_t a)
     }
 }
 
-void ui_hex_open(void) { open_hex(); }
+void ui_hex_open(void) { home_group = -1; open_hex(); }
 
 int ui_hex_select(int idx)
 {
