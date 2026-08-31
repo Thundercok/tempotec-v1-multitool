@@ -11,8 +11,6 @@ tests/test_eq
 tests/test_autoeq
 tests/test_crossfeed
 tests/test_vis
-tests/test_ducky
-tests/test_hidkbd
 tests/test_modem
 tests/test_cue
 tests/test_toolbox

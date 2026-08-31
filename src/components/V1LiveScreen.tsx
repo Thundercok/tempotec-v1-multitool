@@ -515,12 +515,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const usbRo = Boolean(status?.usb_ro);
   const usbScreenActive = status?.screen === 'usb';
   const toolScreenActive =
-    status?.screen === 'badusb' ||
     status?.screen === 'modem' ||
     status?.screen === 'ir' ||
     status?.screen === 'siggen' ||
-    status?.screen === 'vault' ||
-    status?.screen === 'usbnet' ||
     status?.screen === 'hex' ||
     status?.screen === 'cue' ||
     status?.screen === 'autoeq';
@@ -529,7 +526,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const isCharging = Boolean(status?.charging);
   const battPct = status?.batt_pct ?? 84;
   const goldHighlight = Boolean(
-    activeKey || dacScreenActive || dacLive || usbScreenActive || usbActive || toolScreenActive || status?.usbnet_active === 1,
+    activeKey || dacScreenActive || dacLive || usbScreenActive || usbActive || toolScreenActive,
   );
 
   const activeAccent: OledAccentId =
@@ -1529,7 +1526,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
               </div>
             </div>
 
-            {/* Pocket Linux C Tools (IR Sweep, SigGen, 2FA Vault & QR, USB Net, Hex/SHA, Audio Lab) */}
+            {/* Audio & Hardware-Lab C Tools (IR Blaster, Audio Modem, SigGen, Hex/SHA, Audio Lab) */}
             <V1ToolkitPanels
               status={status}
               onStatusUpdate={handleToolStatusUpdate}
@@ -1633,7 +1630,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                       <span
                         aria-hidden="true"
                         className={`v1-led-halo absolute inset-[-2px] rounded-full ${
-                          usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
+                          usbBus.mode === 'msc'
                             ? 'bg-[#38BDF8]/55'
                             : usbBus.mode === 'uac2'
                               ? 'bg-[#FFD400]/65'
@@ -1644,7 +1641,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     <span
                       aria-hidden="true"
                       className={`relative block h-2 w-2 rounded-full ${
-                        usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
+                        usbBus.mode === 'msc'
                           ? 'bg-[#38BDF8] v1-led-pulse'
                           : usbBus.mode === 'uac2'
                             ? 'bg-[#FFD400] v1-led-pulse'
@@ -1656,7 +1653,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   </span>
                   <span
                     className={
-                      usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
+                      usbBus.mode === 'msc'
                         ? 'text-[#38BDF8] font-semibold'
                         : usbBus.mode === 'uac2'
                           ? 'text-[#FFD400] font-semibold'

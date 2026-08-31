@@ -35,18 +35,6 @@ int main(void)
               strstr(line, "|fLaC...\"|") != NULL,
           "Hex/ASCII line formats offset, hex, and printable ASCII");
 
-    /* 3. Base32 + RFC 6238 TOTP (SHA-1 test vector: "12345678901234567890" at T=59 -> 287082) */
-    uint8_t secret[32];
-    int slen = v1_base32_decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret, sizeof secret);
-    check(slen == 20 && memcmp(secret, "12345678901234567890", 20) == 0,
-          "Base32 decodes RFC test secret");
-    check(v1_totp_generate(secret, (size_t)slen, 59ULL, 30u) == 287082,
-          "RFC 6238 TOTP at t=59 -> 287082");
-    check(v1_totp_generate(secret, (size_t)slen, 1111111109ULL, 30u) == 81804,
-          "RFC 6238 TOTP at t=1111111109 -> 081804");
-    check(v1_base32_decode("INVALID!01", secret, sizeof secret) == -1,
-          "Base32 rejects invalid chars");
-
     /* 4. Audio-to-IR 19 kHz NEC / NEC16 / SIRC12 half-carrier stereo modulator */
     unsigned nf = v1_ir_nec_frames(48000u);
     check(nf > 2000u && nf < 6000u, "NEC IR frame budget at 48 kHz");
@@ -252,22 +240,6 @@ int main(void)
     v1_ir_custom_as_preset(&custom[1], &adapted);
     check(adapted.audio_hz == 19000u && adapted.optical_hz == 38000u && adapted.address == 0x5583,
           "Custom .ir adapter builds valid carrier preset");
-
-    /* 8. Offline ISO/IEC 18004 QR Code Version 3-L (29x29) encoder */
-    uint8_t qr1[V1_QR_SIZE * V1_QR_SIZE];
-    uint8_t qr2[V1_QR_SIZE * V1_QR_SIZE];
-    int qdim = v1_qr_encode("WIFI:S:V1-Lab;T:WPA;P:thundercock;;", qr1);
-    int qdim2 = v1_qr_encode("WIFI:S:V1-Lab;T:WPA;P:thundercock;;", qr2);
-    int finder_ok = (qdim == V1_QR_SIZE) &&
-        qr1[0 * V1_QR_SIZE + 0] == 1 && qr1[1 * V1_QR_SIZE + 1] == 0 && qr1[3 * V1_QR_SIZE + 3] == 1 &&
-        qr1[0 * V1_QR_SIZE + (V1_QR_SIZE - 1)] == 1 &&
-        qr1[(V1_QR_SIZE - 1) * V1_QR_SIZE + 0] == 1 &&
-        qr1[22 * V1_QR_SIZE + 22] == 1; /* alignment pattern center at (22,22) */
-    check(finder_ok && qdim2 == V1_QR_SIZE && memcmp(qr1, qr2, sizeof qr1) == 0,
-          "QR v3-L encoder draws 29x29 finder/alignment patterns deterministically");
-    check(v1_qr_encode("", qr1) == 0 &&
-          v1_qr_encode("012345678901234567890123456789012345678901234567890123456789", qr1) == 0,
-          "QR v3-L encoder rejects empty and >53-byte payloads safely");
 
     if (failed) {
         printf("toolbox: %d failed\n", failed);

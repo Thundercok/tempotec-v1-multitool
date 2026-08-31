@@ -1,9 +1,0 @@
-REM Harmless demo: open an editor and type a greeting.
-REM Runs ONLY on a machine you are allowed to use. No payload here.
-DEFAULTDELAY 200
-REM Windows: open Run, start Notepad.
-GUI r
-DELAY 500
-STRINGLN notepad
-DELAY 1200
-STRING Hello from the TempoTec V1.
