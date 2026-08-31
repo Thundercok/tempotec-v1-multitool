@@ -50,26 +50,28 @@ int main(void)
     assert(nops == 9);
     assert(v1_dac_init_dual_i2c(V1_DAC_FILT_NOS, 0x30u, 0) == 0);
 
-    /* 3. Flipper-Zero Multitool UI + HID report encoder */
-    uint8_t rep[8];
-    assert(tools_hid_encode_char('V', rep) == 8);
-    assert(rep[0] == 0x02u && rep[2] == 0x19u);
-    assert(tools_hid_encode_char('\n', rep) == 8);
-    assert(rep[2] == 0x28u);
-
+    /* 3. Multitool UI: Wi-Fi scan and HW probe screens */
     assert(gfx_open_memory(240, 320) == 0);
     tools_open();
     assert(strcmp(tools_screen_name(), "tools") == 0);
     tools_draw();
 
-    /* Open Sub-GHz, start RX, tick waterfall, exit back */
+    /* Open Wi-Fi, start scan, results arrive after the scan delay, exit back */
     assert(tools_action(ACT_PLAYPAUSE) == 0);
-    assert(strcmp(tools_screen_name(), "tools:subghz") == 0);
-    assert(tools_action(ACT_PLAYPAUSE) == 0);
-    assert(tools_tick(500) == 1);
+    assert(strcmp(tools_screen_name(), "tools:wifi") == 0);
+    assert(tools_tick(500) == 0);
+    assert(tools_tick(10000) == 1);
     tools_draw();
     assert(tools_action(ACT_BACK) == 0);
     assert(strcmp(tools_screen_name(), "tools") == 0);
+
+    /* Open HW probe, then exit back */
+    assert(tools_action(ACT_NEXT) == 0);
+    assert(tools_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(tools_screen_name(), "tools:hw") == 0);
+    tools_draw();
+    assert(tools_action(ACT_BACK) == 0);
+    assert(tools_action(ACT_PREV) == 0);
 
     /* Back from menu returns 1 (exit to Home) */
     assert(tools_action(ACT_BACK) == 1);
