@@ -66,6 +66,27 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
   launcher mounts the exFAT card on its first try, no 10 s wait.
 
+## 2026-12-10: fewer Home cards, key lock, ReplayGain
+
+- Home: the Now Playing card and four cards (layout unchanged for now):
+  Library (Folders, Artists, Albums, Search), Lists (Recent, Top plays,
+  Favourites, Queue), Shuffle all, Settings (Playback, Settings). Library,
+  Lists and Settings open a short list; Back from a screen returns to it.
+- Shuffle all is a card now (hold Play on Home still works).
+- Settings > Key lock (default on): with the screen off only Power acts,
+  and it only wakes the screen. Off: any key wakes, keys other than Power act.
+- Playback > ReplayGain: Track (default), Album (track when no album gain),
+  Off. Read from REPLAYGAIN_TRACK_GAIN / _ALBUM_GAIN (FLAC Vorbis comment,
+  MP3 ID3v2 TXXX) and added to the DAC attenuation in 0.5 dB steps; samples
+  stay untouched. A boost works only below full volume.
+- Tried on the V1: cards and groups, Shuffle all (2664 tracks), key lock.
+  ReplayGain untested there: none of 300 sampled card files has the tags.
+- `powf` needs glibc 2.27 (the V1 has 2.22): the player did not start.
+  Gain steps are multiplied by hand instead.
+- Seen once: the first Shuffle all after a restart left Home on a paused
+  track; not repeated.
+- Host tests: 132 checks pass.
+
 ## 2026-12-10: USB storage from Settings, auto power off
 
 - Settings > USB storage: playback stops (RESUME keeps the place), the

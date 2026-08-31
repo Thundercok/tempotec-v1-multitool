@@ -1,5 +1,7 @@
 /* Host check of tag reading.
- * Usage: test_tags FILE EXPECTED_TITLE EXPECTED_ARTIST [EXPECTED_TRACK [EXPECTED_DISC]] */
+ * Usage: test_tags FILE EXPECTED_TITLE EXPECTED_ARTIST [EXPECTED_TRACK [EXPECTED_DISC]]
+ * RG="TRACK ALBUM" (hundredths of a dB) also checks the ReplayGain tags;
+ * without it the file must have none. */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +23,14 @@ int main(int argc, char **argv)
         ok = ok && t.track == atoi(argv[4]);
     if (argc > 5)
         ok = ok && t.disc == atoi(argv[5]);
-    printf("%s title=\"%s\" artist=\"%s\" track=%d disc=%d\n", ok ? "PASS" : "FAIL", t.title,
-           t.artist, t.track, t.disc);
+    const char *rg = getenv("RG");
+    int want_t = 0, want_a = 0;
+    if (rg && sscanf(rg, "%d %d", &want_t, &want_a) == 2)
+        ok = ok && t.has_rg_track && t.has_rg_album && t.rg_track == want_t && t.rg_album == want_a;
+    else
+        ok = ok && !t.has_rg_track && !t.has_rg_album;
+    printf("%s title=\"%s\" artist=\"%s\" track=%d disc=%d rg=%d/%d\n", ok ? "PASS" : "FAIL",
+           t.title, t.artist, t.track, t.disc, t.has_rg_track ? t.rg_track : 0,
+           t.has_rg_album ? t.rg_album : 0);
     return ok ? 0 : 1;
 }

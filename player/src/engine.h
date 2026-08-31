@@ -26,7 +26,11 @@ unsigned long long engine_length_ms(void);    /* 0 when unknown; MP3 is estimate
 
 void engine_set_volume(int v);                /* clamped to 0..VOL_MAX */
 int engine_volume(void);
-unsigned engine_rate(void);                   /* sample rate of the track, 0 if none */
+unsigned engine_rate(void);
+
+/* ReplayGain: 0 off, 1 track, 2 album (track when a file has no album gain). */
+void engine_set_replaygain(int mode);
+int engine_gain_cb(void);                     /* gain in use, hundredths of a dB (tests) */                   /* sample rate of the track, 0 if none */
 
 /* The track to start when this one ends, opened ahead of time. NULL: none.
  * When it ends and it is ready, the engine switches to it by itself. */

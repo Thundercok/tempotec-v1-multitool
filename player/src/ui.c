@@ -172,6 +172,9 @@ static long sleep_until;            /* 0: no sleep timer */
  * on battery (never while charging, so a cable or ADB session keeps the V1
  * on). Off by default. The last 30 s show a warning; any key cancels. */
 static int opt_autooff;
+static int opt_rg = 1;      /* ReplayGain: 0 off, 1 track, 2 album */
+static int opt_lock = 1;    /* with the screen off, only Power acts (wakes it) */
+static const char *const rg_names[] = {"Off", "Track", "Album"};
 static const int autooff_min[] = {0, 10, 20, 30, 60};
 static const char *const autooff_names[] = {"Off", "10 min", "20 min", "30 min", "60 min"};
 #define N_AUTOOFF 5
@@ -198,6 +201,11 @@ static unsigned long long resume_ms;
 void ui_set_repeat(int n)
 {
     key_repeats = n;
+}
+
+void ui_set_lock(int on)
+{
+    opt_lock = on;
 }
 
 static void show_toast(const char *msg)
@@ -2170,7 +2178,7 @@ static void usb_begin(void);
 
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? 5 : 6;
+    return page == PAGE_PLAYBACK ? 6 : 7;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2201,6 +2209,11 @@ static void set_change(void)
             opt_autooff = (opt_autooff + 1) % N_AUTOOFF;
             settings_save_int("autooff", opt_autooff);
             break;
+        case 4:
+            opt_rg = (opt_rg + 1) % 3;
+            settings_save_int("replaygain", opt_rg);
+            engine_set_replaygain(opt_rg);
+            break;
         default:
             opt_resume = !opt_resume;
             settings_save_int("resume", opt_resume);
@@ -2216,6 +2229,9 @@ static void set_change(void)
             backlight_level(bright_values[opt_bright]);
         }
     } else if (set_cursor == 2) {
+        opt_lock = !opt_lock;
+        settings_save_int("keylock", opt_lock);
+    } else if (set_cursor == 3) {
         usb_begin();
     }
     dirty = 1;
@@ -2431,6 +2447,11 @@ void ui_init(const char *r)
     if (opt_repeat < 0 || opt_repeat > REP_ONE)
         opt_repeat = REP_OFF;
     opt_resume = settings_load_int("resume", 1) != 0;
+    opt_rg = settings_load_int("replaygain", 1);
+    if (opt_rg < 0 || opt_rg > 2)
+        opt_rg = 1;
+    engine_set_replaygain(opt_rg);
+    opt_lock = settings_load_int("keylock", 1) != 0;
     opt_autooff = settings_load_int("autooff", 0);
     if (opt_autooff < 0 || opt_autooff >= N_AUTOOFF)
         opt_autooff = 0;
@@ -2631,11 +2652,15 @@ static void ui_action_(action_t a)
         return;
     }
     if (!screen_on) {
-        /* Any key wakes the screen. Power only wakes; the other keys also act. */
+        /* Key lock: with the screen off only Power acts, and only wakes it
+         * (no pocket presses). Without it any key wakes the screen, and the
+         * keys other than Power also act. */
+        if (opt_lock && a != ACT_POWER && a != ACT_BACK)
+            return;
         screen_on = 1;
         backlight_set(1);
         dirty = 1;
-        if (a == ACT_POWER)
+        if (a == ACT_POWER || opt_lock)
             return;
     } else if (a == ACT_POWER && mode == MODE_NOW) {
         screen_on = 0;
@@ -3584,10 +3609,10 @@ static void draw_home(void)
     static char cs[N_HOME][LIB_PATH];
     home_subs();
     if (nart)
-        snprintf(cs[0], sizeof cs[0], "%d artists · %d albums", nart, n_albums_all);
+        snprintf(cs[0], sizeof cs[0], "%d artist%s", nart, nart == 1 ? "" : "s");
     else
         snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
-    snprintf(cs[1], sizeof cs[1], "%d favourites", nfav);
+    snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
     snprintf(cs[2], sizeof cs[2], "All songs");
     snprintf(cs[3], sizeof cs[3], "%s", subs[9]);
     static const char *const labels[N_HOME] = {"Library", "Lists", "Shuffle all", "Settings"};
@@ -3656,7 +3681,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     *editable = 1;
     if (page == PAGE_PLAYBACK) {
         static const char *const l[] = {"Shuffle", "Repeat", "Sleep timer", "Auto power off",
-                                        "Resume position"};
+                                        "ReplayGain", "Resume position"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -3671,6 +3696,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             }
         } else if (i == 3)
             snprintf(val, size, "%s", autooff_names[opt_autooff]);
+        else if (i == 4)
+            snprintf(val, size, "%s", rg_names[opt_rg]);
         else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
     } else if (i <= 1) {
@@ -3681,13 +3708,16 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         else
             snprintf(val, size, "%d of %d", opt_bright + 1, N_BRIGHT);
     } else if (i == 2) {
+        *label = "Key lock";
+        snprintf(val, size, "%s", opt_lock ? "Screen off" : "Off");
+    } else if (i == 3) {
         *label = "USB storage";
         snprintf(val, size, "Connect");
     } else {
         static const char *const l[] = {"Battery", "Card", "Build"};
-        *label = l[i - 3];
+        *label = l[i - 4];
         *editable = 0;
-        switch (i - 3) {
+        switch (i - 4) {
         case 0:
             if (batt_pct >= 0)
                 snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
