@@ -8,7 +8,7 @@
 #   rockbox/build.sh clean      # start from an empty build directory
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-RB=$(cd "$here/../work/rockbox" && pwd)
+RB=$(cd "$here/../../work/rockbox" && pwd)
 
 colima status >/dev/null 2>&1 || colima start
 

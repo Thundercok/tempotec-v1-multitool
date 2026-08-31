@@ -9,7 +9,7 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
   recovery must keep working.
 - **Direction changed on 2026-12-09.** Rockbox (flashed 2026-12-04, last
   build `mod-rockbox-blankfix`) was replaced by our own player in C, with no
-  Rockbox code. Rockbox work is kept in `docs/rockbox.md` and `rockbox/`.
+  Rockbox code. Rockbox work is kept in `archive/rockbox/`.
 - **Flashed now:** `v1.3/mod-player-exfat/v1.upt`, md5 `656524e9…`, running
   since 2026-12-09 18:13. A copy is on the card as
   `mod-player-exfat-v1.upt.bak`. The previous image is `mod-player`
@@ -61,7 +61,7 @@ it impossible). No visualiser, no filters.
 cd player
 make test                              # host: decoder, UI render, 54+ checks
 make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
-tests/test_player_launcher.sh          # launcher checks (from repo root: tests/)
+firmware/tests/test_player_launcher.sh          # launcher checks (from repo root)
 ```
 
 Restart on the V1 over ADB, without a reboot:
@@ -99,7 +99,7 @@ Restart on the V1 over ADB, without a reboot:
 | Path | What |
 |---|---|
 | `work/dump`, `work/firmware` | flash backup, vendor firmware, built `.upt` images |
-| `work/rockbox` | Rockbox source (old path), rebuild with `rockbox/apply.sh` |
+| `work/rockbox` | Rockbox source (old path), rebuild with `archive/rockbox/apply.sh` |
 | `work/themes`, `work/theme-test` | theme sources and tests |
 | `work/tools` | small test programs (key presses, DAC registers) |
 | `work/logs` | build logs and measurements |

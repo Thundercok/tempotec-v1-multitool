@@ -174,7 +174,7 @@ def rebuild_rootfs(stock: Path, out: Path, patches: list[str], work: Path,
 def write_chunks(ota: Path, name: str, data: bytes) -> list[str]:
     """Split `data` into CHUNK-sized files in `ota` and return each chunk's MD5.
 
-    Must produce the layout tools/upt_unpack.py reads:
+    Must produce the layout firmware/tools/upt_unpack.py reads:
     `<name>.<NNNN>.<suffix>`, where the suffix of chunk 0 is md5(data) and the
     suffix of chunk i (i >= 1) is the MD5 of chunk i-1.
     """
@@ -242,7 +242,7 @@ def parse_add(spec: str) -> Add:
 
 
 def rockbox_edits(build_dir: Path) -> tuple[list[Add], list[str]]:
-    """Replace the HiBy player with Rockbox (docs/rockbox.md).
+    """Replace the HiBy player with Rockbox (archive/rockbox/docs/rockbox.md).
 
     The launcher takes over /usr/bin/hiby_player.sh, which the boot script
     S92_03_start_music_player runs. Rockbox's data (.rockbox/) goes on the
@@ -272,7 +272,7 @@ def main() -> int:
     if args.rockbox:
         adds, removes = rockbox_edits(args.rockbox)
         if not adds[0].src.is_file():
-            raise SystemExit(f"{adds[0].src}: no Rockbox build there (rockbox/build.sh)")
+            raise SystemExit(f"{adds[0].src}: no Rockbox build there (archive/rockbox/build.sh)")
         args.add[:0], args.remove[:0] = adds, removes
 
     with tempfile.TemporaryDirectory() as tmp:
