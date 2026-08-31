@@ -1,5 +1,7 @@
 # V1 screen off and power off by holding power: implementation plan
 
+> **Superseded (2026-12-09):** Tasks 1 and 2 were done as Rockbox patch 0002 (`tests/test_power_hold.sh` passes); Task 3's V1 checks were not recorded here. Rockbox was then replaced by the C player, which has its own power-key screen-off (`player/README.md`). The check boxes below were never ticked. Kept for history.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Holding power about 1 s turns the V1's screen truly dark, holding
