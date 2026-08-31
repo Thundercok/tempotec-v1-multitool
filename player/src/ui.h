@@ -27,6 +27,8 @@ void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
 int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) */
 int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
+void ui_badusb_open(void);           /* opens the BadUSB (HID keyboard) screen (tests) */
+void ui_modem_open(void);            /* opens the audio modem screen (tests) */
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */

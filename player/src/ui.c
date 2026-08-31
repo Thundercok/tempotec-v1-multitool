@@ -28,6 +28,11 @@
 #include "v1_dac.h"
 #include "vis.h"
 #include "wifi_ui.h"
+#include <dirent.h>
+#include "audio.h"
+#include "ducky.h"
+#include "hidkbd.h"
+#include "modem.h"
 
 #define SCREEN_W 240
 #define SCREEN_H 320
@@ -38,7 +43,7 @@
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
-               MODE_PLAYLISTS, MODE_PLTRACKS } mode_t_;
+               MODE_PLAYLISTS, MODE_PLTRACKS, MODE_BADUSB, MODE_MODEM } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -54,7 +59,7 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 15  /* screens reached from Home, numbered 1-15 (open_tile) */
+#define N_TILES 17  /* screens reached from Home, numbered 1-17 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_SHUFFLE 3
 #define HOME_TOOLS 5
@@ -65,7 +70,7 @@ static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4}}, /* Folders, Artists, Albums, Genres, Search */
     {"LISTS", 5, {5, 6, 8, 15, 7}},   /* Recent, Top plays, Favourites, Playlists, Queue */
     {"SETTINGS", 2, {9, 10}},         /* Playback, Settings */
-    {"TOOLS", 3, {11, 12, 13}},       /* USB DAC, USB storage, Wi-Fi */
+    {"TOOLS", 5, {11, 12, 13, 16, 17}}, /* USB DAC, USB storage, Wi-Fi, BadUSB, Modem */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -2297,7 +2302,169 @@ static void dac_action(action_t a)
 
 static void usb_begin(void);
 
-/* Open one of the screens 1-15 (the Home tiles). */
+/* ---- BadUSB (HID keyboard) page ----
+ * Lists the Ducky scripts on the card under ducky-examples/ and runs the
+ * chosen one through the pure ducky engine into the HID gadget. Carries no
+ * payload of its own: it only runs the text the user put on the card. */
+#define BADUSB_MAX 16
+static char du_names[BADUSB_MAX][64];
+static int du_n;
+static int du_cursor;       /* 0 = HID arm/status row, 1..du_n = scripts */
+
+static int hid_present(void)
+{
+    return access(HIDKBD_DEFAULT_DEV, W_OK) == 0;   /* host: no such node */
+}
+
+static void badusb_scan(void)
+{
+    du_n = 0;
+    char dir[LIB_PATH + 32];
+    snprintf(dir, sizeof dir, "%s/ducky-examples", root);
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d)) && du_n < BADUSB_MAX) {
+        const char *nm = e->d_name;
+        size_t L = strlen(nm);
+        if (L > 4 && strcasecmp(nm + L - 4, ".txt") == 0) {
+            snprintf(du_names[du_n], sizeof du_names[0], "%.63s", nm);
+            du_n++;
+        }
+    }
+    closedir(d);
+}
+
+static void open_badusb(void)
+{
+    badusb_scan();
+    du_cursor = 0;
+    mode = MODE_BADUSB;
+    dirty = 1;
+}
+
+/* Sink: each chord -> a press/release on the gadget; honour DELAY as a real
+ * wait (this blocks the UI for the script's duration, by design). */
+static int du_sink(void *ctx, const ducky_event_t *ev)
+{
+    if (ev->kind == DUCKY_EV_KEYS)
+        return hidkbd_press((hidkbd_t *)ctx, &ev->rep);
+    if (ev->kind == DUCKY_EV_DELAY) {
+        struct timespec ts = { ev->ms / 1000, (long)(ev->ms % 1000) * 1000000L };
+        nanosleep(&ts, NULL);
+    }
+    return 0;
+}
+
+static void badusb_run(int idx)
+{
+    char path[LIB_PATH + 96];
+    snprintf(path, sizeof path, "%s/ducky-examples/%s", root, du_names[idx]);
+    FILE *f = fopen(path, "rb");
+    if (!f) { show_toast("Can't open script"); return; }
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); show_toast("Can't read script"); return; }
+    long sz = ftell(f);
+    if (sz < 0 || sz > 65536) { fclose(f); show_toast("Script too big"); return; }
+    rewind(f);
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); show_toast("Out of memory"); return; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    buf[rd] = 0;
+    hidkbd_t *k = hidkbd_open(NULL);
+    if (!k) { free(buf); show_toast("HID off — Arm it first"); return; }
+    ducky_status_t st;
+    int rc = ducky_run(buf, du_sink, k, &st);
+    hidkbd_close(k);
+    free(buf);
+    if (rc == 0)
+        show_toast("Script done");
+    else if (rc < 0) {
+        char m[64];
+        snprintf(m, sizeof m, "Line %d: %.40s", st.line, st.msg);
+        show_toast(m);
+    } else
+        show_toast("Stopped: HID write failed");
+}
+
+static const char *env_or(const char *name, const char *def);
+
+static void badusb_action(action_t a)
+{
+    int rows = du_n + 1;
+    switch (a) {
+    case ACT_NEXT: du_cursor = (du_cursor + 1) % rows; dirty = 1; break;
+    case ACT_PREV: du_cursor = (du_cursor + rows - 1) % rows; dirty = 1; break;
+    case ACT_PLAYPAUSE:
+        if (du_cursor == 0) {
+            const char *tool = env_or("PLAYER_HID", "/usr/data/bin/v1-hid");
+            if (hid_present()) {
+                run_tool(tool, "off --detached");
+                show_toast("Disarming HID…");
+            } else {
+                run_tool(tool, "on --detached");
+                show_toast("Arming HID… (needs usb_f_hid)");
+            }
+        } else if (du_cursor - 1 < du_n) {
+            badusb_run(du_cursor - 1);
+        }
+        dirty = 1;
+        break;
+    case ACT_BACK: mode = MODE_HOME; dirty = 1; break;
+    default: break;
+    }
+}
+
+/* ---- Audio modem page ----
+ * Sends a short fixed text as FSK out the 3.5 mm jack. Receiving is not
+ * offered: the V1 has no audio input (docs/hardware.md), so there is nothing
+ * to decode from on this device. */
+#define MODEM_TX_TEXT "Hello V1"
+static int mo_cursor;
+
+static void open_modem(void)
+{
+    mo_cursor = 0;
+    mode = MODE_MODEM;
+    dirty = 1;
+}
+
+static void modem_tx(void)
+{
+    if (engine_state() != ENG_STOPPED) { show_toast("Stop playback first"); return; }
+    modem_cfg_t c;
+    modem_default_cfg(&c);
+    unsigned len = (unsigned)strlen(MODEM_TX_TEXT);
+    unsigned frames = modem_frame_frames(len);
+    int16_t *st = malloc((size_t)frames * 2 * sizeof *st);
+    if (!st) { show_toast("Out of memory"); return; }
+    if (modem_modulate(&c, (const uint8_t *)MODEM_TX_TEXT, len, st, frames) != frames) {
+        free(st); show_toast("Encode failed"); return;
+    }
+    if (audio_open(c.rate, 2) != 0) { free(st); show_toast("Audio busy"); return; }
+    show_toast("Sending over the jack…");
+    audio_write(st, frames);
+    audio_close();
+    free(st);
+    show_toast("Sent over the jack");
+}
+
+static void modem_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_PREV: mo_cursor ^= 1; dirty = 1; break;
+    case ACT_PLAYPAUSE: if (mo_cursor == 0) modem_tx(); dirty = 1; break;
+    case ACT_BACK: mode = MODE_HOME; dirty = 1; break;
+    default: break;
+    }
+}
+
+void ui_badusb_open(void) { open_badusb(); }
+void ui_modem_open(void) { open_modem(); }
+
+/* Open one of the screens 1-17 (the Home tiles). */
 static void open_tile(int t)
 {
     switch (t) {
@@ -2313,6 +2480,8 @@ static void open_tile(int t)
     case 8: mode = MODE_FAVS; break;
     case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     case 11: open_dac(); return;
+    case 16: open_badusb(); return;
+    case 17: open_modem(); return;
     case 12: usb_begin(); return;
     case 13:
         wifi_back = MODE_GROUP;
@@ -3888,7 +4057,7 @@ const char *ui_screen(void)
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
                                         "top", "usb", "group", "wifi", "dac", "genres",
-                                        "playlists", "playlist"};
+                                        "playlists", "playlist", "badusb", "modem"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -4085,6 +4254,8 @@ static void ui_action_(action_t a)
     case MODE_GENRES: genres_action(a); break;
     case MODE_PLAYLISTS: playlists_action(a); break;
     case MODE_PLTRACKS: pltracks_action(a); break;
+    case MODE_BADUSB: badusb_action(a); break;
+    case MODE_MODEM: modem_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -5270,6 +5441,8 @@ static void home_subs(void)
     else
         snprintf(subs[13], sizeof subs[13], "%s", index_busy() ? "Reading tags…" : "None");
     snprintf(subs[14], sizeof subs[14], ".m3u files");
+    snprintf(subs[15], sizeof subs[15], "%s", hid_present() ? "HID armed" : "HID off");
+    snprintf(subs[16], sizeof subs[16], "FSK over the jack");
 }
 
 static void draw_home(void)
@@ -5462,7 +5635,7 @@ static void draw_home(void)
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
         text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
     } else {
-        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "3 TOOLS",
+        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "5 TOOLS",
                                   tools_sel ? C_CYAN : C_MUTED);
         if (tools_sel) {
             gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
@@ -5512,7 +5685,7 @@ static void draw_group(void)
                                                    "Recent", "Top plays", "Favourites", "Queue",
                                                    "Playback", "Settings", "USB DAC",
                                                    "USB storage", "Wi-Fi", "Genres",
-                                                   "Playlists"};
+                                                   "Playlists", "BadUSB", "Modem"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     gfx_clear(C_BG);
@@ -6565,6 +6738,79 @@ static void draw_dac(void)
     text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
+static void draw_badusb(void)
+{
+    gfx_clear(C_BG);
+    draw_header("BadUSB");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int armed = hid_present();
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "HID KEYBOARD", C_DIM, 150);
+    text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, armed ? "ARMED" : "OFF",
+                   armed ? C_GOLD : C_MUTED);
+
+    int rows = du_n + 1;
+    for (int i = 0; i < rows; i++) {
+        int y = LIST_Y + 4 + i * 36;
+        int sel = (i == du_cursor);
+        const char *name = (i == 0) ? "Arm / disarm HID" : du_names[i - 1];
+        const char *val = (i == 0) ? (armed ? "On" : "Off") : "Run";
+        uint32_t vc = (i == 0) ? (armed ? C_GOLD : C_MUTED) : C_CYAN;
+        if (sel) {
+            ui_focus_bar(8, y + 2, 224, 34);
+            int vx = text_mid_right(&font_g9, 214, y + 2, 34, val, vc);
+            text_mid_bold(&font_g11, 18, y + 2, 34, name, C_FG, vx - 26);
+        } else {
+            gfx_rect(14, y + 37, 212, 1, C_HAIR);
+            int vx = text_mid_right(&font_g9, 224, y + 2, 34, val, C_DIM);
+            text_mid(&font_g11, 18, y + 2, 34, name, C_SOFT, vx - 26);
+        }
+    }
+    if (du_n == 0)
+        text_mid(&font_g7, 18, LIST_Y + 44, 14, "No .txt scripts in ducky-examples/",
+                 C_MUTED, 204);
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: arm / run", C_MUTED, 174);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+}
+
+static void draw_modem(void)
+{
+    gfx_clear(C_BG);
+    draw_header("Modem");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "FSK · 3.5MM JACK", C_DIM, 212);
+
+    static const char *const names[2] = {"Send \"" MODEM_TX_TEXT "\"", "Receive"};
+    static const char *const vals[2] = {"TX", "No audio in"};
+    for (int i = 0; i < 2; i++) {
+        int y = LIST_Y + 4 + i * 36;
+        int sel = (i == mo_cursor);
+        uint32_t vc = (i == 0) ? C_CYAN : C_MUTED;
+        if (sel) {
+            ui_focus_bar(8, y + 2, 224, 34);
+            int vx = text_mid_right(&font_g9, 214, y + 2, 34, vals[i], vc);
+            text_mid_bold(&font_g11, 18, y + 2, 34, names[i], C_FG, vx - 26);
+        } else {
+            gfx_rect(14, y + 37, 212, 1, C_HAIR);
+            int vx = text_mid_right(&font_g9, 224, y + 2, 34, vals[i], C_DIM);
+            text_mid(&font_g11, 18, y + 2, 34, names[i], C_SOFT, vx - 26);
+        }
+    }
+    text_mid(&font_g7, 18, LIST_Y + 84, 14, "Device-to-device over a cable or",
+             C_MUTED, 204);
+    text_mid(&font_g7, 18, LIST_Y + 100, 14, "speaker. RX needs a mic/line-in.",
+             C_MUTED, 204);
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: send", C_MUTED, 174);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+}
+
 static void draw_usb(void)
 {
     gfx_clear(C_BG);
@@ -6628,6 +6874,8 @@ void ui_draw(void)
     case MODE_GENRES: draw_genres(); break;
     case MODE_PLAYLISTS: draw_playlists(); break;
     case MODE_PLTRACKS: draw_pltracks(); break;
+    case MODE_BADUSB: draw_badusb(); break;
+    case MODE_MODEM: draw_modem(); break;
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
