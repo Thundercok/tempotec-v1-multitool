@@ -69,6 +69,8 @@ Exit criterion: a root shell, plus a full flash dump saved off-device with its h
   RAM against HiBy.
 - [x] USB storage from Settings and auto power off: tried on the V1
   2026-12-10, both work (`player/README.md`).
+- [x] Fewer Home cards (groups), Shuffle all card, key lock, ReplayGain
+  (2026-12-10, `player/README.md`). Bigger cards: layout not redone yet.
 - [ ] Player, not built: headphone-unplug pause (`hardware.md`), visualiser.
 
 ## Backlog (owner, 2026-12-10: after the fundamentals)
