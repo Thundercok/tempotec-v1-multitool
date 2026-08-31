@@ -37,6 +37,8 @@ See [recovery.md](recovery.md), [hardware.md](hardware.md), and
   for deployment.
 - [ ] Record ALSA library/header versions and build inputs, plus an ELF
   symbol-version report for a binary built with the compatible toolchain.
+  `make -C player elf-report` prints that report (2026-12-13, host-tested
+  only).
 - [ ] Record the currently flashed firmware and player build identifiers.
 - [ ] Keep recovery instructions current whenever the launcher or firmware
   image changes.
@@ -76,6 +78,8 @@ not to claim "audiophile" performance or bit-perfect playback without proof.
   attenuation, and behaviour across track changes and reboot.
 - [ ] Verify ReplayGain parsing and attenuation with tagged test files,
   including positive gain and clipping protection.
+  Host, 2026-12-13: positive and negative gains parse from FLAC and ID3v2.4.
+  Still open: attenuation and clipping on the V1.
 - [ ] Compare objective checks (format/rate, register state, underruns,
   clipping headroom) separately from listening impressions.
 
@@ -89,6 +93,8 @@ mixing/resampling and hardware configuration, has been demonstrated.
 - [ ] Test Top plays persistence and ranking with a larger set of real tracks.
 - [ ] Investigate card replacement/remount safely; do not attempt hot swap
   until the mount and card-reset behaviour are understood.
+- [ ] Try "Stop if no key" on the V1 (added 2026-12-13, host-tested
+  only): warning, cancel, power off on battery, RESUME after the restart.
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is

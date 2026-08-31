@@ -2,6 +2,7 @@
 #
 #   make test            host unit tests (decoder) and the UI render check
 #   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
+#   make elf-report      ELF report of $(OUT); fails above GLIBC_2.22
 #
 # Device build example, inside the colima VM with the Rockbox toolchain:
 #   make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1
@@ -17,7 +18,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/backlight.c \
        src/index.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/ui.c
 
-.PHONY: test test-drivers check device clean render
+.PHONY: test test-drivers check device elf-report clean render
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -42,6 +43,7 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_drivers_tools
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	sh tests/run_ui.sh
+	sh tests/run_elf.sh
 	./tests/test_drivers_tools
 
 render: tests/render_ui
@@ -51,6 +53,10 @@ device:
 	mkdir -p $(dir $(OUT))
 	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
 	    src/main.c $(CORE) -lasound -lpthread -lm
+
+# Run in colima after `make device`: interpreter, libraries, symbol versions.
+elf-report:
+	sh tools/elf_report.sh $(OUT)
 
 clean:
 	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_drivers_tools build/player build/player.v1

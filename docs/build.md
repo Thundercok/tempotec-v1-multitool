@@ -123,6 +123,19 @@ readelf -l player/build/player.v1
 readelf -V -W player/build/player.v1
 ```
 
+Or, in one step (added 2026-12-13; needs binutils in the VM):
+
+```sh
+cd player
+make elf-report OUT=build/player.v1
+```
+
+It prints the sha256, class, machine, interpreter, needed libraries and the
+GLIBC and ALSA symbol versions, and exits 1 if anything needs a glibc newer
+than 2.22 (`MAX_GLIBC` changes the limit), 3 if the file is not 32-bit
+little-endian MIPS. Host-tested only (`tests/run_elf.sh`); it has not been
+run on a V1 build yet.
+
 Check the ELF interpreter and required GLIBC symbol versions. The maximum
 allowed version for this device is GLIBC_2.22. An ELF check is necessary,
 but the preferred fix is to build against a sysroot compatible with the
