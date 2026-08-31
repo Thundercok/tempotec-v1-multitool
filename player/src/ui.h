@@ -17,6 +17,11 @@ const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */
 void ui_browse(const char *folder);  /* opens a folder in the library (tests) */
+void ui_search(const char *q);         /* opens Search with this text (tests) */
+int ui_results(void);                   /* tracks the search matches */
+int ui_recent_len(void);                /* tracks in Recent */
+int ui_plays_of(const char *path);      /* times played, from the history */
+void ui_home(int tile);                 /* opens Home on a tile, 0 = the card (tests) */
 int ui_menu_open(void);              /* 1 while the Play-hold menu shows (tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
 int ui_queue_len(void);              /* tracks in the play queue (for tests) */
