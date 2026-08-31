@@ -42,6 +42,7 @@ void ui_home(int tile);                 /* opens Home on a tile, 0 = the card (t
 int ui_menu_open(void);              /* 1 while the Play-hold menu shows (tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
 int ui_queue_len(void);              /* tracks in the play queue (for tests) */
+const char *ui_lyric_now(void);     /* lyric line now shown, "" if none (tests) */
 void ui_index_wait(void);            /* waits for the card index and takes it (tests) */
 void ui_shutdown(void);              /* saves the resume position; call before exit */
 /* How long main may sleep before ui_tick is due (a pending skip). */

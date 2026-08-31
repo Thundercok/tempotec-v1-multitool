@@ -456,7 +456,7 @@ int main(int argc, char **argv)
             ui_action(ACT_NEXT);
         check(strstr(ui_cursor_name(), "Long Name") != NULL, "cursor on the long title");
     }
-    ui_mark(900000);
+    ui_mark(960000);
     ui_tick(900000);
     ui_draw();
     ui_tick(900000 + 600);
@@ -998,6 +998,129 @@ int main(int argc, char **argv)
     ui_action(ACT_BACK);
     check(strcmp(ui_screen(), "settings") == 0, "Back from Buttons is Settings");
     ui_action(ACT_BACK);
+    engine_halt();
+    sleep_ms(100);
+
+    /* Genres: from the tags, untagged files under "Unknown genre". The
+     * rescan an earlier ui_init started is taken first. */
+    ui_index_wait();
+    ui_mark(960000);
+    ui_tick(960000 + 3000);                   /* the Buttons toast goes */
+    check(index_get()->n == 7, "a rescan reads the file put back after Delete");
+    ui_home(14);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "genres") == 0 && strcmp(ui_cursor_name(), "Ambient") == 0,
+          "Genres: opens, sorted, Ambient first");
+    ui_draw();
+    shot(out, "43-genres");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Pop") == 0, "Genres: Pop second");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Unknown genre") == 0, "Genres: untagged tracks");
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "tracks") == 0 && strcmp(ui_cursor_name(), "Duet") == 0,
+          "a genre opens its tracks, in album order");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Second Song") == 0, "Pop: the second track");
+    ui_draw();
+    shot(out, "44-genre-tracks");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "genres") == 0 && strcmp(ui_cursor_name(), "Pop") == 0,
+          "Back from a genre's tracks is Genres");
+    ui_action(ACT_BACK);
+
+    /* Album artist: the Duets album shows its album artist; the Artists list
+     * can be made from it (Duet's guests then drop out). */
+    ui_home(3);
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "45-albums-albumartist");
+    ui_home(10);
+    ui_action(ACT_PLAYPAUSE);                 /* Settings */
+    for (int i = 0; i < 5; i++)
+        ui_action(ACT_NEXT);                  /* Artists list */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("aa_list", 0) == 1, "Artists list: Album artist saved");
+    ui_draw();
+    shot(out, "46-settings-artists-list");
+    ui_home(2);
+    ui_action(ACT_PLAYPAUSE);
+    int guest = 0, band = 0;
+    for (int i = 0; i < 8; i++) {
+        guest |= strcmp(ui_cursor_name(), "Guest") == 0;
+        band |= strcmp(ui_cursor_name(), "Test Band") == 0;
+        ui_action(ACT_NEXT);
+    }
+    check(band && !guest, "Album artist list: Test Band, no Guest");
+    ui_home(10);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 5; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("aa_list", 1) == 0, "Artists list: Track artist again");
+    ui_home(2);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 8 && strcmp(ui_cursor_name(), "Guest") != 0; i++)
+        ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Guest") == 0, "Track artist list: Guest is back");
+    ui_action(ACT_BACK);
+
+    /* Playlists: Album Two/Mix.m3u, a relative path with "\\" and one missing. */
+    ui_home(15);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "playlists") == 0 && strcmp(ui_cursor_name(), "Mix.m3u") == 0,
+          "Playlists: finds Mix.m3u");
+    ui_draw();
+    shot(out, "47-playlists");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "playlist") == 0 && strcmp(ui_cursor_name(), "01 Sine.flac") == 0,
+          "a playlist opens its tracks in its order");
+    ui_draw();
+    shot(out, "48-playlist");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "Duet.flac") == 0, "the playlist's second track");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(strcmp(ui_screen(), "now") == 0 && strstr(ui_now_path(), "Duet.flac") != NULL &&
+              ui_playlist_len() == 2, "Play: the playlist (2 found) becomes the play list");
+    engine_halt();
+    sleep_ms(100);
+
+    /* Lyrics: 01 Sine.lrc beside the track, in place of the spectrum. */
+    ui_browse(one);
+    ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
+    sleep_ms(200);
+    ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_PREV);                  /* Show lyrics */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("lyrics", 0) == 1, "Show lyrics saved");
+    engine_seek(200);
+    sleep_ms(150);
+    check(strcmp(ui_lyric_now(), "First line") == 0, "lyrics: the first line at 0.2 s");
+    engine_seek(1700);
+    sleep_ms(150);
+    check(strcmp(ui_lyric_now(), "Second line here") == 0, "lyrics: the second line at 1.7 s");
+    check(ui_wants_draw(), "a new lyric line asks for a redraw");
+    ui_draw();
+    shot(out, "49-lyrics");
+    engine_seek(3300);
+    sleep_ms(150);
+    ui_draw();
+    shot(out, "50-lyrics-wrap");
+    ui_browse(one);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* 02 Tone.mp3: no lyrics */
+    sleep_ms(200);
+    check(ui_lyric_now()[0] == '\0', "a track with no lyrics has none");
+    ui_draw();
+    shot(out, "51-lyrics-none");
+    ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_PREV);                  /* Show spectrum */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("lyrics", 1) == 0, "Show spectrum saved");
     engine_halt();
     sleep_ms(100);
 

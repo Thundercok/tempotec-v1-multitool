@@ -54,6 +54,10 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Balance | Playback: ±10 dB in 0.5 dB steps via DAC Left/Right volume (2026-12-13, not tried on the V1) |
 | Volume at start | Playback: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
 | Buttons | Settings: remap the 5 keys in Now Playing (2026-12-13, not tried on the V1) |
+| Lyrics | Now Playing > Show lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
+| Playlists | Lists > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
+| Genres, album artist | Library > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
+| Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
 card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:

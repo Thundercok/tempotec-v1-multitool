@@ -1,7 +1,8 @@
 /* Host check of tag reading.
  * Usage: test_tags FILE EXPECTED_TITLE EXPECTED_ARTIST [EXPECTED_TRACK [EXPECTED_DISC]]
  * RG="TRACK ALBUM" (hundredths of a dB) also checks the ReplayGain tags;
- * without it the file must have none. */
+ * without it the file must have none. GENRE, AARTIST and LYRICS (text the
+ * lyrics must hold, "\n" for a line break) check those when set. */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +30,29 @@ int main(int argc, char **argv)
         ok = ok && t.has_rg_track && t.has_rg_album && t.rg_track == want_t && t.rg_album == want_a;
     else
         ok = ok && !t.has_rg_track && !t.has_rg_album;
+    const char *g = getenv("GENRE"), *aa = getenv("AARTIST"), *ly = getenv("LYRICS");
+    if (g)
+        ok = ok && strcmp(t.genre, g) == 0;
+    if (aa)
+        ok = ok && strcmp(t.albumartist, aa) == 0;
+    char lyr[4096] = "";
+    int nl = tags_lyrics(argv[1], lyr, sizeof lyr);
+    if (ly) {
+        char want[512];
+        size_t w = 0;
+        for (const char *p = ly; *p && w + 1 < sizeof want; p++) {
+            if (p[0] == '\\' && p[1] == 'n') {
+                want[w++] = '\n';
+                p++;
+            } else {
+                want[w++] = *p;
+            }
+        }
+        want[w] = '\0';
+        ok = ok && nl > 0 && strstr(lyr, want) != NULL;
+    }
+    if (g || aa || ly)
+        printf("  genre=\"%s\" albumartist=\"%s\" lyrics=%d bytes\n", t.genre, t.albumartist, nl);
     printf("%s title=\"%s\" artist=\"%s\" track=%d disc=%d rg=%d/%d\n", ok ? "PASS" : "FAIL",
            t.title, t.artist, t.track, t.disc, t.has_rg_track ? t.rg_track : 0,
            t.has_rg_album ? t.rg_album : 0);

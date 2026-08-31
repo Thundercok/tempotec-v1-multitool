@@ -99,6 +99,9 @@ mixing/resampling and hardware configuration, has been demonstrated.
   power off, Next folder across real album folders, A-B repeat timing at B,
   Max volume, Playback page scrolling. Then fade (clicks, CPU on MIPS),
   balance on each side of the DAC, Volume at start, Buttons remap.
+- [ ] Try on the V1 (added 2026-12-13, host-tested only): lyrics timing,
+  real `.m3u` files, Genres, Artists list, the one-time tag reread on the
+  256 GB card, and the card rescan after USB storage.
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
