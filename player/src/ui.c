@@ -17,6 +17,8 @@
 #include "library.h"
 #include "settings.h"
 #include "tags.h"
+#include "ui_theme.h"
+#include "v1_dac.h"
 #include "wifi_ui.h"
 
 #define SCREEN_W 240
@@ -24,35 +26,19 @@
 
 /* Screens: Home (tiles), the library, Now Playing, Favourites, the queue,
  * Artists / Albums / their tracks, Search, Recent, Most played, the
- * two settings pages, and the Wi-Fi screens opened from Settings. */
+ * two settings pages, Wi-Fi, and the future-ready CS43131 USB DAC mode. */
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
-               MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI } mode_t_;
+               MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 
-/* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
- * prototype/src/data/v1ReferenceData.ts). 0xRRGGBB. */
-#define C_BG      RGB(0x05, 0x08, 0x11)
-#define C_CAVITY  RGB(0x08, 0x0D, 0x1B)
-#define C_SCAN    RGB(0x0B, 0x12, 0x25)
-#define C_SURF    RGB(0x0C, 0x14, 0x28)
-#define C_SURFHI  RGB(0x13, 0x21, 0x42)
-#define C_HAIR    RGB(0x1D, 0x2D, 0x52)
-#define C_ACCENT  RGB(0x25, 0x63, 0xEB)
-#define C_SECOND  RGB(0x38, 0xBD, 0xF8)
-#define C_HOT     RGB(0xFA, 0xCC, 0x15)
-#define C_FG      RGB(0xF4, 0xF7, 0xFC)
-#define C_MUTED   RGB(0x98, 0xAE, 0xCB)
-#define C_DIM     RGB(0x5C, 0x73, 0x96)
-#define C_TRACK   RGB(0x19, 0x29, 0x4B)
-
-#define HDR_H 34     /* list header with the slanted ribbon */
-#define BAR_H 18     /* count bar under it */
+#define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
+#define BAR_H 20     /* count bar under header */
 #define LIST_Y (HDR_H + BAR_H)
 #define ROW_H 46     /* two-line rows */
-#define MINI_H 34    /* mini Now Playing bar at the bottom of lists */
-#define SET_ROW_H 34 /* settings rows */
-#define SET_ROW_H_FULL 29 /* the 8-row settings page; clears the mini bar */
+#define MINI_H 36    /* mini Now Playing bar at the bottom of lists */
+#define SET_ROW_H 34 /* playback settings rows */
+#define SET_ROW_H_FULL 28 /* the 8-row settings page; clears the mini bar */
 #define VOL_SHOW_MS 1500
 #define TOAST_MS 1600
 #define BATT_POLL_MS 30000
@@ -60,16 +46,17 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 10  /* screens reached from Home, numbered 1-10 (open_tile) */
-#define N_HOME 4    /* Home: Now Playing card (0), 4 music cards (1-4) */
+#define N_TILES 11  /* screens reached from Home, numbered 1-11 (open_tile) */
+#define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), USB DAC bridge (5) */
 #define HOME_SHUFFLE 3
+#define HOME_DAC 5
 
-/* Home cards 1, 2 and 4 open a short list (a group) of the screens 1-10. */
+/* Home cards 1, 2 and 4 open a short list (a group) of the screens 1-11. */
 typedef struct { const char *name; int n; int tiles[4]; } hgroup_t;
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 4, {1, 2, 3, 4}},     /* Folders, Artists, Albums, Search */
     {"LISTS", 4, {5, 6, 8, 7}},       /* Recent, Top plays, Favourites, Queue */
-    {"SETTINGS", 2, {9, 10}},         /* Playback, Settings */
+    {"SETTINGS", 3, {9, 10, 11}},     /* Playback, Settings, USB DAC */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -129,7 +116,7 @@ static long last_key_ms;            /* time of the last key */
 static long now_cache;              /* last ui_tick time */
 static long vol_until_ms;           /* show the volume until then */
 static int vol_shown;
-static int batt_pct = -1, batt_charging;   /* -1: no battery info */
+static int batt_pct = -1, batt_charging, batt_override;   /* -1: no battery info */
 static long batt_next_ms;
 static int key_repeats;             /* of the action being handled */
 static long jump_until_ms;
@@ -143,11 +130,17 @@ static long jump_until_ms;
 #define MARQ_GAP 36
 #define MARQ_LOOPS 3
 #define ANIM_FRAME_MS 33   /* redraw rate while something moves */
+#define SPEC_FRAME_MS 110  /* gentle ~9 Hz pure-integer spectrum cadence on LCD */
+#define SPEC_BANDS 20
 enum { MQ_ROW, MQ_NOW, MQ_HOME, MQ_MINI, MQ_N };
 static struct { char key[LIB_PATH]; long since; } marq[MQ_N];
 static int marq_moving;              /* a title moved in the last draw */
 static long marq_wake;               /* a title starts moving then (0: none) */
 static long drawn_at;                /* now_cache of the last draw */
+static int spec_cur[SPEC_BANDS];     /* 0..100 smoothed band levels */
+static int spec_peak[SPEC_BANDS];    /* 0..100 floating peak-hold ticks */
+static long spec_at;                 /* timestamp of last spectrum step */
+static unsigned spec_seed;           /* deterministic hash of current track */
 
 /* Lists slide by one row when they scroll by one. */
 #define SLIDE_MS 110
@@ -191,6 +184,59 @@ static int usb_state;
 static char usb_msg[64];
 static long usb_force_until;        /* a second Back before then ends it anyway */
 static long usb_poll_at;
+
+/* Configurable device name (default: THUNDERCOCK; on-device rename UI in backlog). */
+#define V1_DEFAULT_DEVICE_NAME "THUNDERCOCK"
+static char opt_device_name[32] = V1_DEFAULT_DEVICE_NAME;
+
+/* USB DAC (UAC2 Async + Dual CS43131 hardware passthrough volume) state. */
+#define N_DAC_ROWS 4
+static v1_uac2_state_t uac2;
+static int dac_cursor;
+static v1_dac_probe_t dac_probe;
+static int dac_probed;
+static long last_uac2_tick_ms;
+static long last_uac2_draw_ms;
+
+static int uac2_active(void)
+{
+    return uac2.mode == V1_UAC2_STREAMING || uac2.mode == V1_UAC2_MUTED;
+}
+
+static const char *dac_filter_name(int f)
+{
+    return f == V1_DAC_FILT_NOS ? "NOS" : f == V1_DAC_FILT_SLOW ? "Slow" : "Fast";
+}
+
+static void uac2_rate_short(uint32_t hz, char *out, unsigned size)
+{
+    if (hz % 1000u == 0)
+        snprintf(out, size, "%uk", (unsigned)(hz / 1000u));
+    else
+        snprintf(out, size, "%u.%uk", (unsigned)(hz / 1000u), (unsigned)((hz % 1000u) / 100u));
+}
+
+static void uac2_rate_khz(uint32_t hz, char *out, unsigned size)
+{
+    if (hz % 1000u == 0)
+        snprintf(out, size, "%u kHz", (unsigned)(hz / 1000u));
+    else
+        snprintf(out, size, "%u.%u kHz", (unsigned)(hz / 1000u), (unsigned)((hz % 1000u) / 100u));
+}
+
+static void uac2_vol_text(uint8_t steps, char *out, unsigned size)
+{
+    if (steps >= V1_UAC2_VOL_MAX_STEPS) {
+        snprintf(out, size, "MUTE");
+        return;
+    }
+    int db10 = v1_uac2_volume_db_x10(steps);
+    int mag = db10 < 0 ? -db10 : db10;
+    if (mag == 0)
+        snprintf(out, size, "0.0 dB");
+    else
+        snprintf(out, size, "-%d.%d dB", mag / 10, mag % 10);
+}
 
 static char resume_path[LIB_PATH];  /* the last track at start, and where it was */
 /* Tracks deleted this run: dropped again from each newer index, which may
@@ -1576,7 +1622,154 @@ static void now_action(action_t a)
     }
 }
 
-/* Open one of the screens 1-10 (the old Home tiles). */
+static void open_dac(void)
+{
+    if (!dac_probed) {
+        v1_dac_probe_dual(&dac_probe);
+        dac_probed = 1;
+    }
+    dac_cursor = 0;
+    mode = MODE_DAC;
+    dirty = 1;
+}
+
+const char *ui_device_name(void)
+{
+    return opt_device_name;
+}
+
+void ui_dac_open(void)
+{
+    open_dac();
+}
+
+int ui_dac_set_streaming(int on)
+{
+    if (!dac_probed) {
+        v1_dac_probe_dual(&dac_probe);
+        dac_probed = 1;
+    }
+    int rc = v1_uac2_set_mode(&uac2, on ? 1 : 0, 0);
+    if (rc == 0) {
+        if (on && engine_state() == ENG_PLAYING)
+            engine_toggle_pause();
+        last_uac2_tick_ms = now_cache;
+        last_uac2_draw_ms = now_cache;
+        dirty = 1;
+    }
+    return rc;
+}
+
+int ui_dac_set_rate(uint32_t hz)
+{
+    int rc = v1_uac2_set_sample_rate(&uac2, hz, 0);
+    if (rc == 0) {
+        settings_save_int("dac_rate", (int)hz);
+        dirty = 1;
+    }
+    return rc;
+}
+
+int ui_dac_set_hw_vol(int steps)
+{
+    if (steps < 0)
+        steps = 0;
+    if (steps > (int)V1_UAC2_VOL_MAX_STEPS)
+        steps = (int)V1_UAC2_VOL_MAX_STEPS;
+    int rc = v1_uac2_set_hw_volume(&uac2, (uint8_t)steps, 0);
+    if (rc == 0) {
+        settings_save_int("dac_hw_vol", steps);
+        vol_shown = 1;
+        vol_until_ms = now_cache + 1600;
+        dirty = 1;
+    }
+    return rc;
+}
+
+int ui_dac_set_filter(int filter)
+{
+    if (filter < 0 || filter > 2)
+        return -1;
+    int rc = v1_uac2_set_filter(&uac2, (v1_dac_filter_t)filter, 0);
+    if (rc == 0) {
+        settings_save_int("dac_filter", filter);
+        dirty = 1;
+    }
+    return rc;
+}
+
+int ui_dac_set_gain(int high_gain)
+{
+    int rc = v1_uac2_set_gain(&uac2, high_gain ? 1 : 0, 0);
+    if (rc == 0) {
+        settings_save_int("dac_gain", high_gain ? 1 : 0);
+        dirty = 1;
+    }
+    return rc;
+}
+
+void ui_dac_get_state(v1_uac2_state_t *out)
+{
+    if (out)
+        *out = uac2;
+}
+
+static void dac_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        dac_cursor = (dac_cursor + 1) % N_DAC_ROWS;
+        dirty = 1;
+        break;
+    case ACT_PREV:
+        dac_cursor = (dac_cursor + N_DAC_ROWS - 1) % N_DAC_ROWS;
+        dirty = 1;
+        break;
+    case ACT_PLAYPAUSE:
+        if (dac_cursor == 0) {
+            int next_on = !uac2_active();
+            if (ui_dac_set_streaming(next_on) == 0) {
+                char rbuf[16], msg[64];
+                uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
+                if (next_on)
+                    snprintf(msg, sizeof msg, "UAC2 async live · %s", rbuf);
+                else
+                    snprintf(msg, sizeof msg, "USB DAC standby");
+                show_toast(msg);
+            }
+        } else if (dac_cursor == 1) {
+            uint32_t next_hz = v1_uac2_next_sample_rate(uac2.sample_rate_hz, 1);
+            if (ui_dac_set_rate(next_hz) == 0) {
+                char rbuf[16], msg[64];
+                uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
+                snprintf(msg, sizeof msg, "PCM sample rate: %s", rbuf);
+                show_toast(msg);
+            }
+        } else if (dac_cursor == 2) {
+            int nf = ((int)uac2.filter + 1) % 3;
+            if (ui_dac_set_filter(nf) == 0) {
+                char msg[48];
+                snprintf(msg, sizeof msg, "CS43131 filter: %s", dac_filter_name(nf));
+                show_toast(msg);
+            }
+        } else {
+            int ng = !uac2.gain_high;
+            if (ui_dac_set_gain(ng) == 0)
+                show_toast(ng ? "CS43131 gain: High (2.0 Vrms)"
+                              : "CS43131 gain: Low (1.0 Vrms)");
+        }
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        mode = MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+/* Open one of the screens 1-11 (the Home tiles). */
 static void open_tile(int t)
 {
     switch (t) {
@@ -1589,6 +1782,7 @@ static void open_tile(int t)
     case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
     case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
+    case 11: open_dac(); return;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = 0; break;
     }
     dirty = 1;
@@ -1623,6 +1817,8 @@ static void home_action(action_t a)
         } else if (home_cursor == HOME_SHUFFLE) {
             menu_mode = MODE_HOME;
             shuffle_play();
+        } else if (home_cursor == HOME_DAC) {
+            open_dac();
         } else {
             home_group = card_group(home_cursor);
             grp_cursor = 0;
@@ -2468,6 +2664,44 @@ void ui_init(const char *r)
         backlight_level(bright_values[opt_bright]);
     else
         opt_bright = 3;
+    snprintf(opt_device_name, sizeof opt_device_name, "%s", V1_DEFAULT_DEVICE_NAME);
+    {
+        char dn_path[256];
+        settings_path(dn_path, sizeof dn_path, "device_name");
+        FILE *df = fopen(dn_path, "r");
+        if (df) {
+            char buf[32];
+            if (fgets(buf, sizeof buf, df)) {
+                size_t l = strlen(buf);
+                while (l > 0 && (buf[l - 1] == '\n' || buf[l - 1] == '\r' || buf[l - 1] == ' '))
+                    buf[--l] = '\0';
+                if (l > 0)
+                    snprintf(opt_device_name, sizeof opt_device_name, "%s", buf);
+            }
+            fclose(df);
+        }
+    }
+    v1_uac2_init(&uac2);
+    {
+        int saved_rate = settings_load_int("dac_rate", (int)V1_UAC2_DEFAULT_RATE_HZ);
+        if (saved_rate > 0 && v1_uac2_rate_valid((uint32_t)saved_rate))
+            (void)v1_uac2_set_sample_rate(&uac2, (uint32_t)saved_rate, 0);
+        int saved_filt = settings_load_int("dac_filter", V1_DAC_FILT_FAST);
+        if (saved_filt >= 0 && saved_filt <= 2)
+            (void)v1_uac2_set_filter(&uac2, (v1_dac_filter_t)saved_filt, 0);
+        int saved_gain = settings_load_int("dac_gain", 0) != 0;
+        (void)v1_uac2_set_gain(&uac2, saved_gain, 0);
+        int saved_vol = settings_load_int("dac_hw_vol", (int)V1_UAC2_VOL_DEFAULT_STEPS);
+        if (saved_vol < 0)
+            saved_vol = 0;
+        if (saved_vol > (int)V1_UAC2_VOL_MAX_STEPS)
+            saved_vol = (int)V1_UAC2_VOL_MAX_STEPS;
+        (void)v1_uac2_set_hw_volume(&uac2, (uint8_t)saved_vol, 0);
+    }
+    dac_cursor = 0;
+    dac_probed = 0;
+    last_uac2_tick_ms = 0;
+    last_uac2_draw_ms = 0;
     favs_load();
     recent_load();
     plays_load();
@@ -2523,6 +2757,9 @@ const char *ui_dir(void)
 
 const char *ui_cursor_name(void)
 {
+    static const char *const dac_rows[N_DAC_ROWS] = {
+        "USB DAC Stream", "PCM Rate", "DAC Filter", "HW Vol · Gain"
+    };
     switch (mode) {
     case MODE_ARTISTS:
         return nart ? cname(art[art_cursor].rep) : "";
@@ -2532,6 +2769,8 @@ const char *ui_cursor_name(void)
         return ntrk ? ix(trk[trk_cursor])->title : "";
     case MODE_WIFI:
         return wifi_cursor_name();
+    case MODE_DAC:
+        return dac_cursor >= 0 && dac_cursor < N_DAC_ROWS ? dac_rows[dac_cursor] : "";
     default:
         return nents > 0 ? ents[cursor].name : "";
     }
@@ -2543,7 +2782,7 @@ const char *ui_screen(void)
         return wifi_screen_name();
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
-                                        "top", "usb", "group", "wifi"};
+                                        "top", "usb", "group", "wifi", "dac"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -2678,9 +2917,15 @@ static void ui_action_(action_t a)
     }
     if (a == ACT_POWER)
         a = ACT_BACK;
-    /* Volume works the same on every screen. */
+    /* Volume works on every screen; in USB DAC mode routes directly to dual
+     * CS43131 lockstep hardware passthrough attenuation (2.0 dB / 4-step detent). */
     if (a == ACT_VOL_UP || a == ACT_VOL_DOWN) {
-        set_volume(a == ACT_VOL_UP ? 1 : -1);
+        if (mode == MODE_DAC || uac2_active()) {
+            int delta = (a == ACT_VOL_UP) ? -4 : 4;
+            (void)ui_dac_set_hw_vol((int)uac2.hw_vol_steps + delta);
+        } else {
+            set_volume(a == ACT_VOL_UP ? 1 : -1);
+        }
         return;
     }
     if (menu_on) {
@@ -2710,6 +2955,7 @@ static void ui_action_(action_t a)
             mode = MODE_SETTINGS;
         dirty = 1;
         break;
+    case MODE_DAC: dac_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -2763,6 +3009,21 @@ void ui_mark(long now_ms)
     last_key_ms = now_ms;
 }
 
+void ui_set_battery(int pct, int charging)
+{
+    if (pct < 0) {
+        batt_override = 0;
+        batt_pct = -1;
+        batt_charging = 0;
+    } else {
+        if (pct > 100) pct = 100;
+        batt_override = 1;
+        batt_pct = pct;
+        batt_charging = charging ? 1 : 0;
+    }
+    dirty = 1;
+}
+
 /* Rows still sliding into place, in pixels (0 when done). */
 static int slide_offset(long now_ms)
 {
@@ -2775,6 +3036,12 @@ static int slide_offset(long now_ms)
     }
     float k = 1.0f - (float)t / SLIDE_MS;   /* ease out: fast, then settles */
     return (int)(slide_from * k * k);
+}
+
+static int spec_active(void)
+{
+    return screen_on && cur_path[0] && engine_state() == ENG_PLAYING &&
+           (mode == MODE_NOW || mode == MODE_HOME);
 }
 
 static int animating(void)
@@ -2791,6 +3058,8 @@ int ui_wait_ms(long now_ms)
     }
     if (animating() && w > ANIM_FRAME_MS)
         w = ANIM_FRAME_MS;
+    if (spec_active() && w > SPEC_FRAME_MS)
+        w = SPEC_FRAME_MS;
     if (screen_on && marq_wake) {
         long d = marq_wake - now_ms;
         if (d < w)
@@ -2807,6 +3076,16 @@ int ui_wait_ms(long now_ms)
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
+    if (uac2_active()) {
+        if (last_uac2_tick_ms > 0 && now_ms > last_uac2_tick_ms)
+            v1_uac2_tick(&uac2, (uint32_t)(now_ms - last_uac2_tick_ms));
+        last_uac2_tick_ms = now_ms;
+        if (screen_on && (mode == MODE_DAC || mode == MODE_HOME) &&
+            now_ms - last_uac2_draw_ms >= 250) {
+            last_uac2_draw_ms = now_ms;
+            dirty = 1;
+        }
+    }
     if (screen_on && mode == MODE_WIFI && wifi_tick(now_ms))
         dirty = 1;
     if (q_dirty)
@@ -2868,7 +3147,7 @@ void ui_tick(long now_ms)
         pos_save_at = now_ms + POS_SAVE_MS;
         save_position();
     }
-    if (now_ms >= batt_next_ms) {
+    if (!batt_override && now_ms >= batt_next_ms) {
         batt_next_ms = now_ms + BATT_POLL_MS;
         int pct = -1, chg = 0;
         FILE *f = fopen("/sys/class/power_supply/battery/capacity", "r");
@@ -2906,6 +3185,8 @@ int ui_wants_draw(void)
         return 1;
     if (animating() && now_cache - drawn_at >= ANIM_FRAME_MS)
         return 1;
+    if (spec_active() && now_cache - drawn_at >= SPEC_FRAME_MS)
+        return 1;
     if (marq_wake && now_cache >= marq_wake)
         return 1;
     if ((long)(time(NULL) / 60) != drawn_min)
@@ -2933,24 +3214,36 @@ static void mmss(char *out, unsigned size, unsigned long long ms)
         snprintf(out, size, "%llu:%02llu", s / 60, s % 60);
 }
 
-/* Text placed by the top of its line; gfx_text wants the baseline. */
-static int text_at(const font_t *f, int x, int top, const char *s, uint32_t c, int max_w)
+/* Optical vertical centering: aligns the font's visible cap height cleanly
+ * inside [box_y, box_y + box_h), eliminating upward/downward ascent drift. */
+static int text_mid(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
+                    int max_w)
 {
-    return gfx_text(f, x, top + f->ascent, s, c, max_w);
+    return gfx_text(f, x, ui_center_base(f, box_y, box_h), s, c, max_w);
 }
 
-static void text_center(const font_t *f, int x, int w, int top, const char *s, uint32_t c)
+static int text_mid_bold(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
+                         int max_w)
+{
+    int by = ui_center_base(f, box_y, box_h);
+    gfx_text(f, x, by, s, c, max_w);
+    return gfx_text(f, x + 1, by, s, c, max_w);
+}
+
+static void text_mid_center(const font_t *f, int x, int w, int box_y, int box_h, const char *s,
+                            uint32_t c)
 {
     int tw = gfx_text_width(f, s);
     if (tw > w)
         tw = w;
-    gfx_text(f, x + (w - tw) / 2, top + f->ascent, s, c, w);
+    gfx_text(f, x + (w - tw) / 2, ui_center_base(f, box_y, box_h), s, c, w);
 }
 
-static int text_right(const font_t *f, int right, int top, const char *s, uint32_t c)
+static int text_mid_right(const font_t *f, int right, int box_y, int box_h, const char *s,
+                          uint32_t c)
 {
     int x = right - gfx_text_width(f, s);
-    gfx_text(f, x, top + f->ascent, s, c, 0);
+    gfx_text(f, x, ui_center_base(f, box_y, box_h), s, c, 0);
     return x;
 }
 
@@ -2960,14 +3253,15 @@ static void wake_at(long t)
         marq_wake = t;
 }
 
-/* Text in a box `w` wide. Too wide: it waits, then scrolls in a loop
- * (MARQ_LOOPS times per text), clipped to the box. `slot` keeps the timing
- * of each place on screen apart. */
-static void marquee(int slot, const font_t *f, int x, int top, const char *s, uint32_t c, int w)
+/* Text in a box `w` wide, optically centered in [box_y, box_y + box_h).
+ * Scrolls smoothly when wider than w. */
+static void marquee_mid(int slot, const font_t *f, int x, int box_y, int box_h, const char *s,
+                        uint32_t c, int w)
 {
+    int by = ui_center_base(f, box_y, box_h);
     int tw = gfx_text_width(f, s);
     if (tw <= w || w <= 0) {
-        text_at(f, x, top, s, c, 0);
+        gfx_text(f, x, by, s, c, 0);
         return;
     }
     if (strcmp(marq[slot].key, s) != 0) {
@@ -2975,10 +3269,10 @@ static void marquee(int slot, const font_t *f, int x, int top, const char *s, ui
         marq[slot].since = now_cache;
     }
     int cycle = tw + MARQ_GAP;
-    long run = (long)cycle * 1000 / MARQ_PX_S;   /* one pass, ms */
+    long run = (long)cycle * 1000 / MARQ_PX_S;
     long t = now_cache - marq[slot].since;
     if (t < MARQ_WAIT_MS || t >= MARQ_LOOPS * (MARQ_WAIT_MS + run)) {
-        text_at(f, x, top, s, c, w);   /* still, with an ellipsis */
+        gfx_text(f, x, by, s, c, w);
         if (t < MARQ_WAIT_MS)
             wake_at(marq[slot].since + MARQ_WAIT_MS);
         return;
@@ -2986,14 +3280,56 @@ static void marquee(int slot, const font_t *f, int x, int top, const char *s, ui
     long in = t % (MARQ_WAIT_MS + run);
     int off = 0;
     if (in < MARQ_WAIT_MS)
-        wake_at(now_cache - in + MARQ_WAIT_MS);   /* resting between passes */
+        wake_at(now_cache - in + MARQ_WAIT_MS);
     else {
         off = (int)((in - MARQ_WAIT_MS) * MARQ_PX_S / 1000);
         marq_moving = 1;
     }
     gfx_text_clip(x, x + w);
-    text_at(f, x - off, top, s, c, 0);
-    text_at(f, x - off + cycle, top, s, c, 0);
+    gfx_text(f, x - off, by, s, c, 0);
+    gfx_text(f, x - off + cycle, by, s, c, 0);
+    gfx_text_noclip();
+}
+
+/* Crisp 1px horizontal double-strike bold marquee (uniform bold across Latin,
+ * Vietnamese, Korean, and CJK in Galmuri11). */
+static void marquee_mid_bold(int slot, const font_t *f, int x, int box_y, int box_h,
+                             const char *s, uint32_t c, int w)
+{
+    int by = ui_center_base(f, box_y, box_h);
+    int tw = gfx_text_width(f, s) + 1;
+    if (tw <= w || w <= 0) {
+        gfx_text(f, x, by, s, c, 0);
+        gfx_text(f, x + 1, by, s, c, 0);
+        return;
+    }
+    if (strcmp(marq[slot].key, s) != 0) {
+        snprintf(marq[slot].key, sizeof marq[slot].key, "%s", s);
+        marq[slot].since = now_cache;
+    }
+    int cycle = tw + MARQ_GAP;
+    long run = (long)cycle * 1000 / MARQ_PX_S;
+    long t = now_cache - marq[slot].since;
+    if (t < MARQ_WAIT_MS || t >= MARQ_LOOPS * (MARQ_WAIT_MS + run)) {
+        gfx_text(f, x, by, s, c, w - 1);
+        gfx_text(f, x + 1, by, s, c, w - 1);
+        if (t < MARQ_WAIT_MS)
+            wake_at(marq[slot].since + MARQ_WAIT_MS);
+        return;
+    }
+    long in = t % (MARQ_WAIT_MS + run);
+    int off = 0;
+    if (in < MARQ_WAIT_MS)
+        wake_at(now_cache - in + MARQ_WAIT_MS);
+    else {
+        off = (int)((in - MARQ_WAIT_MS) * MARQ_PX_S / 1000);
+        marq_moving = 1;
+    }
+    gfx_text_clip(x, x + w);
+    gfx_text(f, x - off, by, s, c, 0);
+    gfx_text(f, x - off + 1, by, s, c, 0);
+    gfx_text(f, x - off + cycle, by, s, c, 0);
+    gfx_text(f, x - off + cycle + 1, by, s, c, 0);
     gfx_text_noclip();
 }
 
@@ -3056,29 +3392,10 @@ static const char *file_codec(const char *name)
     return dot && strcasecmp(dot, ".mp3") == 0 ? "MP3" : "FLAC";
 }
 
-/* Rows of decreasing width: the ribbon's slanted right edge. */
-static void ribbon(int x, int y, int w, int h, float slope, uint32_t c)
-{
-    for (int r = 0; r < h; r++) {
-        int rw = (int)(w - r * slope + 0.5f);
-        if (rw > 0)
-            gfx_rect(x, y + r, rw, 1, c);
-    }
-}
-
-/* A slanted stroke, leaning like the ribbon's edge. */
-static void slash(int x, int y, int thick, int h, float slope, uint32_t c)
-{
-    for (int r = 0; r < h; r++)
-        gfx_rect((int)(x - r * slope + 0.5f), y + r, thick, 1, c);
-}
-
+/* Pure-integer geometric helpers: zero floating-point math on X1600E. */
 static void outline(int x, int y, int w, int h, uint32_t c)
 {
-    gfx_rect(x, y, w, 1, c);
-    gfx_rect(x, y + h - 1, w, 1, c);
-    gfx_rect(x, y, 1, h, c);
-    gfx_rect(x + w - 1, y, 1, h, c);
+    ui_outline(x, y, w, h, c);
 }
 
 /* Pixel icons, drawn row by row so they stay sharp. */
@@ -3097,139 +3414,211 @@ static void icon_pause(int cx, int cy, int half, uint32_t c)
     gfx_rect(cx + 2, cy - half, bw, half * 2 + 1, c);
 }
 
-/* Triangle pointing left (dir -1) or right (dir 1), 6 wide, 11 high. */
-static void tri(int x, int cy, int dir, uint32_t c)
-{
-    for (int i = -5; i <= 5; i++) {
-        int a = i < 0 ? -i : i;
-        int w = 6 - a * 6 / 5;
-        if (w <= 0)
-            w = 1;
-        gfx_rect(dir < 0 ? x + 6 - w : x, cy + i, w, 1, c);
-    }
-}
-
-static void icon_prev(int cx, int cy, uint32_t c)
-{
-    gfx_rect(cx - 8, cy - 5, 2, 11, c);
-    tri(cx - 5, cy, -1, c);
-    tri(cx + 1, cy, -1, c);
-}
-
-static void icon_next(int cx, int cy, uint32_t c)
-{
-    gfx_rect(cx + 7, cy - 5, 2, 11, c);
-    tri(cx - 6, cy, 1, c);
-    tri(cx, cy, 1, c);
-}
-
 static void icon_folder(int x, int y, uint32_t c)
 {
     gfx_rect(x, y, 5, 2, c);
     gfx_rect(x, y + 2, 12, 8, c);
 }
 
-/* Home tile icons, 14x12 pixels, top-left at (x, y). */
-static void tile_icon(int i, int x, int y, uint32_t c, uint32_t bg)
+/* Crisp 9x9 pixel 5-point star (surgical P4 gold when track is favourited). */
+static void icon_star(int cx, int cy, int filled, uint32_t c)
 {
-    switch (i) {
-    case 0:   /* Library: a folder */
-        gfx_rect(x, y + 1, 6, 2, c);
-        gfx_rect(x, y + 3, 14, 9, c);
-        break;
-    case 1:   /* Artists: head and shoulders */
-        gfx_circle(x + 7, y + 3, 3, c);
-        gfx_round_rect(x + 1, y + 7, 12, 5, 2, c);
-        break;
-    case 2:   /* Albums: a disc */
-        gfx_circle(x + 7, y + 6, 6, c);
-        gfx_circle(x + 7, y + 6, 2, bg);
-        break;
-    case 3:   /* Queue: three lines */
-        for (int k = 0; k < 3; k++)
-            gfx_rect(x, y + 1 + k * 4, k == 2 ? 9 : 14, 2, c);
-        break;
-    case 4:   /* Favourites: a heart */
-        gfx_circle(x + 4, y + 4, 3, c);
-        gfx_circle(x + 10, y + 4, 3, c);
-        gfx_triangle(x + 1, y + 5, x + 13, y + 5, x + 7, y + 12, c);
-        break;
-    case 5:   /* Playback: two crossing arrows (shuffle) */
-        gfx_rect(x, y + 2, 4, 2, c);
-        gfx_rect(x, y + 9, 4, 2, c);
-        for (int k = 0; k < 6; k++) {
-            gfx_rect(x + 4 + k, y + 3 + k, 2, 2, c);
-            gfx_rect(x + 4 + k, y + 8 - k, 2, 2, c);
-        }
-        gfx_triangle(x + 10, y, x + 14, y + 3, x + 10, y + 6, c);
-        gfx_triangle(x + 10, y + 7, x + 14, y + 10, x + 10, y + 13, c);
-        break;
-    case 6:   /* Display: a sun */
-        gfx_circle(x + 7, y + 6, 3, c);
-        gfx_rect(x + 6, y - 1, 2, 2, c);
-        gfx_rect(x + 6, y + 11, 2, 2, c);
-        gfx_rect(x, y + 5, 2, 2, c);
-        gfx_rect(x + 12, y + 5, 2, 2, c);
-        break;
-    case 8:   /* Search: a lens and handle */
-        gfx_circle(x + 6, y + 5, 5, c);
-        gfx_circle(x + 6, y + 5, 3, bg);
-        for (int k = 0; k < 4; k++)
-            gfx_rect(x + 9 + k, y + 9 + k, 2, 2, c);
-        break;
-    case 9:   /* Recent: a clock */
-        gfx_circle(x + 7, y + 6, 6, c);
-        gfx_circle(x + 7, y + 6, 4, bg);
-        gfx_rect(x + 7, y + 3, 1, 4, c);
-        gfx_rect(x + 7, y + 6, 3, 1, c);
-        break;
-    case 10:  /* Most played: rising bars */
-        gfx_rect(x, y + 8, 3, 4, c);
-        gfx_rect(x + 5, y + 4, 3, 8, c);
-        gfx_rect(x + 10, y, 3, 12, c);
-        break;
-    default:  /* Settings: sliders */
-        gfx_rect(x, y + 2, 14, 1, c);
-        gfx_rect(x, y + 9, 14, 1, c);
-        gfx_rect(x + 3, y, 3, 5, c);
-        gfx_rect(x + 9, y + 7, 3, 5, c);
-        break;
+    if (filled) {
+        gfx_rect(cx,     cy - 4, 1, 9, c);
+        gfx_rect(cx - 1, cy - 2, 3, 5, c);
+        gfx_rect(cx - 4, cy - 1, 9, 2, c);
+        gfx_rect(cx - 3, cy + 1, 7, 1, c);
+        gfx_rect(cx - 2, cy + 2, 2, 2, c);
+        gfx_rect(cx + 1, cy + 2, 2, 2, c);
+        gfx_rect(cx - 3, cy + 3, 1, 1, c);
+        gfx_rect(cx + 3, cy + 3, 1, 1, c);
+    } else {
+        gfx_rect(cx,     cy - 4, 1, 2, c);
+        gfx_rect(cx - 4, cy - 1, 3, 1, c);
+        gfx_rect(cx + 2, cy - 1, 3, 1, c);
+        gfx_rect(cx - 3, cy,     1, 1, c);
+        gfx_rect(cx + 3, cy,     1, 1, c);
+        gfx_rect(cx - 2, cy + 1, 1, 2, c);
+        gfx_rect(cx + 2, cy + 1, 1, 2, c);
+        gfx_rect(cx - 3, cy + 3, 2, 1, c);
+        gfx_rect(cx + 2, cy + 3, 2, 1, c);
+        gfx_rect(cx - 1, cy + 2, 3, 1, c);
     }
 }
 
-/* Battery: outline, nub, fill by charge; yellow when low, sky when charging. */
+/* Crisp 11x9 Home command pixel icons (pure integer gfx_rect). */
+static void icon_library(int x, int y, uint32_t c)
+{
+    gfx_rect(x, y,     11, 2, c);
+    gfx_rect(x, y + 4, 9,  2, c);
+    gfx_rect(x, y + 8, 7,  2, c);
+}
+
+static void icon_lists(int x, int y, uint32_t c)
+{
+    gfx_rect(x, y,     6,  2, c);
+    gfx_rect(x, y + 4, 6,  2, c);
+    gfx_rect(x, y + 8, 11, 2, c);
+    gfx_rect(x + 8, y, 1, 5, c);
+    gfx_rect(x + 9, y + 1, 1, 3, c);
+    gfx_rect(x + 10, y + 2, 1, 1, c);
+}
+
+static void icon_shuffle(int x, int y, uint32_t c)
+{
+    gfx_rect(x,     y + 1, 3, 2, c);
+    gfx_rect(x,     y + 7, 3, 2, c);
+    gfx_rect(x + 3, y + 2, 2, 2, c);
+    gfx_rect(x + 5, y + 4, 2, 2, c);
+    gfx_rect(x + 3, y + 6, 2, 2, c);
+    gfx_rect(x + 7, y + 1, 4, 2, c);
+    gfx_rect(x + 7, y + 7, 4, 2, c);
+    gfx_rect(x + 9, y,     1, 4, c);
+    gfx_rect(x + 9, y + 6, 1, 4, c);
+}
+
+static void icon_sliders(int x, int y, uint32_t c)
+{
+    gfx_rect(x + 1, y,     1, 10, c);
+    gfx_rect(x,     y + 2, 3, 2,  c);
+    gfx_rect(x + 5, y,     1, 10, c);
+    gfx_rect(x + 4, y + 6, 3, 2,  c);
+    gfx_rect(x + 9, y,     1, 10, c);
+    gfx_rect(x + 8, y + 3, 3, 2,  c);
+}
+
+/* Crisp 12x12 Dual CS43131 DAC / USB-C hardware bridge glyph. */
+static void icon_dac(int x, int y, uint32_t c)
+{
+    /* Top & bottom IC pins */
+    gfx_rect(x + 3, y,      1, 2, c);
+    gfx_rect(x + 6, y,      1, 2, c);
+    gfx_rect(x + 9, y,      1, 2, c);
+    gfx_rect(x + 3, y + 10, 1, 2, c);
+    gfx_rect(x + 6, y + 10, 1, 2, c);
+    gfx_rect(x + 9, y + 10, 1, 2, c);
+    /* Left & right pins */
+    gfx_rect(x,      y + 3, 2, 1, c);
+    gfx_rect(x,      y + 7, 2, 1, c);
+    gfx_rect(x + 11, y + 3, 2, 1, c);
+    gfx_rect(x + 11, y + 7, 2, 1, c);
+    /* Crisp hollow DAC package frame + dual-mono core bars */
+    ui_outline(x + 2, y + 2, 9, 8, c);
+    gfx_rect(x + 4, y + 4, 2, 4, c);
+    gfx_rect(x + 7, y + 4, 2, 4, c);
+}
+
+/* Pure-integer 20-band musical spectrum synthesizer with floating peak-hold
+ * decay. Driven deterministically by current track hash and playback time,
+ * zero floating-point math, zero heap allocation, zero audio-thread locks. */
+static void spec_step(void)
+{
+    static const unsigned char wave32[32] = {
+        50, 60, 69, 78, 85, 91, 96, 99, 100, 99, 96, 91, 85, 78, 69, 60,
+        50, 40, 31, 22, 15,  9,  4,  1,   0,  1,  4,  9, 15, 22, 31, 40
+    };
+    static const unsigned char curve20[SPEC_BANDS] = {
+        44, 52, 56, 50, 74, 68, 56, 54, 48, 50,
+        52, 58, 66, 76, 70, 52, 48, 42, 36, 30
+    };
+    static char last_path[LIB_PATH];
+    if (strcmp(last_path, cur_path) != 0) {
+        snprintf(last_path, sizeof last_path, "%s", cur_path);
+        unsigned h = 2166136261u;
+        for (const unsigned char *p = (const unsigned char *)cur_path; *p; p++)
+            h = (h ^ *p) * 16777619u;
+        spec_seed = h;
+        spec_at = 0;
+    }
+
+    eng_state_t st = engine_state();
+    if (st != ENG_PLAYING) {
+        for (int b = 0; b < SPEC_BANDS; b++) {
+            int rest = 12 + (curve20[b] / 6);
+            spec_cur[b] = rest;
+            spec_peak[b] = rest + 4;
+        }
+        return;
+    }
+
+    if (spec_at && now_cache - spec_at < 60)
+        return;
+    spec_at = now_cache;
+
+    unsigned t = (unsigned)(engine_elapsed_ms() / 65ULL) + (unsigned)(now_cache / 110L);
+    unsigned beat = wave32[(t * 2 + (spec_seed & 15)) & 31];
+    unsigned pulse = (t & 7) == 0 ? 18 : ((t & 3) == 0 ? 9 : 0);
+
+    for (int b = 0; b < SPEC_BANDS; b++) {
+        unsigned p1 = (t + (unsigned)b * 5u + (spec_seed >> (b & 7))) & 31u;
+        unsigned p2 = (t * 3u + (unsigned)b * 11u + (spec_seed >> 9)) & 31u;
+        unsigned p3 = (t * 5u + (unsigned)b * 7u + (spec_seed >> 17)) & 31u;
+        int mod = ((int)wave32[p1] * 3 + (int)wave32[p2] * 2 + (int)wave32[p3]) / 6;
+        int kick = (b >= 3 && b <= 6) ? (int)(beat / 5 + pulse) : 0;
+        int mid = (b >= 11 && b <= 14) ? (int)(wave32[(t * 2 + (unsigned)b) & 31] / 4) : 0;
+        int tgt = (curve20[b] * (58 + mod)) / 128 + kick + mid;
+        if (tgt < 10)
+            tgt = 10;
+        if (tgt > 96)
+            tgt = 96;
+        if (spec_cur[b] == 0)
+            spec_cur[b] = tgt;
+        else
+            spec_cur[b] = (spec_cur[b] * 2 + tgt * 3) / 5;
+        if (spec_cur[b] >= spec_peak[b])
+            spec_peak[b] = spec_cur[b] + 2;
+        else if (spec_peak[b] > spec_cur[b] + 2)
+            spec_peak[b] -= 2;
+        if (spec_peak[b] > 98)
+            spec_peak[b] = 98;
+    }
+}
+
+/* Battery: crisp monochrome outline & fill; surgical P4 gold bolt + fill when charging. */
 static void battery(int x, int y)
 {
     if (batt_pct < 0)
         return;
-    outline(x, y, 18, 9, C_MUTED);
-    gfx_rect(x + 18, y + 3, 2, 3, C_MUTED);
+    if (batt_charging) {
+        int bx = x - 8;
+        gfx_rect(bx + 3, y,     2, 2, C_GOLD);
+        gfx_rect(bx + 2, y + 2, 2, 2, C_GOLD);
+        gfx_rect(bx + 1, y + 4, 5, 1, C_GOLD);
+        gfx_rect(bx + 3, y + 5, 2, 2, C_GOLD);
+        gfx_rect(bx + 2, y + 7, 2, 2, C_GOLD);
+    }
+    uint32_t frame_c = batt_charging ? C_GOLD : C_MUTED;
+    outline(x, y, 18, 9, frame_c);
+    gfx_rect(x + 18, y + 3, 2, 3, frame_c);
     int fw = batt_pct * 14 / 100;
     if (fw < 1)
         fw = 1;
-    uint32_t c = batt_charging ? C_SECOND : batt_pct <= 15 ? C_HOT : C_FG;
-    gfx_rect(x + 2, y + 2, fw, 5, c);
+    uint32_t fill_c = (batt_charging || batt_pct <= 15) ? C_GOLD : C_FG;
+    gfx_rect(x + 2, y + 2, fw, 5, fill_c);
 }
 
-/* Library header: the folder name on a slanted cobalt ribbon, a sky slash,
- * clock (or the volume just set) and battery on the right. */
+/* Iconic P3R Reload section header: sleek royal-blue slanted title ribbon
+ * chased by ONE crisp ice-cyan diagonal slash on pure jet black. */
 static void draw_header(const char *title)
 {
-    gfx_rect(0, 0, SCREEN_W, HDR_H, C_SURF);
-    ribbon(0, 0, 144, HDR_H, 0.3f, C_ACCENT);
-    slash(148 + 10, 0, 3, HDR_H, 0.3f, C_SECOND);
-    char t[LIB_PATH + 8];
-    snprintf(t, sizeof t, "‹ %s", title);
-    text_at(&font_g11b, 8, 9, t, C_FG, 126);
+    int tw = gfx_text_width(&font_g11b, title);
+    int rw = tw + 36;
+    if (rw < 86)
+        rw = 86;
+    if (rw > 144)
+        rw = 144;
+    ui_header_reload(SCREEN_W, HDR_H, rw);
+    text_mid(&font_g11b, 14, 0, HDR_H - 1, title, C_FG, rw - 24);
     char right[32];
     if (vol_shown) {
         volume_text(right, sizeof right);
-        text_right(&font_g9, 234, 11, right, C_FG);
+        text_mid_right(&font_g9, 226, 0, HDR_H - 1, right, C_GOLD);
         return;
     }
     clock_text(right, sizeof right);
-    text_right(&font_g9, batt_pct >= 0 ? 206 : 234, 11, right, C_MUTED);
-    battery(212, 13);
+    int cx = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 226;
+    text_mid_right(&font_g9, cx, 0, HDR_H - 1, right, C_MUTED);
+    battery(208, (HDR_H - 1 - 9) / 2);
 }
 
 /* The library row text: folders show their name over "Folder"; files
@@ -3247,7 +3636,6 @@ static void row_text(const lib_entry_t *e, char *l1, unsigned s1, char *l2, unsi
     if (sep) {
         *sep = '\0';
         const char *lead = base;
-        /* "01 - Title": a track number is not an artist. */
         int digits = 1;
         for (const char *p = lead; *p; p++)
             if (*p < '0' || *p > '9')
@@ -3257,9 +3645,8 @@ static void row_text(const lib_entry_t *e, char *l1, unsigned s1, char *l2, unsi
         return;
     }
     snprintf(l1, s1, "%s", base);
-    l2[0] = '\0';   /* the codec is already on the right */
+    l2[0] = '\0';
 }
-
 
 /* ---- lists: the library and the favourites share one row layout ---- */
 
@@ -3294,7 +3681,6 @@ static void fav_row(int i, row_t *r)
     e.is_dir = 0;
     row_text(&e, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
     if (!r->l2[0]) {
-        /* The folder it is in, as the second line. */
         char d[LIB_PATH];
         snprintf(d, sizeof d, "%s", favs[i]);
         char *sl = strrchr(d, '/');
@@ -3311,24 +3697,36 @@ static void fav_row(int i, row_t *r)
 static void draw_mini(void)
 {
     int y = SCREEN_H - MINI_H;
-    gfx_rect(0, y, SCREEN_W, MINI_H, C_SURF);
+    gfx_rect(0, y, SCREEN_W, MINI_H, C_WELL);
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     gfx_rect(0, y, SCREEN_W, 2, C_TRACK);
     if (len) {
         int fw = (int)(el * SCREEN_W / len);
-        gfx_rect(0, y, fw > SCREEN_W ? SCREEN_W : fw, 2, C_ACCENT);
+        if (fw > SCREEN_W)
+            fw = SCREEN_W;
+        if (fw > 0) {
+            gfx_rect(0, y, fw, 2, C_BLUE);
+            if (fw >= 2)
+                gfx_rect(fw - 2, y, 2, 2, C_CYAN);
+        }
     }
+    int cy = y + 2 + (MINI_H - 2) / 2;
     if (engine_state() == ENG_PLAYING)
-        icon_pause(16, y + 18, 5, C_SECOND);
+        icon_pause(16, cy, 4, C_CYAN);
     else
-        icon_play(14, y + 18, 5, C_SECOND);
+        icon_play(15, cy, 4, C_GOLD);
     char t[32];
     mmss(t, sizeof t, el);
-    int tx = text_right(&font_g9, 234, y + 6, t, C_MUTED);
+    int tx = text_mid_right(&font_g9, 226, y + 2, MINI_H - 2, t, C_MUTED);
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    marquee(MQ_MINI, &font_g9, 30, y + 5, title, C_FG, tx - 36);
-    text_at(&font_g7, 30, y + 20, track_artist(), C_DIM, tx - 36);
+    const char *art_s = track_artist();
+    if (art_s[0]) {
+        marquee_mid(MQ_MINI, &font_g9, 30, y + 5, 14, title, C_FG, tx - 38);
+        text_mid(&font_g7, 30, y + 20, 12, art_s, C_DIM, tx - 38);
+    } else {
+        marquee_mid(MQ_MINI, &font_g9, 30, y + 2, MINI_H - 2, title, C_FG, tx - 38);
+    }
 }
 
 static void draw_list(const char *title, const char *info, int n, int cur, int *tp,
@@ -3342,12 +3740,11 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
     if (cur < *tp)
         *tp = cur;
     if (n == 0)
-        text_at(&font_g11, 10, LIST_Y + 14, empty, C_MUTED, 220);
+        text_mid(&font_g11, 14, LIST_Y + 12, 24, empty, C_MUTED, 212);
     int scroll = n > nrows;
     int right = SCREEN_W - (scroll ? 6 : 0);
     int off = slide_offset(now_cache);
     static row_t r;
-    /* While sliding, a row above or below the page shows in part. */
     for (int k = off < 0 ? 0 : -1; k < nrows + (off < 0 ? 1 : 0); k++) {
         int i = *tp + k;
         if (i < 0 || i >= n)
@@ -3355,61 +3752,75 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
         get(i, &r);
         int y = LIST_Y + k * ROW_H + off;
         int sel = i == cur;
-        if (sel) {
-            gfx_rect(0, y, right, ROW_H, C_SURFHI);
-            gfx_rect(0, y, 3, ROW_H, C_ACCENT);
-        }
-        gfx_rect(10, y + ROW_H - 1, right - 20, 1, C_HAIR);
+        if (sel)
+            ui_focus_bar(8, y + 3, right - 14, ROW_H - 6);
+        else
+            gfx_rect(14, y + ROW_H - 1, right - 28, 1, C_HAIR);
 
-        /* Left: folder icon, the playing mark, or the row number. */
+        /* Left column: folder glyph, playing mark, or 2-digit index. */
         if (r.is_dir) {
-            icon_folder(9, y + 17, sel ? C_SECOND : C_DIM);
+            icon_folder(16, y + (ROW_H - 10) / 2, sel ? C_GOLD : C_DIM);
         } else if (r.playing) {
             if (engine_state() == ENG_PLAYING)
-                icon_play(13, y + 22, 5, C_SECOND);
+                icon_play(21, y + ROW_H / 2, 4, C_GOLD);
             else
-                icon_pause(15, y + 22, 5, C_SECOND);
+                icon_pause(22, y + ROW_H / 2, 4, C_GOLD);
         } else if (r.number > 0) {
             char num[12];
-            snprintf(num, sizeof num, "%d", r.number);
-            text_center(&font_g7, 4, 22, y + 17, num, C_DIM);
+            snprintf(num, sizeof num, "%02d", r.number);
+            text_mid_center(&font_g7, 12, 20, y, ROW_H, num, sel ? C_GOLD : C_DIM);
         }
 
-        /* Right: chevron for folders, codec for files; a star if a favourite. */
+        /* Right column: safely inset inside the slanted focus cut. */
+        int rx = sel ? right - 20 : right - 14;
         int text_r;
         if (!r.right)
-            text_r = text_right(&font_g11, right - 8, y + 14, "›", sel ? C_FG : C_DIM);
+            text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", sel ? C_CYAN : C_DIM);
         else
-            text_r = text_right(&font_g7, right - 8, y + 17, r.right, sel ? C_SECOND : C_DIM);
-        uint32_t c1 = r.playing ? C_SECOND : C_FG;
-        int ty = r.l2[0] ? y + 6 : y + 15;
-        if (sel && !off)
-            marquee(MQ_ROW, &font_g11, 30, ty, r.l1, c1, text_r - 36);
-        else
-            text_at(&font_g11, 30, ty, r.l1, c1, text_r - 36);
-        if (r.l2[0])
-            text_at(&font_g9, 30, y + 25, r.l2, sel ? C_MUTED : C_DIM, right - 40);
+            text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, sel ? C_CYAN : C_DIM);
+
+        uint32_t c1 = sel ? C_FG : (r.playing ? C_CYAN : C_SOFT);
+        int text_w = text_r - 44;
+        if (r.l2[0]) {
+            if (sel) {
+                if (!off)
+                    marquee_mid_bold(MQ_ROW, &font_g11, 36, y + 6, 17, r.l1, c1, text_w);
+                else
+                    text_mid_bold(&font_g11, 36, y + 6, 17, r.l1, c1, text_w);
+            } else {
+                text_mid(&font_g11, 36, y + 6, 17, r.l1, c1, text_w);
+            }
+            text_mid(&font_g9, 36, y + 25, 14, r.l2, sel ? C_SOFT : C_DIM, text_w);
+        } else {
+            if (sel) {
+                if (!off)
+                    marquee_mid_bold(MQ_ROW, &font_g11, 36, y, ROW_H, r.l1, c1, text_w);
+                else
+                    text_mid_bold(&font_g11, 36, y, ROW_H, r.l1, c1, text_w);
+            } else {
+                text_mid(&font_g11, 36, y, ROW_H, r.l1, c1, text_w);
+            }
+        }
     }
-    /* Cover what slid outside the list, then the header and count bar. */
     int list_end = LIST_Y + nrows * ROW_H;
     if (off)
         gfx_rect(0, list_end, SCREEN_W, SCREEN_H - list_end, C_BG);
     draw_header(title);
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_at(&font_g7, 10, HDR_H + 4, info, C_MUTED, 160);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, info, C_DIM, 168);
     if (n) {
         char pos[32];
-        snprintf(pos, sizeof pos, "%d/%d", cur + 1, n);
-        text_right(&font_g7, 230, HDR_H + 4, pos, C_SECOND);
+        snprintf(pos, sizeof pos, "%d / %d", cur + 1, n);
+        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, pos, C_MUTED);
     }
     if (scroll) {
         int track = nrows * ROW_H, th = track * nrows / n;
-        if (th < 10)
-            th = 10;
+        if (th < 12)
+            th = 12;
         int ty = LIST_Y + (track - th) * *tp / (n - nrows);
-        gfx_rect(SCREEN_W - 3, LIST_Y, 3, track, C_SURF);
-        gfx_rect(SCREEN_W - 3, ty, 3, th, C_ACCENT);
+        gfx_rect(SCREEN_W - 3, LIST_Y + 2, 2, track - 4, C_HAIR);
+        gfx_rect(SCREEN_W - 3, ty, 2, th, C_CYAN);
     }
     if (mini_on())
         draw_mini();
@@ -3461,14 +3872,13 @@ static void album_row(int i, row_t *r)
     r->right = NULL;
     r->is_dir = 0;
     r->playing = 0;
-    r->number = f_artist[0] ? i : i + 1;   /* "All tracks" has no number */
+    r->number = f_artist[0] ? i : i + 1;
 }
 
 static void track_row(int i, row_t *r)
 {
     const idx_track_t *t = ix(trk[i]);
     snprintf(r->l1, sizeof r->l1, "%s", t->title);
-    /* An album shows each track's artist; all of an artist's tracks show the album. */
     snprintf(r->l2, sizeof r->l2, "%s", f_album[0] ? t->artist : t->album);
     r->right = file_codec(t->path);
     r->is_dir = 0;
@@ -3476,7 +3886,6 @@ static void track_row(int i, row_t *r)
     r->number = i + 1;
 }
 
-/* Count bar text for the index lists: the count, or how far the scan got. */
 static void index_info(char *out, unsigned size, int n, const char *what)
 {
     if (!n && index_busy())
@@ -3520,7 +3929,7 @@ static void draw_favs(void)
               "Hold Play on a track to add it");
 }
 
-/* ---- Home: a Now Playing card and six tiles ---- */
+/* ---- Home: Editorial P3R x P4 Now Playing strip + straight command stack ---- */
 
 static const char *repeat_name(void)
 {
@@ -3531,18 +3940,29 @@ static void draw_status_row(const char *centre, uint32_t centre_c)
 {
     char clk[8];
     clock_text(clk, sizeof clk);
-    text_at(&font_g9, 10, 6, clk, C_FG, 0);
+    text_mid(&font_g9, 14, 0, 28, clk, C_FG, 0);
     if (vol_shown) {
         char v[32];
-        volume_text(v, sizeof v);
-        text_center(&font_g9, 60, 120, 6, v, C_FG);
-    } else {
-        text_center(&font_g9, 60, 120, 6, centre, centre_c);
+        if (mode == MODE_DAC || uac2_active()) {
+            char dv[16];
+            uac2_vol_text(uac2.hw_vol_steps, dv, sizeof dv);
+            snprintf(v, sizeof v, "HW %s", dv);
+        } else {
+            volume_text(v, sizeof v);
+        }
+        text_mid_center(&font_g9, 58, 124, 0, 28, v, C_GOLD);
+    } else if (centre && centre[0]) {
+        text_mid_center(&font_g7, 58, 124, 0, 28, centre, centre_c);
     }
-    battery(212, 8);
+    if (batt_pct >= 0) {
+        char bp[12];
+        snprintf(bp, sizeof bp, "%d%%", batt_pct);
+        text_mid_right(&font_g7, batt_charging ? 196 : 204, 0, 28, bp,
+                       batt_charging ? C_GOLD : C_MUTED);
+    }
+    battery(208, 9);
 }
 
-/* What each of the screens 1-10 holds, for the Home cards and groups. */
 static char subs[N_TILES][LIB_PATH];
 
 static void home_subs(void)
@@ -3579,79 +3999,241 @@ static void home_subs(void)
         snprintf(subs[9], sizeof subs[9], "Light %d · Batt %d%%", opt_bright + 1, batt_pct);
     else
         snprintf(subs[9], sizeof subs[9], "Light %d · %s", opt_bright + 1, timeout_names[opt_timeout]);
+    {
+        char rs[16];
+        uac2_rate_short(uac2.sample_rate_hz, rs, sizeof rs);
+        snprintf(subs[10], sizeof subs[10], "%s · %s",
+                 uac2.mode == V1_UAC2_STREAMING ? "Live"
+                 : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby", rs);
+    }
 }
 
 static void draw_home(void)
 {
     gfx_clear(C_BG);
-    draw_status_row("TEMPOTEC V1", C_MUTED);
-
-    /* Now Playing card. */
-    int hx = 8, hy = 26, hw = 224, hh = 68;
-    if (home_cursor == 0) {   /* selected: a sky frame around it */
-        gfx_rect(hx - 3, hy - 3, hw + 6, hh + 6, C_SECOND);
-        gfx_rect(hx - 1, hy - 1, hw + 2, hh + 2, C_BG);
-    }
-    gfx_rect(hx, hy, hw, hh, C_CAVITY);
-    ribbon(hx, hy, 152, hh, 0.28f, C_ACCENT);
-    slash(hx + 156 + 19, hy, 2, hh, 0.28f, C_SECOND);
-    eng_state_t st = engine_state();
-    if (cur_path[0] && st != ENG_STOPPED) {
-        text_at(&font_g7, hx + 10, hy + 8, st == ENG_PLAYING ? "NOW PLAYING" : "PAUSED", C_FG, 0);
-        char title[LIB_PATH];
-        track_title(title, sizeof title);
-        marquee(MQ_HOME, &font_g11b, hx + 10, hy + 22, title, C_FG, 128);
-        text_at(&font_g9, hx + 10, hy + 44, track_artist(), C_FG, 120);
-        char e[16];
-        mmss(e, sizeof e, engine_elapsed_ms());
-        text_right(&font_g9, hx + hw - 10, hy + 26, e, C_SECOND);
-        text_right(&font_g7, hx + hw - 10, hy + 44, cur_codec, C_MUTED);
-    } else if (resume_path[0]) {
-        text_at(&font_g7, hx + 10, hy + 8, "RESUME", C_FG, 0);
-        char title[LIB_PATH];
-        strip_ext(title, sizeof title, base_name(resume_path));
-        text_at(&font_g11b, hx + 10, hy + 22, title, C_FG, 128);
-        char folder[LIB_PATH];
-        snprintf(folder, sizeof folder, "%s", resume_path);
-        char *sl = strrchr(folder, '/');
-        if (sl)
-            *sl = '\0';
-        text_at(&font_g9, hx + 10, hy + 44, base_name(folder), C_FG, 120);
-        char e[16];
-        mmss(e, sizeof e, resume_ms);
-        text_right(&font_g9, hx + hw - 10, hy + 26, e, C_SECOND);
+    char top_label[40];
+    if (uac2.mode == V1_UAC2_STREAMING) {
+        char rs[16];
+        uac2_rate_short(uac2.sample_rate_hz, rs, sizeof rs);
+        snprintf(top_label, sizeof top_label, "UAC2 · %s", rs);
+        draw_status_row(top_label, C_GOLD);
+    } else if (uac2.mode == V1_UAC2_MUTED) {
+        draw_status_row("UAC2 · MUTED", C_GOLD);
     } else {
-        text_at(&font_g7, hx + 10, hy + 8, "READY", C_FG, 0);
-        text_at(&font_g11b, hx + 10, hy + 22, "Nothing playing", C_FG, 128);
-        text_at(&font_g9, hx + 10, hy + 44, "Hold Play: shuffle all", C_FG, 140);
+        draw_status_row(opt_device_name, C_GOLD);
+    }
+    spec_step();
+
+    /* Cursor 0: Iconic Diagonal-Split Now Playing Hero Card on pure jet black.
+     * Royal-blue slanted stage + single ice-cyan slash + 5-bar mini spectrum.
+     * Gains luminous Persona 4 yellow leading glow edge when focused. */
+    eng_state_t st = engine_state();
+    int live_audio = (st == ENG_PLAYING || uac2.mode == V1_UAC2_STREAMING);
+    unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
+    int np_sel = (home_cursor == 0);
+    int hx = 12, hy = 28, hw = 216, hh = 60;
+    int split_w = 156;
+    gfx_rect(hx, hy, hw, hh, C_WELL);
+    ui_ribbon_i(hx, hy, split_w, hh, 3, 10, np_sel ? C_BLUE : C_BLUE_DARK);
+    ui_slash_i(hx + split_w + 2, hy, 2, hh, 3, 10, np_sel ? C_GOLD : C_CYAN);
+
+    /* Right dark wing: live 5-bar mini spectrum visualizer */
+    static const int mini_idx[5] = { 2, 6, 10, 14, 17 };
+    static const int mini_rest[5] = { 9, 16, 24, 18, 12 };
+    int eq_x = hx + hw - 43;
+    int eq_base = hy + hh - 13;
+    for (int b = 0; b < 5; b++) {
+        int bh;
+        if (live_audio) {
+            int raw = st == ENG_PLAYING ? spec_cur[mini_idx[b]]
+                                        : (int)(((uac2.packet_count / 32u + (uint32_t)b * 19u) % 64u) + 28u);
+            bh = (raw * 28) / 100;
+            if (bh < 5)
+                bh = 5;
+            if (bh > 28)
+                bh = 28;
+        } else {
+            bh = mini_rest[b];
+        }
+        uint32_t bc = uac2.mode == V1_UAC2_STREAMING
+                    ? (b >= 3 ? C_GOLD : C_CYAN)
+                    : (b >= 3 ? C_CYAN : (np_sel ? C_CYAN : C_BLUE));
+        gfx_rect(eq_x + b * 7, eq_base - bh, 4, bh, bc);
+        if ((np_sel || live_audio) && bh >= 8)
+            gfx_rect(eq_x + b * 7, eq_base - bh - 2, 4, 1, C_GOLD);
     }
 
-    /* Cards, two columns: Library, Lists, Shuffle all, Settings. */
+    const char *tag = "NOW PLAYING";
+    char np_title[LIB_PATH];
+    char np_sub[LIB_PATH] = "";
+    if (cur_path[0] && st != ENG_STOPPED) {
+        tag = st == ENG_PLAYING ? "NOW PLAYING" : "PAUSED";
+        track_title(np_title, sizeof np_title);
+        const char *ar = track_artist();
+        if (ar[0])
+            snprintf(np_sub, sizeof np_sub, "%s", ar);
+        else
+            mmss(np_sub, sizeof np_sub, el);
+    } else if (resume_path[0]) {
+        tag = "RESUME";
+        strip_ext(np_title, sizeof np_title, base_name(resume_path));
+        mmss(np_sub, sizeof np_sub, resume_ms);
+    } else {
+        snprintf(np_title, sizeof np_title, "Nothing playing");
+        snprintf(np_sub, sizeof np_sub, "Press Play to browse");
+    }
+
+    int tx0 = hx + 11;
+    if (live_audio || np_sel) {
+        gfx_rect(tx0, hy + 10, 4, 4, C_GOLD);
+        text_mid(&font_g7, tx0 + 7, hy + 6, 12, tag,
+                 st == ENG_PAUSED ? C_GOLD : (np_sel ? C_GOLD : C_CYAN), 116);
+    } else {
+        text_mid(&font_g7, tx0, hy + 6, 12, tag, st == ENG_PAUSED ? C_GOLD : C_CYAN, 122);
+    }
+    marquee_mid_bold(MQ_HOME, &font_g11, tx0, hy + 20, 17, np_title, C_FG, 126);
+    text_mid(&font_g9, tx0, hy + 39, 13, np_sub, np_sel ? C_SOFT : C_MUTED, 118);
+
+    /* Bottom progress hairline inside hero card */
+    gfx_rect(hx + 1, hy + hh - 3, hw - 2, 2, np_sel ? C_BLUE_DARK : C_TRACK);
+    if (cur_path[0] && st != ENG_STOPPED && len) {
+        int fw = (int)(el * (unsigned long long)(hw - 2) / len);
+        if (fw > hw - 2)
+            fw = hw - 2;
+        if (fw > 0) {
+            gfx_rect(hx + 1, hy + hh - 3, fw, 2, C_CYAN);
+            if (fw >= 4)
+                gfx_rect(hx + 1 + fw - 4, hy + hh - 3, 4, 2, C_GOLD);
+        }
+    }
+    outline(hx, hy, hw, hh, np_sel ? C_BLUE : C_BORDER);
+    if (np_sel) {
+        gfx_rect(hx, hy, 4, hh, C_GOLD);
+        gfx_rect(hx + 4, hy + 1, 1, hh - 2, C_GOLD_GLOW);
+        gfx_rect(hx, hy, 32, 2, C_GOLD);
+        gfx_rect(hx + 32, hy, 14, 1, C_GOLD_GLOW);
+        gfx_rect(hx, hy + hh - 2, 20, 2, C_GOLD);
+    }
+
+    /* Cursors 1..4: Sharp 90-degree 2x2 Architectural P3R x P4 Instrument Cards.
+     * Linearly stepped by physical PREV/NEXT; active tile gains luminous P4
+     * yellow glow rails, warm gold inner edge, and high-contrast typography. */
     static char cs[4][LIB_PATH];
     home_subs();
     if (nart)
         snprintf(cs[0], sizeof cs[0], "%d artist%s", nart, nart == 1 ? "" : "s");
     else
         snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
-    snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
+    if (nq)
+        snprintf(cs[1], sizeof cs[1], "%d fav · %d q", nfav, nq);
+    else
+        snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
     snprintf(cs[2], sizeof cs[2], "All songs");
-    snprintf(cs[3], sizeof cs[3], "%s", subs[9]);
-    static const char *const labels[4] = {"Library", "Lists", "Shuffle all", "Settings"};
-    static const int icons[4] = {0, 3, 5, 7};
+    if (batt_pct >= 0)
+        snprintf(cs[3], sizeof cs[3], "Light %d · %d%%", opt_bright + 1, batt_pct);
+    else
+        snprintf(cs[3], sizeof cs[3], "Light %d", opt_bright + 1);
+
+    static const char *const labels[4] = {"Library", "Lists", "Shuffle", "Settings"};
+    static const char *const nums[4] = {"01", "02", "03", "04"};
     for (int i = 0; i < 4; i++) {
-        int th = 40, tw = 110;
-        int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 44;
-        int sel = i + 1 == home_cursor;
-        uint32_t bg = sel ? C_SURFHI : C_SURF;
-        gfx_rect(tx, ty, tw, th, bg);
+        int col = i & 1;
+        int row = i >> 1;
+        int cx = 12 + col * 112;
+        int cy = 95 + row * 70;
+        int cw = 104, ch = 64;
+        int sel = (i + 1 == home_cursor);
+        ui_tile_card(cx, cy, cw, ch, sel);
+
+        uint32_t ic = sel ? C_GOLD : C_CYAN;
+        int ix0 = cx + 10, iy0 = cy + 9;
+        if (i == 0)
+            icon_library(ix0, iy0, ic);
+        else if (i == 1)
+            icon_lists(ix0, iy0, ic);
+        else if (i == 2)
+            icon_shuffle(ix0, iy0, ic);
+        else
+            icon_sliders(ix0, iy0, ic);
+
         if (sel) {
-            outline(tx, ty, tw, th, C_SECOND);
-            gfx_rect(tx, ty, 3, th, C_ACCENT);
+            gfx_rect(cx + cw - 24, cy + 7, 18, 13, C_GOLD_WELL);
+            ui_outline(cx + cw - 24, cy + 7, 18, 13, C_GOLD_GLOW);
+            text_mid_center(&font_g7, cx + cw - 24, 18, cy + 7, 13, nums[i], C_GOLD);
+            text_mid_bold(&font_g11, cx + 10, cy + 27, 16, labels[i], C_FG, cw - 18);
+            text_mid(&font_g7, cx + 10, cy + 46, 12, cs[i], C_GOLD, cw - 18);
+        } else {
+            text_mid_right(&font_g7, cx + cw - 8, cy + 7, 13, nums[i], C_DIM);
+            text_mid(&font_g11, cx + 10, cy + 27, 16, labels[i], C_SOFT, cw - 18);
+            text_mid(&font_g7, cx + 10, cy + 46, 12, cs[i], C_MUTED, cw - 18);
         }
-        tile_icon(icons[i], tx + tw - 22, ty + 6, sel ? C_SECOND : C_DIM, bg);
-        text_at(&font_g11b, tx + 10, ty + 4, labels[i], sel ? C_FG : C_MUTED, tw - 34);
-        text_at(&font_g9, tx + 10, ty + 23, cs[i], sel ? C_SECOND : C_DIM, tw - 16);
     }
+
+    /* Cursor 5: Full-width dedicated CS43131 UAC2 USB DAC hardware bridge card. */
+    int dac_sel = (home_cursor == HOME_DAC);
+    int dac_live = uac2_active();
+    int dx = 12, dy = 236, dw = 216, dh = 48;
+    ui_tile_card(dx, dy, dw, dh, dac_sel);
+    if (dac_live && !dac_sel) {
+        gfx_rect(dx, dy, 3, dh, C_GOLD);
+        gfx_rect(dx + 3, dy + 1, 1, dh - 2, C_GOLD_GLOW);
+    }
+    icon_dac(dx + 11, dy + 19, (dac_sel || dac_live) ? C_GOLD : C_CYAN);
+
+    char dac_rate_s[16], dac_vol_s[16], dac_sub[56];
+    uac2_rate_short(uac2.sample_rate_hz, dac_rate_s, sizeof dac_rate_s);
+    uac2_vol_text(uac2.hw_vol_steps, dac_vol_s, sizeof dac_vol_s);
+    snprintf(dac_sub, sizeof dac_sub, "CS43131 · HW %s · %s",
+             dac_vol_s, dac_filter_name((int)uac2.filter));
+
+    if (dac_live) {
+        const char *st_lbl = (uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "UAC2 LIVE";
+        int bw = (uac2.mode == V1_UAC2_MUTED) ? 44 : 58;
+        int bx = dx + dw - bw - 8;
+        gfx_rect(bx, dy + 7, bw, 14, C_GOLD_WELL);
+        ui_outline(bx, dy + 7, bw, 14, C_GOLD);
+        text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
+    } else {
+        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "STBY",
+                                  dac_sel ? C_CYAN : C_MUTED);
+        if (dac_sel) {
+            gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
+            ui_outline(sx_r - 24, dy + 8, 18, 13, C_GOLD_GLOW);
+            text_mid_center(&font_g7, sx_r - 24, 18, dy + 8, 13, "05", C_GOLD);
+        } else {
+            text_mid_right(&font_g7, sx_r - 8, dy + 7, 15, "05", C_DIM);
+        }
+    }
+    if (dac_sel)
+        text_mid_bold(&font_g11, dx + 29, dy + 7, 16, "USB DAC", C_FG, 118);
+    else
+        text_mid(&font_g11, dx + 29, dy + 7, 16, "USB DAC", C_SOFT, 118);
+
+    text_mid(&font_g7, dx + 29, dy + 27, 13, dac_sub,
+             dac_sel ? C_SOFT : (dac_live ? C_MUTED : C_DIM), 142);
+    text_mid_right(&font_g7, dx + dw - 10, dy + 27, 13, dac_rate_s,
+                   dac_live ? C_GOLD : (dac_sel ? C_GOLD : C_CYAN));
+
+    /* Clean grounded audio / hardware status strip at bottom. */
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    char left_info[36], vol_info[32];
+    char khz[16];
+    rate_text(khz, sizeof khz);
+    if (dac_live) {
+        snprintf(left_info, sizeof left_info, "UAC2 %s · CS43131", dac_rate_s);
+        snprintf(vol_info, sizeof vol_info, "HW %s", dac_vol_s);
+    } else if (cur_path[0] && khz[0]) {
+        snprintf(left_info, sizeof left_info, "%s %s", cur_codec, khz);
+        volume_text(vol_info, sizeof vol_info);
+    } else {
+        snprintf(left_info, sizeof left_info, "PREV/NEXT · PLAY");
+        volume_text(vol_info, sizeof vol_info);
+    }
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, left_info,
+             dac_live ? C_GOLD : (cur_path[0] ? C_MUTED : C_DIM), 140);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, vol_info,
+                   (vol_shown || dac_live) ? C_GOLD : C_MUTED);
 }
 
 /* A group: its screens as rows, with what each holds. */
@@ -3659,25 +4241,29 @@ static void draw_group(void)
 {
     static const char *const names[N_TILES + 1] = {"", "Folders", "Artists", "Albums", "Search",
                                                    "Recent", "Top plays", "Favourites", "Queue",
-                                                   "Playback", "Settings"};
+                                                   "Playback", "Settings", "USB DAC"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     gfx_clear(C_BG);
     draw_header(g->name);
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_at(&font_g7, 10, HDR_H + 4, "PLAY OPENS", C_MUTED, 220);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY OPENS", C_DIM, 212);
     for (int i = 0; i < g->n; i++) {
         int t = g->tiles[i];
-        int y = LIST_Y + i * SET_ROW_H;
+        int y = LIST_Y + 4 + i * 38;
         int sel = i == grp_cursor;
         if (sel) {
-            gfx_rect(0, y, SCREEN_W, SET_ROW_H, C_SURFHI);
-            gfx_rect(0, y, 3, SET_ROW_H, C_ACCENT);
+            ui_focus_bar(8, y + 2, 224, 34);
+            int vx = text_mid_right(&font_g9, 214, y + 2, 34, subs[t - 1],
+                                    (t == 11 && uac2_active()) ? C_GOLD : C_CYAN);
+            text_mid_bold(&font_g11, 18, y + 2, 34, names[t], C_FG, vx - 26);
+        } else {
+            gfx_rect(14, y + 37, 212, 1, C_HAIR);
+            int vx = text_mid_right(&font_g9, 224, y + 2, 34, subs[t - 1],
+                                    (t == 11 && uac2_active()) ? C_GOLD : C_DIM);
+            text_mid(&font_g11, 18, y + 2, 34, names[t], C_SOFT, vx - 26);
         }
-        gfx_rect(10, y + SET_ROW_H - 1, SCREEN_W - 20, 1, C_HAIR);
-        int vx = text_right(&font_g9, 230, y + 11, subs[t - 1], C_SECOND);
-        text_at(&font_g11, 12, y + 9, names[t], C_FG, vx - 20);
     }
     if (mini_on())
         draw_mini();
@@ -3727,7 +4313,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         if (i == 0)
             snprintf(val, size, "%s", timeout_names[opt_timeout]);
         else
-            snprintf(val, size, "%d of %d", opt_bright + 1, N_BRIGHT);
+            snprintf(val, size, "%d/%d", opt_bright + 1, N_BRIGHT);
     } else if (i == 2) {
         *label = "Key lock";
         snprintf(val, size, "%s", opt_lock ? "Screen off" : "Off");
@@ -3758,9 +4344,9 @@ static void draw_settings(void)
 {
     gfx_clear(C_BG);
     draw_header(page == PAGE_PLAYBACK ? "PLAYBACK" : "SETTINGS");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_at(&font_g7, 10, HDR_H + 4, "PLAY CHANGES THE VALUE", C_MUTED, 220);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
     int n = set_count();
     int rh = page == PAGE_PLAYBACK ? SET_ROW_H : SET_ROW_H_FULL;
     for (int i = 0; i < n; i++) {
@@ -3770,24 +4356,35 @@ static void draw_settings(void)
         set_row(i, &label, val, sizeof val, &editable);
         int y = LIST_Y + i * rh;
         int sel = i == set_cursor;
-        if (sel) {
-            gfx_rect(0, y, SCREEN_W, rh, C_SURFHI);
-            gfx_rect(0, y, 3, rh, C_ACCENT);
+        if (sel)
+            ui_focus_bar(8, y + 1, 224, rh - 2);
+        else
+            gfx_rect(14, y + rh - 1, 212, 1, C_HAIR);
+
+        uint32_t vc = sel ? (editable ? C_CYAN : C_SOFT)
+                          : (editable ? C_MUTED : C_DIM);
+        int rx = sel ? 216 : 224;
+        int vx = text_mid_right(&font_g9, rx, y, rh, val, vc);
+        int label_w = vx - 24;
+        if (page == PAGE_SETTINGS && i == 1) {
+            int mw = N_BRIGHT * 6 - 2;
+            ui_level_meter(vx - mw - 8, y + (rh - 7) / 2, opt_bright + 1, N_BRIGHT, sel);
+            label_w = vx - mw - 30;
         }
-        gfx_rect(10, y + rh - 1, SCREEN_W - 20, 1, C_HAIR);
-        int vx = text_right(&font_g9, 230, y + 11, val, editable ? C_SECOND : C_MUTED);
-        text_at(&font_g11, 12, y + 9, label, C_FG, vx - 20);
+        if (sel)
+            text_mid_bold(&font_g11, 16, y, rh, label, C_FG, label_w);
+        else
+            text_mid(&font_g11, 16, y, rh, label, editable ? C_SOFT : C_MUTED, label_w);
     }
     if (page == PAGE_PLAYBACK)
-        text_at(&font_g7, 12, LIST_Y + n * rh + 10,
-                "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 220);
+        text_mid(&font_g7, 14, LIST_Y + n * rh + 6, 16,
+                 "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 212);
     if (mini_on())
         draw_mini();
 }
 
 /* ---- Now Playing ---- */
 
-/* The track after this one, for the NEXT footer. */
 static void next_title(char *out, unsigned size)
 {
     char path[LIB_PATH];
@@ -3802,120 +4399,162 @@ static void draw_now(void)
 {
     gfx_clear(C_BG);
     eng_state_t st = engine_state();
+    spec_step();
 
-    /* Header: back hint, state, clock and battery. */
-    text_at(&font_g9, 10, 6, "‹ BACK", C_MUTED, 0);
+    /* Quiet top status bar on pure jet black (no touch back chevron). */
+    char khz[16];
+    rate_text(khz, sizeof khz);
     if (vol_shown) {
         char v[32];
         volume_text(v, sizeof v);
-        text_center(&font_g9, 70, 100, 6, v, C_FG);
+        text_mid(&font_g9, 14, 0, 28, v, C_GOLD, 92);
+    } else if (st == ENG_PLAYING) {
+        gfx_rect(14, 12, 4, 4, C_GOLD);
+        text_mid(&font_g7, 22, 0, 28, "PLAYING", C_FG, 60);
     } else if (st == ENG_PAUSED) {
-        text_center(&font_g9, 70, 100, 6, "PAUSED", C_HOT);
-    } else if (st == ENG_STOPPED) {
-        text_center(&font_g9, 70, 100, 6, "STOPPED", C_MUTED);
-    } else if (sleep_until) {
-        char z[24];
-        snprintf(z, sizeof z, "SLEEP %ld MIN", (sleep_until - now_cache + 59999) / 60000);
-        text_center(&font_g9, 70, 100, 6, z, C_SECOND);
+        text_mid(&font_g7, 14, 0, 28, "PAUSED", C_GOLD, 64);
+    } else {
+        text_mid(&font_g7, 14, 0, 28, "STOPPED", C_DIM, 64);
     }
+
+    if (!vol_shown && sleep_until) {
+        char z[24];
+        snprintf(z, sizeof z, "SLEEP %ldm", (sleep_until - now_cache + 59999) / 60000);
+        text_mid_center(&font_g7, 74, 92, 0, 28, z, C_GOLD);
+    } else if (khz[0]) {
+        char spec_hdr[32];
+        snprintf(spec_hdr, sizeof spec_hdr, "%s %s", cur_codec, khz);
+        text_mid_center(&font_g7, 74, 92, 0, 28, spec_hdr, C_MUTED);
+    }
+
     char clk[8];
     clock_text(clk, sizeof clk);
-    text_right(&font_g9, batt_pct >= 0 ? 206 : 230, 6, clk, C_MUTED);
-    battery(212, 8);
+    int clk_x = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 226;
+    text_mid_right(&font_g7, clk_x, 0, 28, clk, C_MUTED);
+    battery(208, 9);
 
-    /* Stage: a dark cavity with scanlines, a ribbon header with the track
-     * number, and the format readout. */
-    int sx = 8, sy = 28, sw = 224, sh = 118;
-    gfx_rect(sx, sy, sw, sh, C_CAVITY);
-    for (int y = sy + 21; y < sy + sh; y += 3)
-        gfx_rect(sx, y, sw, 1, C_SCAN);
-    gfx_rect(sx, sy, sw, 20, C_SURF);
-    ribbon(sx, sy, 74, 20, 0.35f, C_ACCENT);
-    slash(sx + 78 + 7, sy, 3, 20, 0.35f, C_SECOND);
-    char line[96];
+    /* Hero 20-Band Live Spectrum Analyzer Stage (pure integer, zero notches,
+     * zero scanlines): sleek royal-blue 01/11 slanted ribbon + single ice-cyan
+     * slash, subtle measurement gridlines, blue-to-cyan bars + white peak caps. */
+    int sx = 14, sy = 32, sw = 212, sh = 124;
+    gfx_rect(sx, sy, sw, sh, C_WELL);
+
+    /* Top strip inside spectrum stage */
+    int strip_h = 19;
+    ui_ribbon_i(sx + 1, sy + 1, 68, strip_h, 3, 10, C_BLUE);
+    ui_slash_i(sx + 71, sy + 1, 2, strip_h, 3, 10, C_CYAN);
+    char line[TAG_MAX + 64];
     if (from_queue || pidx < 0)
         snprintf(line, sizeof line, "QUEUE");
     else
         snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
-    text_at(&font_g11b, sx + 8, sy + 2, line, C_FG, 0);
-    /* Mode flags: shuffle, repeat, favourite. */
-    int fx = sx + 96;
-    if (opt_shuffle)
-        fx = text_at(&font_g7, fx, sy + 6, "SHUF", C_SECOND, 0) + 6;
-    if (opt_repeat != REP_OFF)
-        fx = text_at(&font_g7, fx, sy + 6, opt_repeat == REP_ONE ? "REP1" : "REP", C_SECOND, 0) + 6;
-    if (cur_path[0] && fav_index(cur_path) >= 0)
-        text_at(&font_g7, fx, sy + 6, "FAV", C_HOT, 0);
+    text_mid(&font_g9, sx + 8, sy + 1, strip_h, line, C_FG, 54);
+
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
-    if (len && cur_size) {
-        snprintf(line, sizeof line, "%llu KBPS", cur_size * 8 / len);
-        text_right(&font_g7, sx + sw - 8, sy + 6, line, C_MUTED);
-    }
-    gfx_rect(sx, sy + 20, sw, 1, C_HAIR);
+    unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
+    if (kbps >= 32)
+        snprintf(line, sizeof line, "BARS 20B · %lluK", kbps);
+    else
+        snprintf(line, sizeof line, "BARS 20B · INFO");
+    text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
+    gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
 
-    char khz[16];
-    rate_text(khz, sizeof khz);
-    snprintf(line, sizeof line, "%s  %s", cur_codec, khz);
-    text_center(&font_g11b, sx, sw, sy + 36, line, C_FG);
-    text_center(&font_g9, sx, sw, sy + 62, "DUAL CS43131 · HARDWARE VOLUME", C_MUTED);
-    char e[32], t[32];
-    mmss(e, sizeof e, el);
-    if (len) {
-        mmss(t, sizeof t, len);
-        snprintf(line, sizeof line, "%s / %s", e, t);
-    } else {
-        snprintf(line, sizeof line, "%s", e);
-    }
-    text_center(&font_g9, sx, sw, sy + 88, line, C_SECOND);
-    outline(sx, sy, sw, sh, C_HAIR);
+    /* Subtle horizontal & vertical measurement gridlines */
+    int plot_y = sy + 24;
+    int plot_h = 80;
+    int plot_b = plot_y + plot_h;
+    for (int g = 1; g <= 3; g++)
+        gfx_rect(sx + 4, plot_y + (plot_h * g) / 4, sw - 8, 1, C_GRID);
+    for (int g = 1; g <= 4; g++)
+        gfx_rect(sx + (sw * g) / 5, plot_y + 2, 1, plot_h - 2, C_GRID);
 
-    /* Title and artist. */
+    /* 20 crisp spectrum bars (7px wide, 3px gap) + floating white peak-hold caps */
+    int bx0 = sx + 7;
+    for (int b = 0; b < SPEC_BANDS; b++) {
+        int bx = bx0 + b * 10;
+        int bh = (spec_cur[b] * (plot_h - 6)) / 100;
+        if (bh < 3)
+            bh = 3;
+        int ph = (spec_peak[b] * (plot_h - 4)) / 100;
+        if (ph < bh + 2)
+            ph = bh + 2;
+        if (ph > plot_h - 2)
+            ph = plot_h - 2;
+        uint32_t bar_c = b >= 13 ? C_CYAN : C_BLUE;
+        gfx_rect(bx, plot_b - bh, 7, bh, bar_c);
+        gfx_rect(bx, plot_b - ph, 7, 2, C_FG);
+    }
+
+    /* Frequency scale axis labels (63, 250, 1k, 4k, 16k) */
+    text_mid_center(&font_g7, bx0,       28, plot_b + 3, 14, "63",  C_DIM);
+    text_mid_center(&font_g7, bx0 + 36,  34, plot_b + 3, 14, "250", C_DIM);
+    text_mid_center(&font_g7, bx0 + 84,  28, plot_b + 3, 14, "1k",  C_DIM);
+    text_mid_center(&font_g7, bx0 + 128, 28, plot_b + 3, 14, "4k",  C_DIM);
+    text_mid_center(&font_g7, bx0 + 168, 30, plot_b + 3, 14, "16k", C_DIM);
+
+    outline(sx, sy, sw, sh, C_BORDER);
+
+    /* Track title (bold stark white) + surgical P4 gold favourite star ★ */
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    marquee(MQ_NOW, &font_g11b, 10, 155, title, C_FG, 220);
-    text_at(&font_g9, 10, 177, track_artist(), C_MUTED, 220);
+    int is_fav = cur_path[0] && fav_index(cur_path) >= 0;
+    marquee_mid_bold(MQ_NOW, &font_g11, 14, 166, 20, title, C_FG, 194);
+    icon_star(220, 176, is_fav, is_fav ? C_GOLD : C_DIM);
 
-    /* Progress with a needle; elapsed left, remaining right. */
-    gfx_rect(10, 205, 220, 3, C_TRACK);
+    const char *art_s = track_artist();
+    text_mid(&font_g9, 14, 189, 16, art_s, C_MUTED, 212);
+    if (cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0)
+        text_mid(&font_g7, 14, 207, 13, cur_tags.album, C_DIM, 212);
+
+    /* Precision royal-blue scrubber + crisp stark-white playhead needle */
+    char e[32];
+    mmss(e, sizeof e, el);
+    gfx_rect(14, 233, 212, 3, C_TRACK);
     if (len) {
-        int fw = (int)(el * 220 / len);
-        if (fw > 220)
-            fw = 220;
-        gfx_rect(10, 205, fw, 3, C_ACCENT);
-        int nx = 10 + fw - 1;
-        if (nx > 227)
-            nx = 227;
-        gfx_rect(nx, 202, 3, 9, C_SECOND);
-        char rem[32], r[40];
+        int fw = (int)(el * 212ULL / len);
+        if (fw > 212)
+            fw = 212;
+        if (fw > 0)
+            gfx_rect(14, 233, fw, 3, C_BLUE);
+        int nx = 14 + fw - 1;
+        if (nx > 223)
+            nx = 223;
+        gfx_rect(nx, 229, 3, 11, C_FG);
+
+        char rem[24], r[32];
         mmss(rem, sizeof rem, len > el ? len - el : 0);
         snprintf(r, sizeof r, "-%s", rem);
-        text_right(&font_g9, 230, 215, r, C_MUTED);
+        text_mid_right(&font_g9, 226, 248, 16, r, C_MUTED);
     }
-    text_at(&font_g9, 10, 215, e, C_MUTED, 0);
+    text_mid(&font_g9, 14, 248, 16, e, C_FG, 0);
 
-    /* Transport: previous, play/pause in the cobalt box, next. */
-    icon_prev(70, 266, C_FG);
-    gfx_rect(94, 249, 52, 34, C_ACCENT);
-    gfx_rect(94, 249, 52, 2, C_SECOND);
-    if (st == ENG_PLAYING)
-        icon_pause(120, 267, 6, C_FG);
-    else
-        icon_play(118, 267, 6, C_FG);
-    icon_next(170, 266, C_FG);
+    /* Centered quiet button-only mode badges (replaces touch-only shuffle/repeat) */
+    char flags[32] = "";
+    if (opt_shuffle && opt_repeat != REP_OFF)
+        snprintf(flags, sizeof flags, "SHUF · %s", opt_repeat == REP_ONE ? "REP1" : "REP");
+    else if (opt_shuffle)
+        snprintf(flags, sizeof flags, "SHUF");
+    else if (opt_repeat != REP_OFF)
+        snprintf(flags, sizeof flags, "%s", opt_repeat == REP_ONE ? "REP1" : "REP");
+    if (flags[0]) {
+        text_mid_center(&font_g7, 68, 104, 248, 16, flags, C_GOLD);
+    } else if (len) {
+        char tot[24];
+        mmss(tot, sizeof tot, len);
+        text_mid_center(&font_g7, 68, 104, 248, 16, tot, C_DIM);
+    }
 
-    /* Footer: the next track, and the volume. */
-    gfx_rect(0, 295, SCREEN_W, 1, C_HAIR);
+    /* Grounded editorial footer: cyan NEXT kicker + upcoming title + VOL right */
+    gfx_rect(0, 279, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, 280, SCREEN_W, SCREEN_H - 280, C_WELL);
+    text_mid(&font_g7, 14, 280, 40, nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT", C_CYAN, 38);
     volume_text(line, sizeof line);
-    int vx = text_right(&font_g9, 230, 303, line, vol_shown ? C_FG : C_MUTED);
-    text_at(&font_g7, 10, 305, nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT", C_SECOND, 0);
+    int vx = text_mid_right(&font_g9, 226, 280, 40, line, vol_shown ? C_GOLD : C_FG);
     char nt[LIB_PATH];
     next_title(nt, sizeof nt);
-    int ntx = nq && opt_repeat != REP_ONE ? 46 : 40;
-    text_at(&font_g9, ntx, 303, nt, C_DIM, vx - ntx - 8);
+    text_mid(&font_g9, 50, 280, 40, nt, C_SOFT, vx - 58);
 }
 
-/* A track given by path: title over artist when the file is named
- * "Artist - Title", else over its folder. */
 static void path_row(const char *path, row_t *r)
 {
     lib_entry_t e;
@@ -3978,8 +4617,6 @@ static void draw_top(void)
               "A track counts after 30 s");
 }
 
-/* Search: the text, a strip of letters (Next / Prev turn it, Play types),
- * and the first results. Hold Play, or OK, goes into the results. */
 static const char *pick_label(int k, char *buf)
 {
     if (k == PICK_DEL)
@@ -4007,7 +4644,7 @@ static void draw_search(void)
     }
     gfx_clear(C_BG);
     draw_header("SEARCH");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     char info[64];
     if (!sq_len)
@@ -4016,50 +4653,54 @@ static void draw_search(void)
         snprintf(info, sizeof info, "%d FOUND · HOLD PLAY: RESULTS", s_total);
     else
         snprintf(info, sizeof info, "%s", index_busy() ? "NO MATCH YET · READING TAGS" : "NO MATCHES");
-    text_at(&font_g7, 10, HDR_H + 4, info, C_MUTED, 220);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, info, C_DIM, 212);
 
-    /* The text typed so far, with a caret. */
-    int qy = LIST_Y + 6;
-    gfx_rect(8, qy, 224, 30, C_CAVITY);
-    outline(8, qy, 224, 30, C_HAIR);
-    int cx = sq_len ? text_at(&font_g11b, 16, qy + 8, sq, C_FG, 200) + 2 : 16;
+    /* Sharp-cornered query input bar with crisp ice-cyan caret. */
+    int qy = LIST_Y + 10;
+    gfx_rect(14, qy, 212, 30, C_SURF);
+    ui_outline(14, qy, 212, 30, C_BORDER);
+    int cx = sq_len ? text_mid_bold(&font_g11, 20, qy, 30, sq, C_FG, 192) + 3 : 20;
     if (!sq_len)
-        text_at(&font_g11, 20, qy + 8, "Artist, title, album…", C_DIM, 200);
-    gfx_rect(cx, qy + 7, 2, 16, C_SECOND);
+        text_mid(&font_g11, 25, qy, 30, "Artist, title, album…", C_DIM, 186);
+    gfx_rect(cx, qy + 7, 2, 16, C_GOLD);
 
-    /* The letter strip: the picked one in the middle. */
-    int py = qy + 38, cw = 30;
-    gfx_rect(0, py, SCREEN_W, 36, C_SURF);
+    /* Button-driven 7-cell character reel: active center cell in P3R royal blue
+     * crowned with a surgical P4 yellow glow bar. */
+    int py = qy + 42, cw = 30;
+    gfx_rect(0, py, SCREEN_W, 38, C_SURF);
+    gfx_rect(0, py, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, py + 37, SCREEN_W, 1, C_HAIR);
     for (int d = -3; d <= 3; d++) {
         int k = ((s_pick + d) % N_PICK + N_PICK) % N_PICK;
         char buf[2];
         const char *lab = pick_label(k, buf);
         int x = SCREEN_W / 2 - cw / 2 + d * cw;
         if (d == 0) {
-            gfx_rect(x, py - 2, cw, 40, C_ACCENT);
-            gfx_rect(x, py - 2, cw, 2, C_SECOND);
-            text_center(lab[1] ? &font_g9 : &font_g11b, x, cw, py + 11, lab, C_FG);
+            gfx_rect(x, py - 3, cw, 44, C_BLUE);
+            gfx_rect(x, py - 3, cw, 2, C_GOLD);
+            gfx_rect(x, py - 1, cw, 1, C_GOLD_GLOW);
+            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, cw, py - 1, 42, lab, C_FG);
         } else {
             uint32_t c = d == -1 || d == 1 ? C_MUTED : C_DIM;
-            text_center(lab[1] ? &font_g7 : &font_g11, x, cw, py + 11, lab, c);
+            text_mid_center(lab[1] ? &font_g7 : &font_g11, x, cw, py, 38, lab, c);
         }
     }
 
-    /* The first results. */
-    int y = py + 44, bottom = SCREEN_H - (mini_on() ? MINI_H : 0);
+    /* Preview results / quiet instructions. */
+    int y = py + 48, bottom = SCREEN_H - (mini_on() ? MINI_H : 0);
     if (!sq_len) {
-        text_at(&font_g9, 12, y + 4, "Next / Prev: pick a letter", C_DIM, 216);
-        text_at(&font_g9, 12, y + 20, "Play: type it · DEL, OK: left of A", C_DIM, 216);
-        text_at(&font_g9, 12, y + 36, "Back keeps the text for next time", C_DIM, 216);
+        text_mid(&font_g9, 14, y + 4, 16, "Prev / Next: step letter reel", C_DIM, 212);
+        text_mid(&font_g9, 14, y + 22, 16, "Play: type · DEL, OK: left of A", C_DIM, 212);
+        text_mid(&font_g9, 14, y + 40, 16, "Hold Play: jump into results", C_DIM, 212);
     }
-    for (int i = 0; i < nsres && y + 34 <= bottom; i++, y += 34) {
+    for (int i = 0; i < nsres && y + 36 <= bottom; i++, y += 36) {
         const idx_track_t *t = ix(sres[i]);
-        uint32_t c = is_current(t->path) ? C_SECOND : C_FG;
-        text_at(&font_g11, 12, y + 2, t->title, c, 216);
+        uint32_t c = is_current(t->path) ? C_CYAN : C_SOFT;
+        text_mid(&font_g11, 14, y + 2, 16, t->title, c, 212);
         char l2[LIB_PATH];
         snprintf(l2, sizeof l2, "%s · %s", t->artist, t->album);
-        text_at(&font_g9, 12, y + 19, l2, C_DIM, 216);
-        gfx_rect(10, y + 33, SCREEN_W - 20, 1, C_HAIR);
+        text_mid(&font_g9, 14, y + 19, 14, l2, C_DIM, 212);
+        gfx_rect(14, y + 35, 212, 1, C_HAIR);
     }
     if (mini_on())
         draw_mini();
@@ -4071,13 +4712,16 @@ static void draw_jump(int letter)
     char s[4] = {(char)letter, 0, 0, 0};
     if (letter == 1)
         snprintf(s, sizeof s, "…");
-    int w = 72, x = (SCREEN_W - w) / 2, y = LIST_Y + 60;
-    gfx_rect(x + 3, y + 3, w, w, C_BG);
-    gfx_rect(x, y, w, w, C_SURFHI);
-    outline(x, y, w, w, C_SECOND);
-    gfx_rect(x, y, w, 3, C_ACCENT);
-    int tw = gfx_text_width(&font_g11b, s) * 4;
-    gfx_text_scaled(&font_g11b, x + (w - tw) / 2, y + 12 + font_g11b.ascent * 4, s, C_FG, 4);
+    int w = 76, x = (SCREEN_W - w) / 2, y = LIST_Y + 56;
+    gfx_rect(x + 4, y + 4, w, w, C_BG);
+    gfx_rect(x, y, w, w, C_SURF);
+    ui_outline(x, y, w, w, C_BORDER);
+    gfx_rect(x, y, w, 3, C_BLUE);
+    gfx_rect(x, y + 3, w, 1, C_CYAN);
+    int nw = gfx_text_width(&font_g11b, s) * 4 - 4;
+    int tx = x + (w - nw) / 2;
+    int ty = y + (w + 44) / 2;
+    gfx_text_scaled(&font_g11b, tx, ty, s, C_FG, 4);
 }
 
 static void queue_row(int i, row_t *r)
@@ -4108,86 +4752,223 @@ static void draw_queue(void)
               "Empty. Hold Play on a track");
 }
 
-/* The Play-hold menu: a card over the screen. */
+/* The Play-hold menu: sharp 90-degree obsidian sheet with crisp royal-blue +
+ * cyan top edge and refined midnight-azure active row focus bar. */
 static void draw_menu(void)
 {
-    int w = 208, ih = 28, h = 30 + menu_n * ih + 6;
+    int w = 214, ih = 30, hdr = 32, h = hdr + menu_n * ih + 8;
     int x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2;
-    gfx_rect(x + 3, y + 3, w, h, C_BG);              /* shadow */
+    gfx_rect(x + 4, y + 4, w, h, C_BG);
     gfx_rect(x, y, w, h, C_SURF);
-    ribbon(x, y, 150, 24, 0.35f, C_ACCENT);
-    slash(x + 154 + 8, y, 3, 24, 0.35f, C_SECOND);
+    ui_outline(x, y, w, h, C_BORDER);
+    gfx_rect(x, y, w, 3, menu_confirm ? C_GOLD : C_BLUE);
+    if (!menu_confirm)
+        gfx_rect(x, y + 3, w, 1, C_CYAN);
+    gfx_rect(x + 1, y + hdr - 1, w - 2, 1, C_HAIR);
     char name[LIB_PATH], title[LIB_PATH + 16];
     if (menu_group)
-        snprintf(name, sizeof name, "%s", menu_path);   /* an artist or album name */
+        snprintf(name, sizeof name, "%s", menu_path);
     else
         strip_ext(name, sizeof name, base_name(menu_path));
     snprintf(title, sizeof title, menu_confirm ? "Delete %s?" : "%s", name);
-    text_at(&font_g9, x + 8, y + 6, title, C_FG, 132);
-    outline(x, y, w, h, C_HAIR);
+    text_mid(&font_g9, x + 12, y + 4, hdr - 5, title, menu_confirm ? C_GOLD : C_FG, w - 24);
     for (int i = 0; i < menu_n; i++) {
-        int ry = y + 30 + i * ih;
+        int ry = y + hdr + 3 + i * ih;
         int sel = i == menu_cursor;
         if (sel) {
-            gfx_rect(x + 4, ry, w - 8, ih - 2, C_SURFHI);
-            gfx_rect(x + 4, ry, 3, ih - 2, C_ACCENT);
+            ui_focus_bar(x + 4, ry + 1, w - 8, ih - 4);
+            text_mid_bold(&font_g11, x + 16, ry + 1, ih - 4, menu_label(menu_items[i]),
+                          C_FG, w - 34);
+        } else {
+            text_mid(&font_g11, x + 16, ry + 1, ih - 4, menu_label(menu_items[i]),
+                     C_SOFT, w - 28);
         }
-        text_at(&font_g11, x + 14, ry + 5, menu_label(menu_items[i]), sel ? C_FG : C_MUTED, w - 24);
     }
 }
 
-/* Start screen, shown while the card is read. */
+/* Start screen: monumental centered stark-white V1 on pure jet black, single
+ * sleek royal-blue + ice-cyan slanted bar, and bold clean loading telemetry. */
 void ui_splash(const char *status)
 {
     gfx_clear(C_BG);
-    for (int y = 0; y < SCREEN_H; y += 3)
-        gfx_rect(0, y, SCREEN_W, 1, C_CAVITY);
-    text_at(&font_g9, 18, 62, "TEMPOTEC", C_MUTED, 0);
-    ribbon(0, 84, 196, 96, 0.3f, C_ACCENT);
-    slash(204 + 29, 84, 4, 96, 0.3f, C_SECOND);
-    slash(214 + 29, 84, 2, 96, 0.3f, C_HAIR);
-    /* "V1" in Galmuri Bold, each pixel 6x6. */
-    gfx_text_scaled(&font_g11b, 18, 84 + 12 + font_g11b.ascent * 6 - 8, "V1", C_FG, 6);
-    text_at(&font_g7, 120, 160, "RELOAD", C_FG, 0);
-    text_at(&font_g9, 18, 194, "Standalone player", C_FG, 0);
-    text_at(&font_g7, 18, 212, "FLAC \u00b7 MP3 \u00b7 DUAL CS43131", C_DIM, 0);
-    gfx_rect(18, 286, 204, 2, C_TRACK);
-    gfx_rect(18, 286, 68, 2, C_ACCENT);
-    text_at(&font_g9, 18, 294, status, C_MUTED, 204);
+
+    /* Subtle Swiss micro-caption frame at top showing active device name. */
+    text_mid(&font_g7, 20, 14, 14, "TEMPOTEC", C_DIM, 100);
+    text_mid_right(&font_g7, 220, 14, 14, opt_device_name, C_GOLD);
+
+    /* Monumental mathematically centered V1 wordmark (scale 8 = 88px tall). */
+    int nw = gfx_text_width(&font_g11b, "V1") * 8 - 8;
+    int vx = (SCREEN_W - nw) / 2;
+    int vy = 64 + 88;
+    gfx_text_scaled(&font_g11b, vx, vy, "V1", C_FG, 8);
+
+    /* Single centered slanted royal-blue rule with crisp ice-cyan tip. */
+    int rx = (SCREEN_W - 84) / 2;
+    ui_slant_bar(rx, 166, 68, 5, C_BLUE);
+    ui_slant_bar(rx + 70, 166, 14, 5, C_CYAN);
+
+    const char *msg = (status && status[0]) ? status : "Starting...";
+    int pct = 38;
+    const char *stage = "AUDIO ENGINE · X1600E";
+    if (strstr(msg, "Ready") || strstr(msg, "ready")) {
+        pct = 100;
+        stage = "ALL SYSTEMS READY";
+    } else if (strstr(msg, "tag") || strstr(msg, "Tag") || strstr(msg, "index") || strstr(msg, "Index")) {
+        pct = 76;
+        stage = "LIBRARY INDEX";
+    } else if (strstr(msg, "card") || strstr(msg, "Card") || strstr(msg, "scan") || strstr(msg, "Scan")) {
+        pct = 54;
+        stage = "STORAGE SCAN";
+    }
+
+    char pct_s[12];
+    snprintf(pct_s, sizeof pct_s, "%d%%", pct);
+    int px = text_mid_right(&font_g9, 220, 224, 18, pct_s, C_CYAN);
+    text_mid_bold(&font_g11, 20, 224, 18, msg, C_FG, px - 28);
+
+    gfx_rect(20, 248, 200, 3, C_TRACK);
+    int fw = 200 * pct / 100;
+    if (fw > 0) {
+        gfx_rect(20, 248, fw, 3, C_BLUE);
+        if (fw >= 4)
+            gfx_rect(20 + fw - 4, 248, 4, 3, C_CYAN);
+    }
+
+    text_mid_center(&font_g7, 20, 200, 264, 14, stage, C_DIM);
 }
 
 /* A short message over the bottom of any screen. */
 static void draw_toast(void)
 {
-    int w = gfx_text_width(&font_g9, toast) + 24;
-    if (w > 224)
-        w = 224;
-    int x = (SCREEN_W - w) / 2, y = 236;
-    gfx_rect(x, y, w, 26, C_SURFHI);
-    gfx_rect(x, y, w, 2, C_SECOND);
-    outline(x, y, w, 26, C_HAIR);
-    text_center(&font_g9, x + 4, w - 8, y + 8, toast, C_FG);
+    int w = gfx_text_width(&font_g9, toast) + 34;
+    if (w > 220)
+        w = 220;
+    int x = (SCREEN_W - w) / 2, y = 244;
+    gfx_rect(x + 3, y + 3, w, 28, C_BG);
+    gfx_rect(x, y, w, 28, C_SURF);
+    ui_outline(x, y, w, 28, C_BORDER);
+    gfx_rect(x, y, 3, 28, C_GOLD);
+    text_mid_center(&font_g9, x + 8, w - 12, y, 28, toast, C_FG);
+}
+
+static void draw_dac(void)
+{
+    gfx_clear(C_BG);
+    draw_header("USB DAC");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int dac_live = uac2_active();
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "DUAL CS43131 · UAC2 ASYNC",
+             dac_live ? C_SOFT : C_MUTED, 158);
+    if (dac_live) {
+        const char *badge = (uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "LIVE";
+        int bw = (uac2.mode == V1_UAC2_MUTED) ? 44 : 38;
+        int bx = 226 - bw;
+        gfx_rect(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD_WELL);
+        ui_outline(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD);
+        text_mid_center(&font_g7, bx, bw, HDR_H + 3, BAR_H - 7, badge, C_GOLD);
+    } else {
+        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "STANDBY", C_MUTED);
+    }
+
+    /* Dual-CS43131 UAC2 async hardware telemetry card. */
+    int tx = 12, ty = LIST_Y + 6, tw = 216, th = 72;
+    gfx_rect(tx, ty, tw, th, C_WELL);
+    ui_outline(tx, ty, tw, th, dac_live ? C_GOLD : C_BORDER);
+    gfx_rect(tx, ty, 4, th, dac_live ? C_GOLD : C_BLUE);
+    if (dac_live)
+        gfx_rect(tx + 4, ty + 1, 1, th - 2, C_GOLD_GLOW);
+
+    char rate_short[16], rate_full[20], vol_str[16];
+    uac2_rate_short(uac2.sample_rate_hz, rate_short, sizeof rate_short);
+    uac2_rate_khz(uac2.sample_rate_hz, rate_full, sizeof rate_full);
+    uac2_vol_text(uac2.hw_vol_steps, vol_str, sizeof vol_str);
+
+    text_mid_bold(&font_g11, tx + 11, ty + 7, 16, "CS43131 · 0x30/33", C_FG, 146);
+    char fmt_s[20];
+    snprintf(fmt_s, sizeof fmt_s, "32B/%s", rate_short);
+    text_mid_right(&font_g7, tx + tw - 8, ty + 7, 16, fmt_s, dac_live ? C_GOLD : C_CYAN);
+
+    /* Pure-integer 16.16 UAC2 Async Feedback formatting */
+    uint32_t fb_int = uac2.async_feedback_q16 >> 16;
+    uint32_t fb_frac = (uint32_t)((((uint64_t)(uac2.async_feedback_q16 & 0xFFFFu)) * 10000u) >> 16);
+    char fb_line[64];
+    snprintf(fb_line, sizeof fb_line, "FB %u.%04u · %s",
+             (unsigned)fb_int, (unsigned)fb_frac,
+             dac_live ? "ASYNC LOCK" : (dac_probe.simulated ? "HOST SIM" : "I2C-3 OK"));
+    text_mid(&font_g7, tx + 11, ty + 28, 13, fb_line, C_MUTED, tw - 18);
+
+    char hw_line[64];
+    snprintf(hw_line, sizeof hw_line, "HW PASS %s · REG 0x%02X",
+             vol_str, (unsigned)uac2.hw_vol_steps);
+    text_mid(&font_g7, tx + 11, ty + 48, 14, hw_line,
+             dac_live ? C_GOLD : C_CYAN, tw - 18);
+
+    /* 4 button-stepped USB DAC configuration rows. */
+    static const char *const labels[N_DAC_ROWS] = {
+        "USB DAC Stream", "PCM Rate", "DAC Filter", "HW Vol · Gain"
+    };
+    char vals[N_DAC_ROWS][32];
+    snprintf(vals[0], sizeof vals[0], "%s",
+             uac2.mode == V1_UAC2_STREAMING ? "UAC2 Async"
+             : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby");
+    snprintf(vals[1], sizeof vals[1], "%s", rate_full);
+    snprintf(vals[2], sizeof vals[2], "%s", dac_filter_name((int)uac2.filter));
+    snprintf(vals[3], sizeof vals[3], "%s · %s", vol_str, uac2.gain_high ? "Hi" : "Lo");
+
+    int ry0 = ty + th + 8;
+    for (int i = 0; i < N_DAC_ROWS; i++) {
+        int ry = ry0 + i * 36;
+        int sel = (i == dac_cursor);
+        if (sel)
+            ui_focus_bar(8, ry + 2, 224, 32);
+        else
+            gfx_rect(14, ry + 35, 212, 1, C_HAIR);
+
+        uint32_t vc = (i == 0 && dac_live) ? C_GOLD
+                    : (i == 1 && dac_live) ? C_GOLD
+                    : sel ? C_GOLD : C_MUTED;
+        int vx = text_mid_right(&font_g9, sel ? 214 : 224, ry + 2, 32, vals[i], vc);
+        if (sel)
+            text_mid_bold(&font_g11, 18, ry + 2, 32, labels[i], C_FG, vx - 26);
+        else
+            text_mid(&font_g11, 18, ry + 2, 32, labels[i], C_SOFT, vx - 26);
+    }
+
+    /* Grounded button-only hint strip. */
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "VOL+/-: HW PASS · PLAY", C_MUTED, 174);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
 static void draw_usb(void)
 {
     gfx_clear(C_BG);
     draw_header("USB STORAGE");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
-    int y = LIST_Y + 40;
-    text_center(&font_g11b, 0, SCREEN_W, y, usb_state == USB_ON ? "The card is on the computer"
-                                                                 : "One moment", C_FG);
-    text_center(&font_g9, 0, SCREEN_W, y + 28, usb_msg, C_SECOND);
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int y = LIST_Y + 42;
+    ui_slant_bar((SCREEN_W - 56) / 2, y - 18, 44, 4, C_BLUE);
+    ui_slant_bar((SCREEN_W - 56) / 2 + 46, y - 18, 10, 4, C_CYAN);
+    text_mid_center(&font_g11b, 0, SCREEN_W, y, 20,
+                    usb_state == USB_ON ? "The card is on the computer" : "One moment", C_FG);
+    text_mid_center(&font_g9, 0, SCREEN_W, y + 26, 16, usb_msg, C_MUTED);
     if (usb_state == USB_ON) {
-        text_center(&font_g7, 0, SCREEN_W, y + 70, "THE PLAYER COMES BACK BY ITSELF", C_MUTED);
-        text_center(&font_g7, 0, SCREEN_W, y + 84, "BACK: END NOW (TWICE IF NOT EJECTED)", C_DIM);
+        text_mid_center(&font_g7, 0, SCREEN_W, y + 66, 14,
+                        "THE PLAYER COMES BACK BY ITSELF", C_MUTED);
+        text_mid_center(&font_g7, 0, SCREEN_W, y + 82, 14,
+                        "BACK: END NOW (TWICE IF NOT EJECTED)", C_DIM);
     }
 }
 
 static void draw_poweroff(void)
 {
     gfx_clear(C_BG);
-    text_center(&font_g11b, 0, SCREEN_W, SCREEN_H / 2 - 8, "Powering off", C_FG);
+    int cy = SCREEN_H / 2;
+    ui_slant_bar((SCREEN_W - 56) / 2, cy - 22, 44, 4, C_BLUE);
+    ui_slant_bar((SCREEN_W - 56) / 2 + 46, cy - 22, 10, 4, C_CYAN);
+    text_mid_center(&font_g11b, 0, SCREEN_W, cy - 8, 22, "Powering off", C_FG);
 }
 
 void ui_draw(void)
@@ -4211,6 +4992,7 @@ void ui_draw(void)
     case MODE_TOP: draw_top(); break;
     case MODE_USB: draw_usb(); break;
     case MODE_WIFI: wifi_draw(); break;
+    case MODE_DAC: draw_dac(); break;
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;

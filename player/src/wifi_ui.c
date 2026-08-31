@@ -17,24 +17,11 @@
 
 #include "font_data.h"
 #include "gfx.h"
+#include "ui_theme.h"
 
 #define W 240
 #define H 320
-#define HDR_H 34
-
-/* Reload palette */
-#define C_BG      RGB(0x05, 0x08, 0x11)
-#define C_CAVITY  RGB(0x08, 0x0D, 0x1B)
-#define C_SURF    RGB(0x0C, 0x14, 0x28)
-#define C_SURFHI  RGB(0x13, 0x21, 0x42)
-#define C_HAIR    RGB(0x1D, 0x2D, 0x52)
-#define C_ACCENT  RGB(0x25, 0x63, 0xEB)
-#define C_SECOND  RGB(0x38, 0xBD, 0xF8)
-#define C_HOT     RGB(0xFA, 0xCC, 0x15)
-#define C_OK      RGB(0x22, 0xC5, 0x5E)
-#define C_FG      RGB(0xF4, 0xF7, 0xFC)
-#define C_MUTED   RGB(0x98, 0xAE, 0xCB)
-#define C_DIM     RGB(0x5C, 0x73, 0x96)
+#define HDR_H 36
 
 #define WIFI_IFACE "wlan0"
 #define WIFI_CTRL_SOCK "/var/run/wpa_supplicant/" WIFI_IFACE
@@ -84,46 +71,57 @@ static int s_net_id = -1;           /* wpa_supplicant id of the network being jo
 static int s_join_pending = 0;
 static long s_join_due = 0;
 
-static void text_at(const font_t *f, int x, int y, const char *s, uint32_t rgb, int max_w)
+static int text_mid(const font_t *f, int x, int box_y, int box_h, const char *s,
+                    uint32_t rgb, int max_w)
 {
-    gfx_text(f, x, y + f->ascent, s, rgb, max_w);
+    return gfx_text(f, x, ui_center_base(f, box_y, box_h), s, rgb, max_w);
 }
 
-static void text_right(const font_t *f, int rx, int y, const char *s, uint32_t rgb)
+static int text_mid_bold(const font_t *f, int x, int box_y, int box_h, const char *s,
+                         uint32_t rgb, int max_w)
+{
+    int by = ui_center_base(f, box_y, box_h);
+    gfx_text(f, x, by, s, rgb, max_w);
+    return gfx_text(f, x + 1, by, s, rgb, max_w);
+}
+
+static void text_mid_center(const font_t *f, int x, int w, int box_y, int box_h, const char *s,
+                            uint32_t rgb)
 {
     int tw = gfx_text_width(f, s);
-    text_at(f, rx - tw, y, s, rgb, 0);
+    if (tw > w)
+        tw = w;
+    gfx_text(f, x + (w - tw) / 2, ui_center_base(f, box_y, box_h), s, rgb, w);
 }
 
-static void outline(int x, int y, int w, int h, uint32_t rgb)
+static void text_mid_right(const font_t *f, int rx, int box_y, int box_h, const char *s,
+                           uint32_t rgb)
 {
-    gfx_rect(x, y, w, 1, rgb);
-    gfx_rect(x, y + h - 1, w, 1, rgb);
-    gfx_rect(x, y, 1, h, rgb);
-    gfx_rect(x + w - 1, y, 1, h, rgb);
+    int tw = gfx_text_width(f, s);
+    gfx_text(f, rx - tw, ui_center_base(f, box_y, box_h), s, rgb, 0);
 }
 
-static void draw_ribbon_header(const char *title, const char *badge, uint32_t badge_col)
+static void draw_reload_header(const char *title, const char *badge, uint32_t badge_col)
 {
-    gfx_rect(0, 0, W, HDR_H, C_CAVITY);
-    /* Slanted Reload cobalt ribbon on left */
-    for (int row = 0; row < HDR_H; row++) {
-        int rw = 148 - (row * 10) / HDR_H;
-        gfx_rect(0, row, rw, 1, C_ACCENT);
-        gfx_rect(rw + 3, row, 2, 1, C_SECOND);
-    }
-    text_at(&font_g11b, 10, 10, title, C_FG, 130);
-    text_right(&font_g7, W - 8, 13, badge, badge_col);
-    gfx_rect(0, HDR_H - 1, W, 1, C_HAIR);
+    int tw = gfx_text_width(&font_g11b, title);
+    int rw = tw + 36;
+    if (rw < 86)
+        rw = 86;
+    if (rw > 144)
+        rw = 144;
+    ui_header_reload(W, HDR_H, rw);
+    text_mid(&font_g11b, 14, 0, HDR_H - 1, title, C_FG, rw - 24);
+    text_mid_right(&font_g7, W - 14, 0, HDR_H - 1, badge, badge_col);
 }
 
 static void draw_footer_hint(const char *left_hint, const char *right_hint)
 {
-    gfx_rect(0, H - 22, W, 22, C_CAVITY);
-    gfx_rect(0, H - 22, W, 1, C_HAIR);
-    text_at(&font_g7, 8, H - 15, left_hint, C_MUTED, 170);
-    if (right_hint)
-        text_right(&font_g7, W - 8, H - 15, right_hint, C_SECOND);
+    gfx_rect(0, H - 25, W, 1, C_HAIR);
+    gfx_rect(0, H - 24, W, 24, C_WELL);
+    if (left_hint && left_hint[0])
+        text_mid(&font_g7, 14, H - 24, 24, left_hint, C_DIM, 166);
+    if (right_hint && right_hint[0])
+        text_mid_right(&font_g7, W - 14, H - 24, 24, right_hint, C_MUTED);
 }
 
 static void set_msg(const char *s)
@@ -588,97 +586,127 @@ static void draw_list(void)
 {
     char badge[16];
     snprintf(badge, sizeof badge, "%s", s_scanning ? "SCANNING" : (s_nap ? "LIVE" : "IDLE"));
-    draw_ribbon_header("WI-FI", badge, s_scanning ? C_HOT : C_OK);
+    draw_reload_header("WI-FI", badge, s_scanning ? C_GOLD : (s_nap ? C_CYAN : C_MUTED));
 
+    int list_y = HDR_H + 6;
     if (!s_nap) {
-        gfx_rect(8, HDR_H + 6, W - 16, 60, C_SURF);
-        text_at(&font_g11, 18, HDR_H + 16,
-                s_scanning ? "Scanning..." : "No networks found", C_FG, 200);
-        text_at(&font_g7, 18, HDR_H + 40, "Pick Scan again to retry", C_DIM, 200);
+        gfx_rect(14, HDR_H + 12, W - 28, 52, C_SURF);
+        ui_outline(14, HDR_H + 12, W - 28, 52, C_BORDER);
+        gfx_rect(14, HDR_H + 12, 34, 2, C_BLUE);
+        gfx_rect(48, HDR_H + 12, 10, 2, C_CYAN);
+        text_mid_bold(&font_g11, 22, HDR_H + 18, 18,
+                      s_scanning ? "Scanning..." : "No networks found", C_FG, 194);
+        text_mid(&font_g7, 22, HDR_H + 40, 14, "Press Play on Scan again to retry", C_DIM, 194);
+        list_y = HDR_H + 74;
     }
 
+    /* Flush button-stepped AP list with midnight-azure + royal-blue/cyan focus bar. */
     int total = s_nap + 1;
     int page = (s_cur / WIFI_PAGE) * WIFI_PAGE;
     for (int row = 0; row < WIFI_PAGE && page + row < total; row++) {
         int i = page + row;
-        int y = HDR_H + 6 + row * 36;
+        int y = list_y + row * 36;
         int sel = i == s_cur;
-        gfx_rect(8, y, W - 16, 32, sel ? C_SURFHI : C_SURF);
-        if (sel) gfx_rect(8, y, 3, 32, C_SECOND);
+        if (sel)
+            ui_focus_bar(8, y + 2, W - 16, 32);
+        else
+            gfx_rect(14, y + 35, W - 28, 1, C_HAIR);
+
         if (i == s_nap) {
-            text_at(&font_g9, 16, y + 10, "Scan again", sel ? C_FG : C_MUTED, 200);
+            if (sel)
+                text_mid_bold(&font_g11, 18, y + 2, 32, "Scan again", C_FG, 190);
+            else
+                text_mid(&font_g11, 18, y + 2, 32, "Scan again", C_SOFT, 190);
             continue;
         }
         int joined = strcmp(s_aps[i].ssid, s_link) == 0;
-        text_at(&font_g9, 16, y + 4, s_aps[i].ssid, sel ? C_FG : C_MUTED, 140);
+        if (sel)
+            text_mid_bold(&font_g11, 18, y + 4, 15, s_aps[i].ssid, C_FG, 118);
+        else
+            text_mid(&font_g11, 18, y + 4, 15, s_aps[i].ssid, joined ? C_CYAN : C_SOFT, 122);
+
         char info[48];
         if (joined)
             snprintf(info, sizeof info, "JOINED · %s", s_aps[i].sec);
         else
             snprintf(info, sizeof info, "%s", s_aps[i].sec);
-        text_at(&font_g7, 16, y + 19, info,
-                joined ? C_OK : is_open(s_aps[i].sec) ? C_HOT : C_DIM, 130);
+        uint32_t info_c = sel ? (joined ? C_GOLD : C_SOFT) : (joined ? C_CYAN : C_DIM);
+        text_mid(&font_g7, 18, y + 20, 12, info, info_c, 118);
+
+        int bar_x = sel ? W - 78 : W - 72;
+        int dbm_rx = sel ? W - 22 : W - 14;
+        ui_signal_bars(bar_x, y + 13, s_aps[i].rssi, sel);
         char dbm[16];
         snprintf(dbm, sizeof dbm, "%d dBm", s_aps[i].rssi);
-        text_right(&font_g7, W - 14, y + 11, dbm,
-                   s_aps[i].rssi > -55 ? C_OK : C_SECOND);
+        text_mid_right(&font_g7, dbm_rx, y + 2, 32, dbm, sel ? C_CYAN : C_MUTED);
     }
 
-    /* Details box: the selected network, or the status line */
-    gfx_rect(8, 224, W - 16, 56, C_CAVITY);
+    /* Sharp 90-degree hairline-framed BSSID details panel. */
+    gfx_rect(14, 224, W - 28, 64, C_SURF);
+    ui_outline(14, 224, W - 28, 64, C_BORDER);
+    gfx_rect(14, 224, 34, 2, C_BLUE);
+    gfx_rect(48, 224, 10, 2, C_CYAN);
     if (s_cur < s_nap) {
         char b1[64], b2[64];
-        snprintf(b1, sizeof b1, "BSSID: %s", s_aps[s_cur].bssid);
-        snprintf(b2, sizeof b2, "CH %d · Found %d · Scans %d",
+        snprintf(b1, sizeof b1, "BSSID %s", s_aps[s_cur].bssid);
+        snprintf(b2, sizeof b2, "CH %d · %d APs · Scans %d",
                  s_aps[s_cur].freq >= 5000 ? (s_aps[s_cur].freq - 5000) / 5
                                            : (s_aps[s_cur].freq - 2407) / 5,
                  s_nap, s_scans);
-        text_at(&font_g9, 14, 230, b1, C_FG, 212);
-        text_at(&font_g7, 14, 252, b2, C_MUTED, 212);
+        text_mid(&font_g9, 22, 230, 16, b1, C_FG, 196);
+        text_mid(&font_g7, 22, 248, 14, b2, C_MUTED, 196);
     }
     if (s_msg[0])
-        text_at(&font_g7, 14, 268, s_msg, C_HOT, 212);
+        text_mid(&font_g7, 22, 266, 14, s_msg, C_GOLD, 196);
     else
-        text_at(&font_g7, 14, 268, s_link[0] ? s_link : "Not joined", C_OK, 212);
+        text_mid(&font_g7, 22, 266, 14, s_link[0] ? s_link : "Not joined",
+                 s_link[0] ? C_CYAN : C_DIM, 196);
 
-    draw_footer_hint(s_cur == s_nap ? "PLAY: SCAN" : "UP/DN: PICK · PLAY: JOIN", "BACK");
+    draw_footer_hint(s_cur == s_nap ? "PLAY: SCAN" : "PREV / NEXT · PLAY: JOIN", "BACK");
 }
 
 static void draw_pass(void)
 {
-    draw_ribbon_header("JOIN", "PASSWORD", C_HOT);
-    text_at(&font_g9, 10, HDR_H + 8, s_target, C_FG, 220);
+    draw_reload_header("JOIN", "PASSWORD", C_CYAN);
+    text_mid(&font_g9, 14, HDR_H + 6, 16, s_target, C_FG, 212);
 
-    /* Masked entry: last character shown, the rest as stars */
-    gfx_rect(8, 62, W - 16, 30, C_CAVITY);
+    /* Crisp sharp-cornered masked entry field with ice-cyan caret. */
+    gfx_rect(14, 62, W - 28, 30, C_SURF);
+    ui_outline(14, 62, W - 28, 30, C_BORDER);
     char shown[WIFI_PASS_MAX + 1];
     for (int i = 0; i < s_pass_len; i++)
         shown[i] = (i == s_pass_len - 1) ? s_pass[i] : '*';
     shown[s_pass_len] = '\0';
-    if (s_pass_len)
-        text_at(&font_g11, 14, 68, shown, C_FG, 180);
-    else
-        text_at(&font_g9, 14, 70, "type the password", C_DIM, 180);
+    int cx = 20;
+    if (s_pass_len) {
+        cx = text_mid(&font_g11, 20, 62, 30, shown, C_FG, 162) + 3;
+    } else {
+        text_mid(&font_g9, 25, 62, 30, "type the password", C_DIM, 162);
+    }
+    gfx_rect(cx, 69, 2, 16, C_GOLD);
     char count[12];
     snprintf(count, sizeof count, "%d/%d", s_pass_len, WIFI_PASS_MAX);
-    text_right(&font_g7, W - 14, 74, count, C_DIM);
+    text_mid_right(&font_g7, W - 20, 62, 30, count, C_DIM);
 
-    /* Character strip: 7 cells, the current one in the middle */
+    /* Button-driven 7-cell character reel: active center cell in P3R royal blue
+     * crowned with a surgical P4 yellow glow bar. */
+    gfx_rect(0, 120, W, 48, C_SURF);
+    gfx_rect(0, 120, W, 1, C_HAIR);
+    gfx_rect(0, 167, W, 1, C_HAIR);
     for (int k = -3; k <= 3; k++) {
         int idx = (s_tok + k + N_TOK) % N_TOK;
-        int x = 9 + (k + 3) * 32;
+        int x = 15 + (k + 3) * 30;
         int cur = k == 0;
         char lab[8];
         tok_label(idx, lab, sizeof lab);
         if (cur) {
-            gfx_rect(x, 118, 30, 52, C_SURFHI);
-            outline(x, 118, 30, 52, C_HOT);
-            int tw = gfx_text_width(&font_f18, lab);
-            text_at(&font_f18, x + (30 - tw) / 2, 130, lab, C_HOT, 30);
+            gfx_rect(x, 114, 30, 60, C_BLUE);
+            gfx_rect(x, 114, 30, 2, C_GOLD);
+            gfx_rect(x, 116, 30, 1, C_GOLD_GLOW);
+            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, 30, 116, 58, lab, C_FG);
         } else {
-            gfx_rect(x, 124, 30, 40, C_SURF);
-            int tw = gfx_text_width(&font_g11, lab);
-            text_at(&font_g11, x + (30 - tw) / 2, 136, lab, C_DIM, 30);
+            uint32_t col = (k == -1 || k == 1) ? C_MUTED : C_DIM;
+            text_mid_center(lab[1] ? &font_g7 : &font_g11, x, 30, 120, 48, lab, col);
         }
     }
 
@@ -689,23 +717,25 @@ static void draw_pass(void)
         snprintf(what, sizeof what, "Join %s", s_target);
     else
         snprintf(what, sizeof what, "Add \"%c\"", k_chars[s_tok]);
-    text_at(&font_g9, 12, 196, what, C_MUTED, 216);
+    text_mid(&font_g9, 14, 194, 16, what, C_FG, 212);
 
     if (s_msg[0])
-        text_at(&font_g7, 12, 226, s_msg, C_HOT, 216);
-    text_at(&font_g7, 12, 256, "Pick a character, then PLAY to add it.", C_DIM, 216);
-    text_at(&font_g7, 12, 270, "Pick OK at the end to join.", C_DIM, 216);
+        text_mid(&font_g7, 14, 222, 14, s_msg, C_GOLD, 212);
+    text_mid(&font_g7, 14, 250, 14, "Prev / Next: step reel · Play: add", C_DIM, 212);
+    text_mid(&font_g7, 14, 266, 14, "Step to OK and press Play to join", C_DIM, 212);
 
-    draw_footer_hint("UP/DN: PICK · PLAY: ADD", "BACK");
+    draw_footer_hint("PREV / NEXT · PLAY: ADD", "BACK");
 }
 
 static void draw_join(void)
 {
-    draw_ribbon_header("JOIN", "WAIT", C_HOT);
-    text_at(&font_g11b, 14, 96, "Connecting...", C_FG, 210);
-    text_at(&font_g9, 14, 124, s_target, C_SECOND, 210);
-    text_at(&font_g7, 14, 150, "wpa_supplicant on wlan0", C_DIM, 210);
-    text_at(&font_g7, 14, 170, "Gives up after 20 s", C_DIM, 210);
+    draw_reload_header("JOIN", "WAIT", C_GOLD);
+    ui_slant_bar(14, 78, 42, 4, C_BLUE);
+    ui_slant_bar(58, 78, 10, 4, C_CYAN);
+    text_mid_bold(&font_g11, 14, 96, 18, "Connecting...", C_FG, 212);
+    text_mid(&font_g9, 14, 122, 16, s_target, C_MUTED, 212);
+    text_mid(&font_g7, 14, 148, 14, "wpa_supplicant on wlan0", C_DIM, 212);
+    text_mid(&font_g7, 14, 166, 14, "Gives up after 20 s", C_DIM, 212);
     draw_footer_hint("", "BACK: CANCEL");
 }
 
