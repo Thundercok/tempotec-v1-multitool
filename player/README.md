@@ -67,6 +67,31 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   2026-12-09 18:13 (`mod-player-exfat`, see `docs/recovery.md`): the
   launcher mounts the exFAT card on its first try, no 10 s wait.
 
+## 2026-12-10: delete to trash, shuffle, scrolling titles
+
+- Hold Play on a track: "Delete…", then "Move to trash" (the cursor
+  starts on Cancel). The file moves to `<card>/.trash/<same path>`;
+  nothing is erased. A name clash gets " (2)" and so on.
+- The track leaves the playlist, queue, favourites and resume point. If
+  it was playing, the next one starts.
+- Hold Play on Home: "Shuffle all songs". The artist, album, folder,
+  track and favourites menus have "Shuffle …" too. Shuffle stays on.
+- Long titles scroll after 1.2 s (32 px/s, 3 loops) in the selected row,
+  Now Playing, the mini bar and the Home card.
+- Lists slide 110 ms on a one-step move; held keys jump with no slide.
+- Home tiles: icons instead of 01–08 numbers; the selected tile is outlined.
+- Home's elapsed time now ticks each second (it changed once a minute).
+
+Seen on the V1 (2026-12-10 16:31 to 16:36), keys injected over ADB:
+
+- Shuffle all songs: "Shuffling 2665 tracks", Now Playing shows SHUF.
+- A long title in the list scrolls, clipped at the row's edge.
+- Delete on a test copy: the confirm opens on Cancel; Move to trash
+  moved it to `.trash/0_deltest/`, and the folder showed "No music".
+  Test files removed afterwards.
+- `top` during scrolling: the player at 17% CPU.
+- Not yet checked by eye: flicker on the panel while scrolling or sliding.
+
 ## 2026-12-09: 256 GB exFAT card, files over 2 GiB
 
 Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
