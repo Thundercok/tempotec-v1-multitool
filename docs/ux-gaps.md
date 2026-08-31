@@ -1,0 +1,63 @@
+# UX gaps against HiBy and Sonix
+
+Drafted 2026-12-13. Nothing here is built. HiBy features are taken from
+HiBy's own R1 guide (https://guide.hiby.com/en/docs/products/audio_player/hiby_r1/guide,
+read 2026-12-13); the R1 runs HiBy OS on an X1600-family chip like the V1.
+Our side is read from `player/src` at commit `967523d` plus the 2026-12-13
+"Stop if no key" change.
+
+Sonix is the open-source replacement player (GPL-3.0, C, LVGL 9) from
+`Jepl4r/sonix-player`, written for the HiBy R3 Pro II; the V1 port is the fork
+`mr-f0xx/sonix-player-tempotec-v1` (others copy it). It installs as a full
+`.upt` firmware update, like our modded image. Sonix features below come
+from that fork's README and FEATURES.md (GitHub copies stored 2026-10-09 and
+2026-10-16, read 2026-12-13). Neither page says which features were tried on
+a V1, so every Sonix entry is "claimed", not confirmed. The owner treats Sonix
+as the direct rival: full-featured, but not the look and feel they want.
+
+## Already on par (code; most tried on the V1, see `player/README.md`)
+
+Folders, Artists, Albums, search, favourites, queue, Recent, Top plays,
+shuffle, repeat, gapless, resume after power off, ReplayGain (off, track,
+album), screen timeout, brightness, key lock with the screen off, battery
+level, auto power off when idle, USB storage. A USB DAC screen exists in
+the code (`v1_dac.c`, Tools card), but no doc records a try on the V1.
+
+## Gaps, in the suggested order
+
+Effort is a guess from the code, not measured. V1 limits that drive it:
+240x320, 5 keys, 64 MB RAM, MIPS32r2 without an FPU (soft-float).
+
+| # | HiBy has | Sonix claims | We have | Effort | Note |
+|---|---|---|---|---|---|
+| 1 | Sleep shutdown: powers off at the set time | Sleep timer pauses (audiobooks); auto power off 30 s to 6 h | Sleep timer only pauses, and is forgotten after it fires | small | Same battery problem as "Stop if no key"; reuse `poweroff_now()`. Sonix does not say whether its auto power off fires while music plays |
+| 2 | Fade in and out | Fade 1 to 12 s at track changes | Hard start and stop | small | Ramp the samples or the DAC attenuation on play, pause and skip |
+| 3 | Play through folders / albums | Album and folder chaining | A folder's list ends at its last file | small | Next folder in library order when the list ends |
+| 4 | Maximum volume limit, default volume at power on, balance | Balance ±20 dB in 0.5 dB steps; volume kept per output; line out | Volume only | small | Balance through the separate Left/Right DAC volume controls (from `audio.c`; not tried) |
+| 5 | A-B repeat | Not listed | None | small | Seek back to A at B; Now Playing menu. A lead over Sonix |
+| 6 | Cover art, embedded or external, on Now Playing | Cover art, Cover Flow, four Now Playing layouts, art screensaver | None | medium | Needs a JPEG/PNG decoder in `third_party` (a download, ask first); decode once, downscale, cache |
+| 7 | Playlists | Make, rename, reorder; save and load extended `.m3u` on the card | Queue and favourites only | medium | Read `.m3u` from the card; the card stays read-only |
+| 8 | Browse by genre and album artist | Album artist; A to Z strip; sort ignores case, accents, "The"; CUE sheets | Artists, Albums | medium | `tags.c` would read GENRE and ALBUMARTIST; index format changes |
+| 9 | Lyrics (.lrc, embedded or beside the file) | Not listed | None | medium | Already in the owner's backlog (2026-12-11). A lead over Sonix |
+| 10 | EQ, MSEB | 10-band EQ, 10-band PEQ (loads Equalizer APO files), MSEB, crossfeed, width | None | large | Owner's backlog; fixed-point filters because there is no FPU; measure CPU |
+| 11 | Theme colour, UI themes, font size | Dark, light and three palettes; six fonts plus your own; boot screens | One look | large | Theme engine idea in `docs/overhaul-plan.md`, not approved. Look is where the owner wants to differ from Sonix |
+| 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | None | unknown | Roadmap: confirm the V1's Bluetooth audio stack first |
+| 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC and MP3 | unknown | Roadmap: after the FLAC/MP3 path is measured |
+| 14 | Button settings | Remap the three media keys and two volume keys | Fixed keys | small | Fits the 5-key V1 well |
+| 15 | Battery care | Charge limit 80 to 100 %; show or hide percent | Percent shown | unknown | Needs a charger register or sysfs knob on the V1; not found yet |
+
+## Sonix only, not planned here
+
+Suggested, for the owner to confirm: streaming (Tidal, Qobuz, Subsonic,
+podcasts, radio), AirPlay, DLNA, Wi-Fi transfer, phone remote (SonixLink),
+EPUB reader, Game Boy emulator and other games. Each costs RAM and battery on
+a 64 MB, 5-key device, and none fixes a daily playback problem.
+
+## Where we lead Sonix (from its pages, 2026-12-13)
+
+- Stop if no key: powers off after 1 to 4 h of playing with no key press.
+  Sonix lists no such guard.
+- New player builds go to `/usr/data/player/bin` over ADB, with no reflash;
+  Sonix ships each change as a new `.upt`.
+
+Each item needs a host test and a try on the V1 before it is called done.
