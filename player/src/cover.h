@@ -16,6 +16,8 @@ typedef struct {
  * 1/8 while staying above that). Returns 0, or -1 when the file can't be
  * read or decoded. */
 typedef int (*cover_decoder_t)(const char *path, int min_w, int min_h, cover_img_t *out);
+typedef int (*cover_mem_decoder_t)(const uint8_t *data, size_t size, int min_w, int min_h,
+                                   cover_img_t *out);
 
 /* The cover file in the folder of track_path: cover, folder, front, album,
  * albumart, albumartsmall (any case) with .jpg or .jpeg, in that order.
@@ -36,6 +38,7 @@ void cover_free(cover_img_t *img);
  * when a new result was taken (then cover_current gives it, or NULL when
  * the folder has no readable cover). */
 void cover_set_decoder(cover_decoder_t d);
+void cover_set_mem_decoder(cover_mem_decoder_t d);
 void cover_want(const char *track_path, int box_w, int box_h);
 int cover_poll(void);
 const cover_img_t *cover_current(void);

@@ -7,6 +7,7 @@
 
 #define MAX_BLOCK (64 * 1024)     /* tag data larger than this is skipped */
 #define MAX_ID3 (256 * 1024)
+#define MAX_COVER (8 * 1024 * 1024)
 
 /* Appends code point c to out as UTF-8, if it fits whole. Control
  * characters become spaces. */
@@ -514,4 +515,175 @@ int tags_lyrics(const char *path, char *out, unsigned size)
                                                       : id3_lyrics(f, out, size);
     fclose(f);
     return got ? (int)strlen(out) : 0;
+}
+
+/* ---- embedded cover ---- */
+
+static int read_be32(FILE *f, unsigned *out)
+{
+    unsigned char b[4];
+    if (fread(b, 1, 4, f) != 4)
+        return 0;
+    *out = be32(b);
+    return 1;
+}
+
+static int flac_cover(FILE *f, unsigned char **out_data, unsigned *out_size)
+{
+    unsigned char magic[4];
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "fLaC", 4) != 0)
+        return 0;
+    unsigned char *best = NULL;
+    unsigned best_size = 0;
+    for (;;) {
+        unsigned char hdr[4];
+        if (fread(hdr, 1, 4, f) != 4)
+            break;
+        int last = hdr[0] & 0x80, type = hdr[0] & 0x7F;
+        unsigned len = (unsigned)hdr[1] << 16 | (unsigned)hdr[2] << 8 | hdr[3];
+        if (type == 6 && len >= 32 && len <= MAX_COVER) {
+            long start = ftell(f);
+            unsigned pic_type = 0, mime_len = 0, desc_len = 0, data_len = 0;
+            int ok = read_be32(f, &pic_type) && read_be32(f, &mime_len);
+            if (ok && mime_len <= 256 && 8 + mime_len + 24 <= len) {
+                char mime[257];
+                if (fread(mime, 1, mime_len, f) == mime_len) {
+                    mime[mime_len] = '\0';
+                    if (strcmp(mime, "-->") != 0 && read_be32(f, &desc_len) &&
+                        desc_len <= len - 8 - mime_len - 24 &&
+                        fseek(f, (long)desc_len + 16, SEEK_CUR) == 0 &&
+                        read_be32(f, &data_len) && data_len > 0 &&
+                        8 + mime_len + 24 + desc_len + data_len <= len) {
+                        unsigned char *buf = malloc(data_len);
+                        if (buf && fread(buf, 1, data_len, f) == data_len) {
+                            if (pic_type == 3) {
+                                free(best);
+                                *out_data = buf;
+                                *out_size = data_len;
+                                return 1;
+                            }
+                            if (!best) {
+                                best = buf;
+                                best_size = data_len;
+                                buf = NULL;
+                            }
+                        }
+                        free(buf);
+                    }
+                }
+            }
+            if (start < 0 || fseek(f, start + (long)len, SEEK_SET) != 0)
+                break;
+        } else if (fseek(f, (long)len, SEEK_CUR) != 0) {
+            break;
+        }
+        if (last)
+            break;
+    }
+    if (best) {
+        *out_data = best;
+        *out_size = best_size;
+        return 1;
+    }
+    return 0;
+}
+
+static int id3_cover(FILE *f, unsigned char **out_data, unsigned *out_size)
+{
+    unsigned char h[10];
+    if (fread(h, 1, 10, f) != 10 || memcmp(h, "ID3", 3) != 0 || (h[3] != 3 && h[3] != 4))
+        return 0;
+    int ver = h[3];
+    unsigned tsize = syncsafe(h + 6);
+    size_t pos = 0;
+    if (h[5] & 0x40 && tsize >= 4) {
+        unsigned char extb[4];
+        if (fread(extb, 1, 4, f) != 4)
+            return 0;
+        unsigned ext = ver == 4 ? syncsafe(extb) : be32(extb) + 4;
+        if (ext < 4)
+            ext = 4;
+        if (ext > tsize)
+            ext = tsize;
+        if (fseek(f, (long)(ext - 4), SEEK_CUR) != 0)
+            return 0;
+        pos = ext;
+    }
+    unsigned char *best = NULL;
+    unsigned best_size = 0;
+    while (pos + 10 <= tsize) {
+        unsigned char fh[10];
+        if (fread(fh, 1, 10, f) != 10 || fh[0] == 0)
+            break;
+        unsigned fsz = ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
+        if (fsz == 0 || pos + 10 + fsz > tsize)
+            break;
+        if (memcmp(fh, "APIC", 4) == 0 && fsz > 4 && fsz <= MAX_COVER) {
+            unsigned char *buf = malloc(fsz);
+            if (!buf || fread(buf, 1, fsz, f) != fsz) {
+                free(buf);
+                break;
+            }
+            int enc = buf[0], wide = enc == 1 || enc == 2;
+            size_t p = 1;
+            while (p < fsz && buf[p] != '\0')
+                p++;
+            int is_url = (p - 1 == 3 && memcmp(buf + 1, "-->", 3) == 0);
+            if (p + 2 < fsz && !is_url) {
+                p++; /* skip MIME NUL */
+                unsigned pic_type = buf[p++];
+                while (p + wide < fsz && (buf[p] || (wide && buf[p + 1])))
+                    p += wide ? 2 : 1;
+                p += wide ? 2 : 1;
+                if (p < fsz) {
+                    unsigned dlen = (unsigned)(fsz - p);
+                    unsigned char *pic = malloc(dlen);
+                    if (pic) {
+                        memcpy(pic, buf + p, dlen);
+                        if (pic_type == 3) {
+                            free(buf);
+                            free(best);
+                            *out_data = pic;
+                            *out_size = dlen;
+                            return 1;
+                        }
+                        if (!best) {
+                            best = pic;
+                            best_size = dlen;
+                        } else {
+                            free(pic);
+                        }
+                    }
+                }
+            }
+            free(buf);
+        } else if (fseek(f, (long)fsz, SEEK_CUR) != 0) {
+            break;
+        }
+        pos += 10 + fsz;
+    }
+    if (best) {
+        *out_data = best;
+        *out_size = best_size;
+        return 1;
+    }
+    return 0;
+}
+
+int tags_cover(const char *path, unsigned char **out_data, unsigned *out_size)
+{
+    if (!out_data || !out_size)
+        return 0;
+    *out_data = NULL;
+    *out_size = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    unsigned char magic[4] = {0};
+    size_t n = fread(magic, 1, 4, f);
+    rewind(f);
+    int got = n == 4 && memcmp(magic, "fLaC", 4) == 0 ? flac_cover(f, out_data, out_size)
+                                                      : id3_cover(f, out_data, out_size);
+    fclose(f);
+    return got ? 1 : 0;
 }
