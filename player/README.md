@@ -23,7 +23,8 @@ Items 7, 8 and 9 of `docs/ux-gaps.md`.
   the choice is kept). The lyrics take the spectrum's place. A synced
   `.lrc` keeps the current line bold on the third row, earlier lines dim,
   later ones grey; long lines wrap. Sources in order: `Song.lrc` beside
-  `Song.flac`, then `Song.LRC`, then the lyrics tag in the file (FLAC
+  `Song.flac` (`fetch/v1fetch.py` writes these from LRCLIB), then
+  `Song.LRC`, then the lyrics tag in the file (FLAC
   LYRICS or UNSYNCEDLYRICS; MP3 USLT, or a TXXX frame named LYRICS,
   UNSYNCEDLYRICS or USLT, which is how ffmpeg writes them). `[offset:N]`,
   several times on one line and a UTF-8 BOM are handled; up to

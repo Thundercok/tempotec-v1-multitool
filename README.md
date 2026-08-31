@@ -102,6 +102,7 @@ The earlier V1-to-ESP32 line protocol and client are retained as an independent 
 | Path | Contents |
 |---|---|
 | player/ | Native C music player, tests and implementation notes |
+| fetch/ | Computer-side tool: lyrics (.lrc) and covers for the card; see fetch/README.md |
 | firmware/ | Firmware tools, NAND backup, launchers, card utilities and tests |
 | docs/ | Hardware, firmware, recovery, roadmap and protocol notes |
 | link/ | Deferred V1-to-coprocessor protocol experiment |

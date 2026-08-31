@@ -21,3 +21,5 @@ jobs:
         run: bun run build
       - name: Check C player & drivers
         run: make -C player check && make -C link test
+      - name: Test album fetcher
+        run: make -C fetch test
