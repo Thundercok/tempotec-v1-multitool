@@ -106,7 +106,7 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
     json_print_escaped(screen_override ? "" : ui_cursor_name());
     printf(",\"now\":");
     json_print_escaped(ui_now_path());
-    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u}\n",
+    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"usb_state\":%d,\"usb_ro\":%d}\n",
            engine_volume(),
            (int)engine_state(),
            engine_elapsed_ms(),
@@ -128,7 +128,9 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
            (unsigned)dac.async_feedback_q16,
            (unsigned)dac.packet_count,
            (unsigned)dac.last_clk_reg,
-           (unsigned)dac.last_sig_reg);
+           (unsigned)dac.last_sig_reg,
+           ui_usb_state(),
+           ui_usb_get_ro());
     fflush(stdout);
 }
 
@@ -312,6 +314,36 @@ int main(int argc, char **argv)
                             emit_frame_and_status(frame_path, tmp_path, 1, NULL);
                             last_emit = now_ms();
                         }
+                    } else if (strncmp(line, "USB ", 4) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 4, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) {
+                                splash_active = 0;
+                                splash_hold = 0;
+                            }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            if (strcmp(sub, "RO") == 0 && matched >= 2) {
+                                (void)ui_usb_set_ro(arg ? 1 : 0);
+                            } else if (strcmp(sub, "CONNECT") == 0) {
+                                ui_usb_open();
+                            } else if (strcmp(sub, "EJECT") == 0) {
+                                ui_usb_eject();
+                            } else if (strcmp(sub, "TOGGLE") == 0) {
+                                if (ui_usb_state() == 0)
+                                    ui_usb_open();
+                                else
+                                    ui_usb_eject();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
                     } else if (strncmp(line, "KEY ", 4) == 0) {
                         char act_name[32] = {0};
                         int rep = 0;
@@ -387,8 +419,9 @@ int main(int argc, char **argv)
             v1_uac2_state_t dac_now;
             ui_dac_get_state(&dac_now);
             int uac_live = (dac_now.mode == V1_UAC2_STREAMING || dac_now.mode == V1_UAC2_MUTED);
-            if ((engine_state() == ENG_PLAYING || uac_live) && (t - last_emit) >= 250) {
-                emit_frame_and_status(frame_path, tmp_path, 0, NULL);
+            int usb_busy = (ui_usb_state() != 0);
+            if ((engine_state() == ENG_PLAYING || uac_live || usb_busy) && (t - last_emit) >= 200) {
+                emit_frame_and_status(frame_path, tmp_path, usb_busy ? 1 : 0, NULL);
                 last_emit = t;
             }
         }

@@ -13,13 +13,14 @@ export interface CompilerPreset {
 }
 
 export const V1_HW_H = `/*
- * TempoTec Variations V1 — Hardware & Kernel ABI Contract (C99)
- * SoC:   Ingenic X1600 MIPS32r2 (64 MB LPDDR2, soft-float)
- * LCD:   ST7789 240x320 RGB565 (/dev/fb0)
- * DAC:   Dual Cirrus Logic CS43131 (I2C 0x30 / 0x33)
+ * TempoTec Variations V1 — Hardware & Kernel ABI Reference (C99/GNU99)
+ * SoC:   Ingenic X1600 MIPS32r2 o32 (64 MB configured, ~55.6 MiB Linux, ~27.1 MiB free)
+ * LCD:   ST7789 240x320 RGB565 on 8080 8-bit bus (/dev/fb0, 240x640 virtual double buffer)
+ * DAC:   Dual Cirrus Logic CS43131 (ID 43 13 10 at 0x30 / 0x33 on /dev/i2c-3)
+ * Keys:  6 physical buttons (4 ADC ladder ch0 + 2 GPIO PC31/PC28 via /dev/input/event0,2,3)
  * Touch: CST8xx MT-A (/dev/input/event1, ghost (0,0) filter)
  * LED:   SGM31324 RGB slit (brightness step table 8 > 6 > 4 > 0)
- * OS:    Linux 4.4.94 (verified patches 0001-0006)
+ * OS:    Buildroot Linux 4.4.94, glibc 2.22 (patches: enable-adb, usb-mode-menu, mod-player-exfat)
  */
 #ifndef V1_HW_H
 #define V1_HW_H
@@ -34,15 +35,16 @@ export const V1_HW_H = `/*
 #define V1_FB_PIXELS           (V1_FB_WIDTH * V1_FB_HEIGHT)
 #define V1_FB_BYTES            (V1_FB_PIXELS * 2)
 
-/* Verified physical side buttons (5-key bitmask 0x01F) */
-#define V1_BTN_PLAY_PAUSE      (1u << 0)
-#define V1_BTN_NEXT            (1u << 1)
-#define V1_BTN_PREV            (1u << 2)
-#define V1_BTN_VOL_UP          (1u << 3)
-#define V1_BTN_VOL_DN          (1u << 4)
-#define V1_BTN_VALID_MASK      0x01Fu
+/* Verified physical buttons (6-key bitmask 0x3F: 4 ADC ch0 + 2 GPIO PC31/PC28) */
+#define V1_BTN_PLAY_PAUSE      (1u << 0) /* ADC ch0    0 mV */
+#define V1_BTN_NEXT            (1u << 1) /* ADC ch0 2200 mV */
+#define V1_BTN_PREV            (1u << 2) /* GPIO PC28 active-high (wakes) */
+#define V1_BTN_VOL_UP          (1u << 3) /* ADC ch0 1750 mV */
+#define V1_BTN_VOL_DN          (1u << 4) /* ADC ch0 1115 mV */
+#define V1_BTN_POWER           (1u << 5) /* GPIO PC31 active-low (wakes) */
+#define V1_BTN_VALID_MASK      0x3Fu
 
-/* Power key hold timings (patch 0004) */
+/* Power key hold timings */
 #define V1_PWR_WAKE_MS         1000u
 #define V1_PWR_SHUTDOWN_MS     3000u
 
@@ -74,8 +76,8 @@ static inline int16_t v1_sat16(int32_t x) {
 
 typedef enum {
     V1_DAC_FILTER_FAST = 0,
-    V1_DAC_FILTER_NOS  = 1,
-    V1_DAC_FILTER_DRE  = 2
+    V1_DAC_FILTER_SLOW = 1,
+    V1_DAC_FILTER_NOS  = 2
 } V1DacFilter;
 
 typedef enum {
@@ -170,7 +172,7 @@ typedef struct {
     V1UsbMode usb_mode;
     V1LedMode led_mode;
     uint8_t   led_level_idx;             /* 0..3 -> 8, 6, 4, 0 */
-    bool      touch_locked;              /* CST8xx lock; 0x01F keys stay active */
+    bool      touch_locked;              /* CST8xx lock; 6 physical keys (0x3F) stay active */
     bool      bl_unblank_pending;        /* async bl_thread guard */
     uint8_t   battery_pct;
     uint16_t  free_ram_kb;
@@ -334,7 +336,7 @@ static int16_t biquad_step_q14(V1BiquadQ15 *bq, int16_t in) {
 
 void v1_dsp_process_stereo(V1AudioDsp *dsp, int16_t *interleaved, size_t frames) {
     if (dsp->pure_direct) {
-        return; /* Bit-perfect bypass straight to dual CS43131 */
+        return; /* Direct DSP bypass (skip software EQ and crossfeed) */
     }
 
     int32_t bal_l = 4096 - ((dsp->lr_balance > 0) ? (dsp->lr_balance * 300) : 0);
@@ -570,8 +572,8 @@ bool v1_bookmark_add(V1PlaybackState *pb, uint16_t track_idx, uint32_t pos_sec) 
 `;
 
 export const V1_TOOLBOX_C = `/*
- * v1_toolbox.c — Pocket Multi-Tool (Linux 4.4.94 Gadgets, SGM31324 LED,
- *                CST8xx Touch Lock + Ghost (0,0) Filter, 0x01F Key Mask).
+ * v1_toolbox.c — Pocket Multi-Tool (Linux 4.4.94 ConfigFS Gadgets, SGM31324 LED,
+ *                CST8xx Touch Lock + Ghost (0,0) Filter, 6-Key 0x3F Mask).
  */
 #include "v1_hw.h"
 #include <stdio.h>
@@ -583,27 +585,27 @@ void v1_toolbox_init(V1ToolboxState *tb) {
     tb->touch_locked = false;
     tb->bl_unblank_pending = false;
     tb->battery_pct = 94;
-    tb->free_ram_kb = 48200;
+    tb->free_ram_kb = 27100; /* Measured MemAvailable on V1 (~27.1 MiB of 55.6 MiB Linux RAM) */
     tb->uptime_sec = 0;
 }
 
 int v1_usb_format_cmd(V1UsbMode mode, char *out_buf, size_t out_cap) {
-    const char *cmd = "sync && modprobe -r g_mass_storage g_hid g_audio";
+    const char *cmd = "/usr/data/bin/v1-usbdisk off --detached";
     switch (mode) {
         case V1_USB_MODE_MSC_RO:
-            cmd = "sync && modprobe g_mass_storage file=/dev/mmcblk0p1 ro=1 removable=1 stall=0";
+            cmd = "echo 1 > /sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/ro && /usr/data/bin/v1-usbdisk on --detached";
             break;
         case V1_USB_MODE_MSC_RW:
-            cmd = "sync && modprobe g_mass_storage file=/dev/mmcblk0p1 ro=0 removable=1 stall=0";
+            cmd = "echo 0 > /sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/ro && /usr/data/bin/v1-usbdisk on --detached";
             break;
         case V1_USB_MODE_HID:
-            cmd = "modprobe g_hid /* exposes /dev/hidg0 boot keyboard */";
+            cmd = "# configfs hid.usb0 -> /dev/hidg0 (shares single UDC)";
             break;
         case V1_USB_MODE_UAC2:
-            cmd = "modprobe g_audio /* exposes UAC2 384kHz/32bit USB DAC */";
+            cmd = "/usr/bin/uac_device_config.sh # configfs uac_sa + hid.usb0";
             break;
         case V1_USB_MODE_ADB:
-            cmd = "setprop sys.usb.config adb";
+            cmd = "/etc/init.d/S90adb start # configfs FunctionFS adb_demo (18d1:d002)";
             break;
         case V1_USB_MODE_CHARGE:
         default:
@@ -676,7 +678,7 @@ bool v1_input_filter_touch(const V1ToolboxState *tb, int16_t x, int16_t y) {
 }
 
 uint8_t v1_input_filter_buttons(uint32_t raw_gpio_bits) {
-    /* Keep verified 5 physical side keys live even while touchscreen is locked */
+    /* Keep verified 6 physical keys (4 ADC + 2 GPIO) live while touchscreen is locked */
     return (uint8_t)(raw_gpio_bits & V1_BTN_VALID_MASK);
 }
 `;
@@ -814,8 +816,8 @@ void v1_ui_render_frame(V1UiState *ui, const V1AudioDsp *dsp, const V1PlaybackSt
 `;
 
 export const V1_MAIN_C = `/*
- * v1_main.c — TempoTec Variations V1 Firmware Entry Point & Self-Test Harness
- * Compiles cleanly with: gcc -std=c99 -Wall -Wextra -Werror -O2
+ * v1_main.c — TempoTec Variations V1 Reference Harness
+ * Compiles cleanly with: gcc -std=gnu99 -Wall -Wextra -Werror -O2 -D_FILE_OFFSET_BITS=64
  */
 #include "v1_hw.h"
 #include <stdio.h>
@@ -827,7 +829,7 @@ static V1UiState       g_ui;
 static int16_t         g_audio_buf[512]; /* 256 stereo frames */
 
 int main(void) {
-    char usb_cmd[128];
+    char usb_cmd[192];
     uint8_t hid_report[8];
 
     v1_dsp_init(&g_dsp);
@@ -891,40 +893,45 @@ int main(void) {
 }
 `;
 
-export const V1_MAKEFILE = `# TempoTec Variations V1 — Dual-Target C99 Makefile
-# Host verification:   make host
+export const V1_MAKEFILE = `# TempoTec Variations V1 — Host & Colima MIPS32r2 Reference Makefile
+# Host verification:    make host
 # MIPS32r2 X1600 build: make mips
-# Flash via ADB:       make flash
+# ABI verify (<=2.22):  make check-abi
+# Push to /usr/data:    make deploy   (/usr is read-only SquashFS!)
 
 SRCS     := v1_main.c v1_dsp.c v1_playback.c v1_toolbox.c v1_ui.c
-CFLAGS   := -std=c99 -Wall -Wextra -Werror -O2 -fno-strict-aliasing
-LDFLAGS  :=
+CFLAGS   := -std=gnu99 -Wall -Wextra -Werror -O2 -fno-strict-aliasing -D_FILE_OFFSET_BITS=64
+LDFLAGS  := -lm
 
 HOST_CC  := gcc
-MIPS_CC  := mipsel-linux-gnu-gcc
-MIPS_FLAGS := -march=mips32r2 -mtune=xburst -msoft-float -Os -flto -ffunction-sections -fdata-sections
-MIPS_LD    := -Wl,--gc-sections -s
+MIPS_CC  := mipsel-rockbox-linux-gnu-gcc
+MIPS_FLAGS := -DPLAYER_DEVICE -DPLAYER_ALSA
 
-.PHONY: host mips size flash clean
+.PHONY: host mips check-abi deploy clean
 
 host:
-\t$(HOST_CC) $(CFLAGS) $(SRCS) -o v1_firmware_host $(LDFLAGS)
-\tsize v1_firmware_host
+\t$(HOST_CC) $(CFLAGS) $(SRCS) -o v1_ref_host $(LDFLAGS)
+\tsize v1_ref_host
 
 mips:
-\t$(MIPS_CC) $(CFLAGS) $(MIPS_FLAGS) $(SRCS) -o v1_firmware_mips $(MIPS_LD)
-\tmipsel-linux-gnu-size v1_firmware_mips
+\tmkdir -p build
+\t$(MIPS_CC) $(CFLAGS) $(MIPS_FLAGS) $(SRCS) -o build/v1_ref.v1 -lasound -lpthread -lm
+\tfile build/v1_ref.v1
 
-flash: mips
-\tadb push v1_firmware_mips /usr/bin/v1_ui_custom
-\tadb shell chmod +x /usr/bin/v1_ui_custom
+check-abi: mips
+\treadelf -V -W build/v1_ref.v1
+
+deploy: mips
+\tadb push build/v1_ref.v1 /usr/data/player/bin/player
+\tadb shell chmod 755 /usr/data/player/bin/player
+\tadb shell start-stop-daemon -S -b -x /usr/data/player/start.sh
 
 clean:
-\trm -f v1_firmware_host v1_firmware_mips *.o *.s
+\trm -rf v1_ref_host build *.o *.s
 `;
 
 export const SCRATCHPAD_MAIN_C = `/*
- * Straight C99 Scratchpad — Real GCC 12.2 Compiler
+ * C99 / GNU99 Scratchpad — Real Host GCC Compiler
  * Edit and press Ctrl+Enter to compile, inspect ELF section sizes, or view assembly.
  */
 #include <stdint.h>
@@ -937,8 +944,8 @@ static uint16_t rgb565_pack(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 int main(void) {
-    uint16_t cobalt = rgb565_pack(37, 99, 235);
-    printf("RGB565 Cobalt = 0x%04X\\n", (unsigned)cobalt);
+    uint16_t p4_yellow = rgb565_pack(255, 212, 0);
+    printf("RGB565 P4 Yellow = 0x%04X\\n", (unsigned)p4_yellow);
     return 0;
 }
 `;
@@ -946,22 +953,23 @@ int main(void) {
 export const COMPILER_PRESETS: CompilerPreset[] = [
   {
     id: 'tempotec-v1',
-    label: 'TempoTec V1 Firmware (6 files)',
-    description: 'Complete Q15 DSP, Playback, USB HDD/HID Toolbox & 240x320 RGB565 FB C99 firmware',
+    label: 'V1 Hardware Reference (7 files)',
+    description:
+      'Self-contained Q15 DSP, Playback, ConfigFS USB Toolbox & 240x320 RGB565 sandbox aligned to X1600/Linux 4.4.94',
     files: [
       { name: 'v1_main.c', language: 'c', description: 'Entry point & pipeline', content: V1_MAIN_C },
       { name: 'v1_hw.h', language: 'h', description: 'X1600 / CS43131 / ST7789 ABI', content: V1_HW_H },
       { name: 'v1_dsp.c', language: 'c', description: 'Q15 EQ, MSEB, Crossfeed, Tone', content: V1_DSP_C },
       { name: 'v1_playback.c', language: 'c', description: 'Shuffle, A-B, Favs, Bookmarks', content: V1_PLAYBACK_C },
-      { name: 'v1_toolbox.c', language: 'c', description: 'USB HDD, HID, LED, Touch Lock', content: V1_TOOLBOX_C },
+      { name: 'v1_toolbox.c', language: 'c', description: 'ConfigFS USB, HID, LED, 6-Key Mask', content: V1_TOOLBOX_C },
       { name: 'v1_ui.c', language: 'c', description: '240x320 RGB565 FB + UTF-8 VN', content: V1_UI_C },
-      { name: 'Makefile', language: 'makefile', description: 'Host GCC & MIPS32r2 cross-build', content: V1_MAKEFILE },
+      { name: 'Makefile', language: 'makefile', description: 'Host GCC & Colima MIPS32r2 build', content: V1_MAKEFILE },
     ],
   },
   {
     id: 'scratchpad',
     label: 'Blank C99 Scratchpad',
-    description: 'Single-file main.c for fast raw C99 compilation & assembly checks',
+    description: 'Single-file main.c for fast raw C99/GNU99 compilation & assembly checks',
     files: [
       { name: 'main.c', language: 'c', description: 'Standalone C99 source', content: SCRATCHPAD_MAIN_C },
     ],

@@ -1,6 +1,8 @@
 import type { FirmwareFile } from '../firmware/v1FirmwareTemplates';
 
 export const V1_TOTAL_RAM_BYTES = 64 * 1024 * 1024;
+export const V1_LINUX_TOTAL_RAM_BYTES = 56936 * 1024;
+export const V1_AVAILABLE_RAM_BYTES = 27100 * 1024;
 export const FILENAME_RE = /^[a-zA-Z0-9_]+\.[ch]$/;
 
 export interface CompileDiagnostic {
@@ -19,6 +21,15 @@ export interface ElfSectionSize {
   total: number;
 }
 
+export interface CompileTargetProfile {
+  hostArch: string;
+  targetArch: string;
+  targetOs: string;
+  defines: string[];
+  deviceDefines: string[];
+  deviceLibs: string[];
+}
+
 export interface CompileResponse {
   ok: boolean;
   exitCode: number;
@@ -30,7 +41,19 @@ export interface CompileResponse {
   sections: ElfSectionSize[];
   totalSection: ElfSectionSize | null;
   assembly: string;
+  targetProfile?: CompileTargetProfile;
   error?: string;
+}
+
+export interface V1TargetSpecs {
+  soc: string;
+  os: string;
+  memory: string;
+  flash: string;
+  display: string;
+  audio: string;
+  usb: string;
+  input: string;
 }
 
 export interface ToolchainInfo {
@@ -40,7 +63,19 @@ export interface ToolchainInfo {
   standards: string[];
   optLevels: string[];
   mipsTarget: string;
+  targetSpecs?: V1TargetSpecs;
 }
+
+export const V1_DEFAULT_TARGET_SPECS: V1TargetSpecs = {
+  soc: 'Ingenic X1600 · MIPS32r2 o32 (little-endian)',
+  os: 'Buildroot Linux 4.4.94 · glibc 2.22 max',
+  memory: '64 MB configured · 56,936 kB Linux · ~27.1 MiB free',
+  flash: 'mtd2 rootfs SquashFS (RO) · mtd6 /usr/data UBIFS (RW)',
+  display: 'ST7789 240×320 RGB565 · 8080 8-bit (/dev/fb0, 240×640)',
+  audio: 'Dual CS43131 (0x30/0x33, /dev/i2c-3) · ALSA sa_sound_hbc3000',
+  usb: 'ConfigFS adb_demo (18d1:d002) · MSC V1 U-DISK (22e1:0101) · UAC2 uac_sa',
+  input: '6 keys (4 ADC ch0 + GPIO PC31/PC28) · CST8xx /dev/input/event1',
+};
 
 export interface SimStatus {
   running: boolean;
@@ -78,6 +113,8 @@ export interface SimStatus {
   dac_packets?: number;
   dac_clk_reg?: number;
   dac_sig_reg?: number;
+  usb_state?: number;
+  usb_ro?: number;
 }
 
 export const UAC2_PCM_RATES = [
@@ -153,6 +190,81 @@ export function resolveMuteToggleSteps(currentSteps: number, lastUnmutedSteps: n
   return Number.isFinite(lastUnmutedSteps) && lastUnmutedSteps < 192 ? restored : 48;
 }
 
+export function formatUsbStorageState(usbState?: number, usbRo?: number): string {
+  const access = usbRo ? 'RO' : 'RW';
+  if (usbState === 1) return `Connecting (${access})…`;
+  if (usbState === 2) return `Mounted · ${access}`;
+  if (usbState === 3) return 'Ejecting…';
+  return `Standby · ${access}`;
+}
+
+export interface UsbGadgetBusState {
+  active: boolean;
+  mode: 'offline' | 'msc' | 'uac2' | 'adb';
+  label: string;
+  detail: string;
+  accent: 'muted' | 'cyan' | 'gold' | 'blue';
+}
+
+export function resolveUsbGadgetBusState(
+  status: Pick<SimStatus, 'running' | 'dac_mode' | 'dac_rate' | 'usb_state' | 'usb_ro'> | null,
+): UsbGadgetBusState {
+  if (!status || !status.running) {
+    return {
+      active: false,
+      mode: 'offline',
+      label: 'Offline',
+      detail: 'Simulator stopped',
+      accent: 'muted',
+    };
+  }
+  const usbState = status.usb_state ?? 0;
+  const access = status.usb_ro ? 'RO' : 'RW';
+  if (usbState === 2) {
+    return {
+      active: true,
+      mode: 'msc',
+      label: `MSC · V1 U-DISK (${access})`,
+      detail: `22e1:0101 · /dev/mmcblk0 · ro=${status.usb_ro ? 1 : 0}`,
+      accent: 'cyan',
+    };
+  }
+  if (usbState === 1 || usbState === 3) {
+    return {
+      active: true,
+      mode: 'msc',
+      label: usbState === 1 ? `MSC · Mounting (${access})` : 'MSC · Ejecting',
+      detail: 'v1-usbdisk configfs handoff',
+      accent: 'cyan',
+    };
+  }
+  if (status.dac_mode === 2) {
+    return {
+      active: true,
+      mode: 'uac2',
+      label: `UAC2 · ${formatPcmRateLabel(status.dac_rate ?? 44100, true)}`,
+      detail: 'configfs uac_sa · Async Isoch',
+      accent: 'gold',
+    };
+  }
+  if (status.dac_mode === 3) {
+    return {
+      active: true,
+      mode: 'uac2',
+      label: 'UAC2 · Muted',
+      detail: 'configfs uac_sa · CS43131 -96 dB',
+      accent: 'gold',
+    };
+  }
+  return {
+    active: false,
+    mode: 'adb',
+    label: 'ADB · 18d1:d002 Idle',
+    detail: 'configfs adb_demo (12 Mb/s)',
+    accent: 'blue',
+  };
+}
+
 export function formatScreenLabel(screen?: string): string {
   if (!screen) return 'Initializing';
   const labels: Record<string, string> = {
@@ -211,13 +323,15 @@ export function decodeRgb565ToRgba(
 export function computeStaticRamUsage(section: ElfSectionSize | null): {
   bytes: number;
   percent: number;
+  availPercent: number;
   barWidthPct: number;
 } {
-  if (!section) return { bytes: 0, percent: 0, barWidthPct: 0 };
+  if (!section) return { bytes: 0, percent: 0, availPercent: 0, barWidthPct: 0 };
   const bytes = Math.max(0, section.data + section.bss);
   const percent = (bytes / V1_TOTAL_RAM_BYTES) * 100;
-  const barWidthPct = bytes === 0 ? 0 : Math.max(1.5, Math.min(100, percent * 8));
-  return { bytes, percent, barWidthPct };
+  const availPercent = (bytes / V1_AVAILABLE_RAM_BYTES) * 100;
+  const barWidthPct = bytes === 0 ? 0 : Math.max(1.5, Math.min(100, availPercent * 4));
+  return { bytes, percent, availPercent, barWidthPct };
 }
 
 export function filterAssemblyOutput(assembly: string, query: string): string {
@@ -239,20 +353,22 @@ export function filterAssemblyOutput(assembly: string, query: string): string {
 
 export function buildMipsCrossCommand(
   files: FirmwareFile[],
-  std: 'c99' | 'c11',
+  std: 'gnu99' | 'c99' | 'c11',
   optLevel: 'O0' | 'O2' | 'Os',
+  strictWarnings = false,
 ): string {
   const sources = files
     .filter((f) => f.name.endsWith('.c'))
     .map((f) => f.name)
     .join(' ');
-  return `mipsel-linux-gnu-gcc -std=${std} -${optLevel} -march=mips32r2 -mtune=xburst -msoft-float -Wall -Wextra -fno-strict-aliasing ${sources} -Wl,--gc-sections -s -o v1_firmware_mips`;
+  const strict = strictWarnings ? ' -Werror -Wshadow' : '';
+  return `mipsel-rockbox-linux-gnu-gcc -std=${std} -${optLevel} -Wall -Wextra${strict} -fno-strict-aliasing -DPLAYER_DEVICE -DPLAYER_ALSA -D_FILE_OFFSET_BITS=64 ${sources} -lasound -lpthread -lm -o build/player.v1`;
 }
 
 export function buildShellBundle(files: FirmwareFile[]): string {
   const lines: string[] = [
     '#!/usr/bin/env sh',
-    '# TempoTec Variations V1 C99 Firmware Source Bundle',
+    '# TempoTec Variations V1 C99/GNU99 Source Bundle (Ingenic X1600 MIPS32r2 o32)',
     'set -eu',
     'mkdir -p tempotec-v1-c99',
     'cd tempotec-v1-c99',
@@ -265,8 +381,9 @@ export function buildShellBundle(files: FirmwareFile[]): string {
     lines.push(eof);
     lines.push('');
   }
-  lines.push('echo "Unpacked TempoTec V1 C99 project into ./tempotec-v1-c99"');
-  lines.push('echo "Run: cd tempotec-v1-c99 && make host   (or: make mips)"');
+  lines.push('echo "Unpacked TempoTec V1 source bundle into ./tempotec-v1-c99"');
+  lines.push('echo "Host check: cd tempotec-v1-c99 && make host"');
+  lines.push('echo "V1 Colima build: make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1"');
   return lines.join('\n');
 }
 

@@ -46,20 +46,22 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 11  /* screens reached from Home, numbered 1-11 (open_tile) */
-#define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), USB DAC bridge (5) */
+#define N_TILES 13  /* screens reached from Home, numbered 1-13 (open_tile) */
+#define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_SHUFFLE 3
-#define HOME_DAC 5
+#define HOME_TOOLS 5
 
-/* Home cards 1, 2 and 4 open a short list (a group) of the screens 1-11. */
+/* Home cards 1, 2, 4 and 5 open a short list (a group) of the screens 1-13. */
 typedef struct { const char *name; int n; int tiles[4]; } hgroup_t;
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 4, {1, 2, 3, 4}},     /* Folders, Artists, Albums, Search */
     {"LISTS", 4, {5, 6, 8, 7}},       /* Recent, Top plays, Favourites, Queue */
-    {"SETTINGS", 3, {9, 10, 11}},     /* Playback, Settings, USB DAC */
+    {"SETTINGS", 2, {9, 10}},         /* Playback, Settings */
+    {"TOOLS", 3, {11, 12, 13}},       /* USB DAC, USB storage, Wi-Fi */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
+static mode_t_ wifi_back = MODE_SETTINGS;
 
 enum { REP_OFF, REP_ALL, REP_ONE };
 
@@ -181,6 +183,7 @@ static int powering_off;
  * a disk to the ADB gadget), and comes back when the computer ejects it. */
 enum { USB_OFF, USB_STARTING, USB_ON, USB_ENDING };
 static int usb_state;
+static int usb_ro;                  /* 0=RW (lun.0/ro=0), 1=RO (lun.0/ro=1) */
 static char usb_msg[64];
 static long usb_force_until;        /* a second Back before then ends it anyway */
 static long usb_poll_at;
@@ -1643,11 +1646,19 @@ void ui_dac_open(void)
     open_dac();
 }
 
+static int run_tool(const char *prog, const char *arg);
+static const char *env_or(const char *name, const char *def);
+
 int ui_dac_set_streaming(int on)
 {
     if (!dac_probed) {
         v1_dac_probe_dual(&dac_probe);
         dac_probed = 1;
+    }
+    /* Single UDC exclusivity: detach USB mass storage before claiming UAC2 */
+    if (on && usb_state != USB_OFF) {
+        (void)run_tool(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), "off --detached");
+        usb_state = USB_OFF;
     }
     int rc = v1_uac2_set_mode(&uac2, on ? 1 : 0, 0);
     if (rc == 0) {
@@ -1769,7 +1780,9 @@ static void dac_action(action_t a)
     }
 }
 
-/* Open one of the screens 1-11 (the Home tiles). */
+static void usb_begin(void);
+
+/* Open one of the screens 1-13 (the Home tiles). */
 static void open_tile(int t)
 {
     switch (t) {
@@ -1783,6 +1796,12 @@ static void open_tile(int t)
     case 8: mode = MODE_FAVS; break;
     case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
     case 11: open_dac(); return;
+    case 12: usb_begin(); return;
+    case 13:
+        wifi_back = MODE_GROUP;
+        wifi_open();
+        mode = MODE_WIFI;
+        break;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = 0; break;
     }
     dirty = 1;
@@ -1790,10 +1809,10 @@ static void open_tile(int t)
 
 static void shuffle_play(void);
 
-/* Home card c (1-4) to its group, -1 for Shuffle all. */
+/* Home card c (1-5) to its group, -1 for Shuffle all. */
 static int card_group(int c)
 {
-    return c == 1 ? 0 : c == 2 ? 1 : c == 4 ? 2 : -1;
+    return c == 1 ? 0 : c == 2 ? 1 : c == 4 ? 2 : c == HOME_TOOLS ? 3 : -1;
 }
 
 static void home_action(action_t a)
@@ -1817,8 +1836,6 @@ static void home_action(action_t a)
         } else if (home_cursor == HOME_SHUFFLE) {
             menu_mode = MODE_HOME;
             shuffle_play();
-        } else if (home_cursor == HOME_DAC) {
-            open_dac();
         } else {
             home_group = card_group(home_cursor);
             grp_cursor = 0;
@@ -2372,11 +2389,9 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-static void usb_begin(void);
-
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? 6 : 8;
+    return page == PAGE_PLAYBACK ? 6 : 7;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2430,8 +2445,7 @@ static void set_change(void)
         opt_lock = !opt_lock;
         settings_save_int("keylock", opt_lock);
     } else if (set_cursor == 3) {
-        usb_begin();
-    } else if (set_cursor == 4) {
+        wifi_back = MODE_SETTINGS;
         wifi_open();
         mode = MODE_WIFI;
     }
@@ -2496,6 +2510,18 @@ static int usb_exported(void)
     return b[0] && b[0] != '\n';
 }
 
+static void usb_apply_ro_sysfs(int ro)
+{
+    const char *path = env_or(
+        "PLAYER_USB_RO",
+        "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/ro");
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return;
+    fprintf(f, "%d\n", ro ? 1 : 0);
+    fclose(f);
+}
+
 static void usb_begin(void)
 {
     if (usb_state != USB_OFF)
@@ -2504,6 +2530,10 @@ static void usb_begin(void)
         show_toast("v1-usbdisk is not installed");
         return;
     }
+    /* Single UDC exclusivity: release UAC2 audio streaming before exporting card */
+    if (uac2_active())
+        (void)v1_uac2_set_mode(&uac2, 0, 0);
+    usb_apply_ro_sysfs(usb_ro);
     /* Let go of the card: stop playback, keep where it was for RESUME, and
      * wait for the tag reader. */
     save_position();
@@ -2529,6 +2559,36 @@ static void usb_end(void)
     usb_poll_at = now_cache + 150;
     snprintf(usb_msg, sizeof usb_msg, "Taking the card back...");
     dirty = 1;
+}
+
+void ui_usb_open(void)
+{
+    usb_begin();
+}
+
+void ui_usb_eject(void)
+{
+    if (usb_state == USB_ON || usb_state == USB_STARTING)
+        usb_end();
+}
+
+int ui_usb_state(void)
+{
+    return usb_state;
+}
+
+int ui_usb_get_ro(void)
+{
+    return usb_ro;
+}
+
+int ui_usb_set_ro(int ro)
+{
+    usb_ro = ro ? 1 : 0;
+    settings_save_int("usb_ro", usb_ro);
+    usb_apply_ro_sysfs(usb_ro);
+    dirty = 1;
+    return 0;
 }
 
 static void usb_back(void)
@@ -2702,6 +2762,8 @@ void ui_init(const char *r)
     dac_probed = 0;
     last_uac2_tick_ms = 0;
     last_uac2_draw_ms = 0;
+    usb_ro = settings_load_int("usb_ro", 0) != 0;
+    usb_apply_ro_sysfs(usb_ro);
     favs_load();
     recent_load();
     plays_load();
@@ -2831,7 +2893,7 @@ int ui_plays_of(const char *path)
     return 0;
 }
 
-/* Tests: tile 0 is Home on the Now Playing card; 1-10 open the group that
+/* Tests: tile 0 is Home on the Now Playing card; 1-13 open the group that
  * holds that screen, the cursor on it. */
 void ui_home(int tile)
 {
@@ -2845,7 +2907,7 @@ void ui_home(int tile)
                 mode = MODE_GROUP;
                 home_group = g;
                 grp_cursor = i;
-                home_cursor = g == 0 ? 1 : g == 1 ? 2 : 4;
+                home_cursor = g == 0 ? 1 : g == 1 ? 2 : g == 2 ? 4 : HOME_TOOLS;
             }
     dirty = 1;
 }
@@ -2952,7 +3014,7 @@ static void ui_action_(action_t a)
     case MODE_GROUP: group_action(a); break;
     case MODE_WIFI:
         if (wifi_action(a))
-            mode = MODE_SETTINGS;
+            mode = wifi_back;
         dirty = 1;
         break;
     case MODE_DAC: dac_action(a); break;
@@ -4006,6 +4068,10 @@ static void home_subs(void)
                  uac2.mode == V1_UAC2_STREAMING ? "Live"
                  : uac2.mode == V1_UAC2_MUTED ? "Muted" : "Standby", rs);
     }
+    snprintf(subs[11], sizeof subs[11], "%s · %s",
+             usb_state == USB_ON ? "Mounted" : "Connect",
+             usb_ro ? "RO" : "RW");
+    wifi_link_label(subs[12], sizeof subs[12]);
 }
 
 static void draw_home(void)
@@ -4169,22 +4235,26 @@ static void draw_home(void)
         }
     }
 
-    /* Cursor 5: Full-width dedicated CS43131 UAC2 USB DAC hardware bridge card. */
-    int dac_sel = (home_cursor == HOME_DAC);
+    /* Cursor 5: Full-width Tools deck (USB DAC, USB storage, Wi-Fi). */
+    int tools_sel = (home_cursor == HOME_TOOLS);
     int dac_live = uac2_active();
     int dx = 12, dy = 236, dw = 216, dh = 48;
-    ui_tile_card(dx, dy, dw, dh, dac_sel);
-    if (dac_live && !dac_sel) {
+    ui_tile_card(dx, dy, dw, dh, tools_sel);
+    if (dac_live && !tools_sel) {
         gfx_rect(dx, dy, 3, dh, C_GOLD);
         gfx_rect(dx + 3, dy + 1, 1, dh - 2, C_GOLD_GLOW);
     }
-    icon_dac(dx + 11, dy + 19, (dac_sel || dac_live) ? C_GOLD : C_CYAN);
+    icon_dac(dx + 11, dy + 19, (tools_sel || dac_live) ? C_GOLD : C_CYAN);
 
-    char dac_rate_s[16], dac_vol_s[16], dac_sub[56];
+    char dac_rate_s[16], dac_vol_s[16], tools_sub[56];
     uac2_rate_short(uac2.sample_rate_hz, dac_rate_s, sizeof dac_rate_s);
     uac2_vol_text(uac2.hw_vol_steps, dac_vol_s, sizeof dac_vol_s);
-    snprintf(dac_sub, sizeof dac_sub, "CS43131 · HW %s · %s",
-             dac_vol_s, dac_filter_name((int)uac2.filter));
+    if (dac_live) {
+        snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
+                 dac_vol_s, dac_filter_name((int)uac2.filter));
+    } else {
+        snprintf(tools_sub, sizeof tools_sub, "USB DAC · USB storage · Wi-Fi");
+    }
 
     if (dac_live) {
         const char *st_lbl = (uac2.mode == V1_UAC2_MUTED) ? "MUTED" : "UAC2 LIVE";
@@ -4194,9 +4264,9 @@ static void draw_home(void)
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
         text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
     } else {
-        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "STBY",
-                                  dac_sel ? C_CYAN : C_MUTED);
-        if (dac_sel) {
+        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "3 TOOLS",
+                                  tools_sel ? C_CYAN : C_MUTED);
+        if (tools_sel) {
             gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
             ui_outline(sx_r - 24, dy + 8, 18, 13, C_GOLD_GLOW);
             text_mid_center(&font_g7, sx_r - 24, 18, dy + 8, 13, "05", C_GOLD);
@@ -4204,15 +4274,16 @@ static void draw_home(void)
             text_mid_right(&font_g7, sx_r - 8, dy + 7, 15, "05", C_DIM);
         }
     }
-    if (dac_sel)
-        text_mid_bold(&font_g11, dx + 29, dy + 7, 16, "USB DAC", C_FG, 118);
+    if (tools_sel)
+        text_mid_bold(&font_g11, dx + 29, dy + 7, 16, "Tools", C_FG, 118);
     else
-        text_mid(&font_g11, dx + 29, dy + 7, 16, "USB DAC", C_SOFT, 118);
+        text_mid(&font_g11, dx + 29, dy + 7, 16, "Tools", C_SOFT, 118);
 
-    text_mid(&font_g7, dx + 29, dy + 27, 13, dac_sub,
-             dac_sel ? C_SOFT : (dac_live ? C_MUTED : C_DIM), 142);
-    text_mid_right(&font_g7, dx + dw - 10, dy + 27, 13, dac_rate_s,
-                   dac_live ? C_GOLD : (dac_sel ? C_GOLD : C_CYAN));
+    text_mid(&font_g7, dx + 29, dy + 27, 13, tools_sub,
+             tools_sel ? C_SOFT : (dac_live ? C_MUTED : C_DIM), dac_live ? 142 : 178);
+    if (dac_live) {
+        text_mid_right(&font_g7, dx + dw - 10, dy + 27, 13, dac_rate_s, C_GOLD);
+    }
 
     /* Clean grounded audio / hardware status strip at bottom. */
     gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
@@ -4241,7 +4312,8 @@ static void draw_group(void)
 {
     static const char *const names[N_TILES + 1] = {"", "Folders", "Artists", "Albums", "Search",
                                                    "Recent", "Top plays", "Favourites", "Queue",
-                                                   "Playback", "Settings", "USB DAC"};
+                                                   "Playback", "Settings", "USB DAC",
+                                                   "USB storage", "Wi-Fi"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     gfx_clear(C_BG);
@@ -4318,16 +4390,13 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         *label = "Key lock";
         snprintf(val, size, "%s", opt_lock ? "Screen off" : "Off");
     } else if (i == 3) {
-        *label = "USB storage";
-        snprintf(val, size, "Connect");
-    } else if (i == 4) {
         *label = "Wi-Fi";
         wifi_link_label(val, size);
     } else {
         static const char *const l[] = {"Battery", "Card", "Build"};
-        *label = l[i - 5];
+        *label = l[i - 4];
         *editable = 0;
-        switch (i - 5) {
+        switch (i - 4) {
         case 0:
             if (batt_pct >= 0)
                 snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
@@ -4954,10 +5023,19 @@ static void draw_usb(void)
     text_mid_center(&font_g11b, 0, SCREEN_W, y, 20,
                     usb_state == USB_ON ? "The card is on the computer" : "One moment", C_FG);
     text_mid_center(&font_g9, 0, SCREEN_W, y + 26, 16, usb_msg, C_MUTED);
+    {
+        const char *mode_lbl = usb_ro ? "READ-ONLY (ro=1) · 22e1:0101"
+                                      : "READ/WRITE (ro=0) · 22e1:0101";
+        int bw = 188, bx = (SCREEN_W - bw) / 2;
+        gfx_rect(bx, y + 46, bw, 16, C_GOLD_WELL);
+        ui_outline(bx, y + 46, bw, 16, usb_state == USB_ON ? C_GOLD : C_BORDER);
+        text_mid_center(&font_g7, bx, bw, y + 46, 16, mode_lbl,
+                        usb_state == USB_ON ? C_GOLD : C_MUTED);
+    }
     if (usb_state == USB_ON) {
-        text_mid_center(&font_g7, 0, SCREEN_W, y + 66, 14,
+        text_mid_center(&font_g7, 0, SCREEN_W, y + 74, 14,
                         "THE PLAYER COMES BACK BY ITSELF", C_MUTED);
-        text_mid_center(&font_g7, 0, SCREEN_W, y + 82, 14,
+        text_mid_center(&font_g7, 0, SCREEN_W, y + 90, 14,
                         "BACK: END NOW (TWICE IF NOT EJECTED)", C_DIM);
     }
 }

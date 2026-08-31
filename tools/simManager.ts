@@ -14,6 +14,9 @@ const SIM_BIN = path.join(WORK_DIR, 'player_sim');
 const SIM_CARD_DIR = path.join(WORK_DIR, 'card');
 const SIM_STATE_DIR = path.join(WORK_DIR, 'state');
 const SIM_FRAME_PATH = path.join(WORK_DIR, 'frame.raw');
+const SIM_USBDISK_PATH = path.join(WORK_DIR, 'v1-usbdisk');
+const SIM_USB_LUN_PATH = path.join(WORK_DIR, 'usb_lun_file');
+const SIM_USB_RO_PATH = path.join(WORK_DIR, 'usb_lun_ro');
 
 const PLAYER_SIM_SRCS = [
   'tools/player_sim.c',
@@ -95,6 +98,8 @@ export interface SimState {
   dac_packets: number;
   dac_clk_reg: number;
   dac_sig_reg: number;
+  usb_state: number;
+  usb_ro: number;
 }
 
 async function getNewestHeaderMtime(cwd: string): Promise<number> {
@@ -165,6 +170,8 @@ class PlayerSimManager {
     dac_packets: 0,
     dac_clk_reg: 0x02,
     dac_sig_reg: 0x00,
+    usb_state: 0,
+    usb_ro: 0,
   };
 
   private notifyWaiters() {
@@ -333,6 +340,21 @@ class PlayerSimManager {
       await fs.rm(SIM_STATE_DIR, { recursive: true, force: true }).catch(() => {});
     }
     await fs.mkdir(SIM_STATE_DIR, { recursive: true });
+    // Provision host-simulated v1-usbdisk helper + configfs LUN file so Tools > USB storage works live
+    const simUsbdiskScript = [
+      '#!/bin/sh',
+      `LUN="${SIM_USB_LUN_PATH}"`,
+      'case "$1" in',
+      '  on)  printf "/dev/mmcblk0\\n" > "$LUN" ;;',
+      '  off) : > "$LUN" ;;',
+      '  *)   exit 1 ;;',
+      'esac',
+      'exit 0',
+      '',
+    ].join('\n');
+    await fs.writeFile(SIM_USBDISK_PATH, simUsbdiskScript, { mode: 0o755 });
+    await fs.writeFile(SIM_USB_LUN_PATH, '', 'utf8');
+    await fs.writeFile(SIM_USB_RO_PATH, '0\n', 'utf8');
 
     const startedAt = Date.now();
     try {
@@ -361,6 +383,12 @@ class PlayerSimManager {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
+      env: {
+        ...process.env,
+        PLAYER_USBDISK: SIM_USBDISK_PATH,
+        PLAYER_USB_LUN: SIM_USB_LUN_PATH,
+        PLAYER_USB_RO: SIM_USB_RO_PATH,
+      },
     });
     this.proc = child;
     this.status.running = true;
@@ -485,6 +513,38 @@ class PlayerSimManager {
       const wait = this.waitForNextUpdate(260);
       this.proc.stdin.write(cmd);
       await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async usbControl(opts: {
+    action?: 'connect' | 'eject' | 'toggle';
+    readOnly?: boolean;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) {
+      await this.ensureStarted();
+    }
+    if (!this.proc || !this.status.running) {
+      return this.getStatus();
+    }
+
+    const cmds: string[] = [];
+    if (typeof opts.readOnly === 'boolean') {
+      cmds.push(`USB RO ${opts.readOnly ? 1 : 0}\n`);
+    }
+    if (opts.action === 'connect') cmds.push('USB CONNECT\n');
+    else if (opts.action === 'eject') cmds.push('USB EJECT\n');
+    else if (opts.action === 'toggle') cmds.push('USB TOGGLE\n');
+
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(300);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+
+    // If USB storage is transitioning (STARTING=1 or ENDING=3), wait one tick (~220ms) for completion
+    if (this.status.usb_state === 1 || this.status.usb_state === 3) {
+      await this.waitForNextUpdate(450);
     }
     return this.getStatus();
   }

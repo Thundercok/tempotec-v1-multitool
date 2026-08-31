@@ -534,8 +534,8 @@ int main(int argc, char **argv)
     /* Settings, page 2: the Wi-Fi row opens the list; PLAY joins a WPA2 network to the password entry. */
     ui_home(10);                          /* the SETTINGS group, on Settings */
     ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 4; i++)
-        ui_action(ACT_NEXT);                  /* Wi-Fi row */
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);                  /* Wi-Fi row (USB storage moved to Tools) */
     ui_draw();
     shot(out, "35-settings-page2");
     ui_action(ACT_PLAYPAUSE);
@@ -642,6 +642,8 @@ int main(int argc, char **argv)
     setenv("PLAYER_POWEROFF", poff, 1);
     unlink(marker);
 
+    /* Key lock in Settings, then Tools > USB storage hands the card to a fake
+     * v1-usbdisk; the computer's eject (an empty LUN) brings it back. */
     char usb_dir[1024];
     snprintf(usb_dir, sizeof usb_dir, "%s", ui_dir());
     long t = 2000000;
@@ -654,11 +656,12 @@ int main(int argc, char **argv)
     check(settings_load_int("keylock", 1) == 0, "key lock off saved");
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("keylock", 0) == 1, "key lock on saved");
-    ui_action(ACT_NEXT);                      /* USB storage */
+    ui_home(12);                              /* Tools > USB storage */
+    ui_mark(t);
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);                            /* the engine thread stops */
     check(strcmp(ui_screen(), "usb") == 0 && engine_state() == ENG_STOPPED,
-          "USB storage stops playback and opens its screen");
+          "Tools > USB storage stops playback and opens its screen");
     ui_tick(t += 1000);                       /* runs "on" */
     ui_draw();
     shot(out, "31-usb");
