@@ -17,16 +17,17 @@
 #include "library.h"
 #include "settings.h"
 #include "tags.h"
+#include "tools_ui.h"
 
 #define SCREEN_W 240
 #define SCREEN_H 320
 
 /* Screens: Home (tiles), the library, Now Playing, Favourites, the queue,
- * Artists / Albums / their tracks, Search, Recent, Most played, and the
- * two settings pages. */
+ * Artists / Albums / their tracks, Search, Recent, Most played, the
+ * two settings pages, and the Multitool deck. */
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
-               MODE_TOP, MODE_USB, MODE_GROUP } mode_t_;
+               MODE_TOP, MODE_USB, MODE_GROUP, MODE_TOOLS } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
@@ -59,8 +60,9 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 #define FAV_MAX 256
 #define Q_MAX 512
 #define N_TILES 10  /* screens reached from Home, numbered 1-10 (open_tile) */
-#define N_HOME 4    /* Home: the Now Playing card is item 0, the cards 1-4 */
+#define N_HOME 5    /* Home: Now Playing card (0), 4 music cards (1-4), Multitool (5) */
 #define HOME_SHUFFLE 3
+#define HOME_TOOLS 5
 
 /* Home cards 1, 2 and 4 open a short list (a group) of the screens 1-10. */
 typedef struct { const char *name; int n; int tiles[4]; } hgroup_t;
@@ -1621,6 +1623,9 @@ static void home_action(action_t a)
         } else if (home_cursor == HOME_SHUFFLE) {
             menu_mode = MODE_HOME;
             shuffle_play();
+        } else if (home_cursor == HOME_TOOLS) {
+            tools_open();
+            mode = MODE_TOOLS;
         } else {
             home_group = card_group(home_cursor);
             grp_cursor = 0;
@@ -2525,6 +2530,8 @@ const char *ui_cursor_name(void)
         return !nalb ? "" : alb[alb_cursor].rep < 0 ? "All tracks" : ix(alb[alb_cursor].rep)->album;
     case MODE_TRACKS:
         return ntrk ? ix(trk[trk_cursor])->title : "";
+    case MODE_TOOLS:
+        return tools_cursor_name();
     default:
         return nents > 0 ? ents[cursor].name : "";
     }
@@ -2532,9 +2539,11 @@ const char *ui_cursor_name(void)
 
 const char *ui_screen(void)
 {
+    if (mode == MODE_TOOLS)
+        return tools_screen_name();
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
-                                        "top", "usb", "group"};
+                                        "top", "usb", "group", "tools"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -2696,6 +2705,11 @@ static void ui_action_(action_t a)
     case MODE_TOP: hist_action(a); break;
     case MODE_USB: break;
     case MODE_GROUP: group_action(a); break;
+    case MODE_TOOLS:
+        if (tools_action(a))
+            mode = MODE_HOME;
+        dirty = 1;
+        break;
     default: settings_action(a); break;
     }
 }
@@ -2782,12 +2796,19 @@ int ui_wait_ms(long now_ms)
         if (d < w)
             w = d < 5 ? 5 : (int)d;
     }
+    if (screen_on && mode == MODE_TOOLS) {
+        int tw = tools_wait_ms();
+        if (tw < w)
+            w = tw;
+    }
     return w;
 }
 
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
+    if (screen_on && mode == MODE_TOOLS && tools_tick(now_ms))
+        dirty = 1;
     if (q_dirty)
         q_save();
     if (index_poll()) {
@@ -3606,7 +3627,7 @@ static void draw_home(void)
     }
 
     /* Cards, two columns: Library, Lists, Shuffle all, Settings. */
-    static char cs[N_HOME][LIB_PATH];
+    static char cs[4][LIB_PATH];
     home_subs();
     if (nart)
         snprintf(cs[0], sizeof cs[0], "%d artist%s", nart, nart == 1 ? "" : "s");
@@ -3615,9 +3636,9 @@ static void draw_home(void)
     snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
     snprintf(cs[2], sizeof cs[2], "All songs");
     snprintf(cs[3], sizeof cs[3], "%s", subs[9]);
-    static const char *const labels[N_HOME] = {"Library", "Lists", "Shuffle all", "Settings"};
-    static const int icons[N_HOME] = {0, 3, 5, 7};
-    for (int i = 0; i < N_HOME; i++) {
+    static const char *const labels[4] = {"Library", "Lists", "Shuffle all", "Settings"};
+    static const int icons[4] = {0, 3, 5, 7};
+    for (int i = 0; i < 4; i++) {
         int th = 40, tw = 110;
         int tx = 8 + (i % 2) * 114, ty = 100 + (i / 2) * 44;
         int sel = i + 1 == home_cursor;
@@ -3630,6 +3651,24 @@ static void draw_home(void)
         tile_icon(icons[i], tx + tw - 22, ty + 6, sel ? C_SECOND : C_DIM, bg);
         text_at(&font_g11b, tx + 10, ty + 4, labels[i], sel ? C_FG : C_MUTED, tw - 34);
         text_at(&font_g9, tx + 10, ty + 23, cs[i], sel ? C_SECOND : C_DIM, tw - 16);
+    }
+
+    /* Card 5 (full-width): Multitool hacker deck (Sub-GHz, NFC, IR, BadUSB, Wi-Fi, HW) */
+    {
+        int tx = 8, ty = 192, tw = 224, th = 48;
+        int sel = home_cursor == HOME_TOOLS;
+        uint32_t bg = sel ? C_SURFHI : C_SURF;
+        gfx_rect(tx, ty, tw, th, bg);
+        if (sel) {
+            outline(tx, ty, tw, th, C_HOT);
+            gfx_rect(tx, ty, 4, th, C_HOT);
+        } else {
+            gfx_rect(tx, ty, 3, th, C_ACCENT);
+        }
+        text_at(&font_g11b, tx + 12, ty + 6, "Multitool", sel ? C_FG : C_MUTED, 130);
+        text_right(&font_g7, tx + tw - 10, ty + 10, "RF · NFC · HID", sel ? C_HOT : C_SECOND);
+        text_at(&font_g9, tx + 12, ty + 26, "Sub-GHz · IR · Wi-Fi · HW Probe",
+                sel ? C_SECOND : C_DIM, tw - 22);
     }
 }
 
@@ -4185,6 +4224,7 @@ void ui_draw(void)
     case MODE_RECENT: draw_recent(); break;
     case MODE_TOP: draw_top(); break;
     case MODE_USB: draw_usb(); break;
+    case MODE_TOOLS: tools_draw(); break;
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
