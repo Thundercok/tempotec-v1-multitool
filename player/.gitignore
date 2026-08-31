@@ -8,3 +8,6 @@ tests/test_lyrics
 tests/test_playlist
 tests/test_jpeg
 tests/test_eq
+tests/test_autoeq
+tests/test_crossfeed
+tests/test_vis

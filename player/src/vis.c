@@ -1,0 +1,224 @@
+#include "vis.h"
+
+#include <pthread.h>
+#include <string.h>
+
+#include "eq.h"
+
+#define PI 3.14159265358979323846
+#define LOG10_E 0.43429448190325182765
+
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static int16_t ring[VIS_N];
+static unsigned wpos, fill;            /* next write; samples held (<= VIS_N) */
+static unsigned ring_rate;             /* rate of the ring, after decimation */
+static unsigned in_rate;               /* rate fed */
+static int dec, dec_n;                 /* decimation factor, samples summed */
+static int32_t dec_acc;
+static vis_meter_t met;
+static int rail_run[2];
+
+static int16_t cos_q15[VIS_N / 2], sin_q15[VIS_N / 2];
+static int16_t hann_q15[VIS_N];
+static double hann_pow;                /* sum of w^2, w in 0..1 */
+static int ready;
+
+void vis_init(void)
+{
+    if (ready)
+        return;
+    for (int k = 0; k < VIS_N / 2; k++) {
+        double a = 2 * PI * k / VIS_N;           /* 0 .. pi */
+        cos_q15[k] = (int16_t)(eq_cos(a) * 32767 + (eq_cos(a) < 0 ? -0.5 : 0.5));
+        sin_q15[k] = (int16_t)(eq_sin(a) * 32767 + 0.5);
+    }
+    hann_pow = 0;
+    for (int i = 0; i < VIS_N; i++) {
+        double a = 2 * PI * i / VIS_N;           /* periodic Hann */
+        double c = a <= PI ? eq_cos(a) : eq_cos(2 * PI - a);
+        double w = 0.5 - 0.5 * c;
+        hann_q15[i] = (int16_t)(w * 32767 + 0.5);
+        double wq = hann_q15[i] / 32767.0;
+        hann_pow += wq * wq;
+    }
+    ready = 1;
+}
+
+static void clear_locked(void)
+{
+    memset(ring, 0, sizeof ring);
+    wpos = fill = 0;
+    dec_n = 0;
+    dec_acc = 0;
+    memset(&met, 0, sizeof met);
+    rail_run[0] = rail_run[1] = 0;
+}
+
+void vis_clear(void)
+{
+    pthread_mutex_lock(&mu);
+    clear_locked();
+    pthread_mutex_unlock(&mu);
+}
+
+void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
+{
+    if (!rate || pthread_mutex_trylock(&mu) != 0)
+        return;                                   /* never wait in the audio path */
+    if (rate != in_rate) {
+        clear_locked();
+        in_rate = rate;
+        dec = rate > 96000 ? 4 : rate > 48000 ? 2 : 1;
+        ring_rate = rate / (unsigned)dec;
+    }
+    for (unsigned i = 0; i < frames; i++) {
+        int l = buf[i * 2], r = buf[i * 2 + 1];
+        int v[2] = {l, r};
+        for (int c = 0; c < 2; c++) {
+            int a = v[c] < 0 ? -v[c] : v[c];
+            if (a > met.peak[c])
+                met.peak[c] = a;
+            met.sumsq[c] += (int64_t)v[c] * v[c];
+            if (v[c] >= 32767 || v[c] <= -32768) {
+                if (++rail_run[c] >= 3)
+                    met.over[c] = 1;
+            } else {
+                rail_run[c] = 0;
+            }
+        }
+        dec_acc += l + r;
+        if (++dec_n == dec) {
+            int32_t m = dec_acc / (2 * dec);
+            ring[wpos] = (int16_t)m;
+            wpos = (wpos + 1) & (VIS_N - 1);
+            if (fill < VIS_N)
+                fill++;
+            dec_n = 0;
+            dec_acc = 0;
+        }
+    }
+    met.frames += frames;
+    pthread_mutex_unlock(&mu);
+}
+
+int vis_snapshot(int16_t out[VIS_N], unsigned *rate)
+{
+    pthread_mutex_lock(&mu);
+    unsigned first = VIS_N - wpos;
+    memcpy(out, ring + wpos, first * sizeof *out);
+    memcpy(out + first, ring, wpos * sizeof *out);
+    int n = (int)fill;
+    *rate = ring_rate;
+    pthread_mutex_unlock(&mu);
+    return n;
+}
+
+void vis_meters(vis_meter_t *m)
+{
+    pthread_mutex_lock(&mu);
+    *m = met;
+    memset(&met, 0, sizeof met);
+    pthread_mutex_unlock(&mu);
+}
+
+unsigned vis_band_hz(int k)
+{
+    /* 1000 x 2^((k - 10) / 2), rounded; whole octaves exact (62.5 -> 63). */
+    int e = k - 10;
+    double f = 1000;
+    if (e & 1) {
+        f *= 1.41421356237309504880;
+        e--;
+    }
+    for (; e > 0; e -= 2)
+        f *= 2;
+    for (; e < 0; e += 2)
+        f /= 2;
+    return (unsigned)(f + 0.5);
+}
+
+static unsigned bitrev(unsigned x)
+{
+    unsigned r = 0;
+    for (int i = 0; i < VIS_LOG2N; i++) {
+        r = (r << 1) | (x & 1);
+        x >>= 1;
+    }
+    return r;
+}
+
+void vis_fft(int32_t *re, int32_t *im)
+{
+    vis_init();
+    for (unsigned i = 0; i < VIS_N; i++) {
+        unsigned j = bitrev(i);
+        if (j > i) {
+            int32_t t = re[i];
+            re[i] = re[j];
+            re[j] = t;
+            t = im[i];
+            im[i] = im[j];
+            im[j] = t;
+        }
+    }
+    for (unsigned len = 2; len <= VIS_N; len <<= 1) {
+        unsigned half = len / 2, step = VIS_N / len;
+        for (unsigned i = 0; i < VIS_N; i += len) {
+            for (unsigned k = 0; k < half; k++) {
+                int64_t c = cos_q15[k * step], s = sin_q15[k * step];   /* e^(-j 2 pi k / len) */
+                unsigned a = i + k, b = a + half;
+                int32_t tr = (int32_t)((re[b] * c + im[b] * s + (1 << 14)) >> 15);
+                int32_t ti = (int32_t)((im[b] * c - re[b] * s + (1 << 14)) >> 15);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+            }
+        }
+    }
+}
+
+int vis_db10(double p)
+{
+    if (p <= 0)
+        return -2000;
+    double d = 100 * LOG10_E * eq_ln(p);
+    if (d < -2000)
+        return -2000;
+    return (int)(d < 0 ? d - 0.5 : d + 0.5);
+}
+
+void vis_spectrum(const int16_t *x, unsigned rate, int db10[VIS_BANDS])
+{
+    static int32_t re[VIS_N], im[VIS_N];
+    vis_init();
+    for (int i = 0; i < VIS_N; i++) {
+        re[i] = (int32_t)(((int32_t)x[i] * hann_q15[i] + (1 << 14)) >> 15);
+        im[i] = 0;
+    }
+    vis_fft(re, im);
+    /* A full-scale sine (amplitude 32768): its power over the positive bins
+     * is A^2 / 4 x N x sum(w^2). */
+    double ref = 32768.0 * 32768.0 / 4 * VIS_N * hann_pow;
+    double df = rate ? (double)rate / VIS_N : 1;
+    for (int k = 0; k < VIS_BANDS; k++) {
+        double fc = vis_band_hz(k);
+        double lo = fc / 1.18920711500272106672, hi = fc * 1.18920711500272106672;   /* 2^(1/4) */
+        if (!rate || lo >= rate / 2.0) {
+            db10[k] = VIS_DB_NONE;
+            continue;
+        }
+        int b0 = (int)(lo / df) + 1, b1 = (int)(hi / df);
+        if (b1 >= VIS_N / 2)
+            b1 = VIS_N / 2 - 1;
+        if (b0 > b1) {                       /* narrower than a bin: the nearest */
+            b0 = b1 = (int)(fc / df + 0.5);
+            if (b0 < 1)
+                b0 = b1 = 1;
+        }
+        int64_t p = 0;               /* Parseval: at most 32768^2 x N^2 / 4 */
+        for (int b = b0; b <= b1; b++)
+            p += (int64_t)re[b] * re[b] + (int64_t)im[b] * im[b];
+        db10[k] = vis_db10((double)p / ref);
+    }
+}

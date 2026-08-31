@@ -58,6 +58,9 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Playlists | Lists > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
 | Genres, album artist | Library > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
 | Equalizer | Playback > Equalizer: 5-band PEQ (shelves, peaks), preamp, 6 presets + Custom; integer biquads, bit-exact when off (2026-12-13, not tried on the V1) |
+| AutoEQ import | Equalizer > AutoEQ: `ParametricEQ.txt` from `EQ/` on the card, fitted onto the 5 bands with a safe preamp (2026-12-13, host tests only, not tried on the V1) |
+| Crossfeed | Playback > Crossfeed: Off/Low/Medium/High, integer, bit-exact when off or mono (2026-12-13, host tests only, not tried on the V1) |
+| Spectrum, meters | Now Playing: real 20-band spectrum (integer FFT of what is played) and an L/R peak/RMS meters view (2026-12-13, host tests only, not tried on the V1) |
 | Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
 | Album covers | Now Playing > Show cover: `cover.jpg` from the album folder, own baseline JPEG decoder (2026-12-13, host tests only, not tried on the V1; progressive JPEG and embedded pictures not shown) |
 | Lyrics and covers fetcher | `fetch/v1fetch.py` on the computer: `.lrc` from LRCLIB, `cover.jpg` from the Cover Art Archive (2026-12-13, offline tests only, not run against the real services) |
@@ -88,8 +91,7 @@ card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:
 ## Not in the player
 
 Headphone-unplug pause is not done (`docs/hardware.md`: no signal found; the
-test was incomplete, so do not call it impossible). No visualiser, no
-filters.
+test was incomplete, so do not call it impossible). No filters.
 
 ## Commands
 

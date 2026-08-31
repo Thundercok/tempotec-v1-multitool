@@ -972,6 +972,8 @@ int main(int argc, char **argv)
         for (int i = 0; i < EQ_N_PRESETS - 1; i++)
             ui_action(ACT_PLAYPAUSE);         /* ... Warm, then Flat (no Custom yet) */
         check(strcmp(ui_setting_row(), "Preset: Flat") == 0, "presets come round to Flat");
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0, "AutoEQ row under Preset, nothing loaded");
 
         /* Preamp alone: -6 dB halves what reaches the output. */
         ui_action(ACT_NEXT);                  /* Preamp */
@@ -1008,7 +1010,7 @@ int main(int argc, char **argv)
         ui_action(ACT_PLAYPAUSE);
         ui_action(ACT_PREV);
         ui_action(ACT_PLAYPAUSE);             /* EQ page */
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             ui_action(ACT_NEXT);              /* Band 1 */
         check(strcmp(ui_setting_row(), "Band 1: Low 100 0.0") == 0, "Band 1 row: low shelf 100 Hz, 0 dB");
         ui_action(ACT_PLAYPAUSE);             /* edit: gain */
@@ -1032,8 +1034,8 @@ int main(int argc, char **argv)
                   ep.band[0].gain_hd == 6 && ep.band[0].q100 == 100 && ep.preamp_hd == -12,
               "band 1 saved: peak 125 Hz +3 dB Q 1");
         eq_params_t mine = ep;
-        ui_action(ACT_PREV);
-        ui_action(ACT_PREV);                  /* Preset */
+        for (int i = 0; i < 3; i++)
+            ui_action(ACT_PREV);              /* Preset */
         check(strcmp(ui_setting_row(), "Preset: Custom") == 0, "an edited band shows Custom");
 
         /* Preset row leaves Custom for Flat, and comes back to it after Warm. */
@@ -1046,6 +1048,7 @@ int main(int argc, char **argv)
               "after Warm the Preset row brings the Custom bands back");
 
         /* Preamp to 0 dB with +3 dB in band 1: the page warns. */
+        ui_action(ACT_NEXT);
         ui_action(ACT_NEXT);                  /* Preamp */
         ui_action(ACT_PLAYPAUSE);
         for (int i = 0; i < 12; i++)
@@ -1068,6 +1071,144 @@ int main(int argc, char **argv)
               "the switch turns it off and keeps the bands");
         ui_action(ACT_BACK);
         check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Back returns to the Equalizer row");
+        ui_action(ACT_BACK);
+    }
+
+    /* AutoEQ: Equalizer > AutoEQ lists ParametricEQ.txt files in EQ/ on the
+     * card and fits the picked one onto the five bands. The folder is made
+     * here and taken away after, so the library counts stay the same. */
+    {
+        eq_params_t ep;
+        char eqdir[1024], f1[1200], f2[1200];
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);                  /* Equalizer */
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_NEXT);
+        ui_action(ACT_NEXT);                  /* AutoEQ */
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "No profiles: -") == 0, "AutoEQ with no EQ folder: No profiles");
+        ui_draw();
+        shot(out, "58-autoeq-empty");
+        ui_action(ACT_PLAYPAUSE);             /* nothing to load */
+        check(strcmp(ui_setting_row(), "No profiles: -") == 0, "Play on No profiles does nothing");
+        ui_action(ACT_BACK);
+        check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0, "Back returns to the AutoEQ row");
+
+        snprintf(eqdir, sizeof eqdir, "%s/EQ", root);
+        mkdir(eqdir, 0755);
+        snprintf(f1, sizeof f1, "%s/Test Phones ParametricEQ.txt", eqdir);
+        snprintf(f2, sizeof f2, "%s/Bad.txt", eqdir);
+        FILE *pf = fopen(f1, "w");
+        fputs("Preamp: -6.4 dB\n"
+              "Filter 1: ON LSC Fc 105 Hz Gain 6.2 dB Q 0.70\n"
+              "Filter 2: ON PK Fc 160 Hz Gain -2.1 dB Q 0.52\n"
+              "Filter 3: ON PK Fc 900 Hz Gain 1.0 dB Q 1.10\n"
+              "Filter 4: ON PK Fc 2900 Hz Gain 3.1 dB Q 2.10\n"
+              "Filter 5: ON PK Fc 4300 Hz Gain -4.0 dB Q 3.80\n"
+              "Filter 6: ON PK Fc 6200 Hz Gain 1.5 dB Q 4.00\n"
+              "Filter 7: ON HSC Fc 10000 Hz Gain -2.0 dB Q 0.70\n", pf);
+        fclose(pf);
+        pf = fopen(f2, "w");
+        fputs("not a profile\n", pf);
+        fclose(pf);
+
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Bad: Load") == 0, "profiles sorted by name: Bad first");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_screen(), "settings") == 0 && strcmp(ui_setting_row(), "Bad: Load") == 0 &&
+                  eq_saved(&ep) == 0 && !ep.on,
+              "a file with no filters: refused, EQ left alone");
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "Test Phones: Load") == 0, "Test Phones (name without ParametricEQ)");
+        ui_draw();
+        shot(out, "59-autoeq-list");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "loaded: back on the AutoEQ row, its name shown");
+        check(eq_saved(&ep) == 0 && ep.on && ep.preamp_hd <= -13 && ep.band[0].type == EQ_LOW_SHELF &&
+                  ep.band[0].freq == 105 && ep.band[4].type == EQ_HIGH_SHELF && !eq_boosts(&ep, 44100) &&
+                  !eq_boosts(&ep, 96000),
+              "7 filters folded into 5 bands, saved, on, preamp leaves room");
+        ui_draw();
+        shot(out, "60-autoeq-loaded");
+        ui_action(ACT_PREV);
+        ui_action(ACT_PREV);
+        check(strcmp(ui_setting_row(), "Equalizer: On") == 0, "loading turned the EQ on");
+        for (int i = 0; i < 3; i++)
+            ui_action(ACT_NEXT);              /* Preamp */
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PLAYPAUSE);             /* keep: 0.5 dB lower */
+        ui_action(ACT_PREV);
+        check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0, "an edit after loading: no longer the profile");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Test Phones: Load") == 0, "the list opens on the last profile");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "loading it again brings its bands back");
+
+        unlink(f1);
+        unlink(f2);
+        rmdir(eqdir);
+        ui_init(root);
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_NEXT);
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "after a restart: AutoEQ Test Phones");
+        ui_action(ACT_PREV);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PLAYPAUSE);             /* the switch: off */
+        ui_action(ACT_NEXT);
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0 && eq_saved(&ep) == 0 && !ep.on,
+              "EQ off: the AutoEQ row no longer names it");
+        ui_action(ACT_BACK);
+        ui_action(ACT_BACK);
+    }
+
+    /* Crossfeed: Playback > Crossfeed (above Equalizer), Off by default. A
+     * left-only 100 Hz track: off, the right stays silent; High puts the
+     * left's level less 6 dB in the right. */
+    {
+        const char *xff = getenv("XF_FILE");
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PREV);                  /* Crossfeed */
+        check(strcmp(ui_setting_row(), "Crossfeed: Off") == 0, "Playback: Crossfeed row, Off by default");
+        if (xff) {
+            engine_play(xff);
+            sleep_ms(400);
+            audio_host_peak_ch(0);
+            audio_host_peak_ch(1);
+            sleep_ms(400);
+            int l0 = audio_host_peak_ch(0), r0 = audio_host_peak_ch(1);
+            check(l0 > 1000 && r0 == 0 && !engine_xf_active(), "crossfeed off: the right stays silent");
+            for (int i = 0; i < 3; i++)
+                ui_action(ACT_PLAYPAUSE);     /* Low, Medium, High */
+            check(strcmp(ui_setting_row(), "Crossfeed: High") == 0 && settings_load_int("crossfeed", 0) == 3,
+                  "Crossfeed High saved");
+            sleep_ms(300);
+            audio_host_peak_ch(0);
+            audio_host_peak_ch(1);
+            sleep_ms(400);
+            int l1 = audio_host_peak_ch(0), r1 = audio_host_peak_ch(1);
+            char what[160];
+            snprintf(what, sizeof what, "crossfeed High: right %d of left %d (about 0.5, -6 dB)", r1, l1);
+            check(engine_xf_active() && l1 > 1000 && r1 > 0.45 * l1 && r1 < 0.55 * l1, what);
+            ui_draw();
+            shot(out, "61-crossfeed");
+            ui_action(ACT_PLAYPAUSE);         /* Off */
+            sleep_ms(300);
+            audio_host_peak_ch(1);
+            sleep_ms(300);
+            check(audio_host_peak_ch(1) == 0 && !engine_xf_active() && settings_load_int("crossfeed", 1) == 0,
+                  "crossfeed back off: right silent again, bypassed");
+            engine_halt();
+            sleep_ms(300);
+        }
         ui_action(ACT_BACK);
     }
 
@@ -1280,11 +1421,53 @@ int main(int argc, char **argv)
         ui_draw();
         shot(out, "54-cover-bad");
     }
+    /* Meters, then the spectrum, on Sơn Tùng's 01 (a 550 Hz sine at 1/8 of
+     * full scale, turned down by the test's volume). */
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 3; i++)
-        ui_action(ACT_PREV);                  /* Show spectrum */
+        ui_action(ACT_PREV);                  /* Show meters */
     ui_action(ACT_PLAYPAUSE);
-    check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
+    check(settings_load_int("np_view", 0) == 3, "Show meters saved");
+    {
+        long vt = 3000000;
+        ui_mark(vt);
+        for (int i = 0; i < 4; i++) {
+            sleep_ms(150);
+            ui_tick(vt += 150);
+            ui_draw();
+        }
+        int pl = ui_meter_db10(0, 1), pr = ui_meter_db10(1, 1), rl = ui_meter_db10(0, 0);
+        char what[160];
+        snprintf(what, sizeof what, "meters: peak L %.1f R %.1f dBFS, RMS L %.1f (a sine: RMS 3 dB under its peak)",
+                 pl / 10.0, pr / 10.0, rl / 10.0);
+        check(pl > -600 && pl < -100 && abs(pl - pr) <= 2 && pl - rl >= 20 && pl - rl <= 40 &&
+                  !ui_meter_over(0) && !ui_meter_over(1),
+              what);
+        shot(out, "62-meters");
+        ui_action(ACT_PLAY_HOLD);
+        for (int i = 0; i < 3; i++)
+            ui_action(ACT_PREV);              /* Show spectrum */
+        ui_action(ACT_PLAYPAUSE);
+        check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
+        for (int i = 0; i < 4; i++) {
+            sleep_ms(150);
+            ui_tick(vt += 150);
+            ui_draw();
+        }
+        int best = 0;
+        for (int b = 1; b < 20; b++)
+            if (ui_spec_level(b) > ui_spec_level(best))
+                best = b;
+        snprintf(what, sizeof what, "spectrum: the 550 Hz sine tops band 8 (420-595 Hz): level %d, band 3 %d",
+                 ui_spec_level(8), ui_spec_level(3));
+        check(best == 8 && ui_spec_level(8) > 20 && ui_spec_level(3) < ui_spec_level(8) - 30, what);
+        shot(out, "63-spectrum-live");
+        engine_toggle_pause();
+        sleep_ms(100);
+        ui_tick(vt += 150);
+        ui_draw();
+        check(ui_spec_level(8) == 0 && ui_meter_db10(0, 1) <= -1000, "paused: bars and meters drop");
+    }
     engine_halt();
     sleep_ms(100);
 

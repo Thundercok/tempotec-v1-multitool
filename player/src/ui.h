@@ -44,6 +44,9 @@ int ui_menu_open(void);              /* 1 while the Play-hold menu shows (tests)
 int ui_favorites(void);              /* number of favourites (for tests) */
 int ui_queue_len(void);              /* tracks in the play queue (for tests) */
 const char *ui_lyric_now(void);     /* lyric line now shown, "" if none (tests) */
+int ui_spec_level(int band);         /* spectrum bar 0..100 as drawn (tests) */
+int ui_meter_db10(int ch, int peak);  /* meters: peak hold (1) or RMS (0), tenths of dBFS (tests) */
+int ui_meter_over(int ch);            /* OVER shown for the channel (tests) */
 void ui_index_wait(void);            /* waits for the card index and takes it (tests) */
 int ui_cover_wait(void);             /* waits for the cover of the track now; its COVER_ state (tests) */
 void ui_shutdown(void);              /* saves the resume position; call before exit */
