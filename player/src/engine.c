@@ -40,6 +40,9 @@ static int tail;                   /* paused, but still fading out */
 static int fade_cmd;               /* 1: fade in from here, -1: fade out */
 static int fade_pub = FADE_ONE;    /* fade_gain as of the last chunk (tests) */
 static unsigned long long tone_phase;
+static eq_params_t eq_par;         /* asked for by the UI */
+static unsigned eq_gen;            /* bumped by engine_set_eq */
+static int eq_pub;                 /* eq_active() as of the last chunk (tests) */
 
 /* Owned by the engine thread only. The next track is opened ahead of time so
  * the switch at the end of a track does not wait for the file. */
@@ -48,6 +51,9 @@ typedef struct { int track, album, has_track, has_album; } rg_t;
 static rg_t cur_rg, next_rg;       /* ReplayGain tags of the track and the next */
 static int fade_gain = FADE_ONE;   /* level now, Q16 */
 static int fade_target = FADE_ONE;
+static eq_t eq;                    /* filter state, designed for eq.rate */
+static eq_params_t eq_cur;         /* the parameters eq was designed from */
+static unsigned eq_seen;           /* eq_gen eq_cur came from */
 
 static rg_t rg_of(const char *path)
 {
@@ -209,6 +215,7 @@ static void *run(void *arg)
             unsigned long long at = (unsigned long long)-1;
             if (dec && r)
                 at = dec_seek(dec, ms * r / 1000);
+            eq_reset(&eq);                /* the old track's tail, not this */
             pthread_mutex_lock(&mu);
             if (at != (unsigned long long)-1)
                 pos_frames = at;
@@ -224,6 +231,7 @@ static void *run(void *arg)
             pthread_mutex_unlock(&mu);
 
             close_dec();
+            eq_reset(&eq);
             int ok = tone_mode ? 1 : dec_open(&dec, path) == 0;
             rg_t rg = {0, 0, 0, 0};
             if (ok && !tone_mode)
@@ -269,7 +277,16 @@ static void *run(void *arg)
             fade_cmd = 0;
         }
         int stopping = fading_req || (tail && st != ENG_PLAYING);
+        int eq_new = eq_gen != eq_seen;
+        if (eq_new) {
+            eq_cur = eq_par;
+            eq_seen = eq_gen;
+        }
         pthread_mutex_unlock(&mu);
+        /* EQ: designed again on a change, or for a track at another rate. */
+        unsigned eq_rate = tone_mode ? 44100 : dec ? dec_rate(dec) : 0;
+        if (eq_rate && (eq_new || eq_rate != eq.rate))
+            eq_setup(&eq, &eq_cur, eq_rate);
         /* DAC volume when available; samples stay untouched (full quality).
          * ReplayGain goes there too, in 0.5 dB steps. */
         int gain_hd = (gain >= 0 ? gain + 25 : gain - 25) / 50;
@@ -295,6 +312,7 @@ static void *run(void *arg)
                 out_buf[i * 2] = (int16_t)(v * vol / VOL_MAX);
                 out_buf[i * 2 + 1] = out_buf[i * 2];
             }
+            eq_process(&eq, out_buf, CHUNK);
             fade_ramp(out_buf, CHUNK, &fade_gain, fade_target, fstep);
             if (audio_open(44100, 2) != 0 || audio_write(out_buf, CHUNK) != 0) {
                 pthread_mutex_lock(&mu);
@@ -308,6 +326,7 @@ static void *run(void *arg)
             if (fade_gain == 0 && fade_target == 0)
                 tail = 0;
             fade_pub = fade_gain;
+            eq_pub = eq_active(&eq);
             pthread_mutex_unlock(&mu);
             continue;
         }
@@ -361,6 +380,9 @@ static void *run(void *arg)
             }
         }
 
+        /* EQ after volume and balance, before the fade: a full-scale track
+         * at full volume is where its preamp has to leave room. */
+        eq_process(&eq, out_buf, (unsigned)n);
         fade_ramp(out_buf, (unsigned)n, &fade_gain, fade_target, fstep);
         if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
             close_dec();
@@ -376,6 +398,7 @@ static void *run(void *arg)
         if (fade_gain == 0 && fade_target == 0)
             tail = 0;
         fade_pub = fade_gain;
+        eq_pub = eq_active(&eq);
         pthread_mutex_unlock(&mu);
     }
     close_dec();
@@ -388,6 +411,7 @@ int engine_start(int v)
 {
     tone_mode = getenv("PLAYER_TONE") != NULL;
     audio_init();
+    eq_init(&eq);
     pthread_mutex_lock(&mu);
     volume = v < 0 ? 0 : (v > VOL_MAX ? VOL_MAX : v);
     quit = 0;
@@ -586,4 +610,21 @@ int engine_fading_out(void)
     int t = tail;
     pthread_mutex_unlock(&mu);
     return t;
+}
+
+void engine_set_eq(const eq_params_t *p)
+{
+    pthread_mutex_lock(&mu);
+    eq_par = *p;
+    eq_clamp(&eq_par);
+    eq_gen++;
+    pthread_mutex_unlock(&mu);
+}
+
+int engine_eq_active(void)
+{
+    pthread_mutex_lock(&mu);
+    int a = eq_pub;
+    pthread_mutex_unlock(&mu);
+    return a;
 }
