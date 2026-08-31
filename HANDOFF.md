@@ -46,6 +46,10 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | USB storage | Settings: card to the computer; back by itself on eject (not tried on the V1) |
 | Auto power off | Playback: Off/10-60 min idle, not while charging (tried on the V1 2026-12-10) |
 | Stop if no key | Playback: Off/1-4 h (default 2 h) of playing with no key, then power off; not while charging (2026-12-13, not tried on the V1) |
+| Sleep timer end | Playback: At sleep end Power off (default) or Pause; 30 s warning, any key cancels (2026-12-13, not tried on the V1) |
+| Next folder | Playback: Off/On; at a folder's end (repeat off) the next folder with music, gapless (2026-12-13, not tried on the V1) |
+| A-B repeat | Now Playing > Play hold; cleared on a new track (2026-12-13, not tried on the V1) |
+| Max volume | Playback: Off/-6 to -24 dB (2026-12-13, not tried on the V1) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
 card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:
