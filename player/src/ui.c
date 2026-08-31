@@ -2296,8 +2296,24 @@ static void usb_tick(long now_ms)
         run_tool(tool, "off --detached");
         usb_state = USB_OFF;
         mode = MODE_HOME;
-        snprintf(dir, sizeof dir, "%s", root);
-        reload(NULL);
+        {
+            /* Stay in the folder the Library was in, or the nearest one
+             * left of it (the computer may have moved or deleted it). */
+            char keep[256] = "";
+            if (nents > 0)
+                snprintf(keep, sizeof keep, "%s", ents[cursor].name);
+            struct stat st;
+            while (strcmp(dir, root) != 0 &&
+                   (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))) {
+                char *slash = strrchr(dir, '/');
+                if (!slash || (size_t)(slash - dir) < strlen(root))
+                    snprintf(dir, sizeof dir, "%s", root);
+                else
+                    *slash = '\0';
+                keep[0] = '\0';
+            }
+            reload(keep[0] ? keep : NULL);
+        }
         index_start(root);     /* read what changed */
         home_cursor = resume_path[0] ? 0 : 1;
         dirty = 1;
