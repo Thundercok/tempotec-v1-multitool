@@ -30,7 +30,7 @@
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC } mode_t_;
-typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
+typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
 #define BAR_H 20     /* count bar under header */
@@ -183,6 +183,38 @@ static int opt_maxvol;
 static const char *const maxvol_names[] = {"Off", "-6 dB", "-12 dB", "-18 dB", "-24 dB"};
 #define N_MAXVOL 5
 #define AB_MIN_MS 1000
+
+/* Fade on play, pause, resume and a skip (a skip fades out 0.3 s at most). */
+static int opt_fade;
+static const char *const fade_names[] = {"Off", "0.3 s", "0.6 s", "1 s", "2 s"};
+static const int fade_ms_of[] = {0, 300, 600, 1000, 2000};
+#define N_FADE 5
+
+/* Balance, half-dB (engine_set_balance). Play on its row edits it with
+ * Next and Prev; Play or Back keeps it. */
+static int bal_edit;
+
+/* Volume at power on: 0 keeps the last one, else a fixed volume step. */
+static int opt_bootvol;
+static const char *const bootvol_names[] = {"Last used", "-12 dB", "-18 dB",
+                                            "-24 dB", "-30 dB", "-36 dB"};
+static const int bootvol_step[] = {0, 16, 14, 12, 10, 8};
+#define N_BOOTVOL 6
+
+/* Buttons: in Now Playing each of the five keys can do another key's job.
+ * key_map[physical] = job, both in key_acts order. Menus and lists keep the
+ * printed keys, so a bad mapping can always be undone. */
+#define N_KEYS 5
+static const action_t key_acts[N_KEYS] = {ACT_PLAYPAUSE, ACT_PREV, ACT_NEXT,
+                                          ACT_VOL_UP, ACT_VOL_DOWN};
+static const char *const key_job_names[N_KEYS] = {"Play/Pause", "Previous", "Next",
+                                                  "Volume +", "Volume -"};
+static const char *const key_row_names[N_KEYS] = {"Play key", "Prev key", "Next key",
+                                                  "Vol + key", "Vol - key"};
+static const char *const key_setting[N_KEYS] = {"key_play", "key_prev", "key_next",
+                                                "key_volup", "key_voldown"};
+static int key_map[N_KEYS] = {0, 1, 2, 3, 4};
+#define KEYS_ROW_IN_SETTINGS 4
 
 /* A-B repeat in the current track (ms); -1: not set. Cleared on a new track. */
 static long long ab_a = -1, ab_b = -1;
@@ -929,6 +961,37 @@ static void save_position(void)
 static int vol_cap(void)
 {
     return VOL_MAX - 2 * opt_maxvol;
+}
+
+/* "Center", or which side is turned down and by how much. */
+static void balance_text(char *out, unsigned size, int hd)
+{
+    int a = hd < 0 ? -hd : hd;
+    if (!hd)
+        snprintf(out, size, "Center");
+    else
+        snprintf(out, size, "%c -%d.%d dB", hd > 0 ? 'L' : 'R', a / 2, a % 2 ? 5 : 0);
+}
+
+static int keys_custom(void)
+{
+    for (int i = 0; i < N_KEYS; i++)
+        if (key_map[i] != i)
+            return 1;
+    return 0;
+}
+
+/* The job of the key that sent `a` (Buttons page). ACT_NONE: drop it (a
+ * repeat of a held key that now plays or pauses). */
+static action_t remap_key(action_t a)
+{
+    for (int i = 0; i < N_KEYS; i++) {
+        if (key_acts[i] == a) {
+            action_t job = key_acts[key_map[i]];
+            return job == ACT_PLAYPAUSE && key_repeats > 0 ? ACT_NONE : job;
+        }
+    }
+    return a;
 }
 
 static void set_volume(int delta)
@@ -1926,7 +1989,7 @@ static void open_tile(int t)
     case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
     case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
-    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = 0; break;
+    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = 0; break;
     case 11: open_dac(); return;
     case 12: usb_begin(); return;
     case 13:
@@ -1934,7 +1997,7 @@ static void open_tile(int t)
         wifi_open();
         mode = MODE_WIFI;
         break;
-    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = 0; break;
+    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = 0; break;
     }
     dirty = 1;
 }
@@ -2544,12 +2607,15 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-#define N_PLAYBACK_ROWS 10
+#define N_PLAYBACK_ROWS 13
+#define ROW_FADE 9
+#define ROW_BALANCE 10
+#define ROW_BOOTVOL 11
 #define SET_VIS 7          /* rows on screen; more scroll */
 
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS : 7;
+    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS : page == PAGE_KEYS ? N_KEYS + 1 : 8;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2607,10 +2673,35 @@ static void set_change(void)
                 settings_save_volume(vol_cap());
             }
             break;
+        case ROW_FADE:
+            opt_fade = (opt_fade + 1) % N_FADE;
+            settings_save_int("fade", opt_fade);
+            engine_set_fade(fade_ms_of[opt_fade]);
+            break;
+        case ROW_BALANCE:
+            bal_edit = !bal_edit;
+            if (!bal_edit)
+                settings_save_int("balance", engine_balance());
+            break;
+        case ROW_BOOTVOL:
+            opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
+            settings_save_int("bootvol", opt_bootvol);
+            break;
         default:
             opt_resume = !opt_resume;
             settings_save_int("resume", opt_resume);
             break;
+        }
+    } else if (page == PAGE_KEYS) {
+        if (set_cursor < N_KEYS) {
+            key_map[set_cursor] = (key_map[set_cursor] + 1) % N_KEYS;
+            settings_save_int(key_setting[set_cursor], key_map[set_cursor]);
+        } else {
+            for (int i = 0; i < N_KEYS; i++) {
+                key_map[i] = i;
+                settings_save_int(key_setting[i], i);
+            }
+            show_toast("Keys back to default");
         }
     } else if (set_cursor <= 1) {
         if (set_cursor == 0) {
@@ -2628,13 +2719,34 @@ static void set_change(void)
         wifi_back = MODE_SETTINGS;
         wifi_open();
         mode = MODE_WIFI;
+    } else if (set_cursor == KEYS_ROW_IN_SETTINGS) {
+        page = PAGE_KEYS;
+        set_cursor = set_top = 0;
     }
+    dirty = 1;
+}
+
+/* Balance edit: Next moves the sound right (the left goes down), Prev left. */
+static void balance_step(int d)
+{
+    int b = engine_balance() + d;
+    engine_set_balance(b);
     dirty = 1;
 }
 
 static void settings_action(action_t a)
 {
     int n = set_count();
+    if (bal_edit) {
+        if (a == ACT_NEXT || a == ACT_PREV) {
+            balance_step(a == ACT_NEXT ? 1 : -1);
+        } else if (a == ACT_PLAYPAUSE || a == ACT_BACK) {
+            bal_edit = 0;
+            settings_save_int("balance", engine_balance());
+            dirty = 1;
+        }
+        return;
+    }
     switch (a) {
     case ACT_NEXT:
         set_cursor = (set_cursor + 1) % n;
@@ -2648,7 +2760,13 @@ static void settings_action(action_t a)
         set_change();
         break;
     case ACT_BACK:
-        mode = MODE_HOME;
+        if (page == PAGE_KEYS) {
+            page = PAGE_SETTINGS;
+            set_cursor = KEYS_ROW_IN_SETTINGS;
+            set_top = 0;
+        } else {
+            mode = MODE_HOME;
+        }
         dirty = 1;
         break;
     default:
@@ -2952,6 +3070,21 @@ void ui_init(const char *r)
     opt_maxvol = settings_load_int("maxvol", 0);
     if (opt_maxvol < 0 || opt_maxvol >= N_MAXVOL)
         opt_maxvol = 0;
+    opt_fade = settings_load_int("fade", 0);
+    if (opt_fade < 0 || opt_fade >= N_FADE)
+        opt_fade = 0;
+    engine_set_fade(fade_ms_of[opt_fade]);
+    engine_set_balance(settings_load_int("balance", 0));
+    opt_bootvol = settings_load_int("bootvol", 0);
+    if (opt_bootvol < 0 || opt_bootvol >= N_BOOTVOL)
+        opt_bootvol = 0;
+    if (opt_bootvol)
+        engine_set_volume(bootvol_step[opt_bootvol]);
+    for (int i = 0; i < N_KEYS; i++) {
+        key_map[i] = settings_load_int(key_setting[i], i);
+        if (key_map[i] < 0 || key_map[i] >= N_KEYS)
+            key_map[i] = i;
+    }
     if (engine_volume() > vol_cap())
         engine_set_volume(vol_cap());     /* a saved volume above the cap */
     opt_timeout = settings_load_int("timeout", 1);
@@ -3217,6 +3350,11 @@ static void ui_action_(action_t a)
     }
     if (a == ACT_POWER)
         a = ACT_BACK;
+    if (mode == MODE_NOW && !menu_on) {
+        a = remap_key(a);
+        if (a == ACT_NONE)
+            return;
+    }
     /* Volume works on every screen; in USB DAC mode routes directly to dual
      * CS43131 lockstep hardware passthrough attenuation (2.0 dB / 4-step detent). */
     if (a == ACT_VOL_UP || a == ACT_VOL_DOWN) {
@@ -4614,7 +4752,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     if (page == PAGE_PLAYBACK) {
         static const char *const l[] = {"Shuffle", "Repeat", "Next folder", "Sleep timer",
                                         "At sleep end", "Auto power off", "Stop if no key",
-                                        "ReplayGain", "Max volume", "Resume position"};
+                                        "ReplayGain", "Max volume", "Fade",
+                                        "Balance", "Volume at start", "Resume position"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -4639,8 +4778,30 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             snprintf(val, size, "%s", rg_names[opt_rg]);
         else if (i == 8)
             snprintf(val, size, "%s", maxvol_names[opt_maxvol]);
+        else if (i == ROW_FADE)
+            snprintf(val, size, "%s", fade_names[opt_fade]);
+        else if (i == ROW_BALANCE) {
+            char b[24];
+            balance_text(b, sizeof b, engine_balance());
+            if (bal_edit)
+                snprintf(val, size, "< %s >", b);
+            else
+                snprintf(val, size, "%s", b);
+        } else if (i == ROW_BOOTVOL)
+            snprintf(val, size, "%s", bootvol_names[opt_bootvol]);
         else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
+    } else if (page == PAGE_KEYS) {
+        if (i < N_KEYS) {
+            *label = key_row_names[i];
+            snprintf(val, size, "%s", key_job_names[key_map[i]]);
+        } else {
+            *label = "Reset keys";
+            int same = 1;
+            for (int k = 0; k < N_KEYS; k++)
+                same &= key_map[k] == k;
+            snprintf(val, size, "%s", same ? "Default" : "Reset");
+        }
     } else if (i <= 1) {
         static const char *const l[] = {"Screen timeout", "Brightness"};
         *label = l[i];
@@ -4654,11 +4815,14 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     } else if (i == 3) {
         *label = "Wi-Fi";
         wifi_link_label(val, size);
+    } else if (i == KEYS_ROW_IN_SETTINGS) {
+        *label = "Buttons";
+        snprintf(val, size, "%s", keys_custom() ? "Custom" : "Default");
     } else {
         static const char *const l[] = {"Battery", "Card", "Build"};
-        *label = l[i - 4];
+        *label = l[i - 5];
         *editable = 0;
-        switch (i - 4) {
+        switch (i - 5) {
         case 0:
             if (batt_pct >= 0)
                 snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
@@ -4674,7 +4838,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
-    draw_header(page == PAGE_PLAYBACK ? "PLAYBACK" : "SETTINGS");
+    draw_header(page == PAGE_PLAYBACK ? "PLAYBACK" : page == PAGE_KEYS ? "BUTTONS" : "SETTINGS");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
@@ -4722,7 +4886,11 @@ static void draw_settings(void)
     }
     if (page == PAGE_PLAYBACK)
         text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
-                 "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 212);
+                 bal_edit ? "NEXT / PREV MOVE IT, PLAY KEEPS IT"
+                          : "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 212);
+    else if (page == PAGE_KEYS)
+        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
+                 "NOW PLAYING ONLY. MENUS KEEP THE KEYS", C_DIM, 212);
     if (mini_on())
         draw_mini();
 }

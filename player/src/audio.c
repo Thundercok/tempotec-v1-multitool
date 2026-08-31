@@ -20,6 +20,7 @@ static const char *const names[] = {"default", "hw:0,0"};
 static snd_ctl_t *ctl;
 static int hw_vol = -1;             /* last volume step written, -1 none */
 static int hw_gain;                 /* the ReplayGain it was written with */
+static int hw_bal;                  /* the balance it was written with */
 
 static int ctl_set(const char *name, long v)
 {
@@ -46,23 +47,29 @@ void audio_init(void)
     hw_vol = -1;
 }
 
-/* Step 0 mutes; steps 1..max go from -3*(max-1) dB up to 0 dB in 3 dB steps. */
-int audio_set_volume(int step, int max, int gain_hd)
+static long clamp_att(long a)
+{
+    return a < 0 ? 0 : a > 255 ? 255 : a;
+}
+
+/* Step 0 mutes; steps 1..max go from -3*(max-1) dB up to 0 dB in 3 dB steps.
+ * Balance turns the other side down: bal_hd > 0 lowers the left. */
+int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
 {
     if (!ctl)
         return 0;
-    if (step == hw_vol && gain_hd == hw_gain)
+    if (step == hw_vol && gain_hd == hw_gain && bal_hd == hw_bal)
         return 1;
     long att = step <= 0 ? 255 : (long)(max - step) * 6 - gain_hd;
-    if (att < 0)
-        att = 0;
-    if (att > 255)
-        att = 255;
-    if (ctl_set("Left Playback Volume", att) != 0 || ctl_set("Right Playback Volume", att) != 0)
+    att = clamp_att(att);
+    long al = clamp_att(att + (bal_hd > 0 ? bal_hd : 0));
+    long ar = clamp_att(att + (bal_hd < 0 ? -bal_hd : 0));
+    if (ctl_set("Left Playback Volume", al) != 0 || ctl_set("Right Playback Volume", ar) != 0)
         return 0;
     ctl_set("Mute Output", step <= 0);
     hw_vol = step;
     hw_gain = gain_hd;
+    hw_bal = bal_hd;
     return 1;
 }
 
@@ -150,11 +157,12 @@ void audio_close(void) { cur_rate = 0; }
 
 void audio_init(void) {}
 
-int audio_set_volume(int step, int max, int gain_hd)
+int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
 {
     (void)step;
     (void)max;
     (void)gain_hd;
+    (void)bal_hd;
     return 0;   /* host: the engine scales the samples */
 }
 

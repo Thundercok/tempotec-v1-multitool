@@ -15,6 +15,38 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13 (3): fade, balance, volume at start, buttons
+
+Items 2, 4 and 14 of `docs/ux-gaps.md`.
+
+- Playback > Fade: Off (default), 0.3, 0.6, 1, 2 s. Play, resume and a new
+  track fade in; pause fades out (the screen says PAUSED at once, the sound
+  runs out over the fade). A skip or a stop fades out at most 0.3 s, so the
+  keys do not feel slow. Gapless track changes are not faded. The fade is on
+  the samples (squared ramp, Q16 integer), so the DAC volume path is
+  untouched; at full level the samples are not touched at all.
+- Playback > Balance: Play edits it, Next / Prev move it 0.5 dB a step,
+  up to 10 dB either way, Play or Back keeps it. "L -1.5 dB" means the left
+  is 1.5 dB down. On the V1 it goes to the separate "Left/Right Playback
+  Volume" controls (attenuation per side, from `audio.c`; the split is not
+  tried); on the host the samples are scaled per side.
+- Playback > Volume at start: Last used (default), -12, -18, -24, -30,
+  -36 dB. A fixed one is set at every start (still under Max volume).
+- Settings > Buttons: each of Play, Prev, Next, Vol+ and Vol- can do any of
+  those five jobs, plus Reset keys. Only in Now Playing (and with the
+  screen off when key lock is off); menus and lists keep the printed keys,
+  so a bad mapping can always be undone. A held key mapped to Play/Pause
+  does not toggle on its repeats. Play hold still opens the menu.
+- Playback now has 13 rows; Settings has 8 (Battery, Card and Build moved
+  down one).
+- Host tests (2026-12-13): UI render 179 checks pass (3 runs), tags 11,
+  decode 2, ELF 4, drivers OK. Screens `40-fade`, `41-balance-edit`,
+  `42-buttons`. The device sources pass a syntax check against stub ALSA
+  headers only.
+- **Not tried on the V1 yet** (same sysroot blocker). To check there: no
+  click at the end of a pause fade; balance really changes one side; the
+  CPU cost of the fade loop on MIPS.
+
 ## 2026-12-13 (2): sleep power off, next folder, A-B repeat, max volume
 
 First four small items of `docs/ux-gaps.md` (HiBy and Sonix have them).
