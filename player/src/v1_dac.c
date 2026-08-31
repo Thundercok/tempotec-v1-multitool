@@ -333,6 +333,9 @@ void v1_uac2_init(v1_uac2_state_t *st)
     st->hw_vol_steps = V1_UAC2_VOL_DEFAULT_STEPS;
     st->passthrough_vol = 1;
     st->host_connected = 0;
+    st->simulated = 1;
+    st->hw_i2c_applied = 0;
+    st->gadget_bound = 0;
     st->packet_count = 0;
     st->xrun_count = 0;
 
@@ -352,6 +355,9 @@ int v1_uac2_set_mode(v1_uac2_state_t *st, int enable_stream, int allow_raw_write
     if (!enable_stream) {
         st->mode = V1_UAC2_OFF;
         st->host_connected = 0;
+        st->hw_i2c_applied = 0;
+        st->gadget_bound = 0;
+        st->simulated = 1;
         st->async_feedback_q16 = v1_uac2_calc_async_feedback(st->sample_rate_hz);
         return 0;
     }
@@ -370,7 +376,15 @@ int v1_uac2_set_mode(v1_uac2_state_t *st, int enable_stream, int allow_raw_write
     v1_uac2_build_volume_ops(st->hw_vol_steps, vol_ops);
     (void)dac_apply_dual_ops(vol_ops, 2u, allow_raw_write);
 
-    st->host_connected = 1;
+#ifdef PLAYER_DEVICE
+    st->hw_i2c_applied = allow_raw_write ? 1 : 0;
+#else
+    st->hw_i2c_applied = 0;
+#endif
+    /* No configfs uac_sa gadget or ALSA capture pump is bound here yet. */
+    st->gadget_bound = 0;
+    st->host_connected = st->gadget_bound ? 1 : 0;
+    st->simulated = (st->gadget_bound && st->hw_i2c_applied) ? 0 : 1;
     st->mode = (st->hw_vol_steps >= V1_UAC2_VOL_MAX_STEPS)
              ? V1_UAC2_MUTED : V1_UAC2_STREAMING;
     st->async_feedback_q16 = v1_uac2_calc_async_feedback(st->sample_rate_hz);

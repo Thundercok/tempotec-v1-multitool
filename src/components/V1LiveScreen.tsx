@@ -94,9 +94,10 @@ function resolveChassisLed(status: SimStatus | null): ChassisLedState {
     };
   }
   if (status.dac_mode === 2) {
+    const sim = status.dac_simulated !== 0;
     return {
       active: true,
-      label: `UAC2 · ${formatPcmRateLabel(status.dac_rate ?? 44100, true)}`,
+      label: `${sim ? 'DAC SIM' : 'UAC2'} · ${formatPcmRateLabel(status.dac_rate ?? 44100, true)}`,
       coreColor: '#FFD400',
       haloColor: 'rgba(255, 212, 0, 0.72)',
     };
@@ -498,6 +499,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const dacStreaming = status?.dac_mode === 2;
   const dacMuted = status?.dac_mode === 3;
   const dacLive = dacStreaming || dacMuted;
+  const dacSimulated = status?.dac_simulated !== 0;
+  const dacHwI2c = Boolean(status?.dac_hw_i2c);
+  const dacRealStream = dacStreaming && !dacSimulated;
   const dacRate = status?.dac_rate ?? 44100;
   const serverDacVolSteps = status?.dac_vol_steps ?? 48;
   const dacVolSteps = dragVolSteps ?? serverDacVolSteps;
@@ -523,7 +527,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
     status?.screen === 'cue' ||
     status?.screen === 'autoeq';
   const usbBus = resolveUsbGadgetBusState(status);
-  const dacAudioActive = Boolean(status?.running && !usbActive && (status?.state === 1 || dacStreaming));
+  const dacAudioActive = Boolean(status?.running && !usbActive && (status?.state === 1 || dacRealStream));
   const isCharging = Boolean(status?.charging);
   const battPct = status?.batt_pct ?? 84;
   const goldHighlight = Boolean(
@@ -551,9 +555,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
     void sendDac({ volSteps: nextSteps });
   };
 
-  const spectrumEngineState = dacStreaming ? 1 : (status?.state ?? 0);
-  const spectrumRateHz = dacLive ? dacRate : (status?.rate ?? 44100);
-  const spectrumVolume = dacLive
+  const spectrumEngineState = dacRealStream ? 1 : (status?.state ?? 0);
+  const spectrumRateHz = dacRealStream ? dacRate : (status?.rate ?? 44100);
+  const spectrumVolume = dacRealStream
     ? Math.max(1, Math.round(((192 - dacVolSteps) / 192) * 20))
     : (status?.vol ?? 12);
 
@@ -1061,9 +1065,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
             <AudioSpectrumCanvas
               engineState={spectrumEngineState}
               volume={spectrumVolume}
-              elapsedMs={dacLive ? dacPackets * 12 : (status?.elapsed ?? 0)}
+              elapsedMs={dacRealStream ? dacPackets * 12 : (status?.elapsed ?? 0)}
               sampleRateHz={spectrumRateHz}
-              dacActive={dacStreaming}
+              dacActive={dacRealStream}
             />
           </div>
         </div>
@@ -1139,7 +1143,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                 {usbActive
                   ? `USB Mass Storage (${usbRo ? 'RO' : 'RW'})`
                   : dacLive
-                    ? `${dacMuted ? 'UAC2 Muted' : 'UAC2 Async'} · ${formatAttenDb(dacVolSteps)}`
+                    ? `${dacSimulated ? (dacMuted ? 'DAC Sim Muted' : 'DAC Simulated') : (dacMuted ? 'UAC2 Muted' : 'UAC2 Async')} · ${formatAttenDb(dacVolSteps)}`
                     : `${formatEngineState(status?.state)} · ${status?.vol ?? 0}/20`}
               </dd>
             </div>
@@ -1328,7 +1332,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     aria-hidden="true"
                   />
                   <h4 className="text-xs font-bold uppercase tracking-[0.08em] text-white truncate">
-                    USB DAC · UAC2
+                    {dacSimulated ? 'USB DAC · Simulated' : 'USB DAC · UAC2'}
                   </h4>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1351,12 +1355,14 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                         : 'border-[#FFD400]/55 bg-[#0C152B] hover:bg-[#132245] text-white hover:border-[#FFD400]'
                     }`}
                   >
-                    {dacStreaming ? 'UAC2 LIVE' : dacMuted ? 'MUTED' : 'Start UAC2'}
+                    {dacSimulated
+                      ? (dacStreaming ? 'SIM ACTIVE' : dacMuted ? 'SIM MUTED' : 'Sim UAC2')
+                      : (dacStreaming ? 'UAC2 LIVE' : dacMuted ? 'MUTED' : 'Start UAC2')}
                   </button>
                 </div>
               </div>
 
-            {/* Live UAC2 Async Isochronous Telemetry */}
+            {/* UAC2 Telemetry (explicitly labeled when dry-run/simulated) */}
             <div
               className={`p-3 rounded-lg border space-y-2 transition-all ${
                 dacLive
@@ -1376,6 +1382,14 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   32-bit · {formatPcmRateLabel(dacRate)}
                 </span>
               </div>
+              {dacSimulated && (
+                <div
+                  data-testid="uac2-sim-notice"
+                  className="text-[10px] font-code text-[#FBBF24] bg-[#171203] border border-[#FFD400]/30 rounded px-2 py-1"
+                >
+                  Simulated dry-run: no uac_sa gadget bound; {dacHwI2c ? 'raw I2C armed' : 'CS43131 I2C read-only'}.
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px] font-code text-[#94A3B8]">
                 <span data-testid="uac2-async-fb">
                   Async FB {formatAsyncFeedback(dacFbQ16)} samp/µF
@@ -1784,11 +1798,11 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     {usbActive
                       ? 'Suspended (MSC)'
                       : dacStreaming
-                        ? `UAC2 · ${formatPcmRateLabel(dacRate, true)}`
+                        ? `${dacSimulated ? 'DAC Sim' : 'UAC2'} · ${formatPcmRateLabel(dacRate, true)}`
                         : dacMuted
-                          ? 'UAC2 · Muted'
+                          ? (dacSimulated ? 'DAC Sim · Muted' : 'UAC2 · Muted')
                           : dacScreenActive
-                            ? 'USB DAC · Standby'
+                            ? (dacSimulated ? 'USB DAC · Dry-run' : 'USB DAC · Standby')
                             : dacAudioActive
                               ? 'Streaming'
                               : 'Idle'}

@@ -208,7 +208,12 @@ describe('workbench utilities', () => {
     assert.equal(msc.mode, 'msc');
     assert.equal(msc.label, 'MSC · V1 U-DISK (RO)');
 
-    const uac = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000 });
+    const uacSim = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000, dac_simulated: 1 });
+    assert.equal(uacSim.mode, 'uac2');
+    assert.equal(uacSim.label, 'DAC SIM · 384k');
+    assert.match(uacSim.detail, /Simulated dry-run/);
+
+    const uac = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000, dac_simulated: 0 });
     assert.equal(uac.mode, 'uac2');
     assert.equal(uac.label, 'UAC2 · 384k');
 

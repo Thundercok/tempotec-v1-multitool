@@ -1576,10 +1576,45 @@ int main(int argc, char **argv)
         check(strcmp(ui_screen(), "siggen") == 0, "SigGen screen opens");
         check(ui_siggen_config(3, 1000u, 1, 2) == 0 && ui_siggen_burst() == 0,
               "SigGen emits 20Hz-20kHz inverted-phase stereo sweep burst");
+        check(ui_siggen_config(0, 1000u, 0, 1) == 0 && ui_siggen_start() == 0 && ui_siggen_running() == 1,
+              "SigGen continuous output starts on background thread");
+        {
+            struct timespec ts = { 0, 70000000L }; /* 70 ms (~3 chunks at 48 kHz) */
+            nanosleep(&ts, NULL);
+        }
+        check(ui_siggen_config(1, 440u, 2, 2) == 0 && ui_siggen_running() == 1,
+              "SigGen accepts live parameter updates while streaming");
+        {
+            int sw = -1, sinv = -1, slvl = -1;
+            unsigned sf = 0, stx = 0, sfr = 0;
+            ui_siggen_status(&sw, &sf, &sinv, &slvl, &stx, &sfr);
+            check(sw == 1 && sf == 440u && sinv == 2 && slvl == 2 && sfr > 0 && audio_host_peak() > 1000,
+                  "SigGen continuous stream emits real PCM frames");
+        }
         ui_draw();
         shot(out, "66-siggen");
         ui_action(ACT_BACK);
-        check(strcmp(ui_screen(), "home") == 0, "Back leaves SigGen to Home");
+        check(ui_siggen_running() == 0 && strcmp(ui_screen(), "home") == 0,
+              "Back stops continuous SigGen and returns to Home");
+
+        /* USB DAC simulated/dry-run honest state */
+        ui_dac_open();
+        check(strcmp(ui_screen(), "dac") == 0, "USB DAC screen opens");
+        {
+            v1_uac2_state_t dst;
+            v1_dac_probe_t dpr;
+            check(ui_dac_set_streaming(1) == 0, "USB DAC enters dry-run state cleanly");
+            ui_dac_get_state(&dst);
+            ui_dac_get_probe(&dpr);
+            check(dst.simulated == 1 && dst.hw_i2c_applied == 0 &&
+                  dst.gadget_bound == 0 && dst.host_connected == 0 &&
+                  dpr.simulated == 1,
+                  "USB DAC explicitly marks host/unbound state as simulated dry-run");
+            ui_draw();
+            check(ui_dac_set_streaming(0) == 0, "USB DAC returns to standby");
+        }
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "home") == 0, "Back leaves USB DAC to Home");
 
         ui_vault_open();
         check(strcmp(ui_screen(), "vault") == 0, "2FA Vault screen opens");

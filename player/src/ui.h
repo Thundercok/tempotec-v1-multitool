@@ -25,6 +25,7 @@ int ui_dac_set_hw_vol(int steps);    /* sets dual CS43131 HW passthrough attenua
 int ui_dac_set_filter(int filter);   /* sets CS43131 filter (0 Fast, 1 Slow, 2 NOS) */
 int ui_dac_set_gain(int high_gain);  /* sets CS43131 HP gain (0 Low 1.0V, 1 High 2.0V) */
 void ui_dac_get_state(v1_uac2_state_t *out); /* copies current UAC2 state */
+void ui_dac_get_probe(v1_dac_probe_t *out);  /* copies dual CS43131 I2C probe state */
 void ui_usb_open(void);              /* starts USB mass storage (v1-usbdisk on) */
 void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
@@ -61,6 +62,9 @@ void ui_ir_status(int *preset_idx, unsigned *rate_hz,
 /* Audio Lab Signal & Sweep Generator (Tools > SigGen) */
 void ui_siggen_open(void);
 int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx);
+int ui_siggen_start(void);
+void ui_siggen_stop(void);
+int ui_siggen_running(void);
 int ui_siggen_burst(void);
 void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
                       int *level_idx, unsigned *tx_count, unsigned *last_frames);

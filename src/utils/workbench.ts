@@ -113,6 +113,10 @@ export interface SimStatus {
   dac_packets?: number;
   dac_clk_reg?: number;
   dac_sig_reg?: number;
+  dac_simulated?: number;
+  dac_hw_i2c?: number;
+  dac_probe_ok?: number;
+  dac_probe_sim?: number;
   usb_state?: number;
   usb_ro?: number;
   accent?: number;
@@ -128,6 +132,8 @@ export interface SimStatus {
   sig_invert?: number;
   sig_level?: number;
   sig_tx_count?: number;
+  sig_running?: number;
+  sig_last_frames?: number;
   vault_idx?: number;
   vault_count?: number;
   vault_from_card?: number;
@@ -427,7 +433,7 @@ export interface UsbGadgetBusState {
 export function resolveUsbGadgetBusState(
   status: Pick<
     SimStatus,
-    'running' | 'dac_mode' | 'dac_rate' | 'usb_state' | 'usb_ro'
+    'running' | 'dac_mode' | 'dac_rate' | 'dac_simulated' | 'usb_state' | 'usb_ro'
   > | null,
 ): UsbGadgetBusState {
   if (!status || !status.running) {
@@ -460,20 +466,22 @@ export function resolveUsbGadgetBusState(
     };
   }
   if (status.dac_mode === 2) {
+    const sim = status.dac_simulated !== 0;
     return {
       active: true,
       mode: 'uac2',
-      label: `UAC2 · ${formatPcmRateLabel(status.dac_rate ?? 44100, true)}`,
-      detail: 'configfs uac_sa · Async Isoch',
+      label: `${sim ? 'DAC SIM' : 'UAC2'} · ${formatPcmRateLabel(status.dac_rate ?? 44100, true)}`,
+      detail: sim ? 'Simulated dry-run · no uac_sa gadget' : 'configfs uac_sa · Async Isoch',
       accent: 'gold',
     };
   }
   if (status.dac_mode === 3) {
+    const sim = status.dac_simulated !== 0;
     return {
       active: true,
       mode: 'uac2',
-      label: 'UAC2 · Muted',
-      detail: 'configfs uac_sa · CS43131 -96 dB',
+      label: sim ? 'DAC SIM · Muted' : 'UAC2 · Muted',
+      detail: sim ? 'Simulated dry-run · staged -96 dB' : 'configfs uac_sa · CS43131 -96 dB',
       accent: 'gold',
     };
   }

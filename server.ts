@@ -623,6 +623,8 @@ async function startServer() {
       invert?: unknown;
       level?: unknown;
       burst?: unknown;
+      continuous?: unknown;
+      toggle?: unknown;
     } | undefined;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid SigGen payload' });
@@ -635,6 +637,8 @@ async function startServer() {
       invert?: number;
       level?: number;
       burst?: boolean;
+      continuous?: boolean;
+      toggle?: boolean;
     } = {};
     if (typeof body.open === 'boolean') opts.open = body.open;
     if (typeof body.invert === 'boolean') {
@@ -647,6 +651,8 @@ async function startServer() {
       opts.invert = body.invert;
     }
     if (typeof body.burst === 'boolean') opts.burst = body.burst;
+    if (typeof body.continuous === 'boolean') opts.continuous = body.continuous;
+    if (typeof body.toggle === 'boolean') opts.toggle = body.toggle;
     if (body.wave !== undefined) {
       if (typeof body.wave !== 'number' || !Number.isInteger(body.wave) || body.wave < 0 || body.wave > 3) {
         res.status(400).json({ error: 'SigGen wave must be 0..3' });

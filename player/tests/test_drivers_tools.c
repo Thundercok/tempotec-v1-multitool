@@ -75,7 +75,10 @@ int main(void)
     assert(uac2.passthrough_vol == 1);
 
     assert(v1_uac2_set_mode(&uac2, 1, 0) == 0);
-    assert(uac2.mode == V1_UAC2_STREAMING && uac2.host_connected == 1);
+    assert(uac2.mode == V1_UAC2_STREAMING);
+    assert(uac2.simulated == 1 && uac2.hw_i2c_applied == 0 && uac2.gadget_bound == 0);
+    assert(uac2.host_connected == 0);
+    assert(probe.simulated == 1 && probe.bus_ok == 1);
     assert(v1_uac2_set_sample_rate(&uac2, 384000u, 0) == 0);
     assert(uac2.sample_rate_hz == 384000u && uac2.last_clk_reg == 0x33u && uac2.last_sig_reg == 0x0Cu);
     assert(v1_uac2_set_sample_rate(&uac2, 40000u, 0) == -1);
