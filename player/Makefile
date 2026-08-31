@@ -16,7 +16,7 @@ OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
-       src/index.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/ui.c
+       src/index.c src/cover.c src/jpeg.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/ui.c
 
 .PHONY: test test-drivers check device elf-report clean render
 
@@ -36,21 +36,26 @@ tests/test_lyrics: tests/test_lyrics.c src/lyrics.c src/tags.c
 tests/test_playlist: tests/test_playlist.c src/playlist.c src/library.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_playlist.c src/playlist.c src/library.c
 
+tests/test_jpeg: tests/test_jpeg.c src/jpeg.c src/cover.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_jpeg.c src/jpeg.c src/cover.c -lpthread
+
 tests/test_drivers_tools: tests/test_drivers_tools.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/gfx.c src/font_data.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_drivers_tools.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/gfx.c src/font_data.c -lm
 
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_drivers_tools
+check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools
 	./tests/test_lyrics
+	./tests/test_jpeg
 	./tests/test_playlist
 	./tests/test_drivers_tools
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_drivers_tools
+test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	./tests/test_lyrics
+	./tests/test_jpeg
 	./tests/test_playlist
 	sh tests/run_ui.sh
 	sh tests/run_elf.sh
@@ -69,4 +74,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_drivers_tools build/player build/player.v1
+	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools build/player build/player.v1

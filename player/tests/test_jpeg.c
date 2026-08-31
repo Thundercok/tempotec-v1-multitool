@@ -1,0 +1,267 @@
+/* Host check of the JPEG decoder and of the cover helpers.
+ * The pictures in tests/jpeg/ come from tests/jpeg/make_fixtures.py and all
+ * hold one pattern, recomputed here. Run from player/. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "cover.h"
+#include "jpeg.h"
+
+static int fails;
+
+#define CHECK(cond, ...)                         \
+    do {                                         \
+        if (cond) {                              \
+            printf("PASS ");                     \
+        } else {                                 \
+            printf("FAIL ");                     \
+            fails++;                             \
+        }                                        \
+        printf(__VA_ARGS__);                     \
+        printf("\n");                            \
+    } while (0)
+
+static void expect(int w, int h, int x, int y, int grey, int out[3])
+{
+    int r = x * 255 / (w - 1), g = y * 255 / (h - 1), b = (x + y) * 255 / (w + h - 2);
+    out[0] = grey ? g : r;
+    out[1] = g;
+    out[2] = grey ? g : b;
+}
+
+/* Largest and mean channel error of a full-size decode against the pattern. */
+static void compare(const cover_img_t *img, int grey, int *maxerr, double *mean)
+{
+    long sum = 0;
+    int mx = 0;
+    for (int y = 0; y < img->h; y++)
+        for (int x = 0; x < img->w; x++) {
+            uint32_t c = img->px[y * img->w + x];
+            int got[3] = {(int)(c >> 16 & 255), (int)(c >> 8 & 255), (int)(c & 255)}, want[3];
+            expect(img->w, img->h, x, y, grey, want);
+            for (int k = 0; k < 3; k++) {
+                int d = abs(got[k] - want[k]);
+                sum += d;
+                if (d > mx)
+                    mx = d;
+            }
+        }
+    *maxerr = mx;
+    *mean = (double)sum / (3.0 * img->w * img->h);
+}
+
+static uint8_t *slurp(const char *path, size_t *size)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *d = malloc((size_t)n);
+    if (d && fread(d, 1, (size_t)n, f) != (size_t)n) {
+        free(d);
+        d = NULL;
+    }
+    fclose(f);
+    *size = (size_t)n;
+    return d;
+}
+
+static void touch(const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (f)
+        fclose(f);
+}
+
+static int copy(const char *from, const char *to)
+{
+    size_t n;
+    uint8_t *d = slurp(from, &n);
+    FILE *f = fopen(to, "wb");
+    int ok = d && f && fwrite(d, 1, n, f) == n;
+    if (f)
+        fclose(f);
+    free(d);
+    return ok;
+}
+
+int main(void)
+{
+    static const struct {
+        const char *file;
+        int w, h, grey, maxerr;
+    } pics[] = {
+        {"tests/jpeg/s444.jpg", 64, 48, 0, 8},
+        {"tests/jpeg/s422.jpg", 50, 30, 0, 12},
+        {"tests/jpeg/s420.jpg", 61, 37, 0, 12},
+        {"tests/jpeg/s440.jpg", 40, 36, 0, 12},
+        {"tests/jpeg/grey.jpg", 33, 17, 1, 8},
+        {"tests/jpeg/restart.jpg", 72, 40, 0, 12},
+        {"tests/jpeg/big444.jpg", 500, 500, 0, 8},
+    };
+    for (size_t i = 0; i < sizeof pics / sizeof pics[0]; i++) {
+        cover_img_t img;
+        int rc = jpeg_decode_file(pics[i].file, 0, 0, &img);
+        CHECK(rc == 0 && img.w == pics[i].w && img.h == pics[i].h, "%s decodes at %dx%d (rc %d, err %d, got %dx%d)",
+              pics[i].file, pics[i].w, pics[i].h, rc, jpeg_last_error(), img.w, img.h);
+        if (rc == 0) {
+            int mx;
+            double mean;
+            compare(&img, pics[i].grey, &mx, &mean);
+            CHECK(mx <= pics[i].maxerr && mean < 2.0, "%s matches the pattern: largest error %d, mean %.2f",
+                  pics[i].file, mx, mean);
+        }
+        cover_free(&img);
+    }
+
+    /* Shrink: the largest of 1/2, 1/4, 1/8 that keeps at least the size asked. */
+    static const struct {
+        int min_w, min_h, w, h;
+    } shrinks[] = {
+        {122, 122, 125, 125}, {250, 250, 250, 250}, {251, 1, 500, 500}, {1, 1, 63, 63}, {0, 0, 500, 500},
+    };
+    for (size_t i = 0; i < sizeof shrinks / sizeof shrinks[0]; i++) {
+        cover_img_t img;
+        int rc = jpeg_decode_file("tests/jpeg/big444.jpg", shrinks[i].min_w, shrinks[i].min_h, &img);
+        CHECK(rc == 0 && img.w == shrinks[i].w && img.h == shrinks[i].h, "500x500 asked for at least %dx%d: %dx%d",
+              shrinks[i].min_w, shrinks[i].min_h, img.w, img.h);
+        if (rc == 0 && img.w == 125) {
+            /* Each output pixel is the mean of a 4x4 block; the pattern is
+             * linear, so it matches the pattern at the block centre. */
+            int mx = 0;
+            for (int y = 0; y < img.h; y++)
+                for (int x = 0; x < img.w; x++) {
+                    uint32_t c = img.px[y * img.w + x];
+                    int want_r = (x * 4 * 255 + 255 * 3 / 2) / 499, want_g = (y * 4 * 255 + 255 * 3 / 2) / 499;
+                    int dr = abs((int)(c >> 16 & 255) - want_r), dg = abs((int)(c >> 8 & 255) - want_g);
+                    if (dr > mx)
+                        mx = dr;
+                    if (dg > mx)
+                        mx = dg;
+                }
+            CHECK(mx <= 6, "the 1/4 picture averages 4x4 blocks: largest error %d", mx);
+        }
+        cover_free(&img);
+    }
+
+    cover_img_t img;
+    CHECK(jpeg_decode_file("tests/jpeg/progressive.jpg", 0, 0, &img) == -1 && jpeg_last_error() == JPEG_EUNSUPPORTED &&
+              img.px == NULL,
+          "a progressive JPEG is refused as unsupported");
+    CHECK(jpeg_decode_file("tests/jpeg/make_fixtures.py", 0, 0, &img) == -1 && jpeg_last_error() == JPEG_EBADDATA,
+          "a file that is not a JPEG is refused as bad data");
+    CHECK(jpeg_decode_file("tests/jpeg/missing.jpg", 0, 0, &img) == -1, "a missing file fails");
+
+    /* Broken files: every cut of a picture, and flipped bytes, must not crash. */
+    {
+        size_t n;
+        uint8_t *d = slurp("tests/jpeg/s420.jpg", &n);
+        int ok = 0, bad = 0;
+        for (size_t cut = 0; d && cut < n; cut += 7) {
+            int rc = jpeg_decode(d, cut, 0, 0, &img);
+            rc == 0 ? ok++ : bad++;
+            cover_free(&img);
+        }
+        uint8_t *m = d ? malloc(n) : NULL;
+        unsigned seed = 1;
+        for (int t = 0; m && t < 400; t++) {
+            memcpy(m, d, n);
+            for (int k = 0; k < 4; k++) {
+                seed = seed * 1103515245u + 12345u;
+                m[(seed >> 8) % n] ^= (uint8_t)(1u << ((seed >> 4) & 7));
+            }
+            jpeg_decode(m, n, 0, 0, &img);
+            cover_free(&img);
+        }
+        CHECK(d && bad > 0, "cut and flipped files return without crashing (%d cuts refused, %d decoded)", bad, ok);
+        free(m);
+        free(d);
+    }
+
+    /* cover_fit */
+    int w, h;
+    cover_fit(500, 500, 122, 122, &w, &h);
+    CHECK(w == 122 && h == 122, "square into square: %dx%d", w, h);
+    cover_fit(600, 300, 122, 122, &w, &h);
+    CHECK(w == 122 && h == 61, "wide picture: %dx%d", w, h);
+    cover_fit(300, 600, 122, 122, &w, &h);
+    CHECK(w == 61 && h == 122, "tall picture: %dx%d", w, h);
+    cover_fit(50, 40, 122, 122, &w, &h);
+    CHECK(w == 122 && h == 98, "small picture grows to fit: %dx%d", w, h);
+    cover_fit(0, 40, 122, 122, &w, &h);
+    CHECK(w == 0 && h == 0, "an empty picture fits as 0x0");
+
+    /* cover_scale */
+    {
+        uint32_t src[4] = {0x000000, 0xFFFFFF, 0xFF0000, 0x0000FF}, dst[4];
+        cover_scale(src, 2, 2, dst, 1, 1);
+        CHECK(dst[0] == 0x804080, "2x2 into 1x1 averages: %06X", (unsigned)dst[0]);
+        cover_scale(src, 2, 2, dst, 2, 2);
+        CHECK(memcmp(src, dst, sizeof src) == 0, "same size copies");
+        uint32_t one = 0x123456, four[4];
+        cover_scale(&one, 1, 1, four, 2, 2);
+        CHECK(four[0] == one && four[3] == one, "1x1 into 2x2 repeats the pixel");
+    }
+
+    /* cover_find and the loader, in a temporary album folder. */
+    char dir[] = "/tmp/test_jpeg_XXXXXX";
+    if (mkdtemp(dir)) {
+        char track[512], p[512], found[512];
+        snprintf(track, sizeof track, "%s/01 Song.flac", dir);
+        touch(track);
+        CHECK(!cover_find(track, found, sizeof found), "no cover file: none found");
+        snprintf(p, sizeof p, "%s/._cover.jpg", dir);
+        touch(p);
+        snprintf(p, sizeof p, "%s/cover.png", dir);
+        touch(p);
+        snprintf(p, sizeof p, "%s/Front.JPEG", dir);
+        CHECK(copy("tests/jpeg/s444.jpg", p), "made Front.JPEG");
+        CHECK(cover_find(track, found, sizeof found) && strstr(found, "/Front.JPEG"),
+              "Front.JPEG found, ._cover.jpg and cover.png skipped: %s", found);
+        snprintf(p, sizeof p, "%s/Folder.jpg", dir);
+        CHECK(copy("tests/jpeg/progressive.jpg", p), "made Folder.jpg");
+        CHECK(cover_find(track, found, sizeof found) && strstr(found, "/Folder.jpg"), "folder comes before front: %s",
+              found);
+
+        cover_set_decoder(jpeg_decode_file);
+        cover_want(track, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_BAD && !cover_current(),
+              "a progressive Folder.jpg shows as unreadable");
+        unlink(p);
+        cover_want(track, 122, 122);
+        cover_wait();
+        const cover_img_t *c = cover_current();
+        CHECK(cover_poll() && cover_status() == COVER_OK && (c = cover_current()) && c->w == 122 && c->h == 92,
+              "Front.JPEG (64x48) loads fitted to 122x92");
+        char track2[512];
+        snprintf(track2, sizeof track2, "%s/02 Other.flac", dir);
+        touch(track2);
+        cover_want(track2, 122, 122);
+        cover_wait();
+        CHECK(!cover_poll() && cover_current() && cover_status() == COVER_OK,
+              "a second track in the same folder keeps the cover without a new decode");
+        snprintf(p, sizeof p, "%s/Front.JPEG", dir);
+        unlink(p);
+        cover_want(track, 122, 122);
+        cover_wait();
+        CHECK(cover_poll() && cover_status() == COVER_NONE && !cover_current(), "cover removed: none shown");
+        cover_stop();
+
+        unlink(track);
+        unlink(track2);
+        snprintf(p, sizeof p, "%s/._cover.jpg", dir);
+        unlink(p);
+        snprintf(p, sizeof p, "%s/cover.png", dir);
+        unlink(p);
+        rmdir(dir);
+    }
+
+    printf("%s: %d failed\n", fails ? "FAIL" : "OK", fails);
+    return fails ? 1 : 0;
+}

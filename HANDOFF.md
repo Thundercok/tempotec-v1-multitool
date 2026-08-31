@@ -58,6 +58,7 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Playlists | Lists > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
 | Genres, album artist | Library > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
 | Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
+| Album covers | Now Playing > Show cover: `cover.jpg` from the album folder, own baseline JPEG decoder (2026-12-13, host tests only, not tried on the V1; progressive JPEG and embedded pictures not shown) |
 | Lyrics and covers fetcher | `fetch/v1fetch.py` on the computer: `.lrc` from LRCLIB, `cover.jpg` from the Cover Art Archive (2026-12-13, offline tests only, not run against the real services) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
