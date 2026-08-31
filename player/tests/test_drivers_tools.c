@@ -1,10 +1,10 @@
-/* Host unit test for v1_display.c, v1_dac.c, and tools_ui.c */
+/* Host unit test for v1_display.c, v1_dac.c, and wifi_ui.c */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "gfx.h"
-#include "tools_ui.h"
+#include "wifi_ui.h"
 #include "v1_dac.h"
 #include "v1_display.h"
 
@@ -50,33 +50,48 @@ int main(void)
     assert(nops == 9);
     assert(v1_dac_init_dual_i2c(V1_DAC_FILT_NOS, 0x30u, 0) == 0);
 
-    /* 3. Multitool UI: Wi-Fi scan and HW probe screens */
+    /* 3. Wi-Fi screens under Settings (host: no radio, list injected) */
     assert(gfx_open_memory(240, 320) == 0);
-    tools_open();
-    assert(strcmp(tools_screen_name(), "tools") == 0);
-    tools_draw();
+    char lbl[32];
+    wifi_link_label(lbl, sizeof lbl);
+    assert(strcmp(lbl, "Off") == 0);
 
-    /* Open Wi-Fi, start scan, results arrive after the scan delay, exit back */
-    assert(tools_action(ACT_PLAYPAUSE) == 0);
-    assert(strcmp(tools_screen_name(), "tools:wifi") == 0);
-    assert(tools_tick(500) == 0);
-    assert(tools_tick(10000) == 1);
-    tools_draw();
-    assert(tools_action(ACT_BACK) == 0);
-    assert(strcmp(tools_screen_name(), "tools") == 0);
+    wifi_open();
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+    wifi_test_add_ap("Home", "WPA2", -40);
+    wifi_test_add_ap("Cafe", "OPEN", -70);
+    wifi_draw();
 
-    /* Open HW probe, then exit back */
-    assert(tools_action(ACT_NEXT) == 0);
-    assert(tools_action(ACT_PLAYPAUSE) == 0);
-    assert(strcmp(tools_screen_name(), "tools:hw") == 0);
-    tools_draw();
-    assert(tools_action(ACT_BACK) == 0);
-    assert(tools_action(ACT_PREV) == 0);
+    /* Rows: Home, Cafe, Scan again. Home is WPA2: PLAY opens the password entry. */
+    assert(strcmp(wifi_cursor_name(), "Home") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:pass") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);          /* adds "a" */
+    wifi_draw();
+    assert(wifi_action(ACT_PREV) == 0);               /* wraps to OK: too short */
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:pass") == 0);
+    assert(wifi_action(ACT_BACK) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
 
-    /* Back from menu returns 1 (exit to Home) */
-    assert(tools_action(ACT_BACK) == 1);
+    /* Cafe is open: PLAY tries to join; host has no radio, so it stays on the list. */
+    assert(wifi_action(ACT_NEXT) == 0);
+    assert(strcmp(wifi_cursor_name(), "Cafe") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+    wifi_draw();
+
+    /* Scan again: a scan finishes after the delay */
+    assert(wifi_action(ACT_NEXT) == 0);
+    assert(strcmp(wifi_cursor_name(), "Scan again") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(wifi_tick(500) == 0);
+    assert(wifi_tick(5000) == 1);
+
+    /* BACK from the list leaves the Wi-Fi screens for Settings */
+    assert(wifi_action(ACT_BACK) == 1);
     gfx_close();
 
-    printf("PASS v1_display + v1_dac + tools_ui (all checks OK)\n");
+    printf("PASS v1_display + v1_dac + wifi_ui (all checks OK)\n");
     return 0;
 }
