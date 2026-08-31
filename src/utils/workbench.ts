@@ -141,6 +141,18 @@ export function formatDacFilterLabel(filter?: number): string {
   return 'Fast';
 }
 
+export function formatHexByte(val?: number, fallback = 0): string {
+  const n = Number.isFinite(val) ? (val as number) : fallback;
+  return `0x${(Math.trunc(n) & 0xff).toString(16).toUpperCase().padStart(2, '0')}`;
+}
+
+export function resolveMuteToggleSteps(currentSteps: number, lastUnmutedSteps: number): number {
+  const cur = Math.max(0, Math.min(192, Math.round(currentSteps)));
+  if (cur < 192) return 192;
+  const restored = Math.max(0, Math.min(191, Math.round(lastUnmutedSteps)));
+  return Number.isFinite(lastUnmutedSteps) && lastUnmutedSteps < 192 ? restored : 48;
+}
+
 export function formatScreenLabel(screen?: string): string {
   if (!screen) return 'Initializing';
   const labels: Record<string, string> = {

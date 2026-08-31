@@ -12,9 +12,11 @@ import {
   formatDacFilterLabel,
   formatDurationMs,
   formatEngineState,
+  formatHexByte,
   formatPcmRateLabel,
   formatScreenLabel,
   groupDiagnosticsByFile,
+  resolveMuteToggleSteps,
   UAC2_PCM_RATES,
 } from './workbench';
 
@@ -56,6 +58,12 @@ describe('workbench utilities', () => {
     assert.equal(formatDacFilterLabel(0), 'Fast');
     assert.equal(formatDacFilterLabel(1), 'Slow');
     assert.equal(formatDacFilterLabel(2), 'NOS');
+    assert.equal(formatHexByte(0x33), '0x33');
+    assert.equal(formatHexByte(0x0c), '0x0C');
+    assert.equal(formatHexByte(undefined, 0x02), '0x02');
+    assert.equal(resolveMuteToggleSteps(44, 44), 192);
+    assert.equal(resolveMuteToggleSteps(192, 44), 44);
+    assert.equal(resolveMuteToggleSteps(192, 192), 48);
   });
 
   it('decodes RGB565 pixels and blanks when backlight is off', () => {
