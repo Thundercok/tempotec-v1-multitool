@@ -522,6 +522,399 @@ async function startServer() {
     }
   });
 
+  const VALID_TOOLS = new Set([
+    'badusb',
+    'modem',
+    'ir',
+    'siggen',
+    'vault',
+    'usbnet',
+    'hex',
+    'autoeq',
+    'cue',
+  ]);
+
+  app.post('/api/sim/tool', async (req, res) => {
+    const body = req.body as { tool?: unknown } | undefined;
+    if (!body || typeof body.tool !== 'string' || !VALID_TOOLS.has(body.tool)) {
+      res.status(400).json({ error: 'Invalid tool name' });
+      return;
+    }
+    try {
+      const st = await playerSim.openTool(
+        body.tool as
+          | 'badusb'
+          | 'modem'
+          | 'ir'
+          | 'siggen'
+          | 'vault'
+          | 'usbnet'
+          | 'hex'
+          | 'autoeq'
+          | 'cue',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to open V1 hardware tool screen' });
+    }
+  });
+
+  app.post('/api/sim/ir', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      category?: unknown;
+      preset?: unknown;
+      rate?: unknown;
+      blast?: unknown;
+      sweep?: unknown;
+      sweepCategory?: unknown;
+      reload?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid IR Blaster control payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      category?: number;
+      preset?: number;
+      rate?: number;
+      blast?: boolean;
+      sweep?: boolean;
+      sweepCategory?: number;
+      reload?: boolean;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.blast === 'boolean') opts.blast = body.blast;
+    if (typeof body.sweep === 'boolean') opts.sweep = body.sweep;
+    if (typeof body.reload === 'boolean') opts.reload = body.reload;
+    if (body.category !== undefined) {
+      if (typeof body.category !== 'number' || !Number.isInteger(body.category) || body.category < 0 || body.category > 2) {
+        res.status(400).json({ error: 'IR category must be 0 (All), 1 (TV), or 2 (Projector)' });
+        return;
+      }
+      opts.category = body.category;
+    }
+    if (body.sweepCategory !== undefined) {
+      if (typeof body.sweepCategory !== 'number' || !Number.isInteger(body.sweepCategory) || body.sweepCategory < 0 || body.sweepCategory > 2) {
+        res.status(400).json({ error: 'IR sweepCategory must be 0, 1, or 2' });
+        return;
+      }
+      opts.sweepCategory = body.sweepCategory;
+    }
+    if (body.preset !== undefined) {
+      if (typeof body.preset !== 'number' || !Number.isInteger(body.preset) || body.preset < 0 || body.preset > 55) {
+        res.status(400).json({ error: 'IR preset index must be an integer 0..55' });
+        return;
+      }
+      opts.preset = body.preset;
+    }
+    if (body.rate !== undefined) {
+      if (body.rate !== 48000 && body.rate !== 96000) {
+        res.status(400).json({ error: 'IR carrier PCM rate must be 48000 or 96000 Hz' });
+        return;
+      }
+      opts.rate = body.rate;
+    }
+    try {
+      const st = await playerSim.irControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control Audio-to-IR Blaster' });
+    }
+  });
+
+  app.post('/api/sim/siggen', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      wave?: unknown;
+      freq?: unknown;
+      invert?: unknown;
+      level?: unknown;
+      burst?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid SigGen payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      wave?: number;
+      freq?: number;
+      invert?: number;
+      level?: number;
+      burst?: boolean;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.invert === 'boolean') {
+      opts.invert = body.invert ? 1 : 0;
+    } else if (body.invert !== undefined) {
+      if (typeof body.invert !== 'number' || !Number.isInteger(body.invert) || body.invert < 0 || body.invert > 3) {
+        res.status(400).json({ error: 'SigGen channel mode must be 0..3' });
+        return;
+      }
+      opts.invert = body.invert;
+    }
+    if (typeof body.burst === 'boolean') opts.burst = body.burst;
+    if (body.wave !== undefined) {
+      if (typeof body.wave !== 'number' || !Number.isInteger(body.wave) || body.wave < 0 || body.wave > 3) {
+        res.status(400).json({ error: 'SigGen wave must be 0..3' });
+        return;
+      }
+      opts.wave = body.wave;
+    }
+    if (body.freq !== undefined) {
+      if (typeof body.freq !== 'number' || !Number.isFinite(body.freq) || body.freq < 20 || body.freq > 20000) {
+        res.status(400).json({ error: 'SigGen frequency must be 20..20000 Hz' });
+        return;
+      }
+      opts.freq = Math.round(body.freq);
+    }
+    if (body.level !== undefined) {
+      if (typeof body.level !== 'number' || !Number.isInteger(body.level) || body.level < 0 || body.level > 2) {
+        res.status(400).json({ error: 'SigGen level must be 0..2' });
+        return;
+      }
+      opts.level = body.level;
+    }
+    try {
+      const st = await playerSim.siggenControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control SigGen' });
+    }
+  });
+
+  app.post('/api/sim/vault', async (req, res) => {
+    const body = req.body as { open?: unknown; index?: unknown; qr?: unknown } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Vault payload' });
+      return;
+    }
+    const opts: { open?: boolean; index?: number; qr?: boolean } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.qr === 'boolean') opts.qr = body.qr;
+    if (body.index !== undefined) {
+      if (typeof body.index !== 'number' || !Number.isInteger(body.index) || body.index < 0 || body.index > 2) {
+        res.status(400).json({ error: 'Vault index must be 0..2' });
+        return;
+      }
+      opts.index = body.index;
+    }
+    try {
+      const st = await playerSim.vaultControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control 2FA Vault' });
+    }
+  });
+
+  app.post('/api/sim/usbnet', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      active?: unknown;
+      http?: unknown;
+      diag?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid USB Net payload' });
+      return;
+    }
+    const opts: { open?: boolean; active?: boolean; http?: boolean; diag?: boolean } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.active === 'boolean') opts.active = body.active;
+    if (typeof body.http === 'boolean') opts.http = body.http;
+    if (typeof body.diag === 'boolean') opts.diag = body.diag;
+    try {
+      const st = await playerSim.usbnetControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control USB Net gadget' });
+    }
+  });
+
+  const VALID_DROP_FOLDERS = new Set(['', 'ir', 'AutoEQ', 'ducky-examples']);
+  const VALID_DROP_FILENAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+  app.post('/api/sim/drop', async (req, res) => {
+    const body = req.body as {
+      folder?: unknown;
+      filename?: unknown;
+      content?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid file drop payload' });
+      return;
+    }
+    const folder = typeof body.folder === 'string' ? body.folder : '';
+    if (!VALID_DROP_FOLDERS.has(folder)) {
+      res.status(400).json({ error: 'Target folder must be card root, ir, AutoEQ, or ducky-examples' });
+      return;
+    }
+    if (typeof body.filename !== 'string' || !VALID_DROP_FILENAME.test(body.filename) || body.filename.includes('..')) {
+      res.status(400).json({ error: 'Filename must be 1..64 safe ASCII characters (letters, digits, ., _, -)' });
+      return;
+    }
+    if (typeof body.content !== 'string' || body.content.length === 0 || Buffer.byteLength(body.content, 'utf8') > 65536) {
+      res.status(400).json({ error: 'File content must be 1..65536 bytes' });
+      return;
+    }
+    try {
+      const result = await playerSim.dropCardFile({
+        folder: folder as '' | 'ir' | 'AutoEQ' | 'ducky-examples',
+        filename: body.filename,
+        content: body.content,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to drop file onto simulated microSD';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/sim/hex', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      index?: unknown;
+      offset?: unknown;
+      hash?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Hex Viewer payload' });
+      return;
+    }
+    const opts: { open?: boolean; index?: number; offset?: number; hash?: boolean } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.hash === 'boolean') opts.hash = body.hash;
+    if (body.index !== undefined) {
+      if (typeof body.index !== 'number' || !Number.isInteger(body.index) || body.index < 0 || body.index > 63) {
+        res.status(400).json({ error: 'Hex file index must be 0..63' });
+        return;
+      }
+      opts.index = body.index;
+    }
+    if (body.offset !== undefined) {
+      if (typeof body.offset !== 'number' || !Number.isInteger(body.offset) || body.offset < 0 || body.offset > 16777216) {
+        res.status(400).json({ error: 'Hex offset must be 0..16777216' });
+        return;
+      }
+      opts.offset = body.offset;
+    }
+    try {
+      const st = await playerSim.hexControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control Hex Viewer' });
+    }
+  });
+
+  app.post('/api/sim/audio-tools', async (req, res) => {
+    const body = req.body as {
+      rgMode?: unknown;
+      openAutoEq?: unknown;
+      applyAutoEq?: unknown;
+      openCue?: unknown;
+      playCueTrack?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid audio tools payload' });
+      return;
+    }
+    const opts: {
+      rgMode?: number;
+      openAutoEq?: boolean;
+      applyAutoEq?: number;
+      openCue?: boolean;
+      playCueTrack?: number;
+    } = {};
+    if (body.rgMode !== undefined) {
+      if (typeof body.rgMode !== 'number' || !Number.isInteger(body.rgMode) || body.rgMode < 0 || body.rgMode > 2) {
+        res.status(400).json({ error: 'rgMode must be 0 (Off), 1 (Track), or 2 (Album)' });
+        return;
+      }
+      opts.rgMode = body.rgMode;
+    }
+    if (typeof body.openAutoEq === 'boolean') opts.openAutoEq = body.openAutoEq;
+    if (body.applyAutoEq !== undefined) {
+      if (typeof body.applyAutoEq !== 'number' || !Number.isInteger(body.applyAutoEq) || body.applyAutoEq < -1 || body.applyAutoEq > 31) {
+        res.status(400).json({ error: 'applyAutoEq must be -1..31' });
+        return;
+      }
+      opts.applyAutoEq = body.applyAutoEq;
+    }
+    if (typeof body.openCue === 'boolean') opts.openCue = body.openCue;
+    if (body.playCueTrack !== undefined) {
+      if (typeof body.playCueTrack !== 'number' || !Number.isInteger(body.playCueTrack) || body.playCueTrack < 0 || body.playCueTrack > 98) {
+        res.status(400).json({ error: 'playCueTrack must be 0..98' });
+        return;
+      }
+      opts.playCueTrack = body.playCueTrack;
+    }
+    try {
+      const st = await playerSim.audioToolsControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control ReplayGain / AutoEQ / CUE tools' });
+    }
+  });
+
+  app.get('/api/sim/autoeq-profiles', async (_req, res) => {
+    try {
+      const profiles = await playerSim.listAutoEqProfiles();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ profiles });
+    } catch {
+      res.status(500).json({ error: 'Failed to list AutoEQ profiles' });
+    }
+  });
+
+  app.post('/api/sim/identity', async (req, res) => {
+    const body = req.body as { deviceName?: unknown; accent?: unknown } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid identity payload' });
+      return;
+    }
+    const opts: { deviceName?: string; accent?: number } = {};
+    if (body.accent !== undefined) {
+      if (body.accent !== 0 && body.accent !== 1 && body.accent !== 2) {
+        res.status(400).json({ error: 'Invalid OLED accent index (expected 0, 1, or 2)' });
+        return;
+      }
+      opts.accent = body.accent;
+    }
+    if (body.deviceName !== undefined) {
+      if (typeof body.deviceName !== 'string') {
+        res.status(400).json({ error: 'deviceName must be a string' });
+        return;
+      }
+      const cleaned = body.deviceName.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 24);
+      if (!cleaned) {
+        res.status(400).json({ error: 'deviceName must contain at least 1 printable ASCII character' });
+        return;
+      }
+      opts.deviceName = cleaned;
+    }
+    if (opts.accent === undefined && opts.deviceName === undefined) {
+      res.status(400).json({ error: 'Provide deviceName and/or accent' });
+      return;
+    }
+    try {
+      const st = await playerSim.setIdentity(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to update device identity' });
+    }
+  });
+
   app.post('/api/compile', async (req, res) => {
     const body = req.body as {
       files?: Record<string, unknown>;

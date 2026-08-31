@@ -15,9 +15,9 @@ CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
+       src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
-       src/ducky.c src/hidkbd.c src/modem.c src/ui.c
+       src/ducky.c src/hidkbd.c src/modem.c src/toolbox.c src/ui.c
 
 .PHONY: test test-drivers check device elf-report clean render
 
@@ -64,10 +64,16 @@ tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src
 tests/test_modem: tests/test_modem.c src/modem.c src/vis.c src/eq.c src/modem.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_modem.c src/modem.c src/vis.c src/eq.c -lm -lpthread
 
+tests/test_cue: tests/test_cue.c src/cue.c src/cue.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_cue.c src/cue.c
+
+tests/test_toolbox: tests/test_toolbox.c src/toolbox.c src/toolbox.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_toolbox.c src/toolbox.c -lm
+
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem
+check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem tests/test_cue tests/test_toolbox
 	./tests/test_eq
 	./tests/test_autoeq
 	./tests/test_crossfeed
@@ -79,8 +85,10 @@ check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests
 	./tests/test_ducky
 	./tests/test_hidkbd
 	./tests/test_modem
+	./tests/test_cue
+	./tests/test_toolbox
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem
+test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem tests/test_cue tests/test_toolbox
 	./tests/test_eq
 	./tests/test_autoeq
 	./tests/test_crossfeed
@@ -88,6 +96,8 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/
 	./tests/test_ducky
 	./tests/test_hidkbd
 	./tests/test_modem
+	./tests/test_cue
+	./tests/test_toolbox
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	./tests/test_lyrics
@@ -110,4 +120,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem build/player build/player.v1
+	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools tests/test_ducky tests/test_hidkbd tests/test_modem tests/test_cue tests/test_toolbox build/player build/player.v1

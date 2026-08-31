@@ -65,12 +65,34 @@ typedef struct {
     unsigned events;/* events emitted before stopping */
 } ducky_status_t;
 
+typedef struct {
+    unsigned jitter_ms; /* optional deterministic +/- keystroke jitter (0 = disabled, max 500) */
+    uint32_t seed;      /* PRNG seed for deterministic jitter */
+} ducky_opts_t;
+
+typedef struct {
+    unsigned lines;       /* total script lines */
+    unsigned commands;    /* active command lines (excluding REM/blank) */
+    unsigned chords;      /* total HID key chords */
+    unsigned total_ms;    /* estimated total delay duration in ms */
+    ducky_status_t status;
+} ducky_summary_t;
+
 /* Parses `script` and calls `emit` for each event. Returns:
  *    0  whole script emitted,
  *   -1  parse error (st->msg and st->line set),
  *   >0  the non-zero value the sink returned (aborted).
  * st may be NULL. */
 int ducky_run(const char *script, ducky_emit_fn emit, void *ctx, ducky_status_t *st);
+
+/* Extended runner with optional keystroke jitter (`opts` may be NULL). */
+int ducky_run_opts(const char *script, const ducky_opts_t *opts,
+                   ducky_emit_fn emit, void *ctx, ducky_status_t *st);
+
+/* Dry-run syntax validator: checks `script` without emitting hardware reports,
+ * populating `out` with line/chord counts, estimated runtime, and error detail.
+ * Returns 0 if valid, -1 on syntax error. */
+int ducky_validate(const char *script, ducky_summary_t *out);
 
 /* One printable character (0x20..0x7e, US layout) -> chord. 0 on success,
  * -1 if the character has no US key. */

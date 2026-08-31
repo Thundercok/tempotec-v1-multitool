@@ -234,6 +234,8 @@ typedef struct {
     unsigned default_ms;
     unsigned count;
     int rc;          /* sink's non-zero return, if any */
+    unsigned jitter_ms;
+    uint32_t rng;
 } run_ctx_t;
 
 static int push(run_ctx_t *r, const ducky_event_t *ev)
@@ -245,12 +247,30 @@ static int push(run_ctx_t *r, const ducky_event_t *ev)
     return rc;
 }
 
+static unsigned next_jitter_ms(run_ctx_t *r)
+{
+    if (r->jitter_ms == 0)
+        return 0;
+    uint32_t x = r->rng ? r->rng : 0xA341316Cu;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    r->rng = x;
+    return (unsigned)(x % (r->jitter_ms + 1u));
+}
+
+static int emit_delay(run_ctx_t *r, unsigned ms);
+
 static int emit_keys(run_ctx_t *r, const hid_report_t *rep)
 {
     ducky_event_t ev = {0};
     ev.kind = DUCKY_EV_KEYS;
     ev.rep = *rep;
-    return push(r, &ev);
+    int rc = push(r, &ev);
+    if (rc || r->jitter_ms == 0)
+        return rc;
+    unsigned j = next_jitter_ms(r);
+    return j > 0 ? emit_delay(r, j) : 0;
 }
 
 static int emit_delay(run_ctx_t *r, unsigned ms)
@@ -382,13 +402,18 @@ static int classify(const char *line, const char **rest, int *special)
     return CMD_KEYS;
 }
 
-int ducky_run(const char *script, ducky_emit_fn emit, void *ctx, ducky_status_t *st)
+int ducky_run_opts(const char *script, const ducky_opts_t *opts,
+                   ducky_emit_fn emit, void *ctx, ducky_status_t *st)
 {
     if (st) { st->msg[0] = 0; st->line = 0; st->events = 0; }
     if (!script || !emit)
         return fail(st, 0, "no script or sink");
 
-    run_ctx_t r = {emit, ctx, 0, 0, 0};
+    unsigned jms = opts ? opts->jitter_ms : 0u;
+    if (jms > 500u)
+        jms = 500u;
+    uint32_t seed = (opts && opts->seed) ? opts->seed : 0x51A7F00Du;
+    run_ctx_t r = {emit, ctx, 0, 0, 0, jms, seed};
 
     /* The previous command line, kept for REPEAT. */
     char prev_line[1024];
@@ -456,4 +481,58 @@ int ducky_run(const char *script, ducky_emit_fn emit, void *ctx, ducky_status_t 
 
     if (st) st->events = r.count;
     return 0;
+}
+
+int ducky_run(const char *script, ducky_emit_fn emit, void *ctx, ducky_status_t *st)
+{
+    return ducky_run_opts(script, NULL, emit, ctx, st);
+}
+
+static int validate_sink(void *ctx, const ducky_event_t *ev)
+{
+    ducky_summary_t *sum = (ducky_summary_t *)ctx;
+    if (ev->kind == DUCKY_EV_KEYS)
+        sum->chords++;
+    else if (ev->kind == DUCKY_EV_DELAY)
+        sum->total_ms += ev->ms;
+    return 0;
+}
+
+int ducky_validate(const char *script, ducky_summary_t *out)
+{
+    ducky_summary_t tmp;
+    memset(&tmp, 0, sizeof tmp);
+    if (!script) {
+        if (out) {
+            memset(out, 0, sizeof *out);
+            fail(&out->status, 0, "no script");
+        }
+        return -1;
+    }
+    /* Count total & active lines independently so dry-run preview is accurate. */
+    const char *p = script;
+    char line[1024];
+    while (*p) {
+        size_t i = 0;
+        while (*p && *p != '\n') {
+            if (i + 1 < sizeof line)
+                line[i++] = *p;
+            p++;
+        }
+        if (*p == '\n')
+            p++;
+        if (i > 0 && line[i - 1] == '\r')
+            i--;
+        line[i] = 0;
+        tmp.lines++;
+        const char *rest = "";
+        int special = 0;
+        (void)classify(line, &rest, &special);
+        if (special != 1)
+            tmp.commands++;
+    }
+    int rc = ducky_run_opts(script, NULL, validate_sink, &tmp, &tmp.status);
+    if (out)
+        *out = tmp;
+    return rc == 0 ? 0 : -1;
 }

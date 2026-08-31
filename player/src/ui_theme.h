@@ -15,29 +15,49 @@
 #include "font_data.h"
 #include "gfx.h"
 
-/* Balanced 4-role dark audiophile palette (RGB565-safe):
- * True jet-black canvas, deep obsidian wells, P3R royal blue + single ice-cyan
- * slash, and surgical P4 yellow (#FFD400) + warm gold edge glow for active
- * hardware focus and live status highlights. */
+/* Runtime OLED hardware colorway:
+ *   0 = Ice Blue     (classic P3 cobalt + ice cyan + P4 gold active rail)
+ *   1 = Amber Pager  (2000s pocket pager warm amber + gold OLED)
+ *   2 = Monochrome   (pure stark white + graphite Walkman OLED)
+ * Defined in ui.c (weak fallback 0 when standalone tests include ui_theme.h). */
+extern int ui_theme_accent;
+
+enum {
+    UI_ACCENT_BLUE = 0,
+    UI_ACCENT_AMBER = 1,
+    UI_ACCENT_MONO = 2,
+    UI_ACCENT_COUNT = 3
+};
+
+static inline uint32_t ui_col_pick(uint32_t blue_c, uint32_t amber_c, uint32_t mono_c)
+{
+    if (ui_theme_accent == UI_ACCENT_AMBER)
+        return amber_c;
+    if (ui_theme_accent == UI_ACCENT_MONO)
+        return mono_c;
+    return blue_c;
+}
+
+/* Balanced 4-role dark audiophile palette (RGB565-safe) on true jet black */
 #define C_BG        RGB(0x00, 0x00, 0x00) /* True jet-black overall canvas */
-#define C_WELL      RGB(0x05, 0x09, 0x12) /* Deep midnight spectrum / footer well */
-#define C_CARD      RGB(0x06, 0x0B, 0x15) /* Sharp obsidian instrument card well */
-#define C_SURF      RGB(0x0B, 0x11, 0x1E) /* Sleek dark obsidian panel / sheet */
-#define C_SURFHI    RGB(0x0F, 0x20, 0x44) /* Refined midnight-azure focus fill */
-#define C_HAIR      RGB(0x1A, 0x26, 0x3D) /* Precision 1px structural hairline */
-#define C_GRID      RGB(0x10, 0x1A, 0x2C) /* Subtle spectrum analyzer gridlines */
-#define C_BORDER    RGB(0x23, 0x38, 0x62) /* Clean crisp stage / modal frame */
-#define C_TRACK     RGB(0x1A, 0x27, 0x40) /* Unfilled scrubber / meter rail */
-#define C_BLUE      RGB(0x16, 0x52, 0xFF) /* Signature P3R electric royal blue */
-#define C_BLUE_DARK RGB(0x0C, 0x1C, 0x42) /* Calm unfocused hero / blue rail */
-#define C_CYAN      RGB(0x38, 0xBD, 0xF8) /* Single crisp ice-cyan slash & treble */
-#define C_GOLD      RGB(0xFF, 0xD4, 0x00) /* Surgical P4 yellow accent glow */
-#define C_GOLD_GLOW RGB(0x94, 0x79, 0x00) /* Luminous warm gold 1px inner glow */
-#define C_GOLD_WELL RGB(0x1E, 0x18, 0x03) /* Deep obsidian-gold active badge well */
+#define C_WELL      ui_col_pick(RGB(0x05, 0x09, 0x12), RGB(0x0D, 0x08, 0x03), RGB(0x0A, 0x0A, 0x0A))
+#define C_CARD      ui_col_pick(RGB(0x06, 0x0B, 0x15), RGB(0x11, 0x0B, 0x04), RGB(0x0D, 0x0D, 0x0D))
+#define C_SURF      ui_col_pick(RGB(0x0B, 0x11, 0x1E), RGB(0x18, 0x10, 0x05), RGB(0x14, 0x14, 0x14))
+#define C_SURFHI    ui_col_pick(RGB(0x0F, 0x20, 0x44), RGB(0x2B, 0x1A, 0x04), RGB(0x22, 0x22, 0x22))
+#define C_HAIR      ui_col_pick(RGB(0x1A, 0x26, 0x3D), RGB(0x33, 0x23, 0x0C), RGB(0x26, 0x26, 0x26))
+#define C_GRID      ui_col_pick(RGB(0x10, 0x1A, 0x2C), RGB(0x22, 0x16, 0x07), RGB(0x1A, 0x1A, 0x1A))
+#define C_BORDER    ui_col_pick(RGB(0x23, 0x38, 0x62), RGB(0x4D, 0x32, 0x0E), RGB(0x3D, 0x3D, 0x3D))
+#define C_TRACK     ui_col_pick(RGB(0x1A, 0x27, 0x40), RGB(0x2E, 0x1F, 0x0B), RGB(0x26, 0x26, 0x26))
+#define C_BLUE      ui_col_pick(RGB(0x16, 0x52, 0xFF), RGB(0xD9, 0x77, 0x06), RGB(0xB8, 0xBE, 0xC8))
+#define C_BLUE_DARK ui_col_pick(RGB(0x0C, 0x1C, 0x42), RGB(0x3A, 0x22, 0x06), RGB(0x2E, 0x30, 0x36))
+#define C_CYAN      ui_col_pick(RGB(0x38, 0xBD, 0xF8), RGB(0xFB, 0xBF, 0x24), RGB(0xE2, 0xE8, 0xF0))
+#define C_GOLD      ui_col_pick(RGB(0xFF, 0xD4, 0x00), RGB(0xFF, 0xB8, 0x00), RGB(0xFF, 0xFF, 0xFF))
+#define C_GOLD_GLOW ui_col_pick(RGB(0x94, 0x79, 0x00), RGB(0x9A, 0x5B, 0x00), RGB(0x88, 0x8E, 0x99))
+#define C_GOLD_WELL ui_col_pick(RGB(0x1E, 0x18, 0x03), RGB(0x26, 0x15, 0x02), RGB(0x1C, 0x1C, 0x1C))
 #define C_FG        RGB(0xFF, 0xFF, 0xFF) /* Stark pure-white primary ink */
-#define C_SOFT      RGB(0xE6, 0xEE, 0xFA) /* Composed ice-white inactive label */
-#define C_MUTED     RGB(0x9C, 0xAF, 0xCC) /* Crisp silver-slate secondary text */
-#define C_DIM       RGB(0x64, 0x77, 0x96) /* Legible blueprint graphite captions */
+#define C_SOFT      ui_col_pick(RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
+#define C_MUTED     ui_col_pick(RGB(0x9C, 0xAF, 0xCC), RGB(0xC7, 0xA6, 0x76), RGB(0xA3, 0xA3, 0xA3))
+#define C_DIM       ui_col_pick(RGB(0x64, 0x77, 0x96), RGB(0x8A, 0x6C, 0x43), RGB(0x6E, 0x6E, 0x6E))
 #define C_INK_DARK  RGB(0x00, 0x00, 0x00) /* Jet-black ink on bright accents */
 
 /* Exact uppercase / numeral cap height of each bitmap face in font_data.c.

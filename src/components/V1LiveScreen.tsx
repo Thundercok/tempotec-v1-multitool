@@ -25,16 +25,20 @@ import {
   formatDurationMs,
   formatEngineState,
   formatHexByte,
+  formatOledAccentLabel,
   formatPcmRateLabel,
   formatScreenLabel,
   formatUsbStorageState,
+  OLED_ACCENT_OPTIONS,
   resolveMuteToggleSteps,
   resolveUsbGadgetBusState,
   UAC2_PCM_RATES,
+  type OledAccentId,
   type SimAction,
   type SimStatus,
 } from '../utils/workbench';
 import { AudioSpectrumCanvas } from './AudioSpectrumCanvas';
+import { V1ToolkitPanels } from './V1ToolkitPanels';
 
 interface V1LiveScreenProps {
   rebuildNonce: number;
@@ -137,6 +141,8 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const [chassisImgFailed, setChassisImgFailed] = useState<boolean>(false);
   const [activeKey, setActiveKey] = useState<SimAction | null>(null);
   const [dragVolSteps, setDragVolSteps] = useState<number | null>(null);
+  const [nameDraft, setNameDraft] = useState<string>('');
+  const [nameDirty, setNameDirty] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastFrameRef = useRef<number>(-1);
@@ -437,6 +443,41 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
     [fetchFrame],
   );
 
+  const handleToolStatusUpdate = useCallback(
+    async (st: SimStatus) => {
+      actionEpochRef.current += 1;
+      setStatus(st);
+      setErrorMsg(null);
+      await fetchFrame(st.bl_on, true);
+    },
+    [fetchFrame],
+  );
+
+  const sendIdentity = useCallback(
+    async (payload: { deviceName?: string; accent?: OledAccentId }) => {
+      actionEpochRef.current += 1;
+      try {
+        const resp = await fetch('/api/sim/identity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) return;
+        const st = (await resp.json()) as SimStatus;
+        setStatus(st);
+        if (payload.deviceName !== undefined) {
+          setNameDirty(false);
+          setNameDraft(st.device_name || payload.deviceName);
+        }
+        setErrorMsg(null);
+        await fetchFrame(st.bl_on, true);
+      } catch {
+        setErrorMsg('Failed to update V1 device identity.');
+      }
+    },
+    [fetchFrame],
+  );
+
   const handleScreenshot = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -473,11 +514,32 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const usbActive = usbState !== 0;
   const usbRo = Boolean(status?.usb_ro);
   const usbScreenActive = status?.screen === 'usb';
+  const toolScreenActive =
+    status?.screen === 'badusb' ||
+    status?.screen === 'modem' ||
+    status?.screen === 'ir' ||
+    status?.screen === 'siggen' ||
+    status?.screen === 'vault' ||
+    status?.screen === 'usbnet' ||
+    status?.screen === 'hex' ||
+    status?.screen === 'cue' ||
+    status?.screen === 'autoeq';
   const usbBus = resolveUsbGadgetBusState(status);
   const dacAudioActive = Boolean(status?.running && !usbActive && (status?.state === 1 || dacStreaming));
   const isCharging = Boolean(status?.charging);
   const battPct = status?.batt_pct ?? 84;
-  const goldHighlight = Boolean(activeKey || dacScreenActive || dacLive || usbScreenActive || usbActive);
+  const goldHighlight = Boolean(
+    activeKey || dacScreenActive || dacLive || usbScreenActive || usbActive || toolScreenActive || status?.usbnet_active === 1,
+  );
+
+  const activeAccent: OledAccentId =
+    status?.accent === 1 ? 1 : status?.accent === 2 ? 2 : 0;
+
+  useEffect(() => {
+    if (!nameDirty && status?.device_name) {
+      setNameDraft(status.device_name);
+    }
+  }, [nameDirty, status?.device_name]);
 
   useEffect(() => {
     if (serverDacVolSteps < 192) {
@@ -1046,7 +1108,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
               <dt className="text-[#94A3B8]">Screen</dt>
               <dd
                 className={`font-medium truncate ${
-                  dacScreenActive || usbScreenActive ? 'text-[#FFD400]' : 'text-[#F1F5F9]'
+                  dacScreenActive || usbScreenActive || toolScreenActive
+                    ? 'text-[#FFD400]'
+                    : 'text-[#F1F5F9]'
                 }`}
                 data-testid="sim-screen-label"
               >
@@ -1464,6 +1528,91 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                 </div>
               </div>
             </div>
+
+            {/* Pocket Linux C Tools (IR Sweep, SigGen, 2FA Vault & QR, USB Net, Hex/SHA, Audio Lab) */}
+            <V1ToolkitPanels
+              status={status}
+              onStatusUpdate={handleToolStatusUpdate}
+              onError={setErrorMsg}
+            />
+
+            {/* On-Device Identity & Hardware OLED Colorway Switcher */}
+            <div
+              data-testid="device-identity-card"
+              className="pt-3 border-t border-[#151D2B] space-y-2.5"
+            >
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#CBD5E1]">Identity &amp; OLED Accent</span>
+                <span
+                  data-testid="oled-accent-active-label"
+                  className="font-code text-[10px] text-[#94A3B8]"
+                >
+                  {formatOledAccentLabel(activeAccent)}
+                </span>
+              </div>
+
+              <div
+                role="group"
+                aria-label="OLED accent colorway"
+                className="grid grid-cols-3 gap-1.5"
+              >
+                {OLED_ACCENT_OPTIONS.map((opt) => {
+                  const selected = activeAccent === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`oled-accent-${opt.id}`}
+                      aria-pressed={selected}
+                      onClick={() => void sendIdentity({ accent: opt.id })}
+                      className={`flex items-center justify-center gap-1.5 h-7 px-1.5 rounded border text-[10px] font-semibold transition-all whitespace-nowrap ${
+                        selected
+                          ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                          : 'border-[#1C2537] bg-[#06090F] text-[#CBD5E1] hover:border-[#FFD400]/55 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: opt.swatch }}
+                      />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleaned = (nameDirty ? nameDraft : deviceName).trim();
+                  if (cleaned) void sendIdentity({ deviceName: cleaned });
+                }}
+              >
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={nameDirty ? nameDraft : deviceName}
+                  onChange={(e) => {
+                    setNameDirty(true);
+                    setNameDraft(e.target.value);
+                  }}
+                  aria-label="Device name"
+                  data-testid="device-name-input"
+                  placeholder="THUNDERCOCK"
+                  className="flex-1 min-w-0 h-7 px-2 rounded border border-[#1C2537] bg-[#05070B] font-code text-[11px] text-[#F1F5F9] placeholder-[#475569] focus:outline-none focus:border-[#FFD400]/75"
+                />
+                <button
+                  type="submit"
+                  data-testid="device-name-save"
+                  disabled={!(nameDirty ? nameDraft : deviceName).trim()}
+                  className="h-7 px-2.5 rounded border border-[#1E293B] bg-[#0B101B] hover:border-[#FFD400]/75 hover:text-[#FFD400] disabled:opacity-50 text-[11px] font-semibold text-[#E2E8F0] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Save
+                </button>
+              </form>
+            </div>
             </div>
           </section>
 
@@ -1484,7 +1633,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                       <span
                         aria-hidden="true"
                         className={`v1-led-halo absolute inset-[-2px] rounded-full ${
-                          usbBus.mode === 'msc'
+                          usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
                             ? 'bg-[#38BDF8]/55'
                             : usbBus.mode === 'uac2'
                               ? 'bg-[#FFD400]/65'
@@ -1495,7 +1644,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     <span
                       aria-hidden="true"
                       className={`relative block h-2 w-2 rounded-full ${
-                        usbBus.mode === 'msc'
+                        usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
                           ? 'bg-[#38BDF8] v1-led-pulse'
                           : usbBus.mode === 'uac2'
                             ? 'bg-[#FFD400] v1-led-pulse'
@@ -1507,7 +1656,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   </span>
                   <span
                     className={
-                      usbBus.mode === 'msc'
+                      usbBus.mode === 'msc' || usbBus.mode === 'usbnet'
                         ? 'text-[#38BDF8] font-semibold'
                         : usbBus.mode === 'uac2'
                           ? 'text-[#FFD400] font-semibold'

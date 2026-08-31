@@ -11,16 +11,22 @@ interface RoadmapPhase {
 
 const LIVE_MODULES = [
   {
-    name: 'player/src/wifi_ui.c',
-    area: 'Wi-Fi Settings',
+    name: 'player/src/ui.c + ui_theme.h + engine.c',
+    area: 'Core Player & OLED Theme',
     state: 'Active',
-    notes: 'wpa_cli scan_results, character-strip password input, and wlan0 join flow under Settings.',
+    notes: 'FLAC & MP3 gapless ALSA playback, Genres, .m3u/.m3u8 playlists, synced .lrc lyrics, A-B repeat, on-device Device Name rename, and Ice Blue / Amber Pager / Monochrome OLED colorways.',
   },
   {
-    name: 'player/src/v1_display.c',
-    area: 'ST7789 Display',
+    name: 'player/src/cue.c + eq.c + autoeq.c + vis.c',
+    area: 'CUE & Audio DSP',
     state: 'Active',
-    notes: '240×320 RGB565 double-buffered /dev/fb0 (240×640 virtual, 8080 8-bit bus lcd_st7789_8080_8bit) with partial dirty-window descriptor builder.',
+    notes: 'CUE sheet parser (75 fps CD-DA frames, INDEX 01 ranges, UTF-8 BOM), 5-band integer PEQ, AutoEQ importer, integer crossfeed, and 20-band FFT spectrum.',
+  },
+  {
+    name: 'player/src/cover.c + jpeg.c + png.c',
+    area: 'Album Art Decoders',
+    state: 'Active',
+    notes: 'Custom baseline JPEG and PNG decoders for folder covers and embedded FLAC PICTURE / MP3 APIC artwork; companion fetch/v1fetch.py for LRCLIB + Cover Art Archive.',
   },
   {
     name: 'player/src/v1_dac.c',
@@ -29,67 +35,90 @@ const LIVE_MODULES = [
     notes: 'UAC2 asynchronous USB DAC engine, 44.1kHz–384kHz PCM sample rate switching, dual CS43131 lockstep hardware passthrough volume (0.5 dB steps), and guarded /dev/i2c-3 probing.',
   },
   {
-    name: 'player/src/ui.c + engine.c',
-    area: 'Core Player',
+    name: 'player/src/ducky.c + hidkbd.c + modem.c + wifi_ui.c',
+    area: 'Pocket USB & RF Tools',
     state: 'Active',
-    notes: 'FLAC and MP3 gapless ALSA playback, background tag index, Vietnamese UTF-8, queue, Tools (USB DAC, USB storage, Wi-Fi), key lock, and Thundercock device identity.',
+    notes: 'BadUSB DuckyScript runner with dry-run validator & keystroke jitter (v1-hid), FSK acoustic Audio Modem, USB Mass Storage (v1-usbdisk), and wpa_cli Wi-Fi scanner/join UI.',
+  },
+  {
+    name: 'player/src/toolbox.c',
+    area: 'Pocket Lab Primitives',
+    state: 'Active · C99',
+    notes: 'Zero-dependency FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, RFC 6238 6-digit TOTP, ISO/IEC 18004 QR v3-L (29×29), 24-code IR + Flipper .ir parser + TV-B-Gone sweep, and 20Hz–20kHz SigGen with L=-R inversion.',
+  },
+  {
+    name: 'player/src/v1_display.c',
+    area: 'ST7789 Display',
+    state: 'Active',
+    notes: '240×320 RGB565 double-buffered /dev/fb0 (240×640 virtual, 8080 8-bit bus lcd_st7789_8080_8bit) with partial dirty-window descriptor builder.',
   },
 ];
 
 const OVERHAUL_PHASES: RoadmapPhase[] = [
   {
     index: '01',
-    title: 'P0 · Reproducible Build & GLIBC 2.22 ABI',
-    status: 'Active',
-    summary: 'Preserve the device and close the reproducibility gaps documented in docs/build.md before shipping new binaries.',
+    title: 'Identity, ReplayGain, CUE Splitting & AutoEQ Picker',
+    status: 'Implemented · Host',
+    summary: 'Settings device-name & OLED colorway switcher, ReplayGain normalization, single-file FLAC + .CUE chapter splitting, and parametric AutoEQ picker.',
     details: [
-      'Keep all 7 NAND partition backups and SHA-256 hashes in at least two off-device locations',
-      'Capture exact Colima VM, MIPS32r2 cross-compiler/sysroot, and ALSA inputs from the build host',
-      'Verify every ELF via readelf -V -W to enforce <= GLIBC_2.22 compatibility (host tests alone do not prove ABI)',
+      'MODE_CUE opens .cue sheets from Library or workbench and jumps directly to chapter timestamps via engine_play_at()',
+      'ReplayGain (Off / Track / Album) and /card/AutoEQ EqualizerAPO profiles (HD 650, Blessing 3, MDR-7506) switch live',
+      'Still open on physical device: long-session gapless verification and ReplayGain clipping check on CS43131',
     ],
   },
   {
     index: '02',
-    title: 'P1 · Audio-Path Validation & Reliability',
-    status: 'Next',
-    summary: 'Validate the full path from FLAC/MP3 files to headphone output with objective measurements before making playback claims.',
+    title: 'USB Gadget Suite: BadUSB, UAC2, USB Net & Pocket Drop',
+    status: 'Implemented · Host',
+    summary: 'Single-UDC exclusive USB-C gadgets for UAC2 DAC, MSC storage, BadUSB HID, and RNDIS/ECM pocket HTTP file drop.',
     details: [
-      'Long-session FLAC/MP3 runs checking gapless transitions, underruns, RSS/CPU, and reboot persistence',
-      'Trace exact ALSA format, sample-rate routing, ReplayGain headroom, and CS43131 register state',
-      'Test glyph fallback within 64 MB RAM and keep music library files strictly read-only',
+      'Tools > USB Net (MODE_USBNET) configures usb0 10.66.0.1/24 + HTTP Drop :8080 with POSIX socket probe and microSD file drop',
+      'BadUSB dry-run validator & bounded keystroke jitter active in ducky.c; folder browser & abort key still open',
+      'Still open on physical Linux 4.4 hardware: ConfigFS RNDIS gadget enumeration, CDC-ACM serial, and Read-Only ISO mode',
     ],
   },
   {
     index: '03',
-    title: 'USB DAC Mode (UAC2)',
-    status: 'Implemented',
-    summary: 'UAC2 asynchronous streaming core, 44.1kHz–384kHz PCM switching, and dual CS43131 hardware passthrough volume implemented in v1_dac.c and UI.',
+    title: '3.5mm Audio-to-IR Sweep, Custom .ir & Audio Lab SigGen',
+    status: 'Implemented · Host',
+    summary: 'Dual CS43131 headphone output drives 19 kHz inverted-stereo IR remotes, TV-B-Gone power sweeps, and a pocket signal/sweep generator.',
     details: [
-      'Pure-integer 16.16 async Isochronous feedback calculation and 8-rate PCM clock staging (44.1k–384k)',
-      'Lockstep dual CS43131 PCM_VOL_A/B hardware passthrough attenuation (0.0 to -96.0 dB in 0.5 dB steps)',
-      'Remaining on-device hardware task: attach live uac_sa gadget & HID consumer controls (/dev/hidg0)',
+      '24 built-in TV/Projector presets + Flipper /card/ir/*.ir loader + one-button Power Sweep ("TV-B-Gone") in Tools > IR Blaster',
+      'Tools > SigGen emits Sine, Square, Pink Noise, and 20 Hz–20 kHz log sweeps with L=-R polarity inversion and LCD oscilloscope',
+      'Still open on physical device: real 3.5 mm dual-IR LED optical range measurement and two-way FSK terminal UI',
     ],
   },
   {
     index: '04',
-    title: 'P2 · Pocket Linux Research Toolbox',
+    title: 'Wi-Fi Radar & Pocket Net Diagnostics',
     status: 'Planned',
-    summary: 'Small, fast, read-only inspection tools built on existing Linux 4.4 sysfs/procfs interfaces—no external ESP32 or radio hardware required.',
+    summary: 'Expand wifi_ui.c and Linux 4.4 procfs/net tooling for passive RF channel visibility and fast field connectivity checks.',
     details: [
-      'System & hardware inspector: kernel build, CPU/RSS, AXP2101 battery, mounts, and loaded modules',
-      'Network diagnostics: Wi-Fi scan, interface/route checks, DNS lookup, and readable dmesg/syslog viewer',
-      'Diagnostic snapshot export over microSD or ADB; external radio/link/ experiments stay out of core builds',
+      'Passive AP & Channel Radar: live RSSI/channel congestion graph, Open/WPA2/WPA3 breakdown, and microSD BSSID logger',
+      'Pocket Net Diagnostics: quick ping, TCP port reachability check, ARP neighbor viewer, and dmesg/interface snapshot exporter',
+      'Strict read-only / authorized-lab defaults using native Linux 4.4 tools within the 64 MB RAM ceiling',
     ],
   },
   {
     index: '05',
-    title: 'Custom Device Name (Self-Rename)',
-    status: 'Backlog',
-    summary: 'On-device Settings UI to rename the player from its active "Thundercock" default without editing flash files manually.',
+    title: 'Offline TOTP 2FA Vault, QR Display & Hex/SHA-256 Inspector',
+    status: 'Implemented · Host',
+    summary: 'Self-contained offline security utilities rendered crisply on the 240×320 pixel LCD with zero external dependencies.',
     details: [
-      'Reuses the button-driven 7-cell character reel (Prev/Next/Play) already proven in Search and Wi-Fi',
-      'Persists custom name to /usr/data/player/device_name (already loaded at startup in ui_init)',
-      'Syncs across the Home top status row, Startup splash, and USB DAC gadget product descriptor',
+      'Tools > 2FA Vault renders live RFC 6238 6-digit TOTP codes, 30s countdown bar, and a real 29×29 Version 3-L QR code',
+      'Tools > Hex / SHA-256 browses microSD files in scrollable 8-byte hex/ASCII rows and verifies full FIPS 180-4 SHA-256 digests',
+      'Still open on physical device: custom user-provided TOTP seed import from microSD',
+    ],
+  },
+  {
+    index: '06',
+    title: 'P0 / P1 · GLIBC 2.22 ABI & Real-Hardware Audio Validation',
+    status: 'Active',
+    summary: 'Preserve the TempoTec V1 hardware, enforce GLIBC <= 2.22 ABI compatibility, and measure real ALSA/CS43131 audio behavior.',
+    details: [
+      'Verify every MIPS32r2 ELF via make -C player elf-report (<= GLIBC_2.22) and keep all 7 NAND partition backups safe',
+      'Run extended FLAC/MP3 sessions on device checking gapless transitions, underruns, ReplayGain headroom, and RSS/CPU',
+      'Attach live uac_sa gadget & HID consumer controls (/dev/hidg0) for on-device UAC2 USB DAC verification',
     ],
   },
 ];
@@ -107,8 +136,8 @@ const QUICK_COMMANDS = [
   },
   {
     id: 'abi',
-    label: 'Verify ELF & Required GLIBC <= 2.22 Symbol Versions',
-    cmd: 'file player/build/player.v1 && readelf -V -W player/build/player.v1',
+    label: 'Verify MIPS32r2 ELF & GLIBC <= 2.22 ABI (player/tools/elf_report.sh)',
+    cmd: 'make -C player elf-report OUT=build/player.v1',
   },
   {
     id: 'deploy',
@@ -196,15 +225,16 @@ export function RoadmapView() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {OVERHAUL_PHASES.map((phase) => {
+              const isImplemented = phase.status.startsWith('Implemented');
               const isGold =
-                phase.status === 'Implemented' ||
+                isImplemented ||
                 phase.status === 'Backlog' ||
                 phase.status === 'Active';
               return (
                 <article
                   key={phase.index}
                   className={`rounded-xl border p-5 space-y-3 bg-[#070A10] ${
-                    phase.status === 'Implemented'
+                    isImplemented
                       ? 'border-[#FFD400]/55 shadow-[0_0_16px_rgba(255,212,0,0.1)]'
                       : 'border-[#1A2232]'
                   }`}

@@ -15,6 +15,9 @@ void ui_set_repeat(int n);
 void ui_set_lock(int on);            /* key lock with the screen off (tests) */
 void ui_set_battery(int pct, int charging); /* simulated battery & charging state (host sim/tests) */
 const char *ui_device_name(void);    /* active device name (default: "THUNDERCOCK") */
+int ui_set_device_name(const char *name); /* updates & persists device name */
+int ui_accent(void);                 /* 0=Ice Blue, 1=Amber Pager, 2=Monochrome */
+int ui_set_accent(int accent);       /* updates & persists OLED accent colorway */
 void ui_dac_open(void);              /* opens the USB DAC screen directly */
 int ui_dac_set_streaming(int on);    /* toggles UAC2 async streaming */
 int ui_dac_set_rate(uint32_t hz);    /* switches PCM rate (44.1kHz..384kHz) */
@@ -29,6 +32,68 @@ int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) 
 int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
 void ui_badusb_open(void);           /* opens the BadUSB (HID keyboard) screen (tests) */
 void ui_modem_open(void);            /* opens the audio modem screen (tests) */
+#include <stddef.h>
+
+void ui_ir_open(void);               /* opens the stereo Audio-to-IR Blaster screen */
+int ui_ir_set_cat(int cat);          /* filters IR preset library (0=All, 1=TV, 2=Proj) */
+int ui_ir_cat(void);                 /* returns active IR library category (0..2) */
+int ui_ir_select(int idx);           /* selects IR preset index (built-in or custom .ir) */
+int ui_ir_set_rate(unsigned rate_hz);/* sets IR audio carrier PCM rate (48000 or 96000 Hz) */
+int ui_ir_blast(void);               /* transmits modulated stereo IR burst out 3.5mm jack */
+int ui_ir_sweep(int cat);            /* TV-B-Gone power-off sweep (-1=active cat, 0=All, 1=TV, 2=Proj) */
+int ui_ir_reload_custom(void);       /* rescans <root>/ir/ Flipper .ir files */
+int ui_ir_custom_count(void);        /* count of custom Flipper .ir presets loaded */
+int ui_ir_total_count(void);         /* built-in + custom IR preset count */
+int ui_ir_get_custom_info(int cidx, char *name, size_t ncap, char *proto, size_t pcap,
+                          unsigned *addr, unsigned *cmd, int *cat);
+void ui_ir_status(int *preset_idx, unsigned *rate_hz,
+                  unsigned *tx_count, unsigned *last_frames);
+
+/* Audio Lab Signal & Sweep Generator (Tools > SigGen) */
+void ui_siggen_open(void);
+int ui_siggen_config(int wave, unsigned freq_hz, int invert_r, int level_idx);
+int ui_siggen_burst(void);
+void ui_siggen_status(int *wave, unsigned *freq_hz, int *invert_r,
+                      int *level_idx, unsigned *tx_count, unsigned *last_frames);
+
+/* Offline RFC 6238 TOTP 2FA Vault & Scannable QR Screen (Tools > Vault) */
+void ui_vault_open(void);
+int ui_vault_select(int idx);
+int ui_vault_set_qr(int on);
+void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
+                     char *label, size_t lcap, char *qr_text, size_t qcap);
+
+/* USB Ethernet (RNDIS/ECM) + Pocket HTTP File Drop (Tools > USB Net) */
+void ui_usbnet_open(void);
+int ui_usbnet_set(int active, int http_on);
+int ui_usbnet_diag(void);
+void ui_usbnet_note_drop(const char *filename);
+void ui_usbnet_status(int *active, int *http_on, unsigned *drop_count,
+                      char *diag, size_t dcap);
+
+/* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) */
+void ui_hex_open(void);
+int ui_hex_select(int idx);
+int ui_hex_set_offset(unsigned offset);
+int ui_hex_hash(void);
+void ui_hex_status(int *idx, int *count, unsigned *offset, unsigned *file_size,
+                   char *name, size_t ncap, char *sha256, size_t scap);
+
+/* ReplayGain, Parametric AutoEQ & Gapless CUE Splitting */
+int ui_replaygain_get(void);
+int ui_replaygain_set(int rg_mode);  /* 0=Off, 1=Track, 2=Album */
+void ui_autoeq_open(void);
+int ui_autoeq_count(void);
+int ui_autoeq_apply(int idx);        /* -1 disables EQ, 0..N-1 loads profile */
+const char *ui_autoeq_active_name(void);
+int ui_autoeq_eq_on(void);
+int ui_autoeq_profile_name(int idx, char *out, size_t cap);
+int ui_cue_open_first(void);
+int ui_cue_open_path(const char *cue_path);
+int ui_cue_play_track(int track_idx);
+void ui_cue_status(int *active, int *ntracks, int *cursor_idx,
+                   char *album, size_t acap, char *track_title, size_t tcap);
+
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */

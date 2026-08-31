@@ -4,8 +4,12 @@ import {
   buildMipsCrossCommand,
   buildShellBundle,
   computeStaticRamUsage,
+  countCompilerSeverities,
   decodeRgb565ToRgba,
   filterAssemblyOutput,
+  filterCompilerDiagnostics,
+  filterCompilerLogLines,
+  filterIrPresets,
   formatAsyncFeedback,
   formatAttenDb,
   formatBytes,
@@ -13,10 +17,21 @@ import {
   formatDurationMs,
   formatEngineState,
   formatHexByte,
+  formatIrCarrierSummary,
+  formatOledAccentLabel,
   formatPcmRateLabel,
+  formatReplayGainLabel,
   formatScreenLabel,
+  formatSigGenSummary,
+  formatTotpCode,
   formatUsbStorageState,
+  getCompileBuildSteps,
   groupDiagnosticsByFile,
+  IR_REMOTE_PRESETS,
+  OLED_ACCENT_OPTIONS,
+  parseCompilerLogLines,
+  resolveCompileBadgeState,
+  resolveCompileProgress,
   resolveMuteToggleSteps,
   resolveUsbGadgetBusState,
   UAC2_PCM_RATES,
@@ -42,6 +57,83 @@ describe('workbench utilities', () => {
     assert.equal(formatScreenLabel('browse'), 'Library');
     assert.equal(formatScreenLabel('tracks'), 'Tracks');
     assert.equal(formatScreenLabel('dac'), 'USB DAC');
+    assert.equal(formatScreenLabel('genres'), 'Genres');
+    assert.equal(formatScreenLabel('playlists'), 'Playlists');
+    assert.equal(formatScreenLabel('badusb'), 'BadUSB (HID)');
+    assert.equal(formatScreenLabel('modem'), 'Audio Modem');
+    assert.equal(formatScreenLabel('ir'), 'IR Blaster');
+    assert.equal(formatScreenLabel('siggen'), 'SigGen Lab');
+    assert.equal(formatScreenLabel('vault'), '2FA Vault & QR');
+    assert.equal(formatScreenLabel('usbnet'), 'USB Net & Drop');
+    assert.equal(formatScreenLabel('hex'), 'Hex / SHA-256');
+    assert.equal(formatScreenLabel('cue'), 'CUE Album');
+    assert.equal(formatScreenLabel('autoeq'), 'AutoEQ');
+    assert.equal(IR_REMOTE_PRESETS.length, 24);
+    assert.equal(filterIrPresets(1).length, 14);
+    assert.equal(filterIrPresets(2).length, 10);
+    assert.equal(filterIrPresets(2, '5583').length, 3);
+    assert.equal(filterIrPresets(0, 'rc5')[0]?.name, 'Philips Power');
+    assert.equal(formatIrCarrierSummary(0, 48000), '19 kHz L/-R → 38 kHz NEC · 48k PCM');
+    assert.equal(formatIrCarrierSummary(14, 96000), '19 kHz L/-R → 38 kHz NEC16 · 96k PCM');
+    assert.equal(formatIrCarrierSummary(8, 48000), '20 kHz L/-R → 40 kHz SIRC12 · 48k PCM');
+    assert.equal(formatIrCarrierSummary(13, 48000), '18 kHz L/-R → 36 kHz RC5 · 48k PCM');
+    assert.equal(formatIrCarrierSummary(24, 48000), '19 kHz L/-R → 38 kHz /card/ir .ir #1 · 48k PCM');
+    assert.equal(formatTotpCode(81804), '081 804');
+    assert.equal(formatTotpCode(287082), '287 082');
+    assert.equal(formatSigGenSummary(3, 1000, 1, 2), '20Hz–20kHz Log Sweep · L=-R Inv · -3 dBFS');
+    assert.equal(formatSigGenSummary(0, 1000, 0, 1), 'Sine · 1 kHz · L=R In-Phase · -6 dBFS');
+    assert.equal(formatReplayGainLabel(0), 'Off');
+    assert.equal(formatReplayGainLabel(1), 'Track');
+    assert.equal(formatReplayGainLabel(2), 'Album');
+    assert.equal(OLED_ACCENT_OPTIONS.length, 3);
+    assert.equal(formatOledAccentLabel(0), 'Ice Blue');
+    assert.equal(formatOledAccentLabel(1), 'Amber Pager');
+    assert.equal(formatOledAccentLabel(2), 'Monochrome');
+    assert.equal(formatOledAccentLabel(undefined), 'Ice Blue');
+  });
+
+  it('resolves compilation status badge states cleanly across active builds', () => {
+    assert.deepEqual(resolveCompileBadgeState(true, null), {
+      state: 'building',
+      label: 'Building…',
+      detail: 'GCC active',
+    });
+    assert.deepEqual(resolveCompileBadgeState(true, { ok: true, exitCode: 0, durationMs: 420 }), {
+      state: 'building',
+      label: 'Building…',
+      detail: 'GCC active',
+    });
+    assert.deepEqual(resolveCompileBadgeState(false, { ok: true, exitCode: 0, durationMs: 315 }), {
+      state: 'ok',
+      label: 'Build OK',
+      detail: '315 ms',
+    });
+    assert.deepEqual(resolveCompileBadgeState(false, { ok: false, exitCode: 1, durationMs: 92 }), {
+      state: 'error',
+      label: 'Exit 1',
+      detail: '92 ms',
+    });
+    assert.deepEqual(resolveCompileBadgeState(false, null), {
+      state: 'idle',
+      label: 'Ready',
+      detail: 'Idle',
+    });
+
+    assert.equal(getCompileBuildSteps('link').length, 4);
+    assert.equal(getCompileBuildSteps('compile').length, 3);
+    assert.equal(getCompileBuildSteps('asm').length, 3);
+
+    const p0 = resolveCompileProgress(0, 'link');
+    const p1 = resolveCompileProgress(200, 'link');
+    const p2 = resolveCompileProgress(420, 'link');
+    const p3 = resolveCompileProgress(900, 'link');
+    assert.equal(p0.stepIndex, 1);
+    assert.equal(p0.totalSteps, 4);
+    assert.equal(p1.stepIndex, 2);
+    assert.equal(p2.stepIndex, 3);
+    assert.equal(p3.stepIndex, 4);
+    assert.ok(p0.percent < p1.percent && p1.percent < p2.percent && p2.percent < p3.percent);
+    assert.ok(p3.percent <= 96);
   });
 
   it('formats UAC2 PCM sample rates, CS43131 HW attenuation, and async feedback', () => {
@@ -118,6 +210,18 @@ describe('workbench utilities', () => {
     assert.equal(msc.mode, 'msc');
     assert.equal(msc.label, 'MSC · V1 U-DISK (RO)');
 
+    const net = resolveUsbGadgetBusState({
+      running: true,
+      usb_state: 0,
+      usb_ro: 0,
+      usbnet_active: 1,
+      usbnet_http: 1,
+      dac_mode: 0,
+      dac_rate: 44100,
+    });
+    assert.equal(net.mode, 'usbnet');
+    assert.equal(net.label, 'USB Net · RNDIS + HTTP');
+
     const uac = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000 });
     assert.equal(uac.mode, 'uac2');
     assert.equal(uac.label, 'UAC2 · 384k');
@@ -142,4 +246,62 @@ describe('workbench utilities', () => {
     const bundle = buildShellBundle(files);
     assert.match(bundle, /cat <<'EOF_MAIN_C' > "main\.c"/);
   });
+
+  it('parses, counts, and filters compiler output log lines and diagnostics', () => {
+    const stderr = [
+      'player_check.c:18:5: warning: unused variable "unused_flag" [-Wunused-variable]',
+      'player_check.c:22:10: error: "missing_sym" undeclared (first use in this function)',
+      'player_check.c:22:10: note: each undeclared identifier is reported only once',
+      'collect2: error: ld returned 1 exit status',
+    ].join('\n');
+    const lines = parseCompilerLogLines(stderr, '', '0 errors, 0 warnings.');
+    assert.equal(lines.length, 4);
+    assert.equal(lines[0].severity, 'warning');
+    assert.equal(lines[1].severity, 'error');
+    assert.equal(lines[2].severity, 'note');
+    assert.equal(lines[3].severity, 'error');
+
+    const diags = [
+      { file: 'player_check.c', line: 18, column: 5, severity: 'warning' as const, message: 'unused variable' },
+      { file: 'player_check.c', line: 22, column: 10, severity: 'error' as const, message: 'missing_sym undeclared' },
+      { file: 'player_check.c', line: 22, column: 10, severity: 'note' as const, message: 'reported only once' },
+    ];
+    assert.deepEqual(countCompilerSeverities(diags, lines), {
+      all: 4,
+      error: 2,
+      warning: 1,
+      note: 1,
+    });
+    assert.equal(filterCompilerDiagnostics(diags, 'error', '').length, 1);
+    assert.equal(filterCompilerDiagnostics(diags, 'warning', 'unused').length, 1);
+    assert.equal(filterCompilerDiagnostics(diags, 'warning', 'missing_sym').length, 0);
+
+    assert.equal(filterCompilerLogLines(lines, 'error', '').length, 2);
+    assert.equal(filterCompilerLogLines(lines, 'all', 'unused_flag').length, 1);
+    assert.equal(filterCompilerLogLines(lines, 'note', 'undeclared').length, 1);
+
+    const fallbackLines = parseCompilerLogLines('', '', '0 errors, 0 warnings. Build OK.');
+    assert.equal(fallbackLines.length, 1);
+    assert.equal(fallbackLines[0].severity, 'info');
+    assert.deepEqual(countCompilerSeverities([], fallbackLines), {
+      all: 1,
+      error: 0,
+      warning: 0,
+      note: 0,
+    });
+  });
+
+  it('formats 4-mode SigGen routing and computes IR TV-B-Gone sweep scope counts', async () => {
+    const mod = await import('./workbench');
+    assert.equal(mod.SIGGEN_ROUTES.length, 4);
+    assert.match(mod.formatSigGenSummary(0, 1000, 0, 1), /L=R In-Phase/);
+    assert.match(mod.formatSigGenSummary(3, 1000, 1, 2), /20Hz–20kHz Log Sweep · L=-R Inv · -3 dBFS/);
+    assert.match(mod.formatSigGenSummary(0, 440, 2, 0), /Left Only · -12 dBFS/);
+    assert.match(mod.formatSigGenSummary(1, 3000, 3, 1), /Right Only · -6 dBFS/);
+    const [allScope, tvScope, projScope] = mod.IR_SWEEP_SCOPES;
+    assert.equal(allScope.count, tvScope.count + projScope.count);
+    assert.ok(tvScope.count >= 6 && projScope.count >= 5);
+  });
 });
+
+

@@ -95,6 +95,32 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
 
     v1_uac2_state_t dac;
     ui_dac_get_state(&dac);
+    int ir_preset = 0;
+    unsigned ir_rate = 48000u, ir_tx_count = 0u, ir_last_frames = 0u;
+    ui_ir_status(&ir_preset, &ir_rate, &ir_tx_count, &ir_last_frames);
+
+    int sig_wave = 0, sig_invert = 0, sig_level = 0;
+    unsigned sig_freq = 1000u, sig_tx = 0u, sig_frames = 0u;
+    ui_siggen_status(&sig_wave, &sig_freq, &sig_invert, &sig_level, &sig_tx, &sig_frames);
+
+    int v_idx = 0, v_qr = 0, v_code = 0, v_rem = 30;
+    char v_label[40] = "", v_qr_text[64] = "";
+    ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, v_label, sizeof v_label, v_qr_text, sizeof v_qr_text);
+
+    int net_active = 0, net_http = 0;
+    unsigned net_drops = 0u;
+    char net_diag[72] = "";
+    ui_usbnet_status(&net_active, &net_http, &net_drops, net_diag, sizeof net_diag);
+
+    int hx_idx = 0, hx_count = 0;
+    unsigned hx_off = 0u, hx_size = 0u;
+    char hx_name[64] = "", hx_sha[65] = "";
+    ui_hex_status(&hx_idx, &hx_count, &hx_off, &hx_size, hx_name, sizeof hx_name, hx_sha, sizeof hx_sha);
+
+    int cue_act = 0, cue_nt = 0, cue_cur = 0;
+    char cue_alb[64] = "", cue_trk[64] = "";
+    ui_cue_status(&cue_act, &cue_nt, &cue_cur, cue_alb, sizeof cue_alb, cue_trk, sizeof cue_trk);
+
     const char *scr = screen_override ? screen_override : ui_screen();
     printf("{\"frame\":%lu,\"screen\":", frame_seq);
     json_print_escaped(scr);
@@ -106,7 +132,23 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
     json_print_escaped(screen_override ? "" : ui_cursor_name());
     printf(",\"now\":");
     json_print_escaped(ui_now_path());
-    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"usb_state\":%d,\"usb_ro\":%d}\n",
+    printf(",\"vault_label\":");
+    json_print_escaped(v_label);
+    printf(",\"vault_qr_text\":");
+    json_print_escaped(v_qr_text);
+    printf(",\"usbnet_diag\":");
+    json_print_escaped(net_diag);
+    printf(",\"hex_name\":");
+    json_print_escaped(hx_name);
+    printf(",\"hex_sha256\":");
+    json_print_escaped(hx_sha);
+    printf(",\"autoeq_name\":");
+    json_print_escaped(ui_autoeq_active_name());
+    printf(",\"cue_album\":");
+    json_print_escaped(cue_alb);
+    printf(",\"cue_track\":");
+    json_print_escaped(cue_trk);
+    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"usb_state\":%d,\"usb_ro\":%d,\"accent\":%d,\"ir_cat\":%d,\"ir_preset\":%d,\"ir_rate\":%u,\"ir_tx_count\":%u,\"ir_last_frames\":%u,\"ir_custom_count\":%d,\"ir_total_count\":%d,\"sig_wave\":%d,\"sig_freq\":%u,\"sig_invert\":%d,\"sig_level\":%d,\"sig_tx_count\":%u,\"vault_idx\":%d,\"vault_qr\":%d,\"vault_code\":%d,\"vault_rem\":%d,\"usbnet_active\":%d,\"usbnet_http\":%d,\"usbnet_drops\":%u,\"hex_idx\":%d,\"hex_count\":%d,\"hex_offset\":%u,\"hex_size\":%u,\"rg_mode\":%d,\"autoeq_count\":%d,\"autoeq_on\":%d,\"cue_active\":%d,\"cue_tracks\":%d,\"cue_cursor\":%d}\n",
            engine_volume(),
            (int)engine_state(),
            engine_elapsed_ms(),
@@ -130,7 +172,37 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
            (unsigned)dac.last_clk_reg,
            (unsigned)dac.last_sig_reg,
            ui_usb_state(),
-           ui_usb_get_ro());
+           ui_usb_get_ro(),
+           ui_accent(),
+           ui_ir_cat(),
+           ir_preset,
+           ir_rate,
+           ir_tx_count,
+           ir_last_frames,
+           ui_ir_custom_count(),
+           ui_ir_total_count(),
+           sig_wave,
+           sig_freq,
+           sig_invert,
+           sig_level,
+           sig_tx,
+           v_idx,
+           v_qr,
+           v_code,
+           v_rem,
+           net_active,
+           net_http,
+           net_drops,
+           hx_idx,
+           hx_count,
+           hx_off,
+           hx_size,
+           ui_replaygain_get(),
+           ui_autoeq_count(),
+           ui_autoeq_eq_on(),
+           cue_act,
+           cue_nt,
+           cue_cur);
     fflush(stdout);
 }
 
@@ -344,6 +416,238 @@ int main(int argc, char **argv)
                             emit_frame_and_status(frame_path, tmp_path, 1, NULL);
                             last_emit = now_ms();
                         }
+                    } else if (strncmp(line, "TOOL ", 5) == 0) {
+                        char sub[24] = {0};
+                        if (sscanf(line + 5, "%23s", sub) == 1) {
+                            if (splash_active) {
+                                splash_active = 0;
+                                splash_hold = 0;
+                            }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            if (strcmp(sub, "BADUSB") == 0) {
+                                ui_badusb_open();
+                            } else if (strcmp(sub, "MODEM") == 0) {
+                                ui_modem_open();
+                            } else if (strcmp(sub, "IR") == 0) {
+                                ui_ir_open();
+                            } else if (strcmp(sub, "SIGGEN") == 0) {
+                                ui_siggen_open();
+                            } else if (strcmp(sub, "VAULT") == 0) {
+                                ui_vault_open();
+                            } else if (strcmp(sub, "USBNET") == 0) {
+                                ui_usbnet_open();
+                            } else if (strcmp(sub, "HEX") == 0) {
+                                ui_hex_open();
+                            } else if (strcmp(sub, "AUTOEQ") == 0) {
+                                ui_autoeq_open();
+                            } else if (strcmp(sub, "CUE") == 0) {
+                                (void)ui_cue_open_first();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "IR ", 3) == 0) {
+                        char sub[24] = {0};
+                        long arg = -1;
+                        int matched = sscanf(line + 3, "%23s %ld", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) {
+                                splash_active = 0;
+                                splash_hold = 0;
+                            }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_ir_open();
+                            } else if (strcmp(sub, "RELOAD") == 0) {
+                                (void)ui_ir_reload_custom();
+                            } else if (strcmp(sub, "CAT") == 0 && matched >= 2) {
+                                (void)ui_ir_set_cat((int)arg);
+                            } else if (strcmp(sub, "SELECT") == 0 && matched >= 2) {
+                                (void)ui_ir_select((int)arg);
+                            } else if (strcmp(sub, "RATE") == 0 && matched >= 2) {
+                                (void)ui_ir_set_rate((unsigned)arg);
+                            } else if (strcmp(sub, "BLAST") == 0) {
+                                if (engine_state() != ENG_STOPPED)
+                                    engine_halt();
+                                ui_ir_open();
+                                (void)ui_ir_blast();
+                            } else if (strcmp(sub, "SWEEP") == 0) {
+                                if (engine_state() != ENG_STOPPED)
+                                    engine_halt();
+                                ui_ir_open();
+                                (void)ui_ir_sweep(matched >= 2 ? (int)arg : -1);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "SIGGEN ", 7) == 0) {
+                        char sub[24] = {0};
+                        long arg = 0;
+                        int matched = sscanf(line + 7, "%23s %ld", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_siggen_open();
+                            } else if (strcmp(sub, "WAVE") == 0 && matched >= 2) {
+                                (void)ui_siggen_config((int)arg, 0, -1, -1);
+                            } else if (strcmp(sub, "FREQ") == 0 && matched >= 2) {
+                                (void)ui_siggen_config(-1, (unsigned)arg, -1, -1);
+                            } else if (strcmp(sub, "INVERT") == 0 && matched >= 2) {
+                                (void)ui_siggen_config(-1, 0, (int)arg, -1);
+                            } else if (strcmp(sub, "LEVEL") == 0 && matched >= 2) {
+                                (void)ui_siggen_config(-1, 0, -1, (int)arg);
+                            } else if (strcmp(sub, "BURST") == 0) {
+                                if (engine_state() != ENG_STOPPED)
+                                    engine_halt();
+                                ui_siggen_open();
+                                (void)ui_siggen_burst();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "VAULT ", 6) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 6, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_vault_open();
+                            } else if (strcmp(sub, "SELECT") == 0 && matched >= 2) {
+                                ui_vault_open();
+                                (void)ui_vault_select(arg);
+                            } else if (strcmp(sub, "QR") == 0 && matched >= 2) {
+                                ui_vault_open();
+                                (void)ui_vault_set_qr(arg);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "USBNET ", 7) == 0) {
+                        char sub[24] = {0};
+                        int a1 = -1, a2 = -1;
+                        char fname[64] = {0};
+                        int matched = sscanf(line + 7, "%23s %d %d", sub, &a1, &a2);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_usbnet_open();
+                            } else if (strcmp(sub, "SET") == 0) {
+                                ui_usbnet_open();
+                                (void)ui_usbnet_set(a1, a2);
+                            } else if (strcmp(sub, "DIAG") == 0) {
+                                ui_usbnet_open();
+                                (void)ui_usbnet_diag();
+                            } else if (strcmp(sub, "DROP") == 0) {
+                                if (sscanf(line + 7, "%*23s %63s", fname) == 1)
+                                    ui_usbnet_note_drop(fname);
+                                else
+                                    ui_usbnet_note_drop("file");
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "HEX ", 4) == 0) {
+                        char sub[24] = {0};
+                        unsigned long arg = 0;
+                        int matched = sscanf(line + 4, "%23s %lu", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_hex_open();
+                            } else if (strcmp(sub, "SELECT") == 0 && matched >= 2) {
+                                ui_hex_open();
+                                (void)ui_hex_select((int)arg);
+                            } else if (strcmp(sub, "OFFSET") == 0 && matched >= 2) {
+                                (void)ui_hex_set_offset((unsigned)arg);
+                            } else if (strcmp(sub, "HASH") == 0) {
+                                ui_hex_open();
+                                (void)ui_hex_hash();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "AUDIO ", 6) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 6, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "RG") == 0 && matched >= 2) {
+                                (void)ui_replaygain_set(arg);
+                            } else if (strcmp(sub, "AUTOEQ_OPEN") == 0) {
+                                ui_autoeq_open();
+                            } else if (strcmp(sub, "AUTOEQ_APPLY") == 0 && matched >= 2) {
+                                (void)ui_autoeq_apply(arg);
+                            } else if (strcmp(sub, "CUE_OPEN") == 0) {
+                                (void)ui_cue_open_first();
+                            } else if (strcmp(sub, "CUE_PLAY") == 0 && matched >= 2) {
+                                (void)ui_cue_open_first();
+                                (void)ui_cue_play_track(arg);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "ACCENT ", 7) == 0) {
+                        int val = 0;
+                        if (sscanf(line + 7, "%d", &val) == 1) {
+                            ui_set_accent(val);
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) {
+                                ui_action(ACT_POWER);
+                                backlight_set(1);
+                            }
+                            if (splash_active) {
+                                ui_splash("Reading the card\u2026");
+                                emit_frame_and_status(frame_path, tmp_path, 1, "splash");
+                            } else {
+                                ui_draw();
+                                emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            }
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "NAME ", 5) == 0) {
+                        const char *nm = line + 5;
+                        while (*nm == ' ' || *nm == '\t') nm++;
+                        ui_set_device_name(nm);
+                        ui_mark(now_ms());
+                        if (!sim_bl_on) {
+                            ui_action(ACT_POWER);
+                            backlight_set(1);
+                        }
+                        if (splash_active) {
+                            ui_splash("Reading the card\u2026");
+                            emit_frame_and_status(frame_path, tmp_path, 1, "splash");
+                        } else {
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                        }
+                        last_emit = now_ms();
                     } else if (strncmp(line, "KEY ", 4) == 0) {
                         char act_name[32] = {0};
                         int rep = 0;

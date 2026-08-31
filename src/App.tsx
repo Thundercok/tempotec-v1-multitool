@@ -112,7 +112,11 @@ export function App() {
             type="button"
             onClick={handlePrimaryAction}
             disabled={primaryDisabled}
-            className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-[#1652FF] hover:bg-[#1D4ED8] border border-[#FFD400]/55 hover:border-[#FFD400] disabled:opacity-60 text-xs font-semibold text-white shadow-[0_0_12px_rgba(255,212,0,0.18)] transition-all whitespace-nowrap shrink-0"
+            className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-all duration-300 whitespace-nowrap shrink-0 ${
+              primaryDisabled
+                ? 'v1-build-badge-active bg-[#1F1803] border-[#FFD400] text-[#FFD400] cursor-wait'
+                : 'bg-[#1652FF] hover:bg-[#1D4ED8] border-[#FFD400]/55 hover:border-[#FFD400] text-white shadow-[0_0_12px_rgba(255,212,0,0.18)]'
+            }`}
           >
             {primaryLabel}
           </button>
