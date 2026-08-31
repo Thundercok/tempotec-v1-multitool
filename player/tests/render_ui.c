@@ -73,7 +73,11 @@ int main(int argc, char **argv)
     /* 0. A start opens Home; nothing to resume yet, cursor on Library. */
     ui_draw();
     shot(out, "0-home");
-    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);                 /* Library: its group */
+    check(strcmp(ui_screen(), "group") == 0, "Library opens its group");
+    ui_draw();
+    shot(out, "0-group");
+    ui_action(ACT_PLAYPAUSE);                 /* Folders */
 
     /* 1. The card root: folders first, then files. */
     ui_draw();
@@ -164,6 +168,7 @@ int main(int argc, char **argv)
     ui_init(root);
     check(strcmp(ui_dir(), root) == 0, "a path outside the root opens the root");
     ui_action(ACT_PLAYPAUSE);                 /* Home: Library (nothing to resume) */
+    ui_action(ACT_PLAYPAUSE);                 /* Folders */
 
     /* Vietnamese names, a decomposed (NFD) file name, a long title. */
     ui_action(ACT_NEXT);
@@ -198,13 +203,14 @@ int main(int argc, char **argv)
     ui_draw();
     shot(out, "10-jump");
 
-    /* Back at the card root opens Home. */
+    /* Back at the card root opens the Library group it came from. */
     ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0, "Back at the root opens the Library group");
     ui_draw();
-    shot(out, "11-home");
+    shot(out, "11-group");
 
     /* Favourites: hold Play on a track in the library adds it. */
-    ui_action(ACT_PLAYPAUSE);                 /* Home tile 1: Library */
+    ui_action(ACT_PLAYPAUSE);                 /* Folders */
     ui_action(ACT_PLAYPAUSE);                 /* into the folder on the cursor */
     check(ui_favorites() == 0, "no favourites at first");
     ui_action(ACT_PLAY_HOLD);
@@ -230,8 +236,8 @@ int main(int argc, char **argv)
     /* Home > Favourites lists it and plays it. */
     ui_action(ACT_BACK);
     ui_action(ACT_BACK);
-    for (int i = 0; i < 7; i++)               /* Library -> Favourites (tile 8) */
-        ui_action(ACT_NEXT);
+    check(strcmp(ui_screen(), "group") == 0, "Back at the card root returns to the Library group");
+    ui_home(8);                               /* Lists > Favourites */
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
     shot(out, "13-favs");
@@ -258,8 +264,8 @@ int main(int argc, char **argv)
 
     /* Playback settings: shuffle and repeat are saved. */
     ui_action(ACT_BACK);                      /* to Favourites */
-    ui_action(ACT_BACK);                      /* to Home */
-    ui_action(ACT_NEXT);                      /* tile 9: Playback */
+    ui_action(ACT_BACK);                      /* to the Lists group */
+    ui_home(9);                               /* Settings > Playback */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* Shuffle on */
     ui_action(ACT_NEXT);
@@ -271,7 +277,8 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);                 /* Repeat One */
     ui_action(ACT_PLAYPAUSE);                 /* Repeat Off, so the queue test ends */
     ui_action(ACT_BACK);
-    ui_action(ACT_NEXT);                      /* tile 10: Settings */
+    check(strcmp(ui_screen(), "group") == 0, "Back from Playback returns to its group");
+    ui_action(ACT_NEXT);                      /* Settings */
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* timeout 30 s -> 1 min */
     check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
@@ -282,9 +289,12 @@ int main(int argc, char **argv)
     shot(out, "16-settings");
 
     /* Queue: from the library, "Add to queue" and "Play next". */
+    ui_action(ACT_BACK);                      /* the Settings group */
     ui_action(ACT_BACK);                      /* Home, cursor on Settings */
+    check(strcmp(ui_screen(), "home") == 0, "Back from a group opens Home");
     ui_action(ACT_NEXT);                      /* wraps to the Now Playing card */
     ui_action(ACT_NEXT);                      /* Library */
+    ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* the card root, cursor on the last folder */
     ui_action(ACT_NEXT);                      /* wraps to Album One */
     ui_action(ACT_PLAYPAUSE);
@@ -339,8 +349,7 @@ int main(int argc, char **argv)
     ui_index_wait();
     ui_draw();
     shot(out, "20-home-index");
-    ui_action(ACT_NEXT);                      /* Library */
-    ui_action(ACT_NEXT);                      /* Artists */
+    ui_home(2);                               /* Library > Artists */
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_cursor_name(), "Guest") == 0, "Artists: split from \"A & B feat. C\", sorted");
     ui_action(ACT_NEXT);
@@ -416,8 +425,7 @@ int main(int argc, char **argv)
     ui_init(root);
     check(ui_queue_len() == 2, "the queue is kept across a restart");
     ui_index_wait();
-    for (int i = 0; i < 3; i++)               /* card -> Albums (tile 3) */
-        ui_action(ACT_NEXT);
+    ui_home(3);                               /* Library > Albums */
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_cursor_name(), "Duets") == 0, "Albums: all albums, sorted");
     ui_draw();
@@ -499,7 +507,18 @@ int main(int argc, char **argv)
     shot(out, "32-top");
     ui_home(4);
     ui_draw();
-    shot(out, "33-home-tiles");
+    shot(out, "33-group-library");
+    ui_home(0);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);                  /* the Shuffle all card */
+    ui_draw();
+    shot(out, "33-home-cards");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING && ui_playlist_len() > 3,
+          "the Shuffle all card plays every song");
+    engine_halt();
+    sleep_ms(100);
 
     /* Jump by letter: a long hold in Artists goes a letter at a time. */
     ui_index_wait();
