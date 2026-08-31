@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,7 +26,7 @@
  * two settings pages. */
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
-               MODE_TOP } mode_t_;
+               MODE_TOP, MODE_USB } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 
 /* Reload palette, from the theme prototype (THEME_PRESETS "reload" in
@@ -154,6 +155,25 @@ static const int bright_values[] = {8, 18, 30, 45, 70, 101};
 static const int sleep_min[] = {0, 15, 30, 45, 60, 90};
 #define N_SLEEP 6
 static long sleep_until;            /* 0: no sleep timer */
+
+/* Auto power off: after this long with nothing playing and no key, and only
+ * on battery (never while charging, so a cable or ADB session keeps the V1
+ * on). Off by default. The last 30 s show a warning; any key cancels. */
+static int opt_autooff;
+static const int autooff_min[] = {0, 10, 20, 30, 60};
+static const char *const autooff_names[] = {"Off", "10 min", "20 min", "30 min", "60 min"};
+#define N_AUTOOFF 5
+#define AUTOOFF_WARN_MS 30000
+static long active_ms;              /* last time something played */
+static int powering_off;
+
+/* USB storage: the card goes to the computer over the cable (v1-usbdisk adds
+ * a disk to the ADB gadget), and comes back when the computer ejects it. */
+enum { USB_OFF, USB_STARTING, USB_ON, USB_ENDING };
+static int usb_state;
+static char usb_msg[64];
+static long usb_force_until;        /* a second Back before then ends it anyway */
+static long usb_poll_at;
 
 static char resume_path[LIB_PATH];  /* the last track at start, and where it was */
 /* Tracks deleted this run: dropped again from each newer index, which may
@@ -2087,9 +2107,11 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
+static void usb_begin(void);
+
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? 4 : 6;
+    return page == PAGE_PLAYBACK ? 5 : 6;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2116,6 +2138,10 @@ static void set_change(void)
             opt_sleep = (opt_sleep + 1) % N_SLEEP;
             sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
             break;
+        case 3:
+            opt_autooff = (opt_autooff + 1) % N_AUTOOFF;
+            settings_save_int("autooff", opt_autooff);
+            break;
         default:
             opt_resume = !opt_resume;
             settings_save_int("resume", opt_resume);
@@ -2130,6 +2156,8 @@ static void set_change(void)
             settings_save_int("brightness", opt_bright);
             backlight_level(bright_values[opt_bright]);
         }
+    } else if (set_cursor == 2) {
+        usb_begin();
     }
     dirty = 1;
 }
@@ -2158,6 +2186,165 @@ static void settings_action(action_t a)
     }
 }
 
+/* ---- USB storage and auto power off ---- */
+
+static const char *env_or(const char *name, const char *def)
+{
+    const char *v = getenv(name);
+    return v && v[0] ? v : def;
+}
+
+/* Runs `<prog> <arg>`, output to the log. Returns its exit code (-1: could
+ * not run). */
+static int run_tool(const char *prog, const char *arg)
+{
+    char cmd[LIB_PATH + 96];
+    snprintf(cmd, sizeof cmd, "'%s' %s >>/tmp/player-tools.log 2>&1 </dev/null", prog, arg);
+    int rc = system(cmd);
+    return rc == -1 || !WIFEXITED(rc) ? -1 : WEXITSTATUS(rc);
+}
+
+/* 1 while the computer holds the card: the LUN names a device. The
+ * computer's eject empties it. */
+static int usb_exported(void)
+{
+    FILE *f = fopen(env_or("PLAYER_USB_LUN",
+                           "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file"),
+                    "r");
+    if (!f)
+        return 0;
+    char b[64] = "";
+    if (!fgets(b, sizeof b, f))
+        b[0] = '\0';
+    fclose(f);
+    return b[0] && b[0] != '\n';
+}
+
+static void usb_begin(void)
+{
+    if (usb_state != USB_OFF)
+        return;
+    if (access(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), X_OK) != 0) {
+        show_toast("v1-usbdisk is not installed");
+        return;
+    }
+    /* Let go of the card: stop playback, keep where it was for RESUME, and
+     * wait for the tag reader. */
+    save_position();
+    if (q_dirty)
+        q_save();
+    if (cur_path[0]) {
+        snprintf(resume_path, sizeof resume_path, "%s", cur_path);
+        resume_ms = engine_state() != ENG_STOPPED ? engine_elapsed_ms() : 0;
+    }
+    engine_halt();
+    cur_path[0] = '\0';
+    pidx = -1;
+    mode = MODE_USB;
+    usb_state = USB_STARTING;
+    usb_poll_at = now_cache + 150;   /* draw "Connecting" first */
+    snprintf(usb_msg, sizeof usb_msg, "Connecting...");
+    dirty = 1;
+}
+
+static void usb_end(void)
+{
+    usb_state = USB_ENDING;
+    usb_poll_at = now_cache + 150;
+    snprintf(usb_msg, sizeof usb_msg, "Taking the card back...");
+    dirty = 1;
+}
+
+static void usb_back(void)
+{
+    if (usb_state != USB_ON)
+        return;
+    if (usb_exported() && now_cache >= usb_force_until) {
+        usb_force_until = now_cache + 3000;
+        snprintf(usb_msg, sizeof usb_msg, "Eject on the computer first");
+        dirty = 1;
+        return;
+    }
+    usb_end();
+}
+
+static void usb_tick(long now_ms)
+{
+    if (usb_state == USB_OFF || now_ms < usb_poll_at)
+        return;
+    const char *tool = env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk");
+    switch (usb_state) {
+    case USB_STARTING:
+        index_wait();
+        if (run_tool(tool, "on --detached") == 0 && usb_exported()) {
+            usb_state = USB_ON;
+            snprintf(usb_msg, sizeof usb_msg, "Eject it there when done");
+            usb_poll_at = now_ms + 1000;
+        } else {
+            /* The tool gives the card back itself when it fails. */
+            usb_state = USB_ENDING;
+            usb_poll_at = now_ms;
+            show_toast("USB storage failed");
+        }
+        break;
+    case USB_ON:
+        usb_poll_at = now_ms + 1000;
+        if (!usb_exported())   /* ejected on the computer */
+            usb_end();
+        break;
+    default: /* USB_ENDING */
+        run_tool(tool, "off --detached");
+        usb_state = USB_OFF;
+        mode = MODE_HOME;
+        snprintf(dir, sizeof dir, "%s", root);
+        reload(NULL);
+        index_start(root);     /* read what changed */
+        home_cursor = resume_path[0] ? 0 : 1;
+        dirty = 1;
+        break;
+    }
+    dirty = 1;
+}
+
+static void autooff_tick(long now_ms)
+{
+    if (engine_state() == ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
+        !opt_autooff) {
+        active_ms = now_ms;
+        return;
+    }
+    long since = last_key_ms > active_ms ? last_key_ms : active_ms;
+    long left = since + autooff_min[opt_autooff] * 60000L - now_ms;
+    if (left > AUTOOFF_WARN_MS)
+        return;
+    if (!screen_on) {
+        screen_on = 1;
+        backlight_set(1);
+    }
+    if (left > 0) {
+        snprintf(toast, sizeof toast, "Power off in %ld s - any key", (left + 999) / 1000);
+        toast_until = now_ms + 1100;
+        dirty = 1;
+        return;
+    }
+    if (powering_off)
+        return;
+    powering_off = 1;
+    toast[0] = '\0';
+    save_position();
+    if (q_dirty)
+        q_save();
+    engine_halt();
+    sync();
+    dirty = 1;
+    run_tool(env_or("PLAYER_POWEROFF", "/sbin/poweroff"), "");
+}
+
+int ui_powering_off(void)
+{
+    return powering_off;
+}
+
 void ui_init(const char *r)
 {
     snprintf(root, sizeof root, "%s", r);
@@ -2168,6 +2355,9 @@ void ui_init(const char *r)
     if (opt_repeat < 0 || opt_repeat > REP_ONE)
         opt_repeat = REP_OFF;
     opt_resume = settings_load_int("resume", 1) != 0;
+    opt_autooff = settings_load_int("autooff", 0);
+    if (opt_autooff < 0 || opt_autooff >= N_AUTOOFF)
+        opt_autooff = 0;
     opt_timeout = settings_load_int("timeout", 1);
     if (opt_timeout < 0 || opt_timeout >= N_TIMEOUT)
         opt_timeout = 1;
@@ -2247,7 +2437,7 @@ const char *ui_screen(void)
 {
     static const char *const names[] = {"home", "browse", "now", "favs", "settings", "queue",
                                         "artists", "albums", "tracks", "search", "recent",
-                                        "top"};
+                                        "top", "usb"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -2328,6 +2518,19 @@ void ui_index_wait(void)
 
 void ui_action(action_t a)
 {
+    if (powering_off)
+        return;
+    if (mode == MODE_USB) {
+        if (!screen_on) {
+            screen_on = 1;
+            backlight_set(1);
+            dirty = 1;
+            return;
+        }
+        if (a == ACT_POWER || a == ACT_BACK)
+            usb_back();
+        return;
+    }
     if (!screen_on) {
         /* Any key wakes the screen. Power only wakes; the other keys also act. */
         screen_on = 1;
@@ -2367,6 +2570,7 @@ void ui_action(action_t a)
     case MODE_SEARCH: search_action(a); break;
     case MODE_RECENT:
     case MODE_TOP: hist_action(a); break;
+    case MODE_USB: break;
     default: settings_action(a); break;
     }
 }
@@ -2503,6 +2707,8 @@ void ui_tick(long now_ms)
         }
         dirty = 1;
     }
+    usb_tick(now_ms);
+    autooff_tick(now_ms);
     if (cur_path[0] && !counted && engine_state() == ENG_PLAYING) {
         unsigned long long need = PLAY_COUNT_MS, len = engine_length_ms();
         if (len && len / 2 < need)
@@ -3307,7 +3513,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
 {
     *editable = 1;
     if (page == PAGE_PLAYBACK) {
-        static const char *const l[] = {"Shuffle", "Repeat", "Sleep timer", "Resume position"};
+        static const char *const l[] = {"Shuffle", "Repeat", "Sleep timer", "Auto power off",
+                                        "Resume position"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -3320,7 +3527,9 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             } else {
                 snprintf(val, size, "Off");
             }
-        } else
+        } else if (i == 3)
+            snprintf(val, size, "%s", autooff_names[opt_autooff]);
+        else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
     } else if (i <= 1) {
         static const char *const l[] = {"Screen timeout", "Brightness"};
@@ -3329,11 +3538,14 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             snprintf(val, size, "%s", timeout_names[opt_timeout]);
         else
             snprintf(val, size, "%d of %d", opt_bright + 1, N_BRIGHT);
+    } else if (i == 2) {
+        *label = "USB storage";
+        snprintf(val, size, "Connect");
     } else {
-        static const char *const l[] = {"Battery", "Card", "Output", "Build"};
-        *label = l[i - 2];
+        static const char *const l[] = {"Battery", "Card", "Build"};
+        *label = l[i - 3];
         *editable = 0;
-        switch (i - 2) {
+        switch (i - 3) {
         case 0:
             if (batt_pct >= 0)
                 snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
@@ -3341,7 +3553,6 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
                 snprintf(val, size, "-");
             break;
         case 1: card_space(val, size); break;
-        case 2: snprintf(val, size, "CS43131 x2"); break;
         default: snprintf(val, size, "%s", __DATE__); break;
         }
     }
@@ -3761,6 +3972,27 @@ static void draw_toast(void)
     text_center(&font_g9, x + 4, w - 8, y + 8, toast, C_FG);
 }
 
+static void draw_usb(void)
+{
+    gfx_clear(C_BG);
+    draw_header("USB STORAGE");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_CAVITY);
+    int y = LIST_Y + 40;
+    text_center(&font_g11b, 0, SCREEN_W, y, usb_state == USB_ON ? "The card is on the computer"
+                                                                 : "One moment", C_FG);
+    text_center(&font_g9, 0, SCREEN_W, y + 28, usb_msg, C_SECOND);
+    if (usb_state == USB_ON) {
+        text_center(&font_g7, 0, SCREEN_W, y + 70, "THE PLAYER COMES BACK BY ITSELF", C_MUTED);
+        text_center(&font_g7, 0, SCREEN_W, y + 84, "BACK: END NOW (TWICE IF NOT EJECTED)", C_DIM);
+    }
+}
+
+static void draw_poweroff(void)
+{
+    gfx_clear(C_BG);
+    text_center(&font_g11b, 0, SCREEN_W, SCREEN_H / 2 - 8, "Powering off", C_FG);
+}
+
 void ui_draw(void)
 {
     if (!screen_on)
@@ -3779,6 +4011,7 @@ void ui_draw(void)
     case MODE_SEARCH: draw_search(); break;
     case MODE_RECENT: draw_recent(); break;
     case MODE_TOP: draw_top(); break;
+    case MODE_USB: draw_usb(); break;
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
@@ -3788,6 +4021,8 @@ void ui_draw(void)
         draw_menu();
     if (toast[0])
         draw_toast();
+    if (powering_off)
+        draw_poweroff();
     drawn_sec = (long)(engine_elapsed_ms() / 1000);
     drawn_state = (int)engine_state();
     drawn_vol = engine_volume();

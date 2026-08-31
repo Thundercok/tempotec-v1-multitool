@@ -43,6 +43,8 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Delete | Hold Play on a track; confirm starts on Cancel; file goes to `.trash` |
 | Card | exFAT or FAT; the player mounts it itself if nothing is mounted |
 | Resume | Position saved every 30 s, on pause and on exit; Home shows RESUME |
+| USB storage | Settings: card to the computer; back by itself on eject (not tried on the V1) |
+| Auto power off | Playback: Off/10-60 min idle, not while charging (not tried on the V1) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
 card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:
@@ -130,6 +132,8 @@ them.
 
 ## Next steps
 
-1. Owner listens for a long session; log what breaks.
-2. Measure CPU and RAM while idle, playing and scrolling (later).
-3. Pick the next feature (see the roadmap).
+1. Try USB storage and auto power off on the V1 (push the player and
+   `v1-usbdisk`); for power off, set 10 min, unplug, pause.
+2. Owner listens for a long session; log what breaks.
+3. Measure CPU and RAM while idle, playing and scrolling (later).
+4. Pick the next feature (see the roadmap).
