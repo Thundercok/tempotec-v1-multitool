@@ -31,8 +31,12 @@ See [recovery.md](recovery.md), [hardware.md](hardware.md), and
   two safe locations outside the device.
 - [x] Document the known build commands, target ABI, deployment boundary,
   and outstanding reproducibility gaps in [build.md](build.md).
-- [ ] Capture the exact Colima VM, cross-compiler/sysroot, ALSA build inputs,
-  and ELF symbol-version report from the development machine.
+- [x] Record the Mac, Colima VM, cross-compiler target, and sysroot path.
+- [ ] Find or build a target sysroot compatible with the V1's glibc 2.22;
+  the currently installed sysroot contains glibc 2.27 and is not approved
+  for deployment.
+- [ ] Record ALSA library/header versions and build inputs, plus an ELF
+  symbol-version report for a binary built with the compatible toolchain.
 - [ ] Record the currently flashed firmware and player build identifiers.
 - [ ] Keep recovery instructions current whenever the launcher or firmware
   image changes.
