@@ -39,6 +39,8 @@ def main():
     save("restart.jpg", 72, 40, subsampling=2, restart_marker_blocks=3)
     save("big444.jpg", 500, 500, subsampling=0)      # the shrink to 1/4
     save("progressive.jpg", 32, 32, progressive=True)
+    save("progressive_rst.jpg", 61, 37, subsampling=2, progressive=True, restart_marker_blocks=3)
+    save("progressive_grey.jpg", 33, 17, grey=True, progressive=True)
     # 4:4:0 (chroma halved vertically): Pillow cannot write it.
     src = os.path.join(HERE, "_src.png")
     pattern(40, 36).save(src)

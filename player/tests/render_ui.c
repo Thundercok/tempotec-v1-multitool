@@ -1398,7 +1398,7 @@ int main(int argc, char **argv)
     shot(out, "51-lyrics-none");
 
     /* Cover: Album One has cover.jpg (made by run_ui.sh), Album Two none,
-     * Sơn Tùng M-TP a progressive folder.jpg the decoder refuses. */
+     * Sơn Tùng M-TP a corrupt folder.jpg the decoder refuses. */
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 3; i++)
         ui_action(ACT_PREV);                  /* Show cover */
@@ -1419,7 +1419,7 @@ int main(int argc, char **argv)
         ui_browse(son);
         ui_action(ACT_PLAYPAUSE);
         sleep_ms(200);
-        check(ui_cover_wait() == COVER_BAD, "a progressive cover shows as unreadable");
+        check(ui_cover_wait() == COVER_BAD, "a corrupt cover shows as unreadable");
         ui_draw();
         shot(out, "54-cover-bad");
     }

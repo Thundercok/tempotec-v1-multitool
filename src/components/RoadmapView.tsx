@@ -26,7 +26,7 @@ const LIVE_MODULES = [
     name: 'player/src/cover.c + jpeg.c + png.c',
     area: 'Album Art Decoders',
     state: 'Active',
-    notes: 'Custom baseline JPEG and PNG decoders for folder covers and embedded FLAC PICTURE / MP3 APIC artwork; companion fetch/v1fetch.py for LRCLIB + Cover Art Archive.',
+    notes: 'Custom baseline/progressive JPEG and PNG decoders for folder covers and embedded FLAC PICTURE / MP3 APIC artwork; companion fetch/v1fetch.py for LRCLIB + Cover Art Archive.',
   },
   {
     name: 'player/src/v1_dac.c',

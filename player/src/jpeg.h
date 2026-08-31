@@ -1,7 +1,7 @@
-/* Baseline JPEG decoder for album covers. Integer only (the V1 has no FPU).
- * Reads baseline and extended sequential Huffman JPEGs, 8-bit, grey or
- * YCbCr with sampling 1x1 or 2x1/1x2/2x2 luma, restart markers. Progressive,
- * arithmetic, lossless and 12-bit files are refused. */
+/* Baseline and progressive JPEG decoder for album covers. Integer only (the
+ * V1 has no FPU). Reads baseline, extended sequential and progressive Huffman
+ * JPEGs, 8-bit, grey or YCbCr/RGB with sampling 1x1 or 2x1/1x2/2x2 luma,
+ * restart markers. Arithmetic, lossless, 12-bit and CMYK files are refused. */
 #ifndef PLAYER_JPEG_H
 #define PLAYER_JPEG_H
 
@@ -13,11 +13,12 @@
 #define JPEG_MAX_SIDE 4096           /* refuse larger images */
 #define JPEG_MAX_FILE (8 << 20)      /* refuse larger files */
 #define JPEG_MAX_OUT (1 << 20)       /* output pixels after the shrink (4 MB) */
+#define JPEG_MAX_PROG_MEM (12 << 20) /* progressive coefficient buffer cap */
 
 enum {
     JPEG_OK = 0,
     JPEG_EBADDATA = -1,              /* not a JPEG, or broken */
-    JPEG_EUNSUPPORTED = -2,          /* progressive, 12-bit, CMYK, ... */
+    JPEG_EUNSUPPORTED = -2,          /* 12-bit, CMYK, arithmetic, lossless, ... */
     JPEG_ENOMEM = -3,
 };
 

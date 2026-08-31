@@ -25,6 +25,9 @@ typedef struct {
     int fx, fy;              /* upsampling to full size: 1 or 2 */
     int stride;              /* plane width in pixels */
     uint8_t *plane;          /* one MCU row */
+    int bw, bh;              /* progressive: MCU-aligned block grid */
+    int nx, ny;              /* progressive: non-interleaved block count */
+    int16_t *coef;           /* progressive: bw * bh * 64 zigzag coeffs */
 } comp_t;
 
 typedef struct {
@@ -37,6 +40,8 @@ typedef struct {
 typedef struct {
     int w, h, nc, hmax, vmax;
     int rgb;                 /* components are R, G, B, not YCbCr */
+    int progressive;         /* SOF2 progressive DCT */
+    int prog_scans;          /* number of progressive scans decoded */
     int dri;
     int has_q[4];
     uint16_t q[4][64];       /* zigzag order */
@@ -377,6 +382,50 @@ static void ycc_to_rgb(int y, int cb, int cr, unsigned *r, unsigned *g, unsigned
     *b = clamp8((yy + 116130 * cb + 32768) >> 16);
 }
 
+static void emit_mcu_row(const dec_t *d, int my, int mcuh, int s, int ow, int oh, int orows,
+                         uint32_t *acc, cover_img_t *out)
+{
+    memset(acc, 0, (size_t)ow * orows * 4 * sizeof *acc);
+    for (int y = 0; y < mcuh; y++) {
+        int iy = my * mcuh + y;
+        if (iy >= d->h)
+            break;
+        uint32_t *arow = acc + (size_t)(y / s) * ow * 4;
+        const uint8_t *r0 = d->c[0].plane + (size_t)(y / d->c[0].fy) * d->c[0].stride;
+        const uint8_t *r1 = d->nc == 3 ? d->c[1].plane + (size_t)(y / d->c[1].fy) * d->c[1].stride : NULL;
+        const uint8_t *r2 = d->nc == 3 ? d->c[2].plane + (size_t)(y / d->c[2].fy) * d->c[2].stride : NULL;
+        for (int x = 0; x < d->w; x++) {
+            unsigned R, G, B;
+            int v0 = r0[x / d->c[0].fx];
+            if (!r1) {
+                R = G = B = (unsigned)v0;
+            } else if (d->rgb) {
+                R = (unsigned)v0;
+                G = r1[x / d->c[1].fx];
+                B = r2[x / d->c[2].fx];
+            } else {
+                ycc_to_rgb(v0, r1[x / d->c[1].fx], r2[x / d->c[2].fx], &R, &G, &B);
+            }
+            uint32_t *a = arow + (size_t)(x / s) * 4;
+            a[0] += R;
+            a[1] += G;
+            a[2] += B;
+            a[3]++;
+        }
+    }
+    for (int r = 0; r < orows; r++) {
+        int oy = (my * mcuh) / s + r;
+        if (oy >= oh)
+            break;
+        const uint32_t *a = acc + (size_t)r * ow * 4;
+        uint32_t *o = out->px + (size_t)oy * ow;
+        for (int x = 0; x < ow; x++, a += 4) {
+            uint32_t n = a[3] ? a[3] : 1;
+            o[x] = ((a[0] + n / 2) / n) << 16 | ((a[1] + n / 2) / n) << 8 | ((a[2] + n / 2) / n);
+        }
+    }
+}
+
 static int decode_scan(dec_t *d, const uint8_t *p, const uint8_t *end, int min_w, int min_h,
                        cover_img_t *out)
 {
@@ -434,46 +483,302 @@ static int decode_scan(dec_t *d, const uint8_t *p, const uint8_t *end, int min_w
                 left = d->dri;
             }
         }
-        /* Colour, then shrink this MCU row into the output. */
-        memset(acc, 0, (size_t)ow * orows * 4 * sizeof *acc);
-        for (int y = 0; y < mcuh; y++) {
-            int iy = my * mcuh + y;
-            if (iy >= d->h)
+        emit_mcu_row(d, my, mcuh, s, ow, oh, orows, acc, out);
+    }
+    ret = JPEG_OK;
+done:
+    free(acc);
+    for (int i = 0; i < d->nc; i++) {
+        free(d->c[i].plane);
+        d->c[i].plane = NULL;
+    }
+    if (ret != JPEG_OK)
+        cover_free(out);
+    return ret;
+}
+
+/* ---- progressive scans (SOF2) ---- */
+
+static void prog_free(dec_t *d)
+{
+    for (int i = 0; i < 3; i++) {
+        free(d->c[i].coef);
+        d->c[i].coef = NULL;
+    }
+}
+
+static int prog_alloc(dec_t *d)
+{
+    int mcuw = 8 * d->hmax, mcuh = 8 * d->vmax;
+    int mcux = (d->w + mcuw - 1) / mcuw, mcuy = (d->h + mcuh - 1) / mcuh;
+    size_t total_blocks = 0;
+    for (int i = 0; i < d->nc; i++) {
+        comp_t *c = &d->c[i];
+        c->bw = mcux * c->h;
+        c->bh = mcuy * c->v;
+        int cw = (d->w * c->h + d->hmax - 1) / d->hmax;
+        int ch = (d->h * c->v + d->vmax - 1) / d->vmax;
+        c->nx = (cw + 7) / 8;
+        c->ny = (ch + 7) / 8;
+        if (c->nx > c->bw || c->ny > c->bh)
+            return JPEG_EBADDATA;
+        size_t nb = (size_t)c->bw * (size_t)c->bh;
+        if (nb > (size_t)JPEG_MAX_PROG_MEM / (64 * sizeof(int16_t)) - total_blocks)
+            return JPEG_EUNSUPPORTED;
+        total_blocks += nb;
+    }
+    for (int i = 0; i < d->nc; i++) {
+        comp_t *c = &d->c[i];
+        c->coef = calloc((size_t)c->bw * (size_t)c->bh * 64, sizeof *c->coef);
+        if (!c->coef) {
+            prog_free(d);
+            return JPEG_ENOMEM;
+        }
+    }
+    return 0;
+}
+
+static void prog_restart(bits_t *b, const uint8_t *end, dec_t *d, int *eobrun)
+{
+    const uint8_t *q = b->p;
+    while (q + 1 < end && !(q[0] == 0xFF && q[1] >= 0xD0 && q[1] <= 0xD7))
+        q++;
+    b->p = q + 2 <= end ? q + 2 : end;
+    b->buf = 0;
+    b->cnt = 0;
+    b->marker = 0;
+    for (int i = 0; i < d->nc; i++)
+        d->c[i].pred = 0;
+    *eobrun = 0;
+}
+
+static int prog_dc_block(bits_t *b, const dec_t *d, comp_t *c, int16_t *blk, int ah, int al)
+{
+    if (ah == 0) {
+        int t = decode_huff(b, &d->dc[c->td]);
+        if (t < 0 || t > 11)
+            return JPEG_EBADDATA;
+        c->pred += t ? extend(getbits(b, t), t) : 0;
+        blk[0] = (int16_t)(c->pred * (1 << al));
+    } else {
+        if (getbits(b, 1))
+            blk[0] = (int16_t)(blk[0] + (1 << al));
+    }
+    return 0;
+}
+
+static int prog_ac_first(bits_t *b, const dec_t *d, comp_t *c, int16_t *blk,
+                         int ss, int se, int al, int *eobrun)
+{
+    if (*eobrun > 0) {
+        (*eobrun)--;
+        return 0;
+    }
+    for (int k = ss; k <= se;) {
+        int rs = decode_huff(b, &d->ac[c->ta]);
+        if (rs < 0)
+            return JPEG_EBADDATA;
+        int r = rs >> 4, s = rs & 15;
+        if (s) {
+            k += r;
+            if (k > se || s > 11)
+                return JPEG_EBADDATA;
+            blk[k] = (int16_t)(extend(getbits(b, s), s) * (1 << al));
+            k++;
+        } else if (r == 15) {
+            k += 16;
+        } else {
+            *eobrun = (1 << r) + getbits(b, r) - 1;
+            break;
+        }
+    }
+    return 0;
+}
+
+static int prog_ac_refine(bits_t *b, const dec_t *d, comp_t *c, int16_t *blk,
+                          int ss, int se, int al, int *eobrun)
+{
+    int p1 = 1 << al;
+    int m1 = -p1;
+    int k = ss;
+    if (*eobrun == 0) {
+        for (; k <= se; k++) {
+            int rs = decode_huff(b, &d->ac[c->ta]);
+            if (rs < 0)
+                return JPEG_EBADDATA;
+            int r = rs >> 4, s = rs & 15;
+            int new_val = 0;
+            if (s) {
+                if (s != 1)
+                    return JPEG_EBADDATA;
+                new_val = getbits(b, 1) ? p1 : m1;
+            } else if (r != 15) {
+                *eobrun = (1 << r) + getbits(b, r);
                 break;
-            uint32_t *arow = acc + (size_t)(y / s) * ow * 4;
-            const uint8_t *r0 = d->c[0].plane + (size_t)(y / d->c[0].fy) * d->c[0].stride;
-            const uint8_t *r1 = d->nc == 3 ? d->c[1].plane + (size_t)(y / d->c[1].fy) * d->c[1].stride : NULL;
-            const uint8_t *r2 = d->nc == 3 ? d->c[2].plane + (size_t)(y / d->c[2].fy) * d->c[2].stride : NULL;
-            for (int x = 0; x < d->w; x++) {
-                unsigned R, G, B;
-                int v0 = r0[x / d->c[0].fx];
-                if (!r1) {
-                    R = G = B = (unsigned)v0;
-                } else if (d->rgb) {
-                    R = (unsigned)v0;
-                    G = r1[x / d->c[1].fx];
-                    B = r2[x / d->c[2].fx];
+            }
+            for (; k <= se; k++) {
+                if (blk[k] != 0) {
+                    if (getbits(b, 1)) {
+                        int mag = blk[k] < 0 ? -blk[k] : blk[k];
+                        if ((mag & p1) == 0)
+                            blk[k] = (int16_t)(blk[k] + (blk[k] > 0 ? p1 : m1));
+                    }
                 } else {
-                    ycc_to_rgb(v0, r1[x / d->c[1].fx], r2[x / d->c[2].fx], &R, &G, &B);
+                    if (--r < 0)
+                        break;
                 }
-                uint32_t *a = arow + (size_t)(x / s) * 4;
-                a[0] += R;
-                a[1] += G;
-                a[2] += B;
-                a[3]++;
+            }
+            if (s) {
+                if (k > se)
+                    return JPEG_EBADDATA;
+                blk[k] = (int16_t)new_val;
             }
         }
-        for (int r = 0; r < orows; r++) {
-            int oy = (my * mcuh) / s + r;
-            if (oy >= oh)
-                break;
-            const uint32_t *a = acc + (size_t)r * ow * 4;
-            uint32_t *o = out->px + (size_t)oy * ow;
-            for (int x = 0; x < ow; x++, a += 4) {
-                uint32_t n = a[3] ? a[3] : 1;
-                o[x] = ((a[0] + n / 2) / n) << 16 | ((a[1] + n / 2) / n) << 8 | ((a[2] + n / 2) / n);
+    }
+    if (*eobrun > 0) {
+        for (; k <= se; k++) {
+            if (blk[k] != 0) {
+                if (getbits(b, 1)) {
+                    int mag = blk[k] < 0 ? -blk[k] : blk[k];
+                    if ((mag & p1) == 0)
+                        blk[k] = (int16_t)(blk[k] + (blk[k] > 0 ? p1 : m1));
+                }
             }
         }
+        (*eobrun)--;
+    }
+    return 0;
+}
+
+static int decode_prog_scan(dec_t *d, int ns, comp_t *sc[3], int ss, int se, int ah, int al,
+                            const uint8_t *p, const uint8_t *end, const uint8_t **next_out)
+{
+    if (ss < 0 || se < ss || se > 63 || ah < 0 || ah > 13 || al < 0 || al > 13)
+        return JPEG_EBADDATA;
+    if (ah != 0 && ah != al + 1)
+        return JPEG_EBADDATA;
+    if (ss == 0 && se != 0)
+        return JPEG_EBADDATA;
+    if (ss > 0 && ns != 1)
+        return JPEG_EBADDATA;
+
+    for (int i = 0; i < ns; i++)
+        sc[i]->pred = 0;
+
+    bits_t b = {p, end, 0, 0, 0};
+    int left = d->dri, eobrun = 0;
+
+    if (ns > 1) {
+        int mcuw = 8 * d->hmax, mcuh = 8 * d->vmax;
+        int mcux = (d->w + mcuw - 1) / mcuw, mcuy = (d->h + mcuh - 1) / mcuh;
+        for (int my = 0; my < mcuy; my++) {
+            for (int mx = 0; mx < mcux; mx++) {
+                for (int ci = 0; ci < ns; ci++) {
+                    comp_t *c = sc[ci];
+                    for (int by = 0; by < c->v; by++)
+                        for (int bx = 0; bx < c->h; bx++) {
+                            int16_t *blk = c->coef + ((size_t)(my * c->v + by) * c->bw + (mx * c->h + bx)) * 64;
+                            int r = prog_dc_block(&b, d, c, blk, ah, al);
+                            if (r != 0)
+                                return r;
+                        }
+                }
+                if (d->dri && --left == 0 && !(my == mcuy - 1 && mx == mcux - 1)) {
+                    prog_restart(&b, end, d, &eobrun);
+                    left = d->dri;
+                }
+            }
+        }
+    } else {
+        comp_t *c = sc[0];
+        for (int by = 0; by < c->ny; by++) {
+            for (int bx = 0; bx < c->nx; bx++) {
+                int16_t *blk = c->coef + ((size_t)by * c->bw + bx) * 64;
+                int r;
+                if (ss == 0)
+                    r = prog_dc_block(&b, d, c, blk, ah, al);
+                else if (ah == 0)
+                    r = prog_ac_first(&b, d, c, blk, ss, se, al, &eobrun);
+                else
+                    r = prog_ac_refine(&b, d, c, blk, ss, se, al, &eobrun);
+                if (r != 0)
+                    return r;
+                if (d->dri && --left == 0 && !(by == c->ny - 1 && bx == c->nx - 1)) {
+                    prog_restart(&b, end, d, &eobrun);
+                    left = d->dri;
+                }
+            }
+        }
+    }
+
+    const uint8_t *q = b.p;
+    while (q + 1 < end) {
+        if (q[0] == 0xFF) {
+            if (q[1] == 0x00) {
+                q += 2;
+                continue;
+            }
+            if (q[1] == 0xFF) {
+                q++;
+                continue;
+            }
+            break;
+        }
+        q++;
+    }
+    *next_out = q;
+    return 0;
+}
+
+static int render_progressive(dec_t *d, int min_w, int min_h, cover_img_t *out)
+{
+    for (int i = 0; i < d->nc; i++)
+        if (!d->has_q[d->c[i].tq])
+            return JPEG_EBADDATA;
+
+    int mcuw = 8 * d->hmax, mcuh = 8 * d->vmax;
+    int mcux = (d->w + mcuw - 1) / mcuw, mcuy = (d->h + mcuh - 1) / mcuh;
+
+    int s = 1;
+    if (min_w > 0 || min_h > 0)
+        while (s < 8 && (d->w + 2 * s - 1) / (2 * s) >= min_w && (d->h + 2 * s - 1) / (2 * s) >= min_h)
+            s *= 2;
+    int ow = (d->w + s - 1) / s, oh = (d->h + s - 1) / s;
+    int orows = mcuh / s;
+    if ((long)ow * oh > JPEG_MAX_OUT)
+        return JPEG_EUNSUPPORTED;
+
+    int ret = JPEG_ENOMEM;
+    uint32_t *acc = calloc((size_t)ow * orows * 4, sizeof *acc);
+    out->px = malloc((size_t)ow * oh * sizeof *out->px);
+    for (int i = 0; i < d->nc; i++) {
+        d->c[i].stride = mcux * d->c[i].h * 8;
+        d->c[i].plane = malloc((size_t)d->c[i].stride * d->c[i].v * 8);
+        if (!d->c[i].plane)
+            goto done;
+    }
+    if (!acc || !out->px)
+        goto done;
+    out->w = ow;
+    out->h = oh;
+
+    for (int my = 0; my < mcuy; my++) {
+        for (int i = 0; i < d->nc; i++) {
+            comp_t *c = &d->c[i];
+            const uint16_t *q = d->q[c->tq];
+            for (int mx = 0; mx < mcux; mx++) {
+                for (int by = 0; by < c->v; by++)
+                    for (int bx = 0; bx < c->h; bx++) {
+                        const int16_t *src = c->coef + ((size_t)(my * c->v + by) * c->bw + (mx * c->h + bx)) * 64;
+                        int coef[64];
+                        for (int k = 0; k < 64; k++)
+                            coef[zz[k]] = (int)src[k] * q[k];
+                        uint8_t *dst = c->plane + (size_t)by * 8 * c->stride + (mx * c->h + bx) * 8;
+                        idct(coef, dst, c->stride);
+                    }
+            }
+        }
+        emit_mcu_row(d, my, mcuh, s, ow, oh, orows, acc, out);
     }
     ret = JPEG_OK;
 done:
@@ -496,9 +801,9 @@ int jpeg_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_im
     dec_t *d = calloc(1, sizeof *d);
     if (!d)
         return JPEG_ENOMEM;
-    int ret = JPEG_EBADDATA, have_sof = 0, adobe = -1;
+    int ret = JPEG_EBADDATA, have_sof = 0, adobe = -1, saw_eoi = 0;
     const uint8_t *p = data + 2, *end = data + size;
-    while (p + 4 <= end) {
+    while (p + 2 <= end) {
         if (p[0] != 0xFF) {
             p++;                              /* garbage between segments */
             continue;
@@ -512,19 +817,32 @@ int jpeg_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_im
             p += 2;
             continue;
         }
-        if (m == 0xD9)
-            break;                            /* EOI before a scan */
+        if (m == 0xD9) {
+            saw_eoi = 1;
+            break;
+        }
+        if (p + 4 > end)
+            break;
         int len = u16(p + 2);
         const uint8_t *seg = p + 4;
         if (len < 2 || seg + len - 2 > end)
             break;
         int n = len - 2;
         int r = 0;
-        if (m == 0xC0 || m == 0xC1) {
-            r = read_sof(d, seg, n);
-            have_sof = r == 0;
-        } else if ((m >= 0xC2 && m <= 0xCF) && m != 0xC4 && m != 0xC8 && m != 0xCC) {
-            r = JPEG_EUNSUPPORTED;            /* progressive, lossless, arithmetic */
+        if (m == 0xC0 || m == 0xC1 || m == 0xC2) {
+            if (have_sof) {
+                r = JPEG_EBADDATA;
+            } else {
+                r = read_sof(d, seg, n);
+                if (r == 0) {
+                    d->progressive = (m == 0xC2);
+                    if (d->progressive)
+                        r = prog_alloc(d);
+                    have_sof = (r == 0);
+                }
+            }
+        } else if ((m >= 0xC3 && m <= 0xCF) && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            r = JPEG_EUNSUPPORTED;            /* lossless, arithmetic */
         } else if (m == 0xC4) {
             r = read_dht(d, seg, n);
         } else if (m == 0xCC) {
@@ -542,36 +860,79 @@ int jpeg_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_im
             if (!have_sof || n < 1)
                 break;
             int ns = seg[0];
-            if (ns != d->nc) {
-                r = JPEG_EUNSUPPORTED;        /* one scan per component */
-            } else if (n < 1 + 2 * ns + 3) {
-                r = JPEG_EBADDATA;
-            } else {
-                for (int i = 0; i < ns && r == 0; i++) {
-                    int id = seg[1 + 2 * i], t = seg[2 + 2 * i];
-                    comp_t *c = NULL;
-                    for (int j = 0; j < d->nc; j++)
-                        if (d->c[j].id == id)
-                            c = &d->c[j];
-                    if (!c || (t >> 4) > 3 || (t & 15) > 3)
-                        r = JPEG_EBADDATA;
-                    else {
-                        c->td = t >> 4;
-                        c->ta = t & 15;
-                        if (!d->dc[c->td].present || !d->ac[c->ta].present || !d->has_q[c->tq])
+            if (d->progressive) {
+                if (ns < 1 || ns > d->nc || n < 1 + 2 * ns + 3) {
+                    r = JPEG_EBADDATA;
+                } else {
+                    int ss = seg[1 + 2 * ns];
+                    int se = seg[2 + 2 * ns];
+                    int ah = seg[3 + 2 * ns] >> 4;
+                    int al = seg[3 + 2 * ns] & 15;
+                    comp_t *sc[3] = {NULL, NULL, NULL};
+                    for (int i = 0; i < ns && r == 0; i++) {
+                        int id = seg[1 + 2 * i], t = seg[2 + 2 * i];
+                        comp_t *c = NULL;
+                        for (int j = 0; j < d->nc; j++)
+                            if (d->c[j].id == id)
+                                c = &d->c[j];
+                        for (int j = 0; j < i; j++)
+                            if (sc[j] == c)
+                                c = NULL;
+                        if (!c || (t >> 4) > 3 || (t & 15) > 3) {
                             r = JPEG_EBADDATA;
+                        } else {
+                            c->td = t >> 4;
+                            c->ta = t & 15;
+                            if (ss == 0 && ah == 0 && !d->dc[c->td].present)
+                                r = JPEG_EBADDATA;
+                            if (ss > 0 && !d->ac[c->ta].present)
+                                r = JPEG_EBADDATA;
+                            sc[i] = c;
+                        }
+                    }
+                    if (r == 0) {
+                        const uint8_t *next = end;
+                        r = decode_prog_scan(d, ns, sc, ss, se, ah, al, seg + n, end, &next);
+                        if (r == 0) {
+                            d->prog_scans++;
+                            p = next;
+                            continue;
+                        }
                     }
                 }
-                if (r == 0) {
-                    if (adobe == 0 && d->nc == 3)
-                        d->rgb = 1;
-                    ret = decode_scan(d, seg + n, end, min_w, min_h, out);
+            } else {
+                if (ns != d->nc) {
+                    r = JPEG_EUNSUPPORTED;    /* one scan per component */
+                } else if (n < 1 + 2 * ns + 3) {
+                    r = JPEG_EBADDATA;
+                } else {
+                    for (int i = 0; i < ns && r == 0; i++) {
+                        int id = seg[1 + 2 * i], t = seg[2 + 2 * i];
+                        comp_t *c = NULL;
+                        for (int j = 0; j < d->nc; j++)
+                            if (d->c[j].id == id)
+                                c = &d->c[j];
+                        if (!c || (t >> 4) > 3 || (t & 15) > 3)
+                            r = JPEG_EBADDATA;
+                        else {
+                            c->td = t >> 4;
+                            c->ta = t & 15;
+                            if (!d->dc[c->td].present || !d->ac[c->ta].present || !d->has_q[c->tq])
+                                r = JPEG_EBADDATA;
+                        }
+                    }
+                    if (r == 0) {
+                        if (adobe == 0 && d->nc == 3)
+                            d->rgb = 1;
+                        ret = decode_scan(d, seg + n, end, min_w, min_h, out);
+                    }
                 }
+                if (r != 0)
+                    ret = r;
+                prog_free(d);
+                free(d);
+                return ret;
             }
-            if (r != 0)
-                ret = r;
-            free(d);
-            return ret;
         }
         if (r != 0) {
             ret = r;
@@ -579,6 +940,12 @@ int jpeg_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_im
         }
         p = seg + n;
     }
+    if (d->progressive && saw_eoi && d->prog_scans > 0) {
+        if (adobe == 0 && d->nc == 3)
+            d->rgb = 1;
+        ret = render_progressive(d, min_w, min_h, out);
+    }
+    prog_free(d);
     free(d);
     return ret;
 }

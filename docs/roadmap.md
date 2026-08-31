@@ -109,8 +109,9 @@ mixing/resampling and hardware configuration, has been demonstrated.
 - [ ] Try covers on the V1: decode time and memory on the X1600, how many
   of the card's covers are progressive or PNG (`fetch/v1fetch.py -v`
   counts progressive ones).
-- [ ] Covers the player can't show yet: embedded FLAC PICTURE / MP3 APIC,
-  PNG, progressive JPEG.
+- [x] Embedded FLAC PICTURE / MP3 APIC, PNG, and progressive JPEG cover art
+  decoding (`tags.c`, `png.c`, `jpeg.c`, `cover.c`; host-tested). Still open:
+  decode time and memory on the physical X1600.
 - [x] On-device Device Name & OLED Accent switcher in `ui.c` + `ui_theme.h`
   (Ice Blue, Amber Pager, Monochrome persisted via `settings.c`; host-tested).
 - [x] CUE sheet parser & gapless album splitter (`player/src/cue.c` + `ui.c`,
