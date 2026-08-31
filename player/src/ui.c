@@ -1060,14 +1060,20 @@ static void start_track(const char *path, int show)
     dirty = 1;
 }
 
-static void play_pos(int pos)
+/* Plays list entry pos; show: switch to Now Playing. */
+static void play_pos_show(int pos, int show)
 {
     char path[LIB_PATH];
     if (pl_path(pos, path, sizeof path) != 0)
         return;
     pidx = pos;
     from_queue = 0;
-    start_track(path, 1);
+    start_track(path, show);
+}
+
+static void play_pos(int pos)
+{
+    play_pos_show(pos, 1);
 }
 
 /* Plays queue entry i now (it leaves the queue). */
@@ -2134,7 +2140,10 @@ static void seek_by(int dir_sign)
     dirty = 1;
 }
 
-static void do_skip(int d)
+/* Next (d > 0) or previous track. show: a previous track opens Now Playing
+ * (the keys do; a remote command keeps the screen as it is). Returns 0 when
+ * there was no next track. */
+static int do_skip_show(int d, int show)
 {
     if (cue_playing) {
         (void)cue_skip(d);
@@ -2143,23 +2152,31 @@ static void do_skip(int d)
     if (d > 0) {
         char path[LIB_PATH];
         int pos, kind = decide_next(0, path, sizeof path, &pos);
-        if (!play_next_of(kind, path, pos))
+        if (!play_next_of(kind, path, pos)) {
             show_toast("End of the list");
+            return 0;
+        }
     } else {
         if (pidx < 0) {
-            play_pos(0);   /* only queued tracks played so far */
-            return;
+            play_pos_show(0, show);   /* only queued tracks played so far */
+            return 1;
         }
         /* Within the first 3 s, go to the previous track; after, restart this one. */
         if (engine_elapsed_ms() > 3000)
-            play_pos(pidx);
+            play_pos_show(pidx, show);
         else if (pidx > 0)
-            play_pos(pidx - 1);
+            play_pos_show(pidx - 1, show);
         else if (opt_repeat != REP_OFF && nplist > 0)
-            play_pos(nplist - 1);
+            play_pos_show(nplist - 1, show);
         else
-            play_pos(0);
+            play_pos_show(0, show);
     }
+    return 1;
+}
+
+static void do_skip(int d)
+{
+    (void)do_skip_show(d, 1);
 }
 
 static void now_action(action_t a)
@@ -9128,4 +9145,153 @@ void ui_draw(void)
     drawn_min = (long)(time(NULL) / 60);
     drawn_at = now_cache;
     dirty = 0;
+}
+
+/* ---- Remote control (remote.h): commands from `player --ctl` over the FIFO ----
+ * Unlike the keys, a command means the same thing on every screen, and it
+ * neither wakes the screen nor switches it, except `now` and `screen on`. */
+
+int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
+{
+#define RC_FAIL(msg) do { snprintf(err, ecap, "%s", msg); return -1; } while (0)
+    if (err && ecap)
+        err[0] = '\0';
+    if (powering_off)
+        RC_FAIL("powering off");
+    int playback = c->verb == RC_TOGGLE || c->verb == RC_PLAY || c->verb == RC_PAUSE ||
+                   c->verb == RC_NEXT || c->verb == RC_PREV;
+    if (playback && usb_state != USB_OFF)
+        RC_FAIL("card is on USB");
+    if (playback && uac2_active())
+        RC_FAIL("USB DAC mode");
+
+    switch (c->verb) {
+    case RC_TOGGLE:
+    case RC_PLAY:
+    case RC_PAUSE: {
+        if (!cur_path[0])
+            RC_FAIL("nothing loaded");
+        eng_state_t s = engine_state();
+        if (c->verb == RC_PAUSE) {
+            if (s == ENG_PLAYING) {
+                engine_toggle_pause();
+                save_position();
+            }
+            break;
+        }
+        if (c->verb == RC_PLAY && s == ENG_PLAYING)
+            break;
+        if (s == ENG_STOPPED) {
+            if (from_queue || pidx < 0)
+                start_track(cur_path, 0);
+            else
+                play_pos_show(pidx, 0);
+        } else {
+            engine_toggle_pause();
+        }
+        if (engine_state() == ENG_PAUSED)
+            save_position();
+        break;
+    }
+    case RC_NEXT:
+    case RC_PREV:
+        if (!cur_path[0])
+            RC_FAIL("nothing loaded");
+        skip_pending = 0;
+        if (!do_skip_show(c->verb == RC_NEXT ? 1 : -1, 0))
+            RC_FAIL("end of the list");
+        break;
+    case RC_VOL_UP:
+    case RC_VOL_DOWN:
+        if (mode == MODE_DAC || uac2_active())
+            (void)ui_dac_set_hw_vol((int)uac2.hw_vol_steps + (c->verb == RC_VOL_UP ? -4 : 4));
+        else
+            set_volume(c->verb == RC_VOL_UP ? 1 : -1);
+        break;
+    case RC_VOL_SET: {
+        if (mode == MODE_DAC || uac2_active())
+            RC_FAIL("USB DAC mode: use vol + or vol -");
+        int v = c->arg > vol_cap() ? vol_cap() : c->arg;
+        set_volume(v - engine_volume());
+        break;
+    }
+    case RC_EQ_OFF:
+        (void)ui_autoeq_apply(-1);
+        break;
+    case RC_EQ_SET:
+        if (ui_autoeq_apply(c->arg) != 0)
+            RC_FAIL("no such EQ profile");
+        break;
+    case RC_XF_SET:
+        if (c->arg < 0 || c->arg >= XF_LEVELS)
+            RC_FAIL("bad crossfeed level");
+        opt_xfeed = c->arg;
+        settings_save_int("crossfeed", opt_xfeed);
+        engine_set_crossfeed(opt_xfeed);
+        dirty = 1;
+        break;
+    case RC_RG_SET:
+        if (ui_replaygain_set(c->arg) != 0)
+            RC_FAIL("bad ReplayGain mode");
+        break;
+    case RC_SCREEN_ON:
+    case RC_SCREEN_OFF:
+    case RC_SCREEN_TOGGLE: {
+        int on = c->verb == RC_SCREEN_ON ? 1 : c->verb == RC_SCREEN_OFF ? 0 : !screen_on;
+        screen_on = on;
+        backlight_set(on);
+        if (on)
+            last_key_ms = now_cache;   /* the screen timeout counts from now */
+        dirty = 1;
+        break;
+    }
+    case RC_SHOW_NOW:
+        if (!screen_on) {
+            screen_on = 1;
+            backlight_set(1);
+        }
+        last_key_ms = now_cache;
+        if (mode == MODE_USB)
+            RC_FAIL("card is on USB");
+        open_now();
+        if (!cur_path[0])
+            RC_FAIL("nothing loaded");
+        break;
+    case RC_STATUS:
+        break;
+    default:
+        RC_FAIL("unknown command");
+    }
+    return 0;
+#undef RC_FAIL
+}
+
+void ui_remote_state(rc_state_t *s)
+{
+    eng_state_t es = engine_state();
+    s->state = !cur_path[0] || es == ENG_STOPPED ? "stopped" : es == ENG_PAUSED ? "paused" : "playing";
+    s->vol = engine_volume();
+    s->vol_max = vol_cap();
+    {   /* a path too long keeps its end, so the file name survives */
+        const char *t = cur_path;
+        size_t n = strlen(t);
+        if (n >= sizeof s->track) {
+            t += n - (sizeof s->track - 1);
+            while ((unsigned char)*t >= 0x80 && (unsigned char)*t < 0xC0) t++;   /* no split UTF-8 */
+        }
+        snprintf(s->track, sizeof s->track, "%s", t);
+    }
+    s->eq_on = eq_cfg.on ? 1 : 0;
+    snprintf(s->eq_name, sizeof s->eq_name, "%s", aeq_has_cur ? aeq_cur_name : "");
+    s->xf = opt_xfeed;
+    s->rg = opt_rg;
+    s->screen = screen_on;
+    s->usb = usb_state != USB_OFF ? "storage" : uac2_active() ? "dac" : "off";
+    s->eq_count = ui_autoeq_count();
+    s->eq_listed = 0;
+    for (int i = 0; i < s->eq_count && i < RC_EQ_LIST_MAX; i++) {
+        if (ui_autoeq_profile_name(i, s->eq_list[i], sizeof s->eq_list[i]) != 0)
+            break;
+        s->eq_listed = i + 1;
+    }
 }

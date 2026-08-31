@@ -1,5 +1,8 @@
 /* V1 standalone player. Usage: player [CARD_ROOT]
- * Default card root: /usr/data/mnt/sd_0. Runs until SIGTERM or SIGINT. */
+ * Default card root: /usr/data/mnt/sd_0. Runs until SIGTERM or SIGINT.
+ *
+ * Remote control client (remote.h), for a shell on the V1 or adb:
+ *   player --ctl [--timeout MS] COMMAND...      e.g. player --ctl next */
 #include <signal.h>
 #include <time.h>
 #include <stdio.h>
@@ -16,6 +19,7 @@
 #include "engine.h"
 #include "gfx.h"
 #include "input.h"
+#include "remote.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -75,6 +79,79 @@ static int card_mount(const char *root)
 }
 #endif
 
+/* Remote paths; overridable for tests on a host. */
+static const char *ctl_fifo(void)
+{
+    const char *p = getenv("PLAYER_CTL_FIFO");
+    return p && p[0] ? p : RC_FIFO_PATH;
+}
+
+static const char *ctl_state(void)
+{
+    const char *p = getenv("PLAYER_CTL_STATE");
+    return p && p[0] ? p : RC_STATE_PATH;
+}
+
+static int ctl_main(int argc, char **argv)
+{
+    signal(SIGPIPE, SIG_IGN);   /* the player can go away mid-write */
+    int timeout = 1500, i = 2;
+    if (i + 1 < argc && strcmp(argv[i], "--timeout") == 0) {
+        timeout = atoi(argv[i + 1]);
+        if (timeout < 50 || timeout > 30000)
+            timeout = 1500;
+        i += 2;
+    }
+    char line[RC_LINE_MAX + 1];
+    size_t at = 0;
+    line[0] = '\0';
+    for (; i < argc; i++) {
+        size_t n = strlen(argv[i]);
+        if (at + n + 1 > RC_LINE_MAX) {
+            printf("err line too long\n");
+            return RC_EXIT_USAGE;
+        }
+        if (at)
+            line[at++] = ' ';
+        memcpy(line + at, argv[i], n + 1);
+        at += n;
+    }
+    if (!at) {
+        printf("err usage: player --ctl [--timeout MS] COMMAND\n");
+        return RC_EXIT_USAGE;
+    }
+    int rc = rc_client(ctl_fifo(), ctl_state(), line, timeout, stdout);
+    fflush(stdout);
+    return rc;
+}
+
+/* One command from the FIFO: apply it, then answer in the state file. */
+static void on_remote_line(const char *line, int overflow, void *ctx)
+{
+    (void)ctx;
+    static rc_state_t st;
+    static char text[8192];
+    rc_cmd_t cmd;
+    char err[RC_NAME_MAX];
+    int ok;
+    memset(&cmd, 0, sizeof cmd);
+    if (overflow) {
+        snprintf(err, sizeof err, "line too long");
+        ok = 0;
+    } else if (rc_parse(line, &cmd, err, sizeof err) != 0) {
+        ok = 0;
+    } else {
+        ok = ui_remote(&cmd, err, sizeof err) == 0;
+    }
+    memset(&st, 0, sizeof st);
+    ui_remote_state(&st);
+    snprintf(st.token, sizeof st.token, "%s", cmd.token);
+    st.ok = ok;
+    snprintf(st.err, sizeof st.err, "%s", ok ? "" : err);
+    if (rc_format_state(&st, text, sizeof text) < 0 || rc_write_state(ctl_state(), text) != 0)
+        fprintf(stderr, "player: cannot write %s\n", ctl_state());
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -83,6 +160,8 @@ static void on_signal(int sig)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--ctl") == 0)
+        return ctl_main(argc, argv);
     const char *root = argc > 1 ? argv[1] : DEFAULT_ROOT;
     const char *state = getenv("PLAYER_STATE_DIR");
     settings_set_dir(state ? state : DEFAULT_STATE);
@@ -128,9 +207,17 @@ int main(int argc, char **argv)
     if (autoplay && autoplay[0] == '1')
         ui_action(ACT_PLAYPAUSE);
 
+    rc_reader_t rcr;
+    rc_reader_init(&rcr);
+    int rcfd = rc_server_open(ctl_fifo());
+    if (rcfd < 0)
+        fprintf(stderr, "player: no remote control (%s)\n", ctl_fifo());
+
     while (!stop_requested) {
         int fds[8];
-        int nfd = input_fds(fds, 8);
+        int nfd = input_fds(fds, 7);
+        if (rcfd >= 0)
+            fds[nfd++] = rcfd;
         fd_set rfds;
         FD_ZERO(&rfds);
         int maxfd = -1;
@@ -145,13 +232,19 @@ int main(int argc, char **argv)
         if (uw < wait)
             wait = uw;
         struct timeval tv = {0, wait * 1000};
-        select(maxfd + 1, &rfds, NULL, NULL, &tv);
+        int ready = select(maxfd + 1, &rfds, NULL, NULL, &tv);
 
         action_t act;
         while (input_read(&act)) {
             ui_mark(now_ms());
             ui_set_repeat(input_repeats());
             ui_action(act);
+        }
+        if (ready > 0 && rcfd >= 0 && FD_ISSET(rcfd, &rfds) &&
+            rc_server_poll(rcfd, &rcr, on_remote_line, NULL) != 0) {
+            fprintf(stderr, "player: remote control read failed, closing it\n");
+            rc_server_close(rcfd, ctl_fifo());
+            rcfd = -1;
         }
         ui_tick(now_ms());
 
@@ -165,6 +258,8 @@ int main(int argc, char **argv)
         }
     }
 
+    if (rcfd >= 0)
+        rc_server_close(rcfd, ctl_fifo());
     ui_shutdown();
     engine_halt();
     engine_shutdown();

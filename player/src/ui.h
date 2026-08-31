@@ -4,6 +4,7 @@
 #define PLAYER_UI_H
 
 #include "input.h"
+#include "remote.h"
 #include "v1_dac.h"
 
 void ui_splash(const char *status);  /* start screen; draws, does not present */
@@ -128,6 +129,11 @@ int ui_meter_db10(int ch, int peak);  /* meters: peak hold (1) or RMS (0), tenth
 int ui_meter_over(int ch);            /* OVER shown for the channel (tests) */
 void ui_index_wait(void);            /* waits for the card index and takes it (tests) */
 int ui_cover_wait(void);             /* waits for the cover of the track now; its COVER_ state (tests) */
+/* Remote control (remote.h). ui_remote applies one parsed command: 0 done,
+ * -1 refused with a reason in err. ui_remote_state fills everything but
+ * token, ok and err. */
+int ui_remote(const rc_cmd_t *c, char *err, size_t ecap);
+void ui_remote_state(rc_state_t *s);
 void ui_shutdown(void);              /* saves the resume position; call before exit */
 /* How long main may sleep before ui_tick is due (a pending skip). */
 int ui_wait_ms(long now_ms);

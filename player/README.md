@@ -15,6 +15,32 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), filters.
 
+## 2026-12-14: control from the Mac (`--ctl`)
+
+The running player takes one-line commands on a FIFO, so a host can drive it
+over ADB without key presses (keys mean different things per screen). Used by
+the Mac palette in `host/quickpick`. Host-tested only; not tried on the V1.
+
+- `player --ctl [--timeout MS] CMD` is a client: it writes `CMD #TOKEN` to
+  `/tmp/v1ctl` and waits (default 1500 ms) for `/tmp/v1ctl.state` to carry
+  `req=TOKEN`, then prints `ok` or `err REASON` and the state lines. Exit codes
+  0 ok, 2 usage, 3 not running, 4 refused, 5 timeout. It never blocks on a
+  missing or dead FIFO (`O_NONBLOCK` open, `ENXIO` = not running).
+- Commands (`src/remote.h`): `toggle play pause next prev`, `vol + | - | N`,
+  `eq off | N` (AutoEQ profile index), `xf off|low|medium|high|0-3`,
+  `rg off|track|album`, `screen on|off|toggle`, `now`, `status`.
+- The screen does not change except for `now`; `next`/`prev` skip tracks
+  even in the browser. Playback commands are refused while the card is on
+  USB or in USB DAC mode (`vol +/-` then sets the DAC volume), and everything
+  is refused while powering off. Settings changed this way are saved like the
+  menu does.
+- State file: `req ok err state vol vol_max track eq_on eq_name xf rg screen
+  usb eq.count eq.N`, written to a temp file and renamed.
+- From a host: `adb shell /usr/data/player/bin/player --ctl status`.
+- Tests: `tests/test_remote.c` (parser, reader, client against a stand-in
+  player: not running, stale FIFO, timeouts, refusals), and a `remote` block
+  in `render_ui.c` driving the real UI.
+
 ## 2026-12-13 (7): AutoEQ import, crossfeed, real spectrum and meters
 
 Item 10 of `docs/ux-gaps.md` (APO import and crossfeed parts) and a real

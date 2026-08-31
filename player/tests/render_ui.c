@@ -806,6 +806,90 @@ int main(int argc, char **argv)
     check(settings_load_int("chain", 1) == 0, "next folder off saved");
     ui_action(ACT_BACK);
 
+    /* Remote control (remote.h, `player --ctl`): a command means the same on
+     * every screen and neither wakes nor switches the screen. */
+    {
+        rc_cmd_t rc;
+        char rerr[64], cur[256];
+        static rc_state_t rs;
+#define REMOTE(line) (rc_parse(line, &rc, rerr, sizeof rerr) == 0 ? ui_remote(&rc, rerr, sizeof rerr) : -2)
+        int vol0 = engine_volume(), xf0 = settings_load_int("crossfeed", 0), rg0 = ui_replaygain_get();
+        ui_browse(one);
+        ui_action(ACT_PLAYPAUSE);             /* 01 Sine.flac */
+        sleep_ms(300);
+        ui_action(ACT_BACK);                  /* the browser: a key Next would move the cursor */
+        snprintf(cur, sizeof cur, "%s", ui_cursor_name());
+        check(strcmp(ui_screen(), "browse") == 0 && strstr(ui_now_path(), "01 Sine") != NULL,
+              "remote: playing 01 Sine from the browser");
+        int r = REMOTE("next");
+        sleep_ms(200);
+        check(r == 0 && strstr(ui_now_path(), "02 Tone.mp3") != NULL &&
+                  strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), cur) == 0,
+              "remote next: next track; screen and cursor stay");
+        r = REMOTE("prev");
+        sleep_ms(200);
+        check(r == 0 && strstr(ui_now_path(), "01 Sine") != NULL && strcmp(ui_screen(), "browse") == 0,
+              "remote prev in the first 3 s: previous track, no Now Playing");
+        r = REMOTE("pause");
+        check(r == 0 && engine_state() == ENG_PAUSED, "remote pause");
+        r = REMOTE("pause");
+        check(r == 0 && engine_state() == ENG_PAUSED, "remote pause when paused: stays paused");
+        r = REMOTE("play");
+        check(r == 0 && engine_state() == ENG_PLAYING, "remote play");
+        r = REMOTE("toggle");
+        int t1 = engine_state() == ENG_PAUSED;
+        r |= REMOTE("toggle");
+        check(r == 0 && t1 && engine_state() == ENG_PLAYING, "remote toggle twice: paused, then playing");
+        r = REMOTE("vol 5");
+        check(r == 0 && engine_volume() == 5, "remote vol 5");
+        r = REMOTE("vol +");
+        check(r == 0 && engine_volume() == 6, "remote vol +");
+        r = REMOTE("vol 9999");
+        check(r == 0 && engine_volume() <= VOL_MAX && engine_volume() >= 6, "remote vol 9999 clamps to the cap");
+        int saved_vol = -1;
+        check(settings_load_volume(&saved_vol) == 0 && saved_vol == engine_volume(), "remote volume saved");
+        r = REMOTE("screen off");
+        check(r == 0 && !ui_wants_draw(), "remote screen off");
+        r = REMOTE("next");
+        sleep_ms(200);
+        check(r == 0 && !ui_wants_draw() && strstr(ui_now_path(), "02 Tone.mp3") != NULL,
+              "remote next with the screen off: skips, screen stays off");
+        r = REMOTE("screen on");
+        check(r == 0 && ui_wants_draw(), "remote screen on");
+        ui_draw();
+        r = REMOTE("xf medium");
+        check(r == 0 && settings_load_int("crossfeed", 0) == 2, "remote crossfeed medium, saved");
+        r = REMOTE("rg album");
+        check(r == 0 && ui_replaygain_get() == 2, "remote ReplayGain album");
+        if (ui_autoeq_count() == 0) {
+            r = REMOTE("eq 0");
+            check(r == -1 && strcmp(rerr, "no such EQ profile") == 0, "remote eq 0 with no profiles: refused");
+        }
+        r = REMOTE("status");
+        memset(&rs, 0, sizeof rs);
+        ui_remote_state(&rs);
+        check(r == 0 && strcmp(rs.state, "playing") == 0 && strstr(rs.track, "02 Tone.mp3") != NULL &&
+                  rs.vol == engine_volume() && rs.xf == 2 && rs.rg == 2 && rs.screen == 1 &&
+                  strcmp(rs.usb, "off") == 0,
+              "remote state matches the player");
+        r = REMOTE("now");
+        check(r == 0 && strcmp(ui_screen(), "now") == 0, "remote now opens Now Playing");
+        r = REMOTE("xf 9");
+        check(r == -2, "remote: a bad line never reaches the UI");
+        REMOTE(xf0 == 0 ? "xf off" : xf0 == 1 ? "xf low" : xf0 == 2 ? "xf medium" : "xf high");
+        REMOTE(rg0 == 0 ? "rg off" : rg0 == 1 ? "rg track" : "rg album");
+        char vline[16];
+        snprintf(vline, sizeof vline, "vol %d", vol0);
+        REMOTE(vline);
+        check(engine_volume() == vol0 && settings_load_int("crossfeed", -1) == xf0 && ui_replaygain_get() == rg0,
+              "remote: volume, crossfeed and ReplayGain put back");
+        ui_action(ACT_BACK);
+        engine_halt();
+        sleep_ms(100);
+        ui_draw();
+#undef REMOTE
+    }
+
     /* A-B repeat from the Now Playing menu, on the 5 s 01 Sine.flac. */
     ui_browse(one);
     ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
@@ -1936,6 +2020,13 @@ int main(int argc, char **argv)
     check(!ui_powering_off(), "a key starts the 10 min again");
     ui_tick(t + 20 * 60000);
     check(ui_powering_off() && access(marker, F_OK) == 0, "10 min idle: powers off");
+    {
+        rc_cmd_t rc;
+        char rerr[64];
+        check(rc_parse("next", &rc, rerr, sizeof rerr) == 0 && ui_remote(&rc, rerr, sizeof rerr) == -1 &&
+                  strcmp(rerr, "powering off") == 0,
+              "remote refused while powering off");
+    }
     engine_shutdown();
     gfx_close();
 
