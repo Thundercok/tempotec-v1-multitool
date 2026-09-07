@@ -691,7 +691,8 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 ```sh
 make test                    # host: decoder test, UI render check, PNG screens
 KEEP=1 sh tests/run_ui.sh    # keep the screens and print their folder
-make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
+make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1   # glibc 2.22 toolchain
+make elf-report OUT=build/player.v1   # fails above GLIBC_2.22
 ```
 
 The V1 has glibc 2.22. Check the built ELF's required GLIBC symbol versions and reject anything newer than GLIBC_2.22; see [build and deployment](../docs/build.md).
