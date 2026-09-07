@@ -4,6 +4,8 @@
 # Prints the output folder so the screens can be looked at.
 set -eu
 cd "$(dirname "$0")/.."
+. tests/need_tools.sh
+need_tools ffmpeg lame python3
 make -s tests/render_ui
 
 tmp=$(mktemp -d)

@@ -4,6 +4,8 @@
 # AIFF in 16-bit, 24-bit and float.
 set -eu
 cd "$(dirname "$0")/.."
+. tests/need_tools.sh
+need_tools ffmpeg lame
 make -s tests/test_decode
 
 tmp=$(mktemp -d)
