@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9496,6 +9497,45 @@ static int met_x(int db10, int x0, int w)
     return x0 + (db10 - MET_FLOOR_DB10) * w / -MET_FLOOR_DB10;
 }
 
+/* Thick line as one quad. */
+static void lr_stroke(float x0, float y0, float x1, float y1, float w, uint32_t rgb)
+{
+    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+    if (len < 0.01f)
+        return;
+    float nx = -dy / len * w / 2, ny = dx / len * w / 2;
+    gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, rgb);
+}
+
+/* The L / R badge of the meters: a slanted bold letter, white with a black
+ * outline, over a diagonal slash. (x, y) is the top left of a w x h box. */
+static void draw_lr_badge(int x, int y, int w, int h, int right)
+{
+    static const float L_seg[][4] = {{0, 0, 0, 1}, {0, 1, 0.75f, 1}};
+    static const float R_seg[][4] = {{0, 0, 0, 1}, {0, 0, 0.7f, 0}, {0.7f, 0, 0.7f, 0.5f},
+                                     {0.7f, 0.5f, 0, 0.5f}, {0.3f, 0.5f, 0.78f, 1}};
+    const float (*seg)[4] = right ? R_seg : L_seg;
+    int n = right ? 5 : 2;
+    float skew = 0.28f;                    /* lean: top moves right */
+    float lx = (float)x + 2.5f, lw = (float)w - 6.0f, ly = (float)y + 2.0f, lh = (float)h - 4.0f;
+    /* the slash: white band with a black one under it, from upper left to lower right */
+    lr_stroke((float)x - 2, (float)y + 1, (float)x + w + 1, (float)y + h - 1, 4.0f, C_BG);
+    lr_stroke((float)x - 2, (float)y + 1, (float)x + w + 1, (float)y + h - 1, 2.0f, C_CYAN);
+    for (int pass = 0; pass < 2; pass++) {
+        float th = pass == 0 ? 4.4f : 2.2f;
+        uint32_t col = pass == 0 ? C_BG : C_FG;
+        for (int i = 0; i < n; i++) {
+            float xs[2], ys[2];
+            for (int e = 0; e < 2; e++) {
+                float u = seg[i][e * 2], v = seg[i][e * 2 + 1];
+                ys[e] = ly + v * lh;
+                xs[e] = lx + u * lw + (1.0f - v) * lh * skew;
+            }
+            lr_stroke(xs[0], ys[0], xs[1], ys[1], th, col);
+        }
+    }
+}
+
 /* Meters view: L and R, RMS as the bar, peak hold as the white tick, both
  * in dBFS from -48 to 0; OVER for 1.5 s after the output hit the rail. */
 static void draw_meters(int sx, int sy, int sw, int strip_h)
@@ -9505,7 +9545,7 @@ static void draw_meters(int sx, int sy, int sw, int strip_h)
     int mx = sx + 22, mw = sw - 32;
     for (int c = 0; c < 2; c++) {
         int by = sy + strip_h + 10 + c * 34, bh = 12;
-        text_mid(&font_g9, sx + 7, by - 1, bh + 2, c ? "R" : "L", C_SOFT, 12);
+        draw_lr_badge(sx + 2, by - 3, 20, bh + 6, c);
         gfx_rect(mx, by, mw, bh, C_TRACK);
         for (int t = 1; t < 5; t++)
             gfx_rect(met_x(ticks[t], mx, mw), by, 1, bh, C_GRID);
