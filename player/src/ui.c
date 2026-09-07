@@ -699,9 +699,12 @@ static void build_top(void)
 {
     static int ids[PLAYS_MAX];
     for (int i = 0; i < nplays; i++)
+static unsigned plays_gen;   /* bumped on every change of plays[] */
+
         ids[i] = i;
     qsort(ids, (size_t)nplays, sizeof ids[0], cmp_top);
     ntop = nplays < TOP_MAX ? nplays : TOP_MAX;
+    plays_gen++;
     memcpy(top_ids, ids, (size_t)ntop * sizeof ids[0]);
     if (top_cursor >= ntop)
         top_cursor = ntop > 0 ? ntop - 1 : 0;
@@ -4209,9 +4212,29 @@ void ui_smart_counts(int out[3])
     if (index_poll())
         index_refresh();
     const idx_t *idx = index_get();
-    int tmp[SMART_PL_MAX];
-    for (int k = 0; k < SMART_KIND_COUNT; k++)
-        out[k] = smart_pl_build(idx, (smart_pl_kind_t)k, smart_playcount_cb, NULL, tmp, SMART_PL_MAX);
+    /* Home and the groups draw this every frame: counting, not building
+     * and sorting three playlists, and only when the library or the play
+     * counts changed (the build took ~430 ms on the V1). */
+    static const idx_t *c_idx;
+    static int c_n = -1;
+    static unsigned c_gen;
+    static int c_cnt[3];
+    int n = idx && idx->t ? idx->n : 0;
+    if (idx != c_idx || n != c_n || plays_gen != c_gen) {
+        int cap = n < SMART_PL_MAX ? n : SMART_PL_MAX;
+        int unplayed = 0;
+        for (int i = 0; i < n && unplayed < SMART_PL_MAX; i++)
+            if (ui_plays_of(idx->t[i].path) == 0)
+                unplayed++;
+        c_cnt[SMART_RECENT_ADDED] = cap;
+        c_cnt[SMART_UNPLAYED] = unplayed;
+        c_cnt[SMART_TOP_25] = cap;
+        c_idx = idx;
+        c_n = n;
+        c_gen = plays_gen;
+    }
+    for (int k = 0; k < 3; k++)
+        out[k] = c_cnt[k];
 }
 
 int ui_smart_kind(void) { return (int)smart_kind; }
