@@ -3,6 +3,10 @@
  * browser: a page with a player, which reads /live (16-bit stereo WAV, no
  * length, so it plays until the browser stops).
  *
+ * The same page has play/pause, next, prev, volume and seek buttons. They call
+ * /api, which needs the key printed in the link (cast=URL?k=KEY in the state
+ * file) and forwards the line to the player's control FIFO (remote.h).
+ *
  * Off by default (nothing is listening); anyone on the same Wi-Fi can listen
  * while it is on. One listener at a time; a second gets 503.
  *
@@ -21,11 +25,28 @@
 #define CAST_IFACE "wlan0"
 
 /* What a request line asks for. */
-typedef enum { CAST_REQ_BAD = 0, CAST_REQ_PAGE, CAST_REQ_LIVE } cast_req_t;
+typedef enum { CAST_REQ_BAD = 0, CAST_REQ_PAGE, CAST_REQ_LIVE, CAST_REQ_API } cast_req_t;
 
 /* Parses "GET /live HTTP/1.1" (a query string is ignored). Anything but GET
  * on / or /live is CAST_REQ_BAD. */
 cast_req_t cast_parse_request(const char *line);
+
+/* "GET /api?k=KEY&c=vol%20%2B HTTP/1.1": copies the percent-decoded k and c.
+ * Returns 0 when both are present and fit. */
+int cast_parse_api(const char *line, char *key, size_t kcap, char *cmd, size_t ccap);
+
+/* 1 when the line is a command a browser may send: toggle, play, pause, next,
+ * prev, vol +|-|N, seek N, status. Everything else (screen, cast, eq...)
+ * stays a shell-only command. */
+int cast_cmd_allowed(const char *cmd);
+
+/* Control key, new at every enable; cast_url carries it as ?k=KEY. Without
+ * it a browser can listen but not control. */
+const char *cast_key(void);
+
+/* Tests: where /api sends commands and reads the answer (default RC_FIFO_PATH
+ * and RC_STATE_PATH). */
+void cast_set_ctl_paths(const char *fifo, const char *state);
 
 /* The 44-byte WAV header for an endless 16-bit stereo stream. */
 void cast_wav_header(uint8_t out[44], unsigned rate);
@@ -41,7 +62,7 @@ int cast_listening(void);
 /* Engine thread: the samples just written to the DAC. */
 void cast_feed(const int16_t *buf, unsigned frames, unsigned rate);
 
-/* "http://192.168.1.5:8080/" for the address of CAST_IFACE; returns 0, or -1
+/* "http://192.168.1.5:8080/?k=KEY" for the address of CAST_IFACE; returns 0, or -1
  * when the interface has no IPv4 address. */
 int cast_url(char *out, size_t cap);
 int cast_url_iface(const char *iface, char *out, size_t cap);
