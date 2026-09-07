@@ -156,6 +156,23 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(r.state?.eqName, "A")
         let bad = try await t.send(CtlCommand.eq(profile: 5)!)
         XCTAssertFalse(bad.ok)
-        XCTAssertEqual(t.sent.count, 3)
+        let sentCount = await t.sent.count
+        XCTAssertEqual(sentCount, 3)
+    }
+
+    func testDryRunConcurrentSends() async throws {
+        var s = DeviceState()
+        s.volumeMax = 100
+        let t = DryRunTransport(state: s)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<50 {
+                group.addTask { _ = try await t.send(.volumeUp) }
+            }
+            try await group.waitForAll()
+        }
+        let r = try await t.send(.status)
+        XCTAssertEqual(r.state?.volume, 50)
+        let sentCount = await t.sent.count
+        XCTAssertEqual(sentCount, 51)
     }
 }
