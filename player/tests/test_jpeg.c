@@ -291,6 +291,51 @@ int main(void)
         cover_free(&prog);
     }
 
+    /* Broken files with huge coefficients: quant tables forced to 255, and a
+     * fuzzed file. The IDCT sums used to overflow int (undefined behaviour,
+     * seen with -fsanitize=undefined); now coefficients are clamped. The
+     * result is junk pixels, the same each time. `make check-san` runs this
+     * under the sanitizers. */
+    {
+        static const char *srcs[] = {"tests/jpeg/s444.jpg", "tests/jpeg/progressive.jpg"};
+        for (size_t i = 0; i < sizeof srcs / sizeof srcs[0]; i++) {
+            FILE *f = fopen(srcs[i], "rb");
+            static unsigned char buf[1 << 16];
+            size_t n = f ? fread(buf, 1, sizeof buf, f) : 0;
+            if (f)
+                fclose(f);
+            int forced = 0;
+            for (size_t k = 2; k + 4 < n;) {
+                if (buf[k] != 0xFF)
+                    break;
+                size_t len = (size_t)buf[k + 2] << 8 | buf[k + 3];
+                if (buf[k + 1] == 0xDB && k + 2 + len <= n) {
+                    for (size_t j = k + 4; j < k + 2 + len; j += 65)
+                        if ((buf[j] >> 4) == 0) {
+                            memset(buf + j + 1, 255, 64);
+                            forced++;
+                        }
+                }
+                if (buf[k + 1] == 0xDA)
+                    break;
+                k += 2 + len;
+            }
+            cover_img_t a = {0, 0, NULL}, b = {0, 0, NULL};
+            int r1 = jpeg_decode(buf, n, 0, 0, &a);
+            int r2 = jpeg_decode(buf, n, 0, 0, &b);
+            CHECK(forced > 0 && r1 == r2 &&
+                      (r1 != 0 || (a.w == b.w && a.h == b.h &&
+                                   memcmp(a.px, b.px, (size_t)a.w * a.h * sizeof *a.px) == 0)),
+                  "%s with quant tables at 255 decodes the same twice (rc %d, %d tables)", srcs[i], r1, forced);
+            cover_free(&a);
+            cover_free(&b);
+        }
+        cover_img_t a = {0, 0, NULL};
+        int rc = jpeg_decode_file("tests/jpeg/broken_coef.jpg", 0, 0, &a);
+        CHECK(rc == 0 || rc == -1, "tests/jpeg/broken_coef.jpg (fuzzed) returns (rc %d)", rc);
+        cover_free(&a);
+    }
+
     /* Shrink: the largest of 1/2, 1/4, 1/8 that keeps at least the size asked. */
     static const struct {
         int min_w, min_h, w, h;

@@ -159,6 +159,21 @@ static uint8_t clamp8(int v)
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
+/* The IDCT's int sums stay below 2^31 while every input of a pass is within
+ * +-IDCT_LIM (checked at the extremes of each pass). An 8-bit JPEG's
+ * dequantized coefficients stay near +-1100, so only broken files reach it. */
+#define IDCT_LIM 32767
+
+static int clamp_idct(long long v)
+{
+    return (int)(v < -IDCT_LIM ? -IDCT_LIM : v > IDCT_LIM ? IDCT_LIM : v);
+}
+
+static int dequant(int v, unsigned q)
+{
+    return clamp_idct((long long)v * q);
+}
+
 static void idct(const int *in, uint8_t *out, int stride)
 {
     int ws[64];
@@ -166,7 +181,7 @@ static void idct(const int *in, uint8_t *out, int stride)
         const int *s = in + c;
         int *w = ws + c;
         if (!s[8] && !s[16] && !s[24] && !s[32] && !s[40] && !s[48] && !s[56]) {
-            int dc = s[0] * (1 << P1);
+            int dc = clamp_idct(s[0] * (1 << P1));
             for (int i = 0; i < 8; i++)
                 w[i * 8] = dc;
             continue;
@@ -200,14 +215,14 @@ static void idct(const int *in, uint8_t *out, int stride)
         t1 += z2 + z4;
         t2 += z2 + z3;
         t3 += z1 + z4;
-        w[0] = DESCALE(t10 + t3, CB - P1);
-        w[56] = DESCALE(t10 - t3, CB - P1);
-        w[8] = DESCALE(t11 + t2, CB - P1);
-        w[48] = DESCALE(t11 - t2, CB - P1);
-        w[16] = DESCALE(t12 + t1, CB - P1);
-        w[40] = DESCALE(t12 - t1, CB - P1);
-        w[24] = DESCALE(t13 + t0, CB - P1);
-        w[32] = DESCALE(t13 - t0, CB - P1);
+        w[0] = clamp_idct(DESCALE(t10 + t3, CB - P1));
+        w[56] = clamp_idct(DESCALE(t10 - t3, CB - P1));
+        w[8] = clamp_idct(DESCALE(t11 + t2, CB - P1));
+        w[48] = clamp_idct(DESCALE(t11 - t2, CB - P1));
+        w[16] = clamp_idct(DESCALE(t12 + t1, CB - P1));
+        w[40] = clamp_idct(DESCALE(t12 - t1, CB - P1));
+        w[24] = clamp_idct(DESCALE(t13 + t0, CB - P1));
+        w[32] = clamp_idct(DESCALE(t13 - t0, CB - P1));
     }
     for (int r = 0; r < 8; r++) {
         const int *w = ws + r * 8;
@@ -261,8 +276,8 @@ static int decode_block(bits_t *b, dec_t *d, comp_t *c, uint8_t *out, int stride
     int t = decode_huff(b, &d->dc[c->td]);
     if (t < 0 || t > 11)
         return -1;
-    c->pred += t ? extend(getbits(b, t), t) : 0;
-    coef[0] = c->pred * q[0];
+    c->pred = clamp_idct((long long)c->pred + (t ? extend(getbits(b, t), t) : 0));
+    coef[0] = dequant(c->pred, q[0]);
     for (int k = 1; k < 64;) {
         int rs = decode_huff(b, &d->ac[c->ta]);
         if (rs < 0)
@@ -272,7 +287,7 @@ static int decode_block(bits_t *b, dec_t *d, comp_t *c, uint8_t *out, int stride
             k += r;
             if (k > 63 || s > 10)
                 return -1;
-            coef[zz[k]] = extend(getbits(b, s), s) * q[k];
+            coef[zz[k]] = dequant(extend(getbits(b, s), s), q[k]);
             k++;
         } else if (r == 15) {
             k += 16;
@@ -558,7 +573,7 @@ static int prog_dc_block(bits_t *b, const dec_t *d, comp_t *c, int16_t *blk, int
         int t = decode_huff(b, &d->dc[c->td]);
         if (t < 0 || t > 11)
             return JPEG_EBADDATA;
-        c->pred += t ? extend(getbits(b, t), t) : 0;
+        c->pred = clamp_idct((long long)c->pred + (t ? extend(getbits(b, t), t) : 0));
         blk[0] = (int16_t)(c->pred * (1 << al));
     } else {
         if (getbits(b, 1))
@@ -772,7 +787,7 @@ static int render_progressive(dec_t *d, int min_w, int min_h, cover_img_t *out)
                         const int16_t *src = c->coef + ((size_t)(my * c->v + by) * c->bw + (mx * c->h + bx)) * 64;
                         int coef[64];
                         for (int k = 0; k < 64; k++)
-                            coef[zz[k]] = (int)src[k] * q[k];
+                            coef[zz[k]] = dequant(src[k], q[k]);
                         uint8_t *dst = c->plane + (size_t)by * 8 * c->stride + (mx * c->h + bx) * 8;
                         idct(coef, dst, c->stride);
                     }

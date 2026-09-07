@@ -3,6 +3,7 @@
 #   make check           compile + unit tests (fast; no ffmpeg or Docker)
 #   make test            everything deterministic on the host: check + decoder,
 #                        tags, UI render, ELF tool and bt-dac script tests
+#   make check-san       make check under ASan + UBSan (build/san)
 #   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
 #   make elf-report      ELF report of $(OUT); fails above GLIBC_2.22
 #
@@ -21,7 +22,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/btdac.c src/ducky.c src/hidkbd.c src/cast.c src/ui.c
 
-.PHONY: test test-drivers check check-lists check-deps check-elf device elf-report clean render check-bt-dac
+.PHONY: test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -159,6 +160,17 @@ else
 endif
 
 render: tests/render_ui
+
+# `make check` again under AddressSanitizer and UndefinedBehaviorSanitizer,
+# in a copy (build/san) so the normal test binaries are left alone. Catches
+# overflows that a plain build only shows as wrong pixels or sound.
+SAN_FLAGS = -O1 -g -Wall -Wextra -std=gnu99 -fsanitize=address,undefined \
+            -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+check-san:
+	rm -rf build/san
+	mkdir -p build/san
+	cp -R Makefile src tests third_party build/san/
+	$(MAKE) -C build/san check CFLAGS="$(SAN_FLAGS)"
 
 # tools/bt-dac.sh against stub bluealsa/bluetoothctl/amixer; ~40 s (real sleeps).
 # The script and the test read /proc, so on a host without it (macOS) the test
