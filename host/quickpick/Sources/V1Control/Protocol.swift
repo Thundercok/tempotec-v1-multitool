@@ -23,6 +23,13 @@ public struct CtlCommand: Equatable, Hashable, Sendable, CustomStringConvertible
     public static let screenToggle = CtlCommand(["screen", "toggle"])
     public static let showNowPlaying = CtlCommand(["now"])
     public static let status = CtlCommand(["status"])
+    /// Writes the track's cover to /tmp/v1ctl.art on the V1.
+    public static let art = CtlCommand(["art"])
+
+    /// Seconds into the loaded file, 0...9999 (the player's 4-digit limit).
+    public static func seek(seconds: Int) -> CtlCommand? {
+        (0...9999).contains(seconds) ? CtlCommand(["seek", String(seconds)]) : nil
+    }
 
     /// 0...9999, the player's own limit.
     public static func volume(_ v: Int) -> CtlCommand? {
@@ -48,12 +55,12 @@ public struct CtlCommand: Equatable, Hashable, Sendable, CustomStringConvertible
         }
         switch (first, arg) {
         case ("toggle", nil), ("play", nil), ("pause", nil), ("next", nil), ("prev", nil),
-             ("now", nil), ("status", nil):
+             ("now", nil), ("status", nil), ("art", nil):
             self.init([first])
         case ("vol", "+"), ("vol", "-"), ("eq", "off"), ("screen", "on"), ("screen", "off"),
              ("screen", "toggle"):
             self.init(w)
-        case ("vol", let a?), ("eq", let a?):
+        case ("vol", let a?), ("eq", let a?), ("seek", let a?):
             guard num(a) != nil else { return nil }
             self.init(w)
         case ("xf", let a?):
@@ -106,8 +113,36 @@ public struct DeviceState: Equatable, Sendable {
     /// Profiles on the card; `eqProfiles` holds at most the first 32.
     public var eqCount = 0
     public var eqProfiles: [String] = []
+    /// Into the loaded file; 0 when stopped. `lengthMs` 0: unknown.
+    public var positionMs = 0
+    public var lengthMs = 0
+    public var sampleRate = 0
+    /// Tags of the loaded track, "" when untagged.
+    public var title = ""
+    public var artist = ""
+    public var album = ""
+    /// "FLAC" | "MP3" | "".
+    public var codec = ""
+    /// A CUE track: position and length still count the whole file.
+    public var isCue = false
+    /// Tracks waiting in the play queue.
+    public var queueCount = 0
 
     public init() {}
+
+    /// The tag title, else the file name.
+    public var displayTitle: String { title.isEmpty ? trackTitle : title }
+
+    /// "FLAC · 96 kHz", "MP3 · 44.1 kHz", "" when nothing is loaded.
+    public var formatLabel: String {
+        var parts: [String] = []
+        if !codec.isEmpty { parts.append(codec) }
+        if sampleRate > 0 {
+            let k = Double(sampleRate) / 1000
+            parts.append(k == k.rounded() ? "\(Int(k)) kHz" : String(format: "%.1f kHz", k))
+        }
+        return parts.joined(separator: " · ")
+    }
 
     public var trackTitle: String {
         guard !track.isEmpty else { return "" }
@@ -137,6 +172,15 @@ public struct DeviceState: Equatable, Sendable {
         var list: [String] = []
         while let name = kv["eq.\(list.count)"], list.count < 32 { list.append(name) }
         eqProfiles = list
+        positionMs = max(0, kv["pos_ms"].flatMap(Int.init) ?? 0)
+        lengthMs = max(0, kv["len_ms"].flatMap(Int.init) ?? 0)
+        sampleRate = max(0, kv["rate"].flatMap(Int.init) ?? 0)
+        title = kv["title"] ?? ""
+        artist = kv["artist"] ?? ""
+        album = kv["album"] ?? ""
+        codec = kv["codec"] ?? ""
+        isCue = kv["cue"] == "1"
+        queueCount = max(0, kv["qn"].flatMap(Int.init) ?? 0)
     }
 }
 

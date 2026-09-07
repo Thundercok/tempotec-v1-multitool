@@ -1,8 +1,15 @@
 # QuickPick (macOS)
 
-A global hotkey on the Mac opens a small palette; pick an action and it is
-sent to the V1's player, then the palette hides. The app you were in keeps
-focus (non-activating panel). No notifications.
+Two ways to drive the V1's player from the Mac:
+
+- **Player window** (opens at launch, or menu-bar `V1` → Open Player): the
+  cover large on a backdrop blurred from it and tinted by its colour, title,
+  artist, album, format, a live scrubber (drag to seek), transport, volume,
+  and EQ / crossfeed / ReplayGain. Polls `status` once a second while open.
+  Keys: Space play/pause, ⌘← ⌘→ previous/next, ⌘↑ ⌘↓ volume.
+- **Palette**: a global hotkey opens a small palette; pick an action and it
+  is sent to the V1, then the palette hides. The app you were in keeps focus
+  (non-activating panel).
 
 ```
 Mac: hotkey → palette → adb shell /usr/data/player/bin/player --ctl <cmd>
@@ -47,10 +54,14 @@ app, or `-KEY VALUE` after `swift run QuickPick`. Restart the app after a change
 | adbPath    | searched           | Homebrew, /usr/local, ~/Library/Android/sdk, ANDROID_HOME, PATH |
 | adbSerial  | none               | `adb -s`; the V1 reports `ingenic_2233` |
 | dryRun     | NO                 | fake player, no adb |
+| hidePlayerAtLaunch | NO         | start with only the menu-bar item |
 
 ## Commands (`player --ctl`)
 
 `toggle play pause next prev`, `vol + | - | N`, `eq off | N`,
 `xf off|low|medium|high`, `rg off|track|album`, `screen on|off|toggle`,
-`now`, `status`. Output: `ok` or `err REASON`, then the state lines.
+`now`, `status`, `seek S`, `art`. Output: `ok` or `err REASON`, then the
+state lines. The window needs a player with `seek`/`art` and the
+`pos_ms`/`len_ms`/tag fields (player/README.md, 2026-12-14 (2)); with an older
+player it still works, without a timeline or cover.
 Exit codes: 0 ok, 2 usage, 3 player not running, 4 refused, 5 timeout.
