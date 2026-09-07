@@ -733,6 +733,131 @@ int main(int argc, char **argv)
           "USB Read/write restores cleanly after eject");
     check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
 
+    /* Plug screen: a cable going in (discharging -> Charging) opens it over
+     * Now Playing; Back closes it with the music still playing. A fake
+     * sysfs/configfs//proc tree stands in for the V1's. */
+    char sysroot[1024], sp[1200];
+    snprintf(sysroot, sizeof sysroot, "%s/fake-sys", out);
+    {
+        static const char *const dirs[] = {
+            "", "/sys", "/sys/class", "/sys/class/udc", "/sys/class/udc/13500000.otg_new",
+            "/sys/kernel", "/sys/kernel/config", "/sys/kernel/config/usb_gadget",
+            "/sys/kernel/config/usb_gadget/adb_demo", "/sys/block", "/sys/block/mmcblk0",
+            "/proc", "/proc/412", "/proc/900"};
+        for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+            snprintf(sp, sizeof sp, "%s%s", sysroot, dirs[i]);
+            mkdir(sp, 0755);
+        }
+        static const char *const files[][2] = {
+            {"/sys/class/udc/13500000.otg_new/state", "configured\n"},
+            {"/sys/kernel/config/usb_gadget/adb_demo/UDC", "13500000.otg_new\n"},
+            {"/proc/412/stat", "412 (adbd) S 1 412 412 0 -1\n"},
+            {"/proc/900/stat", "900 (sh) S 412 900 900 0 -1\n"},
+            {"/sys/block/mmcblk0/stat", "10 0 800 5 20 0 4096 9 0 10 14\n"}};
+        for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+            snprintf(sp, sizeof sp, "%s%s", sysroot, files[i][0]);
+            FILE *ff = fopen(sp, "w");
+            if (ff) {
+                fputs(files[i][1], ff);
+                fclose(ff);
+            }
+        }
+    }
+    setenv("PLAYER_SYSROOT", sysroot, 1);
+    ui_mark(t += 1000);
+    ui_home(0);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);                  /* the Shuffle all card */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    ui_tick(t += 100);
+    ui_sim_plug(0);                           /* the first reading: baseline only */
+    check(!ui_plug_shown(), "plug: the first charging reading opens nothing");
+    ui_sim_plug(1);
+    check(ui_plug_shown() && strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING,
+          "plug: a cable going in opens the plug screen over Now Playing, music on");
+    check(strcmp(ui_plug_row(), "Charge only") == 0, "plug: the cursor starts on Charge only");
+    snprintf(sp, sizeof sp, "%s/sys/block/mmcblk0/stat", sysroot);
+    {
+        FILE *ff = fopen(sp, "w");                /* 6 MiB written in the next second */
+        if (ff) {
+            fputs("10 0 800 5 40 0 16384 9 0 10 14\n", ff);
+            fclose(ff);
+        }
+    }
+    ui_tick(t += 1000);
+    check(ui_wants_draw(), "plug: new card figures repaint the screen");
+    ui_draw();
+    shot(out, "31b-plug");
+    ui_mark(t);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_plug_row(), "Charge only") == 0 && strcmp(ui_screen(), "now") == 0,
+          "plug: Next wraps the four rows; Now Playing's key map is not used");
+    ui_action(ACT_BACK);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING,
+          "plug: Back closes it, Now Playing and the music as they were");
+    ui_sim_plug(1);
+    check(!ui_plug_shown(), "plug: still charging opens nothing again");
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_action(ACT_POWER);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING,
+          "plug: Power closes it too (not the screen off of Now Playing)");
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_sim_plug(0);
+    check(!ui_plug_shown(), "plug: the cable out closes it");
+    ui_sim_plug(1);
+    ui_action(ACT_NEXT);                      /* USB storage */
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_plug_shown() && engine_state() == ENG_PLAYING,
+          "plug: USB storage while playing asks once, music on");
+    ui_draw();
+    shot(out, "31c-plug-confirm");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "usb") == 0 && engine_state() == ENG_STOPPED,
+          "plug: USB storage the second time stops the music and exports the card");
+    ui_tick(t += 1000);                       /* runs "on" */
+    check(ui_usb_state() == 2, "plug: USB storage on");
+    snprintf(sp, sizeof sp, "%s/sys/block/mmcblk0/stat", sysroot);
+    {
+        FILE *ff = fopen(sp, "w");                /* the computer copies 3 MiB */
+        if (ff) {
+            fputs("10 0 800 5 60 0 22528 9 0 10 14\n", ff);
+            fclose(ff);
+        }
+    }
+    ui_tick(t += 1000);
+    ui_draw();
+    shot(out, "31d-usb-writes");
+    tf = fopen(lun, "w");                     /* the computer ejects */
+    fclose(tf);
+    ui_tick(t += 1500);
+    ui_tick(t += 1500);
+    check(strcmp(ui_screen(), "home") == 0, "plug: eject after USB storage gives the card back");
+    ui_mark(t);
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* USB DAC */
+    check(strcmp(ui_plug_row(), "USB DAC") == 0, "plug: third row is USB DAC");
+    ui_action(ACT_PLAYPAUSE);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "dac") == 0, "plug: USB DAC opens the DAC screen");
+    ui_action(ACT_BACK);
+    ui_browse(root);
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_action(ACT_PREV);                      /* Home */
+    check(strcmp(ui_plug_row(), "Home") == 0, "plug: Prev wraps to Home");
+    ui_action(ACT_PLAYPAUSE);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "home") == 0, "plug: Home goes to Home");
+    ui_sim_plug(0);
+    unsetenv("PLAYER_SYSROOT");
+
     /* ReplayGain (default Track; Album in Playback). */
     const char *rgf = getenv("RG_FILE");
     if (rgf) {

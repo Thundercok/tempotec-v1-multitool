@@ -15,3 +15,4 @@ tests/test_modem
 tests/test_cue
 tests/test_toolbox
 tests/test_remote
+tests/test_usbplug

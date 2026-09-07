@@ -32,6 +32,13 @@ void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
 int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) */
 int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
+/* Plug screen: opens over the current screen when the battery goes from
+ * discharging to Charging/Full (a cable went in), closes when it goes back.
+ * ui_sim_plug feeds one charging reading (host tests); the first reading
+ * only sets the baseline. */
+void ui_sim_plug(int charging);
+int ui_plug_shown(void);             /* 1 while the plug screen shows */
+const char *ui_plug_row(void);       /* plug screen: label of the row under the cursor */
 #include <stddef.h>
 
 /* Audio FSK Modem TX (Tools > Modem, loads /card/modem.txt or built-in default) */

@@ -35,6 +35,7 @@
 #include "cue.h"
 #include "modem.h"
 #include "toolbox.h"
+#include "usbplug.h"
 
 #define SCREEN_W 240
 #define SCREEN_H 320
@@ -334,6 +335,27 @@ static int usb_ro;                  /* 0=RW (lun.0/ro=0), 1=RO (lun.0/ro=1) */
 static char usb_msg[64];
 static long usb_force_until;        /* a second Back before then ends it anyway */
 static long usb_poll_at;
+
+/* Card writes (and reads) over a window, from /sys/block/mmcblk0/stat: the
+ * USB storage screen and the plug screen show the rate and the total. The
+ * V1 cannot know a file's size, so there is no percentage. */
+static usbplug_sample_t io_s;       /* last sample (also the cable and ADB) */
+static unsigned long long io_base_wr, io_prev_wr;
+static long io_prev_ms, io_last_write_ms;
+static unsigned io_kbs;
+
+/* Plug screen: drawn over the current screen when a cable goes in (the
+ * battery goes from discharging to Charging/Full). Back or Charge only
+ * closes it and leaves the screen and the music as they were. */
+#define N_PLUG_ROWS 4
+enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DAC, PLUG_HOME };
+#define PLUG_POLL_MS 2000           /* the charging status, to see the cable go in */
+#define PLUG_SAMPLE_MS 1000         /* the plug screen's figures */
+static int plug_on, plug_cursor, plug_confirm;
+static int plug_prev = -1;          /* last charging reading; -1: none yet (boot) */
+static long plug_poll_ms, plug_sample_ms;
+static void io_reset(long now_ms);
+static int io_update(long now_ms);
 
 /* Configurable device name (default: THUNDERCOCK; on-device rename UI in backlog). */
 #define V1_DEFAULT_DEVICE_NAME "THUNDERCOCK"
@@ -5299,6 +5321,7 @@ static void usb_tick(long now_ms)
             usb_state = USB_ON;
             snprintf(usb_msg, sizeof usb_msg, "Eject it there when done");
             usb_poll_at = now_ms + 1000;
+            io_reset(now_ms);
         } else {
             /* The tool gives the card back itself when it fails. */
             usb_state = USB_ENDING;
@@ -5308,6 +5331,8 @@ static void usb_tick(long now_ms)
         break;
     case USB_ON:
         usb_poll_at = now_ms + 1000;
+        if (io_update(now_ms))
+            dirty = 1;
         if (!usb_exported())   /* ejected on the computer */
             usb_end();
         break;
@@ -5341,6 +5366,169 @@ static void usb_tick(long now_ms)
         break;
     }
     dirty = 1;
+}
+
+/* ---- Card I/O figures and the plug screen ---- */
+
+/* Where sysfs, configfs and /proc are: "" on the V1, a fake tree in tests. */
+static const char *sys_root(void)
+{
+    return env_or("PLAYER_SYSROOT", "");
+}
+
+static void io_reset(long now_ms)
+{
+    usbplug_sample(sys_root(), &io_s);
+    io_base_wr = io_prev_wr = io_s.sect_written;
+    io_prev_ms = now_ms;
+    io_last_write_ms = 0;
+    io_kbs = 0;
+}
+
+/* Takes one sample. 1 when a figure the screens show changed. */
+static int io_update(long now_ms)
+{
+    usbplug_sample_t was = io_s;
+    unsigned kbs_was = io_kbs;
+    usbplug_sample(sys_root(), &io_s);
+    if (io_s.blk_ok) {
+        if (io_s.sect_written < io_prev_wr)   /* the counter started over */
+            io_base_wr = io_prev_wr = io_s.sect_written;
+        io_kbs = usbplug_rate_kbs(io_prev_wr, io_s.sect_written, now_ms - io_prev_ms);
+        if (io_s.sect_written != io_prev_wr)
+            io_last_write_ms = now_ms;
+        io_prev_wr = io_s.sect_written;
+        io_prev_ms = now_ms;
+    }
+    return was.host != io_s.host || was.udc_ok != io_s.udc_ok ||
+           strcmp(was.udc_state, io_s.udc_state) != 0 ||
+           was.gadget_bound != io_s.gadget_bound || was.adbd_pid != io_s.adbd_pid ||
+           was.adb_shells != io_s.adb_shells || was.blk_ok != io_s.blk_ok ||
+           was.sect_written != io_s.sect_written || kbs_was != io_kbs;
+}
+
+/* "3.2 MB/s · 120.4 MB" while writing, "IDLE · 120.4 MB" after, or "" when
+ * the card's stat cannot be read. */
+static void io_text(char *out, size_t cap)
+{
+    if (!io_s.blk_ok) {
+        snprintf(out, cap, "NO CARD STATS");
+        return;
+    }
+    char rate[16], total[16];
+    usbplug_fmt_size(io_s.sect_written - io_base_wr, total, sizeof total);
+    if (io_kbs) {
+        usbplug_fmt_rate(io_kbs, rate, sizeof rate);
+        snprintf(out, cap, "%s · %s", rate, total);
+    } else {
+        snprintf(out, cap, "IDLE · %s", total);
+    }
+}
+
+static const char *const plug_labels[N_PLUG_ROWS] = {
+    "Charge only", "USB storage", "USB DAC", "Home"
+};
+
+static void plug_open(long now_ms)
+{
+    if (plug_on || mode == MODE_USB || powering_off)
+        return;
+    menu_on = 0;
+    plug_on = 1;
+    plug_cursor = PLUG_CHARGE;
+    plug_confirm = 0;
+    io_reset(now_ms);
+    plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
+    if (!screen_on) {
+        screen_on = 1;
+        backlight_set(1);
+    }
+    last_key_ms = now_ms;   /* the screen timeout counts from the plug */
+    dirty = 1;
+}
+
+static void plug_close(void)
+{
+    plug_on = 0;
+    plug_confirm = 0;
+    dirty = 1;
+}
+
+/* A charging reading. A rise opens the plug screen, a fall (the cable out)
+ * closes it. The first reading after start only sets the baseline, so a
+ * cable already in at boot does not open it. */
+static void plug_note(int chg, long now_ms)
+{
+    chg = chg ? 1 : 0;
+    if (plug_prev >= 0) {
+        if (chg && !plug_prev)
+            plug_open(now_ms);
+        else if (!chg && plug_prev && plug_on)
+            plug_close();
+    }
+    plug_prev = chg;
+}
+
+static void plug_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        plug_cursor = (plug_cursor + 1) % N_PLUG_ROWS;
+        plug_confirm = 0;
+        break;
+    case ACT_PREV:
+        plug_cursor = (plug_cursor + N_PLUG_ROWS - 1) % N_PLUG_ROWS;
+        plug_confirm = 0;
+        break;
+    case ACT_BACK:
+        plug_close();
+        return;
+    case ACT_PLAYPAUSE:
+        switch (plug_cursor) {
+        case PLUG_CHARGE:
+            plug_close();
+            return;
+        case PLUG_STORAGE:
+            /* The card has to leave the V1, so the music stops: ask once. */
+            if (engine_state() == ENG_PLAYING && !plug_confirm) {
+                plug_confirm = 1;
+                break;
+            }
+            plug_close();
+            usb_begin();
+            return;
+        case PLUG_DAC:
+            plug_close();
+            home_group = -1;
+            open_dac();
+            return;
+        default:
+            plug_close();
+            home_group = -1;
+            mode = MODE_HOME;
+            return;
+        }
+        break;
+    default:
+        break;
+    }
+    dirty = 1;
+}
+
+void ui_sim_plug(int charging)
+{
+    ui_set_battery(batt_pct >= 0 ? batt_pct : 60, charging);
+    plug_note(charging, now_cache);
+}
+
+int ui_plug_shown(void)
+{
+    return plug_on;
+}
+
+const char *ui_plug_row(void)
+{
+    return plug_labels[plug_cursor];
 }
 
 /* The last AUTOOFF_WARN_MS before a power off: the screen on and a
@@ -5821,14 +6009,20 @@ static void ui_action_(action_t a)
         dirty = 1;
         if (a == ACT_POWER || opt_lock)
             return;
-    } else if (a == ACT_POWER && mode == MODE_NOW) {
+    } else if (a == ACT_POWER && mode == MODE_NOW && !plug_on) {
         screen_on = 0;
         backlight_set(0);
         return;
     }
     if (a == ACT_POWER)
         a = ACT_BACK;
-    if (mode == MODE_NOW && !menu_on) {
+    /* The plug screen takes the keys (not the key map of Now Playing under
+     * it); volume still works. */
+    if (plug_on && a != ACT_VOL_UP && a != ACT_VOL_DOWN) {
+        plug_action(a);
+        return;
+    }
+    if (mode == MODE_NOW && !menu_on && !plug_on) {
         a = remap_key(a);
         if (a == ACT_NONE)
             return;
@@ -6127,28 +6321,40 @@ void ui_tick(long now_ms)
         pos_save_at = now_ms + POS_SAVE_MS;
         save_position();
     }
-    if (!batt_override && now_ms >= batt_next_ms) {
-        batt_next_ms = now_ms + BATT_POLL_MS;
-        int pct = -1, chg = 0;
-        FILE *f = fopen("/sys/class/power_supply/battery/capacity", "r");
-        if (f) {
-            if (fscanf(f, "%d", &pct) != 1)
-                pct = -1;
-            fclose(f);
-        }
+    if (!batt_override && now_ms >= plug_poll_ms) {
+        /* The status every 2 s, to see a cable go in; the percentage every
+         * 30 s, and at once when the status changes. */
+        plug_poll_ms = now_ms + PLUG_POLL_MS;
         char st[32] = "";
-        f = fopen("/sys/class/power_supply/battery/status", "r");
+        int st_ok = 0;
+        FILE *f = fopen("/sys/class/power_supply/battery/status", "r");
         if (f) {
-            if (!fgets(st, sizeof st, f))
-                st[0] = '\0';
+            st_ok = fgets(st, sizeof st, f) != NULL;
             fclose(f);
         }
-        chg = strncmp(st, "Charging", 8) == 0 || strncmp(st, "Full", 4) == 0;
-        if (pct != batt_pct || chg != batt_charging) {
-            batt_pct = pct;
-            batt_charging = chg;
-            dirty = 1;
+        int chg = strncmp(st, "Charging", 8) == 0 || strncmp(st, "Full", 4) == 0;
+        if (chg != batt_charging || now_ms >= batt_next_ms) {
+            batt_next_ms = now_ms + BATT_POLL_MS;
+            int pct = -1;
+            f = fopen("/sys/class/power_supply/battery/capacity", "r");
+            if (f) {
+                if (fscanf(f, "%d", &pct) != 1)
+                    pct = -1;
+                fclose(f);
+            }
+            if (pct != batt_pct || chg != batt_charging) {
+                batt_pct = pct;
+                batt_charging = chg;
+                dirty = 1;
+            }
         }
+        if (st_ok)
+            plug_note(chg, now_ms);
+    }
+    if (plug_on && now_ms >= plug_sample_ms) {
+        plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
+        if (io_update(now_ms))
+            dirty = 1;
     }
 }
 
@@ -6163,6 +6369,8 @@ int ui_wants_draw(void)
         return 0;
     if (dirty)
         return 1;
+    if (plug_on)   /* repaints when a figure changes, and for the clock */
+        return (long)(time(NULL) / 60) != drawn_min;
     if (animating() && now_cache - drawn_at >= ANIM_FRAME_MS)
         return 1;
     if (spec_active() && now_cache - drawn_at >= SPEC_FRAME_MS)
@@ -9084,7 +9292,82 @@ static void draw_usb(void)
                         "THE PLAYER COMES BACK BY ITSELF", C_MUTED);
         text_mid_center(&font_g7, 0, SCREEN_W, y + 90, 14,
                         "BACK: END NOW (TWICE IF NOT EJECTED)", C_DIM);
+        char io[48], line[64];
+        io_text(io, sizeof io);
+        snprintf(line, sizeof line, "CARD WRITES  %s", io);
+        text_mid_center(&font_g9, 0, SCREEN_W, y + 116, 16, line, io_kbs ? C_CYAN : C_MUTED);
     }
+}
+
+/* The plug screen: what is on the other end of the cable, ADB, the card,
+ * and the USB mode to pick. */
+static void draw_plug(void)
+{
+    gfx_clear(C_BG);
+    draw_header("USB CABLE");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int pc = io_s.host == UP_HOST_CONFIGURED || io_s.adb_shells > 0;
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, usbplug_host_text(&io_s), pc ? C_CYAN : C_MUTED, 212);
+
+    int tx = 12, ty = LIST_Y + 6, tw = 216, th = 92;
+    gfx_rect(tx, ty, tw, th, C_WELL);
+    ui_outline(tx, ty, tw, th, pc ? C_BLUE : C_BORDER);
+    gfx_rect(tx, ty, 4, th, pc ? C_CYAN : C_BLUE);
+    static const char *const labels[4] = {"POWER", "LINK", "ADB", "CARD"};
+    char v[4][48];
+    if (batt_pct >= 0)
+        snprintf(v[0], sizeof v[0], "%d%% · %s", batt_pct,
+                 batt_charging ? "Charging" : "Not charging");
+    else
+        snprintf(v[0], sizeof v[0], "%s", batt_charging ? "Charging" : "Not charging");
+    if (io_s.udc_ok)
+        snprintf(v[1], sizeof v[1], "%s", io_s.udc_state[0] ? io_s.udc_state : "(empty)");
+    else
+        snprintf(v[1], sizeof v[1], "no UDC state");
+    if (!io_s.adbd_pid)
+        snprintf(v[2], sizeof v[2], "adbd not running");
+    else
+        snprintf(v[2], sizeof v[2], "on · %s · %d shell%s",
+                 io_s.gadget_bound == 1 ? "bound" : io_s.gadget_bound == 0 ? "unbound" : "UDC ?",
+                 io_s.adb_shells, io_s.adb_shells == 1 ? "" : "s");
+    io_text(v[3], sizeof v[3]);
+    for (int i = 0; i < 4; i++) {
+        int y = ty + 5 + i * 21;
+        uint32_t vc = (i == 3 && io_kbs) ? C_CYAN : (i == 0 && batt_charging) ? C_GOLD : C_SOFT;
+        text_mid(&font_g7, tx + 12, y, 20, labels[i], C_DIM, 44);
+        text_mid(&font_g9, tx + 58, y, 20, v[i], vc, tw - 66);
+    }
+
+    char vals[N_PLUG_ROWS][24];
+    snprintf(vals[PLUG_CHARGE], sizeof vals[0], "ADB stays");
+    snprintf(vals[PLUG_STORAGE], sizeof vals[0], "%s",
+             plug_confirm ? "Stops music?" : usb_ro ? "Read-only" : "Read/write");
+    snprintf(vals[PLUG_DAC], sizeof vals[0], "%s", uac2.simulated ? "Simulated" : "UAC2");
+    vals[PLUG_HOME][0] = '\0';
+    int ry0 = ty + th + 6;
+    for (int i = 0; i < N_PLUG_ROWS; i++) {
+        int ry = ry0 + i * 32;
+        int sel = i == plug_cursor;
+        if (sel)
+            ui_focus_bar(8, ry + 1, 224, 30);
+        else
+            gfx_rect(14, ry + 31, 212, 1, C_HAIR);
+        uint32_t vc = (i == PLUG_STORAGE && plug_confirm) ? C_GOLD : sel ? C_GOLD : C_MUTED;
+        int vx = vals[i][0] ? text_mid_right(&font_g9, sel ? 214 : 224, ry + 1, 30, vals[i], vc)
+                            : 224;
+        if (sel)
+            text_mid_bold(&font_g11, 18, ry + 1, 30, plug_labels[i], C_FG, vx - 26);
+        else
+            text_mid(&font_g11, 18, ry + 1, 30, plug_labels[i], C_SOFT, vx - 26);
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 14, SCREEN_H - 26, 26,
+             plug_confirm ? "PLAY AGAIN: STOP + EXPORT" : "MUSIC KEEPS PLAYING",
+             plug_confirm ? C_GOLD : C_MUTED, 174);
+    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
 }
 
 static void draw_poweroff(void)
@@ -9102,7 +9385,9 @@ void ui_draw(void)
         return;
     marq_moving = 0;
     marq_wake = 0;
-    switch (mode) {
+    if (plug_on)
+        draw_plug();
+    else switch (mode) {
     case MODE_HOME: draw_home(); break;
     case MODE_GROUP: draw_group(); break;
     case MODE_BROWSE: draw_browse(); break;
@@ -9130,7 +9415,7 @@ void ui_draw(void)
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
-    if (letter && !menu_on)
+    if (letter && !menu_on && !plug_on)
         draw_jump(letter);
     if (menu_on)
         draw_menu();
@@ -9286,6 +9571,7 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
         last_key_ms = now_cache;
         if (mode == MODE_USB)
             RC_FAIL("card is on USB");
+        plug_close();
         open_now();
         if (!cur_path[0])
             RC_FAIL("nothing loaded");
