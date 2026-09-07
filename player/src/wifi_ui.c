@@ -152,7 +152,7 @@ static void draw_reload_header(const char *title, const char *badge, uint32_t ba
     if (rw > 144)
         rw = 144;
     ui_header_reload(W, HDR_H, rw);
-    text_mid(&font_g11b, 14, 0, HDR_H - 1, title, C_FG, rw - 24);
+    text_mid(&font_g11b, 14, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
     text_mid_right(&font_g7, W - 14, 0, HDR_H - 1, badge, badge_col);
 }
 

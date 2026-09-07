@@ -1700,13 +1700,13 @@ int main(int argc, char **argv)
         ui_draw();
         shot(out, "54-cover-bad");
     }
-    /* Meters, then the spectrum, on Sơn Tùng's 01 (a 550 Hz sine at 1/8 of
+    /* Waves (from the meters), then the spectrum, on Sơn Tùng's 01 (a 550 Hz sine at 1/8 of
      * full scale, turned down by the test's volume). */
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 3; i++)
-        ui_action(ACT_PREV);                  /* Show meters */
+        ui_action(ACT_PREV);                  /* Show waves */
     ui_action(ACT_PLAYPAUSE);
-    check(settings_load_int("np_view", 0) == 3, "Show meters saved");
+    check(settings_load_int("np_view", 0) == 3, "Show waves saved");
     {
         long vt = 3000000;
         ui_mark(vt);
@@ -1717,20 +1717,12 @@ int main(int argc, char **argv)
         }
         int pl = ui_meter_db10(0, 1), pr = ui_meter_db10(1, 1), rl = ui_meter_db10(0, 0);
         char what[160];
-        snprintf(what, sizeof what, "meters: peak L %.1f R %.1f dBFS, RMS L %.1f (a sine: RMS 3 dB under its peak)",
+        snprintf(what, sizeof what, "waves: peak L %.1f R %.1f dBFS, RMS L %.1f (a sine: RMS 3 dB under its peak)",
                  pl / 10.0, pr / 10.0, rl / 10.0);
         check(pl > -600 && pl < -100 && abs(pl - pr) <= 2 && pl - rl >= 20 && pl - rl <= 40 &&
                   !ui_meter_over(0) && !ui_meter_over(1),
               what);
-        shot(out, "62-meters");
-        ui_action(ACT_PLAY_HOLD);
-        for (int i = 0; i < 3; i++)
-            ui_action(ACT_PREV);              /* Show stylized meters */
-        ui_action(ACT_PLAYPAUSE);
-        check(settings_load_int("np_view", 0) == 4, "Show stylized meters saved");
-        ui_tick(vt += 150);
-        ui_draw();
-        shot(out, "62b-meters-styled");
+        shot(out, "62-waves");
         ui_action(ACT_PLAY_HOLD);
         for (int i = 0; i < 3; i++)
             ui_action(ACT_PREV);              /* Show spectrum */
