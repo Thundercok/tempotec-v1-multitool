@@ -6,6 +6,7 @@ Needs squashfs-tools >= 4.6 (brew install squashfs).
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import upt_pack  # noqa: E402
 
 MKFS_TIME = "1700000000"
+HAVE_SQUASHFS = bool(shutil.which("mksquashfs") and shutil.which("unsquashfs"))
+NEED_SQUASHFS = unittest.skipUnless(
+    HAVE_SQUASHFS, "mksquashfs/unsquashfs not installed (apt install squashfs-tools; brew install squashfs)")
 
 
 def make_image(tree: Path, out: Path) -> None:
@@ -46,6 +50,7 @@ def read_file(img: Path, path: str, work: Path) -> bytes:
     return (dest / path.lstrip("/")).read_bytes()
 
 
+@NEED_SQUASHFS
 class RootfsEdits(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -104,6 +109,7 @@ class RootfsEdits(unittest.TestCase):
         self.assertEqual(self.out.read_bytes(), self.stock.read_bytes())
 
 
+@NEED_SQUASHFS
 class RockboxEdits(unittest.TestCase):
     def test_keeps_wifi_and_bt_files(self):
         with tempfile.TemporaryDirectory() as tmp:
