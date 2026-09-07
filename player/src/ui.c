@@ -255,7 +255,7 @@ static const int fade_ms_of[] = {0, 300, 600, 1000, 2000};
 /* Now Playing shows the lyrics (an .lrc beside the track, or the tags) in
  * place of the spectrum. */
 /* What the Now Playing stage shows. */
-enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, VIEW_METER, N_VIEWS };
+enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, VIEW_METER, VIEW_METER2, N_VIEWS };
 static int opt_view;
 #define COVER_BOX 122                /* the stage is 124 high with its outline */
 static char cov_dir[LIB_PATH];      /* folder whose cover was asked for */
@@ -5589,6 +5589,7 @@ static const char *menu_label(mitem_t m)
         return opt_view == VIEW_SPECTRUM ? "Show lyrics"
                : opt_view == VIEW_LYRICS ? "Show cover"
                : opt_view == VIEW_COVER  ? "Show meters"
+               : opt_view == VIEW_METER  ? "Show stylized meters"
                                          : "Show spectrum";
     default: return "Clear queue";
     }
@@ -7528,7 +7529,7 @@ static int slide_offset(long now_ms)
 static int spec_active(void)
 {
     return screen_on && cur_path[0] && engine_state() == ENG_PLAYING &&
-           ((mode == MODE_NOW && (opt_view == VIEW_SPECTRUM || opt_view == VIEW_METER)) ||
+           ((mode == MODE_NOW && (opt_view == VIEW_SPECTRUM || opt_view == VIEW_METER || opt_view == VIEW_METER2)) ||
             mode == MODE_HOME);
 }
 
@@ -9538,14 +9539,42 @@ static void draw_lr_badge(int x, int y, int w, int h, int right)
 
 /* Meters view: L and R, RMS as the bar, peak hold as the white tick, both
  * in dBFS from -48 to 0; OVER for 1.5 s after the output hit the rail. */
-static void draw_meters(int sx, int sy, int sw, int strip_h)
+static void draw_meters(int sx, int sy, int sw, int strip_h, int styled)
 {
     static const int ticks[] = {-480, -360, -240, -120, -60, 0};
     static const char *const tick_names[] = {"-48", "-36", "-24", "-12", "-6", "0"};
     int mx = sx + 22, mw = sw - 32;
     for (int c = 0; c < 2; c++) {
-        int by = sy + strip_h + 10 + c * 34, bh = 12;
-        draw_lr_badge(sx + 2, by - 3, 20, bh + 6, c);
+        int by = sy + strip_h + 10 + c * 34, bh = styled ? 14 : 12;
+        if (styled) {
+            /* Slanted bars: white outline, a black stripe cut every 8 px, a
+             * white slanted peak tick, like the L / R art it copies. */
+            float sk = 6.0f, fy = (float)by, fb = (float)(by + bh);
+            int rx = met_x(met_rms[c], mx, mw), x12 = met_x(-120, mx, mw);
+            draw_lr_badge(sx + 1, by - 3, 20, bh + 6, c);
+            gfx_quad((float)mx + sk, fy, (float)(mx + mw) + sk, fy, (float)(mx + mw), fb, (float)mx, fb, C_TRACK);
+            if (rx > mx) {
+                int e1 = rx < x12 ? rx : x12;
+                gfx_quad((float)mx + sk, fy, (float)e1 + sk, fy, (float)e1, fb, (float)mx, fb, C_BLUE);
+            }
+            if (rx > x12)
+                gfx_quad((float)x12 + sk, fy, (float)rx + sk, fy, (float)rx, fb, (float)x12, fb, C_CYAN);
+            for (int x = mx + 4; x + bh <= rx; x += 8)
+                lr_stroke((float)x + (float)bh, fy, (float)x, fb, 1.6f, C_BG);
+            lr_stroke((float)mx + sk, fy, (float)(mx + mw) + sk, fy, 1.4f, C_FG);
+            lr_stroke((float)mx, fb, (float)(mx + mw), fb, 1.4f, C_FG);
+            lr_stroke((float)mx + sk, fy, (float)mx, fb, 1.4f, C_FG);
+            lr_stroke((float)(mx + mw) + sk, fy, (float)(mx + mw), fb, 1.4f, C_FG);
+            if (met_hold[c] > MET_FLOOR_DB10) {
+                float px = (float)met_x(met_hold[c], mx, mw);
+                if (px > (float)(mx + mw - 3))
+                    px = (float)(mx + mw - 3);
+                uint32_t pc = ui_meter_over(c) ? C_GOLD : C_FG;
+                lr_stroke(px + sk + 1, fy - 3, px - 1, fb + 3, 4.0f, C_BG);
+                lr_stroke(px + sk + 1, fy - 3, px - 1, fb + 3, 2.2f, pc);
+            }
+        } else {
+        text_mid(&font_g9, sx + 7, by - 1, bh + 2, c ? "R" : "L", C_SOFT, 12);
         gfx_rect(mx, by, mw, bh, C_TRACK);
         for (int t = 1; t < 5; t++)
             gfx_rect(met_x(ticks[t], mx, mw), by, 1, bh, C_GRID);
@@ -9558,6 +9587,7 @@ static void draw_meters(int sx, int sy, int sw, int strip_h)
         if (met_hold[c] > MET_FLOOR_DB10) {
             int px = met_x(met_hold[c], mx, mw);
             gfx_rect(px > mx + mw - 2 ? mx + mw - 2 : px, by - 2, 2, bh + 4, ui_meter_over(c) ? C_GOLD : C_FG);
+        }
         }
         char pk[16], rm[16], line[48];
         met_text(pk, sizeof pk, met_hold[c]);
@@ -9669,7 +9699,7 @@ static void draw_now(void)
         snprintf(line, sizeof line, "A-B REPEAT");
     else if (ab_a >= 0)
         snprintf(line, sizeof line, "A SET · HOLD FOR B");
-    else if (opt_view == VIEW_METER)
+    else if (opt_view == VIEW_METER || opt_view == VIEW_METER2)
         snprintf(line, sizeof line, "dBFS · PEAK / RMS");
     else if (kbps >= 32)
         snprintf(line, sizeof line, "BARS 20B · %lluK", kbps);
@@ -9678,8 +9708,8 @@ static void draw_now(void)
     text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
     gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
 
-    if (opt_view == VIEW_METER) {
-        draw_meters(sx, sy, sw, strip_h);
+    if (opt_view == VIEW_METER || opt_view == VIEW_METER2) {
+        draw_meters(sx, sy, sw, strip_h, opt_view == VIEW_METER2);
     } else {
     /* Subtle horizontal & vertical measurement gridlines */
     int plot_y = sy + 24;
