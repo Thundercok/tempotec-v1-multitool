@@ -23,6 +23,8 @@ jobs:
         run: bun run lint
       - name: Build web
         run: bun run build
+      - name: Test web toolkit (src/**/*.test.ts)
+        run: bun run test
       - name: Install host test tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3 squashfs-tools
       - name: Host tests (canonical suite, no V1 needed)
