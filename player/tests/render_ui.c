@@ -87,6 +87,10 @@ int main(int argc, char **argv)
     if (gfx_open_memory(240, 320) != 0)
         return 1;
     settings_set_dir(out);
+    /* Pin the old defaults (Max volume Off, Volume at start Last used) that
+     * these checks were written against; the new defaults are -12 / -24 dB. */
+    settings_save_int("maxvol", 0);
+    settings_save_int("bootvol", 0);
     if (engine_start(10) != 0)
         return 1;
     ui_splash("Reading the card\u2026");
@@ -2159,6 +2163,29 @@ int main(int argc, char **argv)
     fprintf(tf, "#!/bin/sh\ntouch '%s'\n", marker);
     fclose(tf);
     t = p + 3 * h2;
+
+    /* Tools > System Info: opens, pages with NEXT, scrolls, Back to the group. */
+    ui_home(32);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "sysinfo") == 0, "Tools > System Info opens its screen");
+    ui_draw();
+    shot(out, "34-sysinfo-sys");
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "35-sysinfo-mounts");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_VOL_DOWN);
+    ui_draw();
+    shot(out, "36-sysinfo-procs");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_VOL_DOWN);
+    ui_draw();
+    shot(out, "37-sysinfo-power");
+    ui_action(ACT_NEXT);
+    ui_draw();
+    check(ui_screen() && strcmp(ui_screen(), "sysinfo") == 0, "NEXT after POWER stays in System Info");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0, "Back from System Info returns to the Tools group");
 
     /* Auto power off: 10 min after the last key with nothing playing. */
     ui_home(9);                               /* Playback */

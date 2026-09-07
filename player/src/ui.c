@@ -40,6 +40,7 @@
 #include "cue.h"
 #include "modem.h"
 #include "netdiag.h"
+#include "sysinfo.h"
 #include "serial_ui.h"
 #include "btdac.h"
 #include "ducky.h"
@@ -60,7 +61,8 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
-               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY } mode_t_;
+               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
+               MODE_SYSINFO, MODE_STORAGE } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -76,18 +78,18 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 31  /* screens reached from Home, numbered 1-31 (open_tile) */
+#define N_TILES 33  /* screens reached from Home, numbered 1-33 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
 #define HOME_TOOLS 5
 
 /* Home cards 1..5 open a scrollable list (a group) of screens 1-29. */
-typedef struct { const char *name; int n; int tiles[12]; } hgroup_t;
+typedef struct { const char *name; int n; int tiles[14]; } hgroup_t;
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},                      /* Folders, Artists, Albums, Genres, Search */
     {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28, 0, 0, 0}},                    /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
     {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},                     /* Playback, Settings */
-    {"TOOLS", 12, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22}},            /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO */
+    {"TOOLS", 14, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22, 32, 33}},        /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO, System Info, Storage */
     {"AUDIO LAB", 6, {9, 29, 11, 30, 18, 31, 0, 0, 0, 0, 0, 0}},               /* Playback & DSP, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen, Ducky Script */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
@@ -831,8 +833,50 @@ static int pl_path(int pos, char *out, unsigned size)
     return lib_join(out, size, pdir, plist[i].name);
 }
 
+/* Path of list entry i (not a play position). */
+static int item_path(int i, char *out, unsigned size)
+{
+    if (psrc == SRC_PATHS) {
+        snprintf(out, size, "%s", ppaths[i]);
+        return 0;
+    }
+    return lib_join(out, size, pdir, plist[i].name);
+}
+
+static int play_count(const char *path)
+{
+    for (int i = 0; i < nplays; i++)
+        if (strcmp(plays[i].path, path) == 0)
+            return plays[i].n;
+    return 0;
+}
+
+/* Hash of the folder part of a path: the album, or the artist's folder. */
+static unsigned folder_hash(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    unsigned h = 2166136261u;
+    for (const char *p = path; slash && p < slash; p++)
+        h = (h ^ (unsigned char)*p) * 16777619u;
+    return h;
+}
+
+typedef struct { double key; int idx; } okey_t;
+static okey_t okeys[LIB_MAX];
+static unsigned fold[LIB_MAX];
+static char taken[LIB_MAX];
+
+static int cmp_okey(const void *a, const void *b)
+{
+    const okey_t *x = a, *y = b;
+    return x->key < y->key ? -1 : x->key > y->key;
+}
+
 /* Play order with track `first` (an index into the list) at position
- * `*pos_out`: in list order, or shuffled with `first` played first. */
+ * `*pos_out`: in list order, or shuffled with `first` played first.
+ * Shuffled, a track played more often tends to come earlier (exponential
+ * keys, weight 1 + plays up to 10), and the next track is picked from a
+ * few candidates so the same folder (album) is not back-to-back. */
 static void build_order(int first, int *pos_out)
 {
     for (int i = 0; i < nplist; i++)
@@ -840,18 +884,44 @@ static void build_order(int first, int *pos_out)
     *pos_out = first;
     if (!opt_shuffle || nplist < 2)
         return;
-    for (int i = nplist - 1; i > 0; i--) {
-        int j = rand() % (i + 1);
-        int t = order[i];
-        order[i] = order[j];
-        order[j] = t;
-    }
+    char p[LIB_PATH];
     for (int i = 0; i < nplist; i++) {
-        if (order[i] == first) {
-            order[i] = order[0];
-            order[0] = first;
-            break;
+        int w = 1;
+        fold[i] = (unsigned)i;
+        if (item_path(i, p, sizeof p) == 0) {
+            int c = play_count(p);
+            w = 1 + (c < 10 ? c : 10);
+            fold[i] = folder_hash(p);
         }
+        double u = (rand() + 1.0) / (RAND_MAX + 2.0);
+        okeys[i].key = -log(u) / w;
+        okeys[i].idx = i;
+        taken[i] = 0;
+    }
+    qsort(okeys, (size_t)nplist, sizeof okeys[0], cmp_okey);
+    taken[first] = 1;
+    order[0] = first;
+    unsigned prev = fold[first];
+    int start = 0;
+    for (int pos = 1; pos < nplist; pos++) {
+        while (start < nplist && taken[okeys[start].idx])
+            start++;
+        int pick = -1, seen = 0;
+        for (int k = start; k < nplist && seen < 24; k++) {
+            int c = okeys[k].idx;
+            if (taken[c])
+                continue;
+            seen++;
+            if (fold[c] != prev) {
+                pick = c;
+                break;
+            }
+            if (pick < 0)
+                pick = c;   /* fallback: the first one in order */
+        }
+        order[pos] = pick;
+        taken[pick] = 1;
+        prev = fold[pick];
     }
     *pos_out = 0;
 }
@@ -3880,6 +3950,199 @@ static void netdiag_action(action_t a)
     }
 }
 
+/* ---- System Inspector (Tools > System Info): kernel, memory, mounts, processes ---- */
+#define SYS_LIST_ROWS 7
+static v1_sysinfo_t sys_info;
+static int sys_view;   /* 0 summary, 1 mounts, 2 processes, 3 power */
+static int sys_top;    /* first visible row of the mounts, processes or power list */
+#define SYS_VIEWS 4
+#define SYS_POWER_ROWS 3
+
+static void sysinfo_refresh(void)
+{
+    v1_sysinfo_refresh(&sys_info);
+    sys_top = 0;
+}
+
+static void open_sysinfo(void)
+{
+    sys_view = 0;
+    sysinfo_refresh();
+    mode = MODE_SYSINFO;
+    dirty = 1;
+}
+
+static int sysinfo_rows(void)
+{
+    return sys_view == 1 ? sys_info.n_mounts : sys_view == 3 ? sys_info.n_supplies : sys_info.n_procs;
+}
+
+static int sysinfo_page(void)
+{
+    return sys_view == 3 ? SYS_POWER_ROWS : SYS_LIST_ROWS;
+}
+
+static void sysinfo_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        sys_view = (sys_view + 1) % SYS_VIEWS;
+        sys_top = 0;
+        dirty = 1;
+        break;
+    case ACT_PREV:
+        sys_view = (sys_view + SYS_VIEWS - 1) % SYS_VIEWS;
+        sys_top = 0;
+        dirty = 1;
+        break;
+    case ACT_PLAYPAUSE:
+        sysinfo_refresh();
+        show_toast("Refreshed system info");
+        dirty = 1;
+        break;
+    case ACT_VOL_UP:
+        if (sys_top > 0) {
+            sys_top--;
+            dirty = 1;
+        }
+        break;
+    case ACT_VOL_DOWN:
+        if (sys_top + sysinfo_page() < sysinfo_rows()) {
+            sys_top++;
+            dirty = 1;
+        }
+        break;
+    case ACT_BACK:
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- Storage explorer (Tools > Storage): read-only folder browse ---- */
+#define STOR_ROWS 5
+static char stor_root[LIB_PATH];   /* where the explorer opened; BACK stops here */
+static char stor_path[LIB_PATH];   /* folder being listed */
+static v1_sys_entry_t stor_ents[V1_SYS_MAX_ENTRIES];
+static int stor_n;
+static int stor_sel;
+static int stor_top;
+static int stor_err;               /* folder could not be read */
+static unsigned long long stor_total_kb, stor_free_kb;
+
+static void stor_fix_top(void)
+{
+    if (stor_sel < stor_top)
+        stor_top = stor_sel;
+    if (stor_sel >= stor_top + STOR_ROWS)
+        stor_top = stor_sel - STOR_ROWS + 1;
+}
+
+static void stor_reload(void)
+{
+    int n = v1_sys_list_dir(stor_path, stor_ents, V1_SYS_MAX_ENTRIES);
+    stor_err = n < 0;
+    stor_n = n < 0 ? 0 : n;
+    if (stor_sel >= stor_n)
+        stor_sel = stor_n > 0 ? stor_n - 1 : 0;
+    stor_fix_top();
+    if (v1_sys_space(stor_path, &stor_total_kb, &stor_free_kb) != 0)
+        stor_total_kb = stor_free_kb = 0;
+}
+
+/* Lists path from the top. path may be stor_path itself. */
+static void stor_goto(const char *path)
+{
+    if (path != stor_path)
+        snprintf(stor_path, sizeof stor_path, "%s", path);
+    stor_sel = stor_top = 0;
+    stor_reload();
+}
+
+static void open_storage(void)
+{
+    snprintf(stor_root, sizeof stor_root, "%s", root);
+    stor_goto(stor_root);
+    mode = MODE_STORAGE;
+    dirty = 1;
+}
+
+static void stor_enter(const char *name)
+{
+    char next[LIB_PATH];
+    size_t len = strlen(stor_path);
+    const char *sep = (len > 0 && stor_path[len - 1] == '/') ? "" : "/";
+    if (snprintf(next, sizeof next, "%s%s%s", stor_path, sep, name) >= (int)sizeof next) {
+        show_toast("Path too long");
+        return;
+    }
+    stor_goto(next);
+}
+
+/* Returns 0 when already at the explorer's root. */
+static int stor_up(void)
+{
+    if (strcmp(stor_path, stor_root) == 0)
+        return 0;
+    char *slash = strrchr(stor_path, '/');
+    if (!slash)
+        return 0;
+    if (slash == stor_path)
+        slash[1] = '\0';   /* keep "/" */
+    else
+        *slash = '\0';
+    if (strlen(stor_path) < strlen(stor_root))
+        stor_goto(stor_root);
+    else
+        stor_goto(stor_path);
+    return 1;
+}
+
+static void storage_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+    case ACT_VOL_DOWN:
+        if (stor_sel + 1 < stor_n) {
+            stor_sel++;
+            stor_fix_top();
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+    case ACT_VOL_UP:
+        if (stor_sel > 0) {
+            stor_sel--;
+            stor_fix_top();
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        if (stor_n > 0) {
+            const v1_sys_entry_t *e = &stor_ents[stor_sel];
+            if (e->is_dir) {
+                stor_enter(e->name);
+            } else {
+                char sz[24], msg[80];
+                v1_sys_format_kb(e->size_kb, sz, sizeof sz);
+                snprintf(msg, sizeof msg, "%s · %s", e->name, sz);
+                show_toast(msg);
+            }
+            dirty = 1;
+        }
+        break;
+    case ACT_BACK:
+        if (!stor_up())
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
 /* ---- Read-Only Rescue ISO / .img USB Mount (Tools > Rescue ISO) ---- */
 static v1_iso_entry_t iso_entries[V1_ISO_MAX_ENTRIES];
 static int iso_n = 0;
@@ -5278,6 +5541,8 @@ static void open_tile(int t)
     case 29: ui_autoeq_open(); return;
     case 30: open_btdac(); return;
     case 31: open_ducky(); return;
+    case 32: open_sysinfo(); return;
+    case 33: open_storage(); return;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     }
     dirty = 1;
@@ -6962,7 +7227,7 @@ void ui_init(const char *r)
         opt_playidle = 2;
     opt_chain = settings_load_int("chain", 0) != 0;
     opt_sleepoff = settings_load_int("sleepoff", 1) != 0;
-    opt_maxvol = settings_load_int("maxvol", 0);
+    opt_maxvol = settings_load_int("maxvol", 2);
     if (opt_maxvol < 0 || opt_maxvol >= N_MAXVOL)
         opt_maxvol = 0;
     opt_fade = settings_load_int("fade", 0);
@@ -6986,7 +7251,7 @@ void ui_init(const char *r)
     if (opt_xfeed < 0 || opt_xfeed >= XF_LEVELS)
         opt_xfeed = 0;
     engine_set_crossfeed(opt_xfeed);
-    opt_bootvol = settings_load_int("bootvol", 0);
+    opt_bootvol = settings_load_int("bootvol", 3);
     if (opt_bootvol < 0 || opt_bootvol >= N_BOOTVOL)
         opt_bootvol = 0;
     if (opt_bootvol)
@@ -7184,7 +7449,8 @@ const char *ui_screen(void)
                                         "top", "usb", "group", "wifi", "dac", "genres",
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
-                                        "netdiag", "iso", "serial", "smart"};
+                                        "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
+                                        "storage"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -7418,6 +7684,8 @@ static void ui_action_(action_t a)
     case MODE_SERIAL: serial_action(a); break;
     case MODE_BTDAC: btdac_action(a); break;
     case MODE_DUCKY: ducky_ui_action(a); break;
+    case MODE_SYSINFO: sysinfo_action(a); break;
+    case MODE_STORAGE: storage_action(a); break;
     case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
@@ -8732,6 +9000,7 @@ static void home_subs(void)
         snprintf(subs[30], sizeof subs[30], "No scripts");
     else
         snprintf(subs[30], sizeof subs[30], "%d script%s", duck_n, duck_n == 1 ? "" : "s");
+    snprintf(subs[31], sizeof subs[31], "Kernel · RAM · procs");
 }
 
 static void draw_home(void)
@@ -8991,7 +9260,8 @@ static void draw_group(void)
                                                    "Net Diag", "Rescue ISO", "Wi-Fi Radar",
                                                    "USB Serial", "Recently Added", "Unplayed",
                                                    "Top 25", "Shuffle all", "AutoEQ Profiles",
-                                                   "Bluetooth DAC", "Ducky Script"};
+                                                   "Bluetooth DAC", "Ducky Script",
+                                                   "System Info", "Storage"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -10859,6 +11129,209 @@ static void draw_netdiag(void)
                    net_exported ? C_GOLD : C_CYAN);
 }
 
+/* One memory-style card: label, value, and a fill bar when total > 0. */
+static void sys_row(int y, const char *label, const char *value,
+                    unsigned long long used, unsigned long long total)
+{
+    gfx_rect(10, y, 220, 36, C_WELL);
+    text_mid(&font_g7, 16, y + 3, 14, label, C_DIM, 80);
+    text_mid_right(&font_g7, 224, y + 3, 14, value, C_SOFT);
+    if (total > 0) {
+        unsigned long long w = used * 206ULL / total;
+        if (w > 206ULL)
+            w = 206ULL;
+        gfx_rect(16, y + 25, 206, 5, C_HAIR);
+        gfx_rect(16, y + 25, (int)w, 5, C_GOLD);
+    }
+}
+
+static void draw_sysinfo(void)
+{
+    gfx_clear(C_BG);
+    draw_header("SYSTEM");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    static const char *const tabs[SYS_VIEWS] = { "SYS", "MOUNTS", "PROCS", "POWER" };
+    int tx = 8;
+    for (int i = 0; i < SYS_VIEWS; i++) {
+        int tw = (i == 1 || i == 3) ? 54 : 46;
+        int sel = (sys_view == i);
+        if (sel) {
+            gfx_rect(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD_WELL);
+            ui_outline(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD);
+        }
+        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_GOLD : C_DIM);
+        tx += tw + 4;
+    }
+
+    int y = LIST_Y + 6;
+    char a[24], b[24], v[64];
+    if (sys_view == 0) {
+        /* Kernel and uptime card, then CPU, load, RAM and swap. */
+        unsigned long long s = sys_info.uptime_s;
+        char up[40];
+        snprintf(up, sizeof up, "UP %llud %lluh %llum",
+                 s / 86400ULL, (s % 86400ULL) / 3600ULL, (s % 3600ULL) / 60ULL);
+        gfx_rect(10, y, 220, 44, C_WELL);
+        ui_outline(10, y, 220, 44, C_BLUE);
+        gfx_rect(10, y, 4, 44, C_CYAN);
+        text_mid_bold(&font_g9, 20, y + 4, 18, sys_info.kernel[0] ? sys_info.kernel : "Kernel unknown",
+                      C_FG, 204);
+        text_mid(&font_g7, 20, y + 24, 16, up, C_GOLD, 204);
+        y += 52;
+
+        snprintf(v, sizeof v, "%d core%s", sys_info.ncpus, sys_info.ncpus == 1 ? "" : "s");
+        sys_row(y, "CPU", v, 0, 0);
+        y += 40;
+        snprintf(v, sizeof v, "%u.%02u · %u.%02u · %u.%02u",
+                 sys_info.load_x100[0] / 100, sys_info.load_x100[0] % 100,
+                 sys_info.load_x100[1] / 100, sys_info.load_x100[1] % 100,
+                 sys_info.load_x100[2] / 100, sys_info.load_x100[2] % 100);
+        sys_row(y, "LOAD 1 · 5 · 15", v, 0, 0);
+        y += 40;
+
+        unsigned long long avail = sys_info.mem_avail_kb ? sys_info.mem_avail_kb : sys_info.mem_free_kb;
+        unsigned long long used = sys_info.mem_total_kb > avail ? sys_info.mem_total_kb - avail : 0;
+        v1_sys_format_kb(used, a, sizeof a);
+        v1_sys_format_kb(sys_info.mem_total_kb, b, sizeof b);
+        snprintf(v, sizeof v, "%s / %s", a, b);
+        sys_row(y, "RAM", v, used, sys_info.mem_total_kb);
+        y += 40;
+
+        if (sys_info.swap_total_kb > 0) {
+            unsigned long long sused = sys_info.swap_total_kb > sys_info.swap_free_kb
+                                           ? sys_info.swap_total_kb - sys_info.swap_free_kb : 0;
+            v1_sys_format_kb(sused, a, sizeof a);
+            v1_sys_format_kb(sys_info.swap_total_kb, b, sizeof b);
+            snprintf(v, sizeof v, "%s / %s", a, b);
+            sys_row(y, "SWAP", v, sused, sys_info.swap_total_kb);
+        } else {
+            sys_row(y, "SWAP", "none", 0, 0);
+        }
+    } else if (sys_view == 1) {
+        char hdr[40];
+        int n = sys_info.n_mounts;
+        snprintf(hdr, sizeof hdr, "MOUNTED FILESYSTEMS (%d)", n);
+        text_mid(&font_g7, 12, y, 14, hdr, C_DIM, 216);
+        y += 18;
+        if (n == 0) {
+            text_mid_center(&font_g9, 10, 220, y + 20, 20, "No mounts found", C_SOFT);
+        }
+        for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++) {
+            const v1_sys_mount_t *m = &sys_info.mounts[i];
+            gfx_rect(10, y, 220, 26, C_WELL);
+            text_mid_bold(&font_g9, 16, y + 1, 14, m->mount, C_FG, 150);
+            text_mid_right(&font_g7, 224, y + 1, 12, m->readonly ? "RO" : m->fstype,
+                           m->readonly ? C_GOLD : C_MUTED);
+            unsigned long long used = m->total_kb > m->free_kb ? m->total_kb - m->free_kb : 0;
+            v1_sys_format_kb(m->free_kb, a, sizeof a);
+            v1_sys_format_kb(m->total_kb, b, sizeof b);
+            snprintf(v, sizeof v, "%s free of %s", a, b);
+            text_mid(&font_g7, 16, y + 12, 12, v, C_CYAN, 206);
+            if (m->total_kb > 0) {
+                unsigned long long w = used * 206ULL / m->total_kb;
+                gfx_rect(10, y + 24, (int)w, 2, C_GOLD);
+            }
+            y += 28;
+        }
+    } else if (sys_view == 3) {
+        char hdr[40];
+        int n = sys_info.n_supplies;
+        snprintf(hdr, sizeof hdr, "POWER SUPPLIES (%d)", n);
+        text_mid(&font_g7, 12, y, 14, hdr, C_DIM, 216);
+        y += 18;
+        if (n == 0) {
+            text_mid_center(&font_g9, 10, 220, y + 20, 20, "No power data", C_SOFT);
+        }
+        for (int i = sys_top; i < n && i < sys_top + SYS_POWER_ROWS; i++) {
+            const v1_sys_supply_t *sp = &sys_info.supplies[i];
+            char st[48], ms[64];
+            v1_sys_supply_lines(sp, st, sizeof st, ms, sizeof ms);
+            gfx_rect(10, y, 220, 56, C_WELL);
+            gfx_rect(10, y, 4, 56, C_CYAN);
+            text_mid_bold(&font_g9, 20, y + 2, 16, sp->name, C_FG, 130);
+            text_mid_right(&font_g7, 224, y + 3, 12, sp->type[0] ? sp->type : "?", C_MUTED);
+            text_mid(&font_g7, 20, y + 20, 14, st, C_GOLD, 204);
+            text_mid(&font_g7, 20, y + 36, 14, ms, C_CYAN, 204);
+            y += 60;
+        }
+    } else {
+        char hdr[48];
+        snprintf(hdr, sizeof hdr, "BUSIEST PROCESSES (%d OF %d)", sys_info.n_procs, sys_info.n_procs_total);
+        text_mid(&font_g7, 12, y, 14, hdr, C_DIM, 216);
+        y += 18;
+        if (sys_info.n_procs == 0) {
+            text_mid_center(&font_g9, 10, 220, y + 20, 20, "No process data", C_SOFT);
+        }
+        for (int i = sys_top; i < sys_info.n_procs && i < sys_top + SYS_LIST_ROWS; i++) {
+            const v1_sys_proc_t *pr = &sys_info.procs[i];
+            gfx_rect(10, y, 220, 26, C_WELL);
+            text_mid_bold(&font_g9, 16, y + 1, 14, pr->name, C_FG, 150);
+            v1_sys_format_kb(pr->rss_kb, a, sizeof a);
+            text_mid_right(&font_g7, 224, y + 1, 12, a, pr->rss_kb ? C_GOLD : C_DIM);
+            snprintf(v, sizeof v, "PID %d · %c", pr->pid, pr->state ? pr->state : '?');
+            text_mid(&font_g7, 16, y + 12, 12, v, C_MUTED, 206);
+            y += 28;
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
+             sys_view == 0 ? "PLAY: REFRESH · NEXT: TAB" : "VOL: SCROLL · PLAY: REFRESH",
+             C_MUTED, 180);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
+static void draw_storage(void)
+{
+    gfx_clear(C_BG);
+    draw_header("STORAGE");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    int y = LIST_Y + 6;
+    char a[24], b[24], v[64];
+    if (stor_total_kb > 0) {
+        unsigned long long used = stor_total_kb > stor_free_kb ? stor_total_kb - stor_free_kb : 0;
+        v1_sys_format_kb(stor_free_kb, a, sizeof a);
+        v1_sys_format_kb(stor_total_kb, b, sizeof b);
+        snprintf(v, sizeof v, "%s free of %s", a, b);
+        sys_row(y, "DISK", v, used, stor_total_kb);
+    } else {
+        sys_row(y, "DISK", "unknown", 0, 0);
+    }
+    y += 40;
+    text_mid(&font_g7, 12, y, 14, stor_path, C_DIM, 216);
+    y += 18;
+    if (stor_err) {
+        text_mid_center(&font_g9, 10, 220, y + 20, 20, "Cannot read this folder", C_SOFT);
+    } else if (stor_n == 0) {
+        text_mid_center(&font_g9, 10, 220, y + 20, 20, "Empty folder", C_SOFT);
+    }
+    for (int i = stor_top; i < stor_n && i < stor_top + STOR_ROWS; i++) {
+        const v1_sys_entry_t *e = &stor_ents[i];
+        int sel = (i == stor_sel);
+        gfx_rect(10, y, 220, 26, sel ? C_GOLD_WELL : C_WELL);
+        if (sel)
+            ui_outline(10, y, 220, 26, C_GOLD);
+        text_mid_bold(&font_g9, 16, y + 1, 14, e->name, sel ? C_GOLD : C_FG, 150);
+        if (e->is_dir) {
+            text_mid_right(&font_g7, 224, y + 1, 12, "FOLDER", C_CYAN);
+        } else {
+            v1_sys_format_kb(e->size_kb, a, sizeof a);
+            text_mid_right(&font_g7, 224, y + 1, 12, a, C_MUTED);
+        }
+        y += 28;
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "VOL: MOVE · PLAY: OPEN", C_MUTED, 180);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
 static void draw_iso(void)
 {
     gfx_clear(C_BG);
@@ -11304,6 +11777,8 @@ void ui_draw(void)
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     case MODE_NETDIAG: draw_netdiag(); break;
+    case MODE_SYSINFO: draw_sysinfo(); break;
+    case MODE_STORAGE: draw_storage(); break;
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
     case MODE_BTDAC: draw_btdac(); break;
