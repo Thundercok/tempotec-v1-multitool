@@ -375,6 +375,35 @@ class RunTests(unittest.TestCase):
         self.assertFalse(self.exists("Album One/cover.jpg"))
         self.assertIn("1 not found", out)
 
+    def test_read_only_card_keeps_going_and_keeps_old_cover(self):
+        s = self.srv
+        s.lyrics[("A Sine Tone", "Test Band", "Album One", 5)] = {"syncedLyrics": "[00:00.00] ok"}
+        s.releases[self.q("Duets", "Test Band")] = [{"id": "r-two", "score": 100, "track-count": 2}]
+        s.images["/release/r-two/front-500"] = PNG
+        self.put("Duets/cover.jpg", JPEG)
+        real = v1fetch.write_file
+
+        def ro(path, data):
+            raise OSError(30, "Read-only file system", path)
+        v1fetch.write_file = ro
+        try:
+            rc, out = self.go("--force")
+        finally:
+            v1fetch.write_file = real
+        self.assertEqual(rc, 1)
+        self.assertIn("could not write", out)
+        self.assertIn("Read-only file system", out)
+        self.assertEqual(self.read("Duets/cover.jpg", "rb"), JPEG)
+        self.assertFalse(self.exists("Duets/cover.png"))
+
+    def test_write_file_leaves_no_temp_on_error(self):
+        d = os.path.join(self.card, "Album One")
+        target = os.path.join(d, "x.lrc")
+        os.makedirs(target)                     # a folder where the file should go: replace fails
+        with self.assertRaises(OSError):
+            v1fetch.write_file(target, b"data")
+        self.assertEqual([n for n in os.listdir(d) if "v1fetch-tmp" in n], [])
+
     def test_retry_after_503(self):
         s = self.srv
         s.fail_once.add("/api/get")

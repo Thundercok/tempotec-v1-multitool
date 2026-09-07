@@ -48,10 +48,13 @@ writing.
   User-Agent with this repo's address, as it requires.
 - 429, 5xx and network errors are retried 3 times with a growing wait; a
   run with no network still finishes and says how many requests failed.
+- A file that cannot be written (card read-only or full) is named, the run
+  goes on, and v1fetch exits 1. An existing cover is removed only after the
+  new one is written.
 
 ## Status (2026-12-13)
 
-- **Tested offline only:** 16 tests against a fake LRCLIB, MusicBrainz and
+- **Tested offline only:** 18 tests against a fake LRCLIB, MusicBrainz and
   Cover Art Archive server, and the tag readers against FLAC and MP3 files
   made by ffmpeg (lengths match ffprobe). `make -C fetch test`; CI runs it.
 - **Not yet run against the real services:** this repo's build machine
