@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "font_data.h"
@@ -46,7 +47,7 @@ static const char k_chars[] =
 #define TOK_OK (N_CHARS + 1)
 #define N_TOK (N_CHARS + 2)
 
-typedef enum { WS_LIST = 0, WS_PASS, WS_JOIN, WS_DETAIL } wifi_scr_t;
+typedef enum { WS_LIST = 0, WS_PASS, WS_JOIN, WS_DETAIL, WS_RADAR } wifi_scr_t;
 
 typedef struct {
     char ssid[WIFI_SSID_MAX];
@@ -85,9 +86,22 @@ static char s_msg[64] = "";
 static char s_link[WIFI_SSID_MAX] = "";   /* joined network, "" if none */
 static char s_user_creds_path[128] = "/usr/data/player/wifi.txt";
 static char s_creds_path[128] = "/usr/data/mnt/sd_0/wifi.txt";
+static char s_csv_path[160] = "/usr/data/mnt/sd_0/wifi_bssids.csv";
+static int s_radar_ch = 0;          /* 0 = overview (1..13), 1..13 = inspected channel */
+static int s_radar_standalone = 0;  /* 1 when opened from Tools -> Wi-Fi Radar */
+static int s_csv_exports = 0;
 static int s_auto_join = 0;
 static int s_bg_active = 0;
 static int s_bg_joining = 0;
+
+/* Passive RSSI baseline from previous scan for sudden-spike detection */
+typedef struct {
+    char bssid[18];
+    int rssi;
+} wifi_base_entry_t;
+static wifi_base_entry_t s_base[WIFI_MAX_APS];
+static int s_nbase = 0;
+static int s_has_base = 0;
 
 /* Password entry and join */
 static char s_target[WIFI_SSID_MAX];
@@ -286,6 +300,8 @@ static void wifi_ensure_up(void)
 static void wifi_read_results(void)
 {
     static char res[6144];
+    if (s_nap > 0)
+        wifi_record_scan_baseline();
     s_nap = 0;
     s_cur = 0;
     if (wpa_cli_run("scan_results", res, sizeof res) != 0)
@@ -500,6 +516,349 @@ void wifi_set_user_creds_path(const char *path)
 {
     snprintf(s_user_creds_path, sizeof s_user_creds_path, "%s",
              (path && path[0]) ? path : "/usr/data/player/wifi.txt");
+}
+
+void wifi_set_csv_path(const char *path)
+{
+    snprintf(s_csv_path, sizeof s_csv_path, "%s",
+             (path && path[0]) ? path : "/usr/data/mnt/sd_0/wifi_bssids.csv");
+}
+
+void wifi_select_channel(int ch)
+{
+    if (ch < 0)
+        ch = 0;
+    if (ch > 13)
+        ch = 13;
+    s_radar_ch = ch;
+}
+
+int wifi_selected_channel(void)
+{
+    return s_radar_ch;
+}
+
+int wifi_csv_exports(void)
+{
+    return s_csv_exports;
+}
+
+int wifi_ap_count(void)
+{
+    return s_nap;
+}
+
+int wifi_get_ap(int idx, wifi_ap_info_t *out)
+{
+    if (!out || idx < 0 || idx >= s_nap)
+        return -1;
+    memset(out, 0, sizeof *out);
+    snprintf(out->ssid, sizeof out->ssid, "%.32s", s_aps[idx].ssid);
+    snprintf(out->bssid, sizeof out->bssid, "%.17s", s_aps[idx].bssid);
+    out->freq = s_aps[idx].freq;
+    out->channel = wifi_freq_ch(s_aps[idx].freq);
+    out->rssi = s_aps[idx].rssi;
+    snprintf(out->sec, sizeof out->sec, "%.7s", s_aps[idx].sec);
+    snprintf(out->flags, sizeof out->flags, "%.63s", s_aps[idx].flags);
+    return 0;
+}
+
+void wifi_compute_radar(wifi_radar_stats_t *out)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof *out);
+    out->n_total = s_nap;
+
+    for (int i = 0; i < s_nap; i++) {
+        const wifi_ap_t *ap = &s_aps[i];
+        int ch = wifi_freq_ch(ap->freq);
+
+        if (strcmp(ap->sec, "OPEN") == 0)
+            out->n_open++;
+        else if (strcmp(ap->sec, "WEP") == 0)
+            out->n_wep++;
+        else if (strcmp(ap->sec, "WPA3") == 0)
+            out->n_wpa3++;
+        else if (strcmp(ap->sec, "WPA2") == 0)
+            out->n_wpa2++;
+        else if (strcmp(ap->sec, "WPA") == 0)
+            out->n_wpa++;
+        else
+            out->n_wpa2++;
+
+        if (ap->freq >= 5000) {
+            out->n_5g++;
+            continue;
+        }
+        if (ch >= 1 && ch <= 13) {
+            out->n_24g++;
+            out->ch_count[ch]++;
+            /* Convert RSSI (-95..-35 dBm) to a 1..10 radio weight and spread
+             * across 802.11b/g/n 20 MHz overlap (+/- 2 channels). */
+            int sig = ap->rssi + 100;
+            if (sig < 5) sig = 5;
+            if (sig > 65) sig = 65;
+            int w = (sig * 10 + 32) / 65;
+            if (w < 1) w = 1;
+            static const int k_ov[3] = { 100, 60, 25 };
+            for (int d = -2; d <= 2; d++) {
+                int c = ch + d;
+                if (c < 1 || c > 13)
+                    continue;
+                int ad = d < 0 ? -d : d;
+                int add = (w * k_ov[ad] + 50) / 100;
+                if (add < 1) add = 1;
+                out->ch_score[c] += add;
+            }
+        }
+    }
+
+    int max_s = 0;
+    for (int c = 1; c <= 13; c++) {
+        if (out->ch_score[c] > max_s)
+            max_s = out->ch_score[c];
+    }
+    out->max_score = max_s;
+
+    /* Pick the cleanest non-overlapping 2.4 GHz primary channel in {1, 6, 11}. */
+    static const int k_primary[3] = { 1, 6, 11 };
+    int best = 1;
+    int best_s = out->ch_score[1];
+    for (int k = 1; k < 3; k++) {
+        int c = k_primary[k];
+        if (out->ch_score[c] < best_s) {
+            best_s = out->ch_score[c];
+            best = c;
+        }
+    }
+    out->best_ch = best;
+}
+
+/* Write one RFC 4180 CSV field, stripping CR/LF and neutralizing spreadsheet
+ * formula prefixes (=, +, -, @, tab, CR) with a leading apostrophe. */
+static int csv_write_field(FILE *f, const char *s)
+{
+    if (!s)
+        s = "";
+    if (fputc('"', f) == EOF)
+        return -1;
+    if (s[0] == '=' || s[0] == '+' || s[0] == '-' ||
+        s[0] == '@' || s[0] == '\t' || s[0] == '\r') {
+        if (fputc('\'', f) == EOF)
+            return -1;
+    }
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        unsigned char c = *p;
+        if (c == '\r' || c == '\n') {
+            if (fputc(' ', f) == EOF)
+                return -1;
+        } else if (c == '"') {
+            if (fputs("\"\"", f) == EOF)
+                return -1;
+        } else if (c >= 0x20 && c <= 0x7e) {
+            if (fputc((int)c, f) == EOF)
+                return -1;
+        }
+    }
+    if (fputc('"', f) == EOF)
+        return -1;
+    return 0;
+}
+
+int wifi_export_bssid_csv(const char *path, long unix_ts)
+{
+    const char *dst = (path && path[0]) ? path : s_csv_path;
+    if (!dst || !dst[0])
+        return -1;
+
+    struct stat st;
+    int need_hdr = (stat(dst, &st) != 0 || st.st_size == 0);
+
+    FILE *f = fopen(dst, "a");
+    if (!f)
+        return -1;
+
+    int ok = 1;
+    if (need_hdr) {
+        if (fputs("timestamp,bssid,ssid,channel,freq_mhz,rssi_dbm,security,flags\n", f) == EOF)
+            ok = 0;
+    }
+
+    long ts = unix_ts > 0 ? unix_ts : (long)time(NULL);
+    for (int i = 0; ok && i < s_nap; i++) {
+        const wifi_ap_t *ap = &s_aps[i];
+        int ch = wifi_freq_ch(ap->freq);
+        if (fprintf(f, "%ld,", ts) < 0 ||
+            csv_write_field(f, ap->bssid) != 0 ||
+            fputc(',', f) == EOF ||
+            csv_write_field(f, ap->ssid) != 0 ||
+            fprintf(f, ",%d,%d,%d,", ch, ap->freq, ap->rssi) < 0 ||
+            csv_write_field(f, ap->sec) != 0 ||
+            fputc(',', f) == EOF ||
+            csv_write_field(f, ap->flags) != 0 ||
+            fputc('\n', f) == EOF) {
+            ok = 0;
+        }
+    }
+
+    if (fclose(f) != 0)
+        ok = 0;
+    if (!ok)
+        return -1;
+    s_csv_exports++;
+    return s_nap;
+}
+
+const char *wifi_alert_type_label(wifi_alert_type_t t)
+{
+    switch (t) {
+    case WIFI_ALERT_EVIL_TWIN:  return "EVIL TWIN";
+    case WIFI_ALERT_RSSI_SPIKE: return "RSSI SPIKE";
+    case WIFI_ALERT_OPEN:       return "OPEN AP";
+    default:                    return "ALERT";
+    }
+}
+
+void wifi_record_scan_baseline(void)
+{
+    s_nbase = s_nap < WIFI_MAX_APS ? s_nap : WIFI_MAX_APS;
+    for (int i = 0; i < s_nbase; i++) {
+        snprintf(s_base[i].bssid, sizeof s_base[i].bssid, "%.17s", s_aps[i].bssid);
+        s_base[i].rssi = s_aps[i].rssi;
+    }
+    s_has_base = 1;
+}
+
+void wifi_clear_baseline(void)
+{
+    s_nbase = 0;
+    s_has_base = 0;
+}
+
+static int bssid_oui_equal(const char *a, const char *b)
+{
+    for (int i = 0; i < 8; i++) {
+        if (!a[i] || !b[i])
+            return 0;
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static int bssid_equal_ci(const char *a, const char *b)
+{
+    for (int i = 0; i < 18; i++) {
+        unsigned char ca = (unsigned char)tolower((unsigned char)a[i]);
+        unsigned char cb = (unsigned char)tolower((unsigned char)b[i]);
+        if (ca != cb)
+            return 0;
+        if (ca == '\0')
+            return 1;
+    }
+    return 1;
+}
+
+static int push_alert(wifi_alert_t *out, int max_out, int *count,
+                      wifi_alert_type_t type, const wifi_ap_t *ap,
+                      int delta_db, const char *detail)
+{
+    if (!out || !count || *count >= max_out)
+        return 0;
+    wifi_alert_t *al = &out[(*count)++];
+    memset(al, 0, sizeof *al);
+    al->type = type;
+    snprintf(al->ssid, sizeof al->ssid, "%.32s", ap->ssid[0] ? ap->ssid : "<hidden>");
+    snprintf(al->bssid, sizeof al->bssid, "%.17s", ap->bssid);
+    al->channel = wifi_freq_ch(ap->freq);
+    al->rssi = ap->rssi;
+    al->delta_db = delta_db;
+    snprintf(al->detail, sizeof al->detail, "%.47s", detail ? detail : "");
+    return 1;
+}
+
+int wifi_compute_watchlist(wifi_alert_t *out, int max_out)
+{
+    if (!out || max_out <= 0)
+        return 0;
+    int n = 0;
+
+    /* 1. Evil-Twin detection: identical non-empty SSID across 2+ distinct BSSIDs
+     * with differing security (e.g. OPEN clone of WPA2/WPA3) or differing OUI. */
+    int seen_ssid[WIFI_MAX_APS];
+    memset(seen_ssid, 0, sizeof seen_ssid);
+    for (int i = 0; i < s_nap && n < max_out; i++) {
+        if (seen_ssid[i] || !s_aps[i].ssid[0])
+            continue;
+        int sec_mismatch = 0;
+        int oui_mismatch = 0;
+        int bssid_count = 1;
+        int suspect = i;
+        for (int j = i + 1; j < s_nap; j++) {
+            if (strcmp(s_aps[i].ssid, s_aps[j].ssid) != 0)
+                continue;
+            seen_ssid[j] = 1;
+            if (bssid_equal_ci(s_aps[i].bssid, s_aps[j].bssid))
+                continue;
+            bssid_count++;
+            if (strcmp(s_aps[i].sec, s_aps[j].sec) != 0) {
+                sec_mismatch = 1;
+                if (is_open(s_aps[j].sec))
+                    suspect = j;
+            }
+            if (!bssid_oui_equal(s_aps[i].bssid, s_aps[j].bssid)) {
+                oui_mismatch = 1;
+                if (!sec_mismatch)
+                    suspect = j;
+            }
+        }
+        if (bssid_count >= 2 && (sec_mismatch || oui_mismatch)) {
+            char desc[48];
+            if (sec_mismatch)
+                snprintf(desc, sizeof desc, "Security mismatch (%s clone)", s_aps[suspect].sec);
+            else
+                snprintf(desc, sizeof desc, "OUI mismatch (%d BSSIDs)", bssid_count);
+            push_alert(out, max_out, &n, WIFI_ALERT_EVIL_TWIN, &s_aps[suspect], 0, desc);
+        }
+    }
+
+    /* 2. Sudden RSSI spike detection vs prior scan baseline */
+    if (s_has_base) {
+        for (int i = 0; i < s_nap && n < max_out; i++) {
+            int found = 0;
+            int prev_rssi = 0;
+            for (int b = 0; b < s_nbase; b++) {
+                if (bssid_equal_ci(s_aps[i].bssid, s_base[b].bssid)) {
+                    found = 1;
+                    prev_rssi = s_base[b].rssi;
+                    break;
+                }
+            }
+            if (found) {
+                int delta = s_aps[i].rssi - prev_rssi;
+                if (delta >= 15) {
+                    char desc[48];
+                    snprintf(desc, sizeof desc, "+%d dBm jump (%d->%d)",
+                             delta, prev_rssi, s_aps[i].rssi);
+                    push_alert(out, max_out, &n, WIFI_ALERT_RSSI_SPIKE, &s_aps[i], delta, desc);
+                }
+            } else if (s_aps[i].rssi >= -35) {
+                char desc[48];
+                snprintf(desc, sizeof desc, "Sudden close-range AP (%d dBm)", s_aps[i].rssi);
+                push_alert(out, max_out, &n, WIFI_ALERT_RSSI_SPIKE, &s_aps[i], 0, desc);
+            }
+        }
+    }
+
+    /* 3. Unexpected OPEN APs */
+    for (int i = 0; i < s_nap && n < max_out; i++) {
+        if (!is_open(s_aps[i].sec))
+            continue;
+        push_alert(out, max_out, &n, WIFI_ALERT_OPEN, &s_aps[i], 0, "Unencrypted OPEN beacon");
+    }
+
+    return n;
 }
 
 static int wifi_creds_safe(const char *pass)
@@ -759,6 +1118,7 @@ void wifi_open(void)
     }
     s_bg_active = 0;
     s_bg_joining = 0;
+    s_radar_standalone = 0;
     s_scr = WS_LIST;
     s_nap = 0;
     s_cur = 0;
@@ -767,6 +1127,29 @@ void wifi_open(void)
     wifi_read_link();
     s_auto_join = (s_link[0] == '\0');
     wifi_start_scan();
+}
+
+void wifi_open_radar(void)
+{
+    s_bg_active = 0;
+    s_bg_joining = 0;
+    s_radar_standalone = 1;
+    if (s_scr != WS_RADAR)
+        s_radar_ch = 0;
+    s_scr = WS_RADAR;
+    set_msg("");
+#ifdef PLAYER_DEVICE
+    wifi_ensure_up();
+    if (s_nap == 0 && !s_scanning)
+        wifi_start_scan();
+#endif
+}
+
+void wifi_trigger_scan(void)
+{
+    if (!s_scanning)
+        wifi_start_scan();
+    set_msg("Scanning 2.4/5 GHz...");
 }
 
 static void tok_label(int t, char *out, unsigned size)
@@ -808,8 +1191,40 @@ int wifi_action(action_t a)
             } else {
                 join_begin();
             }
+        } else if (a == ACT_VOL_UP) {
+            s_radar_standalone = 0;
+            s_radar_ch = 0;
+            s_scr = WS_RADAR;
+            set_msg("");
         } else if (a == ACT_BACK) {
             return 1;
+        }
+        return 0;
+    }
+
+    if (s_scr == WS_RADAR) {
+        if (a == ACT_NEXT) {
+            s_radar_ch = (s_radar_ch + 1) % 14;
+            set_msg("");
+        } else if (a == ACT_PREV) {
+            s_radar_ch = (s_radar_ch + 13) % 14;
+            set_msg("");
+        } else if (a == ACT_PLAYPAUSE) {
+            int n = wifi_export_bssid_csv(NULL, 0);
+            if (n >= 0) {
+                char m[64];
+                snprintf(m, sizeof m, "Logged %d APs -> wifi_bssids.csv", n);
+                set_msg(m);
+            } else {
+                set_msg("CSV log write failed");
+            }
+        } else if (a == ACT_VOL_UP) {
+            wifi_trigger_scan();
+        } else if (a == ACT_BACK) {
+            set_msg("");
+            if (s_radar_standalone)
+                return 1;
+            s_scr = WS_LIST;
         }
         return 0;
     }
@@ -914,6 +1329,7 @@ const char *wifi_screen_name(void)
     case WS_PASS:   return "wifi:pass";
     case WS_JOIN:   return "wifi:connect";
     case WS_DETAIL: return "wifi:detail";
+    case WS_RADAR:  return "wifi:radar";
     default:        return "wifi";
     }
 }
@@ -928,6 +1344,14 @@ const char *wifi_cursor_name(void)
     }
     case WS_JOIN:   return s_target;
     case WS_DETAIL: return (s_detail >= 0 && s_detail < s_nap) ? wifi_ap_label(&s_aps[s_detail]) : "";
+    case WS_RADAR: {
+        static char rbuf[16];
+        if (s_radar_ch > 0)
+            snprintf(rbuf, sizeof rbuf, "CH %d", s_radar_ch);
+        else
+            snprintf(rbuf, sizeof rbuf, "ALL 1-13");
+        return rbuf;
+    }
     default:
         return s_cur == s_nap ? "Scan again" : wifi_ap_label(&s_aps[s_cur]);
     }
@@ -935,16 +1359,30 @@ const char *wifi_cursor_name(void)
 
 void wifi_test_add_ap(const char *ssid, const char *sec, int rssi)
 {
+    char bssid[18];
+    snprintf(bssid, sizeof bssid, "00:11:22:33:44:%02x", s_nap & 0xff);
+    wifi_test_add_ap_ex(ssid, bssid, 2412, sec, rssi, sec);
+}
+
+void wifi_test_add_ap_ex(const char *ssid, const char *bssid, int freq,
+                         const char *sec, int rssi, const char *flags)
+{
     if (s_nap >= WIFI_MAX_APS)
         return;
     int idx = s_nap++;
     wifi_ap_t *ap = &s_aps[idx];
-    snprintf(ap->ssid, sizeof ap->ssid, "%.32s", ssid);
-    snprintf(ap->bssid, sizeof ap->bssid, "00:11:22:33:44:%02x", idx & 0xff);
-    ap->freq = 2412;
+    snprintf(ap->ssid, sizeof ap->ssid, "%.32s", ssid ? ssid : "");
+    snprintf(ap->bssid, sizeof ap->bssid, "%.17s", bssid ? bssid : "00:00:00:00:00:00");
+    ap->freq = freq > 0 ? freq : 2412;
     ap->rssi = rssi;
-    snprintf(ap->sec, sizeof ap->sec, "%.7s", sec);
-    snprintf(ap->flags, sizeof ap->flags, "%.63s", sec);
+    snprintf(ap->sec, sizeof ap->sec, "%.7s", (sec && sec[0]) ? sec : "OPEN");
+    snprintf(ap->flags, sizeof ap->flags, "%.63s", (flags && flags[0]) ? flags : ap->sec);
+}
+
+void wifi_test_clear_aps(void)
+{
+    s_nap = 0;
+    s_cur = 0;
 }
 
 void wifi_test_set_join_ok(int ok)
@@ -1184,6 +1622,137 @@ static void draw_detail(void)
     draw_footer_hint("PREV / NEXT · PLAY: REFRESH", "BACK");
 }
 
+static void draw_radar(void)
+{
+    wifi_radar_stats_t st;
+    wifi_compute_radar(&st);
+
+    char badge[20];
+    if (s_scanning)
+        snprintf(badge, sizeof badge, "SCANNING");
+    else
+        snprintf(badge, sizeof badge, "BEST CH %d", st.best_ch);
+    draw_reload_header("WI-FI RADAR", badge, s_scanning ? C_CYAN : C_GOLD);
+
+    /* 2.4 GHz 13-channel overlap congestion graph card */
+    gfx_rect(10, HDR_H + 6, W - 20, 118, C_SURF);
+    ui_outline(10, HDR_H + 6, W - 20, 118, C_BORDER);
+    gfx_rect(10, HDR_H + 6, 36, 2, C_GOLD);
+    gfx_rect(46, HDR_H + 6, 12, 2, C_CYAN);
+
+    text_mid(&font_g7, 18, HDR_H + 12, 12, "2.4 GHz CONGESTION", C_SOFT, 146);
+    char ch_tag[16];
+    if (s_radar_ch > 0)
+        snprintf(ch_tag, sizeof ch_tag, "CH %d", s_radar_ch);
+    else
+        snprintf(ch_tag, sizeof ch_tag, "CH 1-13");
+    text_mid_right(&font_g7, W - 18, HDR_H + 12, 12, ch_tag, C_GOLD);
+
+    int scale = st.max_score > 10 ? st.max_score : 10;
+    int base_y = HDR_H + 104;
+    int max_h = 66;
+    gfx_rect(18, base_y, W - 36, 1, C_HAIR);
+
+    for (int ch = 1; ch <= 13; ch++) {
+        int bx = 20 + (ch - 1) * 15;
+        int sc = st.ch_score[ch];
+        int bh = sc > 0 ? (sc * max_h + scale / 2) / scale : 2;
+        if (bh < 3 && sc > 0) bh = 3;
+        if (bh > max_h) bh = max_h;
+
+        uint32_t col = C_HAIR;
+        if (sc > 0) {
+            if (sc >= 14 || (st.max_score > 0 && sc * 10 >= st.max_score * 7))
+                col = 0xFF4D5Eu;
+            else if (sc >= 7)
+                col = C_GOLD;
+            else
+                col = C_CYAN;
+        }
+        int sel = (ch == s_radar_ch);
+        if (sel) {
+            gfx_rect(bx - 1, base_y - max_h - 2, 13, max_h + 2, 0x161E2Cu);
+            ui_outline(bx - 1, base_y - max_h - 2, 13, max_h + 2, C_GOLD);
+        }
+        gfx_rect(bx, base_y - bh, 11, bh, col);
+        if (ch == st.best_ch)
+            gfx_rect(bx + 2, base_y + 2, 7, 2, C_GOLD);
+
+        /* Primary non-overlapping markers (1, 6, 11, 13) or selected channel */
+        if (ch == 1 || ch == 6 || ch == 11 || ch == 13 || sel) {
+            char cl[4];
+            snprintf(cl, sizeof cl, "%d", ch);
+            text_mid_center(&font_g7, bx - 2, 15, base_y + 5, 11, cl,
+                            sel ? C_GOLD : (ch == st.best_ch ? C_CYAN : C_DIM));
+        }
+    }
+
+    /* Security & 5 GHz breakdown strip */
+    gfx_rect(10, HDR_H + 130, W - 20, 34, C_SURF);
+    ui_outline(10, HDR_H + 130, W - 20, 34, C_BORDER);
+    char sec1[64], sec2[48];
+    snprintf(sec1, sizeof sec1, "OPEN %d · WPA2 %d · WPA3 %d",
+             st.n_open, st.n_wpa2 + st.n_wpa, st.n_wpa3);
+    snprintf(sec2, sizeof sec2, "2.4G %d · 5G %d · %d APs",
+             st.n_24g, st.n_5g, st.n_total);
+    text_mid(&font_g7, 18, HDR_H + 134, 12, sec1, st.n_open > 0 ? C_GOLD : C_FG, 204);
+    text_mid(&font_g7, 18, HDR_H + 148, 12, sec2, C_MUTED, 204);
+
+    /* Channel inspector + Passive Watchlist + BSSID CSV summary card */
+    wifi_alert_t alerts[WIFI_MAX_ALERTS];
+    int n_alerts = wifi_compute_watchlist(alerts, WIFI_MAX_ALERTS);
+
+    gfx_rect(10, HDR_H + 170, W - 20, 82, C_SURF);
+    ui_outline(10, HDR_H + 170, W - 20, 82, n_alerts > 0 ? C_GOLD : C_BORDER);
+    gfx_rect(10, HDR_H + 170, 30, 2, n_alerts > 0 ? 0xFF4D5Eu : C_BLUE);
+    gfx_rect(40, HDR_H + 170, 10, 2, n_alerts > 0 ? C_GOLD : C_CYAN);
+
+    /* Find strongest AP on selected channel (or overall when s_radar_ch == 0) */
+    const wifi_ap_t *top = NULL;
+    for (int i = 0; i < s_nap; i++) {
+        int ch = wifi_freq_ch(s_aps[i].freq);
+        if (s_radar_ch > 0 && ch != s_radar_ch)
+            continue;
+        if (!top || s_aps[i].rssi > top->rssi)
+            top = &s_aps[i];
+    }
+
+    char line1[64], line2[72], line3[64];
+    if (s_radar_ch > 0) {
+        snprintf(line1, sizeof line1, "CH %d · %d APs · Load %d",
+                 s_radar_ch, st.ch_count[s_radar_ch], st.ch_score[s_radar_ch]);
+    } else {
+        snprintf(line1, sizeof line1, "Cleanest: CH %d (load %d)",
+                 st.best_ch, st.ch_score[st.best_ch]);
+    }
+    text_mid_bold(&font_g9, 18, HDR_H + 175, 15, line1, C_FG, 204);
+
+    if (top) {
+        snprintf(line2, sizeof line2, "%.18s · %d dBm · %s",
+                 wifi_ap_label(top), top->rssi, top->sec);
+    } else {
+        snprintf(line2, sizeof line2, "Clear channel — no APs centered here");
+    }
+    text_mid(&font_g7, 18, HDR_H + 194, 13, line2, C_CYAN, 204);
+
+    if (n_alerts > 0) {
+        snprintf(line3, sizeof line3, "WATCH %d: %s · %.14s",
+                 n_alerts, wifi_alert_type_label(alerts[0].type), alerts[0].ssid);
+        text_mid(&font_g7, 18, HDR_H + 211, 13, line3,
+                 alerts[0].type == WIFI_ALERT_EVIL_TWIN ? 0xFF4D5Eu : C_GOLD, 204);
+    } else {
+        snprintf(line3, sizeof line3, "WATCH: 0 alerts · CSV #%d", s_csv_exports);
+        text_mid(&font_g7, 18, HDR_H + 211, 13, line3, C_MUTED, 204);
+    }
+
+    if (s_msg[0])
+        text_mid(&font_g7, 18, HDR_H + 229, 14, s_msg, C_GOLD, 204);
+    else
+        text_mid(&font_g7, 18, HDR_H + 229, 14, "PLAY: Log BSSID CSV · VOL+: Rescan", C_DIM, 204);
+
+    draw_footer_hint("PREV/NEXT: CH · PLAY: CSV", "BACK");
+}
+
 void wifi_draw(void)
 {
     gfx_clear(C_BG);
@@ -1191,6 +1760,7 @@ void wifi_draw(void)
     case WS_PASS:   draw_pass(); break;
     case WS_JOIN:   draw_join(); break;
     case WS_DETAIL: draw_detail(); break;
+    case WS_RADAR:  draw_radar(); break;
     default:        draw_list(); break;
     }
 }

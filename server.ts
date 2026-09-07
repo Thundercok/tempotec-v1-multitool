@@ -530,6 +530,10 @@ async function startServer() {
     'hex',
     'autoeq',
     'cue',
+    'netdiag',
+    'iso',
+    'wifiradar',
+    'serial',
   ]);
 
   app.post('/api/sim/tool', async (req, res) => {
@@ -540,7 +544,18 @@ async function startServer() {
     }
     try {
       const st = await playerSim.openTool(
-        body.tool as 'modem' | 'ir' | 'siggen' | 'vault' | 'hex' | 'autoeq' | 'cue',
+        body.tool as
+          | 'modem'
+          | 'ir'
+          | 'siggen'
+          | 'vault'
+          | 'hex'
+          | 'autoeq'
+          | 'cue'
+          | 'netdiag'
+          | 'iso'
+          | 'wifiradar'
+          | 'serial',
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json(st);
@@ -745,6 +760,191 @@ async function startServer() {
     }
   });
 
+  // Strict allowlist of safe diagnostic probe targets (prevents arbitrary SSRF / metadata probing)
+  const NETDIAG_TARGET_MAP: Record<string, string> = {
+    localhost: '127.0.0.1',
+    'cloudflare-dns': '1.1.1.1',
+    'google-dns': '8.8.8.8',
+    'quad9-dns': '9.9.9.9',
+  };
+
+  app.post('/api/sim/netdiag', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      refresh?: unknown;
+      view?: unknown;
+      action?: unknown;
+      target?: unknown;
+      port?: unknown;
+      exportCard?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Net Diag payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      refresh?: boolean;
+      view?: number;
+      pingHost?: string;
+      tcpHost?: string;
+      tcpPort?: number;
+      exportCard?: boolean;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.refresh === 'boolean') opts.refresh = body.refresh;
+    if (typeof body.exportCard === 'boolean') opts.exportCard = body.exportCard;
+    if (body.view !== undefined) {
+      if (typeof body.view !== 'number' || !Number.isInteger(body.view) || body.view < 0 || body.view > 2) {
+        res.status(400).json({ error: 'Net Diag view must be 0, 1, or 2' });
+        return;
+      }
+      opts.view = body.view;
+    }
+    if (body.action === 'ping' || body.action === 'tcp') {
+      const targetKey = typeof body.target === 'string' ? body.target : 'localhost';
+      let resolvedHost: string | null = null;
+      if (targetKey === 'gateway') {
+        const gw = playerSim.getStatus().net_default_gw || '';
+        const isSafeIpv4 =
+          /^\d{1,3}(\.\d{1,3}){3}$/.test(gw) &&
+          !gw.startsWith('169.254.');
+        resolvedHost = isSafeIpv4 ? gw : '127.0.0.1';
+      } else if (Object.prototype.hasOwnProperty.call(NETDIAG_TARGET_MAP, targetKey)) {
+        resolvedHost = NETDIAG_TARGET_MAP[targetKey];
+      }
+      if (!resolvedHost) {
+        res.status(400).json({ error: 'Target must be one of: gateway, localhost, cloudflare-dns, google-dns, quad9-dns' });
+        return;
+      }
+      if (body.action === 'ping') {
+        opts.pingHost = resolvedHost;
+      } else {
+        const portNum = body.port === undefined ? (resolvedHost === '127.0.0.1' ? 3000 : 443) : body.port;
+        if (typeof portNum !== 'number' || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+          res.status(400).json({ error: 'TCP port must be an integer 1..65535' });
+          return;
+        }
+        opts.tcpHost = resolvedHost;
+        opts.tcpPort = portNum;
+      }
+    }
+    try {
+      const st = await playerSim.netdiagControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to run Pocket Net Diagnostics' });
+    }
+  });
+
+  app.post('/api/sim/iso', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      reload?: unknown;
+      select?: unknown;
+      mount?: unknown;
+      eject?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Rescue ISO payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      reload?: boolean;
+      select?: number;
+      mount?: number;
+      eject?: boolean;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.reload === 'boolean') opts.reload = body.reload;
+    if (typeof body.eject === 'boolean') opts.eject = body.eject;
+    if (body.select !== undefined) {
+      if (typeof body.select !== 'number' || !Number.isInteger(body.select) || body.select < 0 || body.select > 15) {
+        res.status(400).json({ error: 'ISO select index must be 0..15' });
+        return;
+      }
+      opts.select = body.select;
+    }
+    if (body.mount !== undefined) {
+      if (typeof body.mount !== 'number' || !Number.isInteger(body.mount) || body.mount < 0 || body.mount > 15) {
+        res.status(400).json({ error: 'ISO mount index must be 0..15' });
+        return;
+      }
+      opts.mount = body.mount;
+    }
+    try {
+      const st = await playerSim.isoControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control Read-Only Rescue ISO mount' });
+    }
+  });
+
+  app.post('/api/sim/wifi-radar', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      scan?: unknown;
+      exportCsv?: unknown;
+      selectCh?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid Wi-Fi Radar payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      scan?: boolean;
+      exportCsv?: boolean;
+      selectCh?: number;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.scan === 'boolean') opts.scan = body.scan;
+    if (typeof body.exportCsv === 'boolean') opts.exportCsv = body.exportCsv;
+    if (body.selectCh !== undefined) {
+      if (
+        typeof body.selectCh !== 'number' ||
+        !Number.isInteger(body.selectCh) ||
+        body.selectCh < 0 ||
+        body.selectCh > 13
+      ) {
+        res.status(400).json({ error: 'selectCh must be an integer 0..13' });
+        return;
+      }
+      opts.selectCh = body.selectCh;
+    }
+    try {
+      const st = await playerSim.wifiRadarControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control Wi-Fi Channel Radar' });
+    }
+  });
+
+  app.get('/api/sim/wifi-csv', async (req, res) => {
+    try {
+      const data = await playerSim.readWifiCsv();
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1') {
+        if (!data.exists) {
+          res.status(404).json({ error: 'No wifi_bssids.csv logged yet' });
+          return;
+        }
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="wifi_bssids.csv"');
+        res.send(data.csv);
+        return;
+      }
+      res.json({ ...data, filename: 'wifi_bssids.csv' });
+    } catch {
+      res.status(500).json({ error: 'Failed to read BSSID CSV log' });
+    }
+  });
+
   app.post('/api/sim/audio-tools', async (req, res) => {
     const body = req.body as {
       rgMode?: unknown;
@@ -752,6 +952,9 @@ async function startServer() {
       applyAutoEq?: unknown;
       openCue?: unknown;
       playCueTrack?: unknown;
+      speedPct?: unknown;
+      bookmarkAction?: unknown;
+      bookmarkIdx?: unknown;
     } | undefined;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid audio tools payload' });
@@ -763,6 +966,9 @@ async function startServer() {
       applyAutoEq?: number;
       openCue?: boolean;
       playCueTrack?: number;
+      speedPct?: number;
+      bookmarkAction?: 'save' | 'jump' | 'clear';
+      bookmarkIdx?: number;
     } = {};
     if (body.rgMode !== undefined) {
       if (typeof body.rgMode !== 'number' || !Number.isInteger(body.rgMode) || body.rgMode < 0 || body.rgMode > 2) {
@@ -787,12 +993,166 @@ async function startServer() {
       }
       opts.playCueTrack = body.playCueTrack;
     }
+    if (body.speedPct !== undefined) {
+      if (body.speedPct !== 75 && body.speedPct !== 100 && body.speedPct !== 125) {
+        res.status(400).json({ error: 'speedPct must be 75, 100, or 125' });
+        return;
+      }
+      opts.speedPct = body.speedPct;
+    }
+    if (body.bookmarkAction !== undefined) {
+      if (body.bookmarkAction !== 'save' && body.bookmarkAction !== 'jump' && body.bookmarkAction !== 'clear') {
+        res.status(400).json({ error: 'bookmarkAction must be save, jump, or clear' });
+        return;
+      }
+      opts.bookmarkAction = body.bookmarkAction;
+      if (body.bookmarkAction === 'jump' || body.bookmarkAction === 'clear') {
+        if (
+          typeof body.bookmarkIdx !== 'number' ||
+          !Number.isInteger(body.bookmarkIdx) ||
+          body.bookmarkIdx < 0 ||
+          body.bookmarkIdx > 31
+        ) {
+          res.status(400).json({ error: 'bookmarkIdx must be an integer 0..31' });
+          return;
+        }
+        opts.bookmarkIdx = body.bookmarkIdx;
+      }
+    }
     try {
       const st = await playerSim.audioToolsControl(opts);
       res.setHeader('Cache-Control', 'no-store');
       res.json(st);
     } catch {
-      res.status(500).json({ error: 'Failed to control ReplayGain / AutoEQ / CUE tools' });
+      res.status(500).json({ error: 'Failed to control Audio Lab tools' });
+    }
+  });
+
+  const VALID_SERIAL_BAUDS = new Set([9600, 57600, 115200, 921600]);
+  app.post('/api/sim/serial', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      baud?: unknown;
+      beacon?: unknown;
+      frozen?: unknown;
+      clear?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid USB-Serial payload' });
+      return;
+    }
+    const opts: {
+      open?: boolean;
+      baud?: number;
+      beacon?: boolean;
+      frozen?: boolean;
+      clear?: boolean;
+    } = {};
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.beacon === 'boolean') opts.beacon = body.beacon;
+    if (typeof body.frozen === 'boolean') opts.frozen = body.frozen;
+    if (typeof body.clear === 'boolean') opts.clear = body.clear;
+    if (body.baud !== undefined) {
+      if (typeof body.baud !== 'number' || !VALID_SERIAL_BAUDS.has(body.baud)) {
+        res.status(400).json({ error: 'baud must be one of 9600, 57600, 115200, or 921600' });
+        return;
+      }
+      opts.baud = body.baud;
+    }
+    try {
+      const st = await playerSim.serialControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to control USB-Serial console' });
+    }
+  });
+
+  const VALID_BEAT_JUMPS = new Set([-5000, -1000, 1000, 5000]);
+  const VALID_SLEEP_MODES = new Set([0, 15, 30, 60, -1]);
+  app.post('/api/sim/playback-tools', async (req, res) => {
+    const body = req.body as {
+      abAction?: unknown;
+      beatJumpMs?: unknown;
+      sleepMode?: unknown;
+      lyricsJumpIdx?: unknown;
+      nowView?: unknown;
+      smartOpen?: unknown;
+      smartPlay?: unknown;
+    } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid playback tools payload' });
+      return;
+    }
+    const opts: {
+      abAction?: 'set_a' | 'set_b' | 'clear';
+      beatJumpMs?: number;
+      sleepMode?: number;
+      lyricsJumpIdx?: number;
+      nowView?: number;
+      smartOpen?: number;
+      smartPlay?: number;
+    } = {};
+    if (body.abAction !== undefined) {
+      if (body.abAction !== 'set_a' && body.abAction !== 'set_b' && body.abAction !== 'clear') {
+        res.status(400).json({ error: 'abAction must be set_a, set_b, or clear' });
+        return;
+      }
+      opts.abAction = body.abAction;
+    }
+    if (body.beatJumpMs !== undefined) {
+      if (typeof body.beatJumpMs !== 'number' || !VALID_BEAT_JUMPS.has(body.beatJumpMs)) {
+        res.status(400).json({ error: 'beatJumpMs must be -5000, -1000, 1000, or 5000' });
+        return;
+      }
+      opts.beatJumpMs = body.beatJumpMs;
+    }
+    if (body.sleepMode !== undefined) {
+      if (typeof body.sleepMode !== 'number' || !VALID_SLEEP_MODES.has(body.sleepMode)) {
+        res.status(400).json({ error: 'sleepMode must be 0, 15, 30, 60, or -1 (end of track)' });
+        return;
+      }
+      opts.sleepMode = body.sleepMode;
+    }
+    if (body.nowView !== undefined) {
+      if (typeof body.nowView !== 'number' || !Number.isInteger(body.nowView) || body.nowView < 0 || body.nowView > 3) {
+        res.status(400).json({ error: 'nowView must be 0..3' });
+        return;
+      }
+      opts.nowView = body.nowView;
+    }
+    if (body.lyricsJumpIdx !== undefined) {
+      if (
+        typeof body.lyricsJumpIdx !== 'number' ||
+        !Number.isInteger(body.lyricsJumpIdx) ||
+        body.lyricsJumpIdx < 0 ||
+        body.lyricsJumpIdx > 511
+      ) {
+        res.status(400).json({ error: 'lyricsJumpIdx must be an integer 0..511' });
+        return;
+      }
+      opts.lyricsJumpIdx = body.lyricsJumpIdx;
+    }
+    if (body.smartOpen !== undefined) {
+      if (typeof body.smartOpen !== 'number' || !Number.isInteger(body.smartOpen) || body.smartOpen < 0 || body.smartOpen > 2) {
+        res.status(400).json({ error: 'smartOpen must be 0, 1, or 2' });
+        return;
+      }
+      opts.smartOpen = body.smartOpen;
+    }
+    if (body.smartPlay !== undefined) {
+      if (typeof body.smartPlay !== 'number' || !Number.isInteger(body.smartPlay) || body.smartPlay < 0 || body.smartPlay > 2) {
+        res.status(400).json({ error: 'smartPlay must be 0, 1, or 2' });
+        return;
+      }
+      opts.smartPlay = body.smartPlay;
+    }
+    try {
+      const st = await playerSim.playbackToolsControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to update playback tools' });
     }
   });
 

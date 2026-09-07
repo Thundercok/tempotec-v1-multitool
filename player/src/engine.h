@@ -65,6 +65,11 @@ int engine_eq_active(void);
 void engine_set_crossfeed(int level);
 /* Tests: 1 while crossfeed changes the samples. */
 int engine_xf_active(void);
+/* Pitch-preserving practice speed in percent: 75 (0.75x), 100 (1.00x bypass),
+ * or 125 (1.25x). Non-preset values snap to the nearest preset. */
+void engine_set_speed(int pct);
+int engine_speed(void);
+int engine_tempo_active(void);
 /* Tests: the fade level now (0..FADE_ONE), and 1 while a pause still fades out. */
 int engine_fade_level(void);
 int engine_fading_out(void);

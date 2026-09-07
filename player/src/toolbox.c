@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -1449,4 +1450,85 @@ int v1_vault_load_card(const char *card_root, v1_vault_entry_t *out, int max_out
     int n = v1_vault_parse(buf, out, max_out);
     free(buf);
     return n;
+}
+
+/* ---- 7. Read-Only Rescue ISO / .img Scanner (/card/iso/) ---- */
+
+int v1_iso_validate_name(const char *name)
+{
+    if (!name || !name[0])
+        return 0;
+    size_t len = strlen(name);
+    if (len < 5u || len >= 64u)
+        return 0;
+    if (name[0] == '.' || name[0] == '-')
+        return 0;
+    if (strstr(name, "..") != NULL)
+        return 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok)
+            return 0;
+    }
+    const char *ext = name + len - 4;
+    if ((ext[0] == '.') &&
+        ((tolower((unsigned char)ext[1]) == 'i' &&
+          tolower((unsigned char)ext[2]) == 's' &&
+          tolower((unsigned char)ext[3]) == 'o') ||
+         (tolower((unsigned char)ext[1]) == 'i' &&
+          tolower((unsigned char)ext[2]) == 'm' &&
+          tolower((unsigned char)ext[3]) == 'g')))
+        return 1;
+    return 0;
+}
+
+static int cmp_iso_entry(const void *a, const void *b)
+{
+    const v1_iso_entry_t *ea = (const v1_iso_entry_t *)a;
+    const v1_iso_entry_t *eb = (const v1_iso_entry_t *)b;
+    return strcmp(ea->name, eb->name);
+}
+
+int v1_iso_scan_dir(const char *card_root, v1_iso_entry_t *out, int max_out)
+{
+    if (!card_root || !card_root[0] || !out || max_out <= 0)
+        return 0;
+    char dirpath[512];
+    int dn = snprintf(dirpath, sizeof dirpath, "%s/iso", card_root);
+    if (dn <= 0 || (size_t)dn >= sizeof dirpath)
+        return 0;
+
+    DIR *d = opendir(dirpath);
+    if (!d)
+        return 0;
+
+    int count = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && count < max_out) {
+        if (!v1_iso_validate_name(de->d_name))
+            continue;
+        char fpath[256];
+        int fn = snprintf(fpath, sizeof fpath, "%s/%s", dirpath, de->d_name);
+        if (fn <= 0 || (size_t)fn >= sizeof fpath)
+            continue;
+        struct stat st;
+        if (lstat(fpath, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+
+        v1_iso_entry_t *e = &out[count];
+        memset(e, 0, sizeof *e);
+        snprintf(e->name, sizeof e->name, "%.63s", de->d_name);
+        snprintf(e->path, sizeof e->path, "%s", fpath);
+        e->size_bytes = st.st_size > 0 ? (uint64_t)st.st_size : 0ULL;
+        size_t nlen = strlen(de->d_name);
+        e->is_iso = (nlen >= 4 && tolower((unsigned char)de->d_name[nlen - 1]) == 'o') ? 1 : 0;
+        count++;
+    }
+    closedir(d);
+
+    if (count > 1)
+        qsort(out, (size_t)count, sizeof out[0], cmp_iso_entry);
+    return count;
 }

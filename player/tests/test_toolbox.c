@@ -370,6 +370,33 @@ int main(void)
     }
     (void)remove("/tmp/v1_test_vault.txt");
 
+    /* 10. Rescue ISO / .img filename validation & /card/iso/ scanner */
+    check(v1_iso_validate_name("alpine-rescue-3.20.iso") == 1 &&
+          v1_iso_validate_name("memtest86.IMG") == 1 &&
+          v1_iso_validate_name("../escape.iso") == 0 &&
+          v1_iso_validate_name("bad;cmd.iso") == 0 &&
+          v1_iso_validate_name(".hidden.iso") == 0 &&
+          v1_iso_validate_name("readme.txt") == 0,
+          "Rescue ISO name validator enforces strict .iso/.img basenames without traversal");
+
+    if (system("mkdir -p /tmp/v1_iso_card_test/iso") == 0) {
+        FILE *f1 = fopen("/tmp/v1_iso_card_test/iso/alpine-rescue.iso", "wb");
+        if (f1) { fputs("CD001", f1); fclose(f1); }
+        FILE *f2 = fopen("/tmp/v1_iso_card_test/iso/boot.img", "wb");
+        if (f2) { fputs("MBR", f2); fclose(f2); }
+        FILE *f3 = fopen("/tmp/v1_iso_card_test/iso/ignore.txt", "wb");
+        if (f3) { fputs("txt", f3); fclose(f3); }
+        v1_iso_entry_t isos[8];
+        int n_iso = v1_iso_scan_dir("/tmp/v1_iso_card_test", isos, 8);
+        check(n_iso == 2 &&
+              strcmp(isos[0].name, "alpine-rescue.iso") == 0 && isos[0].is_iso == 1 &&
+              strcmp(isos[1].name, "boot.img") == 0 && isos[1].is_iso == 0,
+              "v1_iso_scan_dir sorts valid .iso/.img images and skips non-images");
+        (void)remove("/tmp/v1_iso_card_test/iso/alpine-rescue.iso");
+        (void)remove("/tmp/v1_iso_card_test/iso/boot.img");
+        (void)remove("/tmp/v1_iso_card_test/iso/ignore.txt");
+    }
+
     if (failed) {
         printf("toolbox: %d failed\n", failed);
         return 1;
