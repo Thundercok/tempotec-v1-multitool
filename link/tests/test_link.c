@@ -200,6 +200,25 @@ static void test_stream(void)
     check("poll_resync_after_overlong", link_poll(&l, &m) == 1 &&
           link_msg_int(&m, "a", 0) == 6 && l.dropped == 3);
 
+    /* a full-length (511 byte) line sent with CRLF, split between \r and \n */
+    {
+        unsigned long d0 = l.dropped;
+        char v[249];
+        memset(v, 'z', 248);
+        v[248] = 0;
+        int n = snprintf(big, sizeof big, "{\"a\":\"%s\",\"b\":\"%s\"}\r", v, v);
+        push(fds[1], big);
+        check("poll_max_crlf_split_waits", n == LINK_LINE_MAX + 1 && link_poll(&l, &m) == 0);
+        push(fds[1], "\n");
+        check("poll_max_crlf_split_kept", link_poll(&l, &m) == 1 && link_msg_get(&m, "b") &&
+              strlen(link_msg_get(&m, "b")) == 248 && l.dropped == d0);
+        big[n - 1] = ' ';                       /* 512 bytes, no \r: too long */
+        push(fds[1], big);
+        push(fds[1], "\n{\"a\":7}\n");
+        check("poll_512_without_cr_dropped", link_poll(&l, &m) == 1 &&
+              link_msg_int(&m, "a", 0) == 7 && l.dropped == d0 + 1);
+    }
+
     close(fds[1]);
     check("poll_closed", link_poll(&l, &m) == -1);
     close(fds[0]);
