@@ -19,7 +19,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/ui.c
 
-.PHONY: test test-drivers check device elf-report clean render check-bt-dac
+.PHONY: test test-drivers check check-elf device elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -129,8 +129,19 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/
 	./tests/test_jpeg
 	./tests/test_playlist
 	sh tests/run_ui.sh
-	sh tests/run_elf.sh
+	$(MAKE) check-elf
 	./tests/test_drivers_tools
+
+# run_elf.sh needs a host that builds ELF with glibc (readelf reads only ELF).
+# On macOS it runs in a Debian container instead; the copy drops the Mach-O
+# test binaries so the container rebuilds them. Needs Docker.
+check-elf:
+ifeq ($(shell uname -s),Darwin)
+	docker run --rm -v "$(CURDIR)":/p:ro debian:stable-slim sh -c \
+		'apt-get update -qq >/dev/null && apt-get install -y -qq build-essential binutils >/dev/null && cp -r /p /w && cd /w && rm -f tests/test_tags && sh tests/run_elf.sh'
+else
+	sh tests/run_elf.sh
+endif
 
 render: tests/render_ui
 
