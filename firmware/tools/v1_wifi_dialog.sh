@@ -186,7 +186,7 @@ printf "%s=%s\n" "$ssid" "$pass" >> "$tmp_local"
 
 adb push "$tmp_local" "$REMOTE_TMP" >/dev/null
 adb shell "chmod 600 '$REMOTE_TMP' && mv '$REMOTE_TMP' '$REMOTE_FILE'"
-# A reboot is the safe restart (see v1_wifi_sync.sh).
+# You asked to join now: a reboot is the only safe restart (HANDOFF.md).
 adb shell sync
 adb reboot
 notify "Saved $ssid; V1 is rebooting to auto-join."
