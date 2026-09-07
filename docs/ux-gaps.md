@@ -1,6 +1,6 @@
 # UX gaps against HiBy and Sonix
 
-Drafted 2026-12-13. Rows marked "Done on host" were built the same day. HiBy features are taken from
+Drafted 2026-12-13; rows 8, 12 and 13 brought up to date 2026-12-16 from `player/src`. Rows marked "Done on host" were built on host only. HiBy features are taken from
 HiBy's own R1 guide (https://guide.hiby.com/en/docs/products/audio_player/hiby_r1/guide,
 read 2026-12-13); the R1 runs HiBy OS on an X1600-family chip like the V1.
 Our side is read from `player/src` at commit `967523d` plus the 2026-12-13
@@ -37,12 +37,12 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 | 5 | A-B repeat | Not listed | Done on host 2026-12-13 (Now Playing menu) | small | Seek back to A at B; Now Playing menu. A lead over Sonix |
 | 6 | Cover art, embedded or external, on Now Playing | Cover art, Cover Flow, four Now Playing layouts, art screensaver | Done on host: Now Playing > Show cover, `cover.jpg`/`cover.png` from the album folder or embedded FLAC/MP3 pictures, own integer baseline/progressive JPEG and PNG decoders; `fetch/v1fetch.py` saves `cover.jpg` | medium | Left: time on the V1 not measured |
 | 7 | Playlists | Make, rename, reorder; save and load extended `.m3u` on the card | Done on host 2026-12-13: Lists > Playlists reads `.m3u`/`.m3u8` (no editing) | medium | Read `.m3u` from the card; the card stays read-only |
-| 8 | Browse by genre and album artist | Album artist; A to Z strip; sort ignores case, accents, "The"; CUE sheets | Done on host 2026-12-13: Library > Genres; albums by album artist; Settings > Artists list | medium | `tags.c` reads GENRE and ALBUMARTIST; index cache version 4 |
+| 8 | Browse by genre and album artist | Album artist; A to Z strip; sort ignores case, accents, "The"; CUE sheets | Done on host 2026-12-13: Library > Genres; albums by album artist; Settings > Artists list; CUE sheets (`cue.c`) | medium | `tags.c` reads GENRE and ALBUMARTIST; index cache version 4 |
 | 9 | Lyrics (.lrc, embedded or beside the file) | Not listed | Done on host 2026-12-13: `.lrc` beside the file or embedded, synced or plain | medium | Already in the owner's backlog (2026-12-11). A lead over Sonix |
 | 10 | EQ, MSEB | 10-band EQ, 10-band PEQ (loads Equalizer APO files), MSEB, crossfeed, width | PEQ done on host 2026-12-13: 5 bands (low/high shelf, peak), preamp, presets, Playback > Equalizer; AutoEQ/APO ParametricEQ.txt import (fitted onto 5 bands) and crossfeed done on host the same day. Left: more bands, MSEB, width | large | Owner's backlog; fixed-point filters because there is no FPU; measure CPU |
 | 11 | Theme colour, UI themes, font size | Dark, light and three palettes; six fonts plus your own; boot screens | One look | large | Theme engine idea in `docs/overhaul-plan.md`, not approved. Look is where the owner wants to differ from Sonix |
-| 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | None | unknown | Roadmap: confirm the V1's Bluetooth audio stack first |
-| 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC and MP3 | unknown | Roadmap: after the FLAC/MP3 path is measured |
+| 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | Out: none. In: Bluetooth DAC mode (A2DP sink: phone plays through the V1), `tools/bt-dac.sh` + Tools screen, host-tested only (see `docs/bt-dac.md`) | unknown | The stock firmware already runs `bluealsa -p a2dp-source` (docs/bt-dac.md); our player does not use it yet |
+| 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC, MP3, WAV, AIFF; CUE sheets for single-file FLAC/WAV albums | unknown | No DSD, Opus, AAC/ALAC, APE, WavPack yet |
 | 14 | Button settings | Remap the three media keys and two volume keys | Done on host 2026-12-13: Settings > Buttons (Now Playing only) | small | Fits the 5-key V1 well |
 | 15 | Battery care | Charge limit 80 to 100 %; show or hide percent | Percent shown | unknown | Needs a charger register or sysfs knob on the V1; not found yet |
 
