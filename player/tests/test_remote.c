@@ -269,6 +269,8 @@ int main(void)
     mkfifo(fifo, 0600);   /* stale FIFO from a player that crashed */
     rc = run_client(fifo, state, "next", 300, out, sizeof out);
     check(rc == RC_EXIT_NOT_RUNNING, "client: stale FIFO with no reader -> not running, no hang");
+    check(rc_server_running(fifo) == 0, "running: stale FIFO with no reader -> no player");
+    check(rc_server_running("/nonexistent/v1ctl") == 0, "running: no FIFO -> no player");
 
     rc = run_client(fifo, state, "jump", 300, out, sizeof out);
     check(rc == RC_EXIT_USAGE && strncmp(out, "err unknown command", 19) == 0,
@@ -278,6 +280,9 @@ int main(void)
 
     pid_t p = start_fake(fifo, state, 0);
     check(p > 0, "stand-in player opens the FIFO (replacing the stale one)");
+    check(rc_server_running(fifo) == 1, "running: a player holds the FIFO -> a second one must not start");
+    rc = run_client(fifo, state, "status", 2000, out, sizeof out);
+    check(rc == RC_EXIT_OK, "running: the check leaves the player answering");
     rc = run_client(fifo, state, "next", 2000, out, sizeof out);
     check(rc == RC_EXIT_OK && strncmp(out, "ok\nreq=", 7) == 0 && strstr(out, "\nstate=playing\n") &&
               strstr(out, "\neq.0=HD 600\n"),

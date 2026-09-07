@@ -325,6 +325,17 @@ int rc_format_state(const rc_state_t *s, char *out, size_t cap)
     return (int)at;
 }
 
+int rc_server_running(const char *fifo_path)
+{
+    int fd = open(fifo_path, O_WRONLY | O_NONBLOCK);
+    if (fd < 0)
+        return 0;   /* ENOENT: none; ENXIO: a FIFO nobody reads */
+    struct stat st;
+    int alive = fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
+    close(fd);
+    return alive;
+}
+
 int rc_server_open(const char *fifo_path)
 {
     struct stat st;

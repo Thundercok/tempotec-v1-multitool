@@ -1,5 +1,6 @@
 /* V1 standalone player. Usage: player [CARD_ROOT]
  * Default card root: /usr/data/mnt/sd_0. Runs until SIGTERM or SIGINT.
+ * Exits 2 on an option it does not know, 3 if a player already runs.
  *
  * Remote control client (remote.h), for a shell on the V1 or adb:
  *   player --ctl [--timeout MS] COMMAND...      e.g. player --ctl next */
@@ -27,6 +28,9 @@
 #define DEFAULT_ROOT "/usr/data/mnt/sd_0"
 #define DEFAULT_STATE "/usr/data/player"
 #define SPLASH_MS 250   /* the start screen stays at least this long */
+#define USAGE                                                         \
+    "Usage: player [CARD_ROOT]          run the player (default " DEFAULT_ROOT ")\n" \
+    "       player --ctl [--timeout MS] COMMAND   remote control, e.g. player --ctl status\n"
 
 static volatile sig_atomic_t stop_requested;
 
@@ -162,6 +166,22 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--ctl") == 0)
         return ctl_main(argc, argv);
+    if (argc > 1 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+        printf("%s", USAGE);
+        return 0;
+    }
+    if (argc > 2 || (argc > 1 && argv[1][0] == '-')) {
+        /* Taken as the card root, an option started a whole second player. */
+        fprintf(stderr, "player: unknown option or extra argument '%s'\n%s", argv[argc > 2 ? 2 : 1], USAGE);
+        return 2;
+    }
+    if (rc_server_running(ctl_fifo())) {
+        /* A second player would take the FIFO, the screen and the keys from
+         * the first one while both keep running (seen 2026-12-14). */
+        fprintf(stderr, "player: a player is already running (it holds %s); not starting a second one.\n"
+                        "player: restart with: adb reboot\n", ctl_fifo());
+        return 3;
+    }
     const char *root = argc > 1 ? argv[1] : DEFAULT_ROOT;
     const char *state = getenv("PLAYER_STATE_DIR");
     settings_set_dir(state ? state : DEFAULT_STATE);

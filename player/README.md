@@ -709,7 +709,11 @@ adb reboot
 ```
 
 Running `start-stop-daemon -S -b -x /usr/data/player/start.sh` while a
-player runs starts a second one (2026-12-14); reboot instead.
+player runs started a second one (2026-12-14); reboot instead. Since
+2026-12-16 a new build refuses to start while another player holds
+`/tmp/v1ctl` ("a player is already running", exit 3), and `player --help`
+or an unknown option prints the usage instead of starting a player (exit 2).
+An older binary still on the V1 does not have these checks.
 `nohup ... &` from `adb shell` dies when the shell closes. `PLAYER_AUTOPLAY=1` starts playback on the first entry (test
 hook).
 
