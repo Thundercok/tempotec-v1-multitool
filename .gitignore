@@ -3,6 +3,8 @@ work/
 *.upt
 *.bin
 *.img
+# Libraries pulled off the V1 (vendor binaries)
+libc-*.so
 
 __pycache__/
 .DS_Store
