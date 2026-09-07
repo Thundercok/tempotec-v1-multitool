@@ -19,7 +19,7 @@ This is not a Flipper Zero clone, and it is not just a replacement music player.
 | Area | Purpose | Current state |
 |---|---|---|
 | Linux / firmware | Root access, firmware inspection, safe deployment and recovery | Root ADB access; all seven NAND partitions backed up off-device with hashes |
-| Music player | A native C player for local FLAC and MP3 libraries | Runs on the V1; see player/README.md |
+| Music player | A native C player for local FLAC, MP3, WAV and AIFF libraries | Runs on the V1; see player/README.md |
 | System research | Hardware inventory, process/resource inspection, logs and diagnostics | Research notes and device probes exist; on-device toolbox is the next focus |
 | Network tools | Wi-Fi discovery and network diagnostics using the V1's own radio | Planned; no external radio board required |
 | Storage tools | Inspect cards, filesystems, capacity and device mounts | Firmware and USB-storage utilities exist |
@@ -31,7 +31,7 @@ The V1 runs our own music player written in C. It replaced the stock HiBy player
 
 Current implementation includes:
 
-- FLAC and MP3 playback through ALSA.
+- FLAC, MP3, WAV and AIFF playback through ALSA.
 - Gapless playback and support for files larger than 2 GiB.
 - exFAT and FAT microSD cards.
 - Artist and album libraries built from tags, with a cached index.

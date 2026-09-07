@@ -877,7 +877,7 @@ static void load_fav_playlist(void)
 
 static tags_t cur_tags;              /* of the track now selected */
 static unsigned long long cur_size;  /* file size, for the bitrate */
-static char cur_codec[8];            /* "FLAC" or "MP3" */
+static char cur_codec[8];            /* "FLAC", "MP3", "WAV" or "AIFF" */
 
 /* Reads what Now Playing shows about the file, and remembers it for the
  * next start. */
@@ -889,8 +889,7 @@ static void track_info(const char *path)
     tags_read(path, &cur_tags);       /* empty strings if no tags */
     struct stat sb;
     cur_size = stat(path, &sb) == 0 ? (unsigned long long)sb.st_size : 0;
-    const char *dot = strrchr(path, '.');
-    snprintf(cur_codec, sizeof cur_codec, "%s", dot && strcasecmp(dot, ".mp3") == 0 ? "MP3" : "FLAC");
+    snprintf(cur_codec, sizeof cur_codec, "%s", lib_codec(path));
     settings_save_last(path);
     settings_save_int("lastpos", 0);
 }
@@ -7959,8 +7958,7 @@ static void rate_text(char *out, unsigned size)
 
 static const char *file_codec(const char *name)
 {
-    const char *dot = strrchr(name, '.');
-    return dot && strcasecmp(dot, ".mp3") == 0 ? "MP3" : "FLAC";
+    return lib_codec(name);
 }
 
 /* Pure-integer geometric helpers: zero floating-point math on X1600E. */

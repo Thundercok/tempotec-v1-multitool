@@ -1,4 +1,4 @@
-/* Lists one folder of the card: subfolders, then FLAC and MP3 files, sorted. */
+/* Lists one folder of the card: subfolders, then audio files, sorted. */
 #ifndef PLAYER_LIBRARY_H
 #define PLAYER_LIBRARY_H
 
@@ -15,8 +15,10 @@ typedef struct {
 int lib_scan(const char *dir, lib_entry_t *out, int max);
 /* Joins a folder and a name into `out`. Returns 0, or -1 if it does not fit. */
 int lib_join(char *out, unsigned size, const char *dir, const char *name);
-/* 1 if the name ends in .flac or .mp3 (any case). */
+/* 1 if the name ends in .flac, .mp3, .wav, .aif or .aiff (any case). */
 int lib_is_audio(const char *name);
+/* "FLAC", "MP3", "WAV" or "AIFF" from the extension. */
+const char *lib_codec(const char *name);
 /* 1 if the name ends in .cue (any case). */
 int lib_is_cue(const char *name);
 
