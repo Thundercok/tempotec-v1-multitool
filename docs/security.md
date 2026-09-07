@@ -176,8 +176,17 @@ mtd0.
 The V1's kernel has USB **host** mode (`dwc2`, `usb-storage`, `snd-usb-audio`,
 `usbhid`/`hidraw`) and a configfs/FunctionFS gadget stack. Turning the V1 into a
 BadUSB / HID injector against **whatever machine it is plugged into** is an
-attack on other people's systems, not on the V1, and is deliberately left out
-of this work. This file covers only the V1's own firmware, update and boot path.
+attack on other people's systems, not on the V1, and stays out of this work.
+This file covers only the V1's own firmware, update and boot path.
+
+**2026-12-15, owner decision:** the BadUSB page (`player/tools/device/v1-badusb`,
+`src/ducky.c`, `src/hidkbd.c`) is built, but scoped to the owner's own
+machines only — named so this stays an exception, not a reopening of the
+general exclusion above: the owner's MacBook Pro M1 and Intel NUC. It ships no
+payload (`tools/ducky-examples` stays harmless, as its README says); any
+script beyond that is the owner's own, run only against those two machines.
+Anyone extending this to an unnamed or third-party machine needs their own
+explicit authorization, recorded here the same way, first.
 
 ## Unknowns
 

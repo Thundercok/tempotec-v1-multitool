@@ -65,6 +65,55 @@ static void test_arp_parser(void)
     assert(strcmp(arp[2].state, "PERM") == 0);
 }
 
+static void test_arp_spoof_hints(void)
+{
+    /* Two IPs sharing a MAC (one of them the default gateway): a spoof hint
+     * for each, gateway flagged. */
+    v1_netdiag_snapshot_t snap;
+    memset(&snap, 0, sizeof snap);
+    strcpy(snap.default_gw, "192.168.1.1");
+    strcpy(snap.arp[0].ip, "192.168.1.1");
+    strcpy(snap.arp[0].mac, "aa:aa:aa:aa:aa:aa");
+    strcpy(snap.arp[1].ip, "192.168.1.50");
+    strcpy(snap.arp[1].mac, "aa:aa:aa:aa:aa:aa");
+    strcpy(snap.arp[2].ip, "192.168.1.60");
+    strcpy(snap.arp[2].mac, "bb:bb:bb:bb:bb:bb");
+    snap.n_arp = 3;
+
+    v1_net_arp_hint_t hints[V1_NET_MAX_ARP_HINTS];
+    int n = v1_netdiag_arp_spoof_hints(&snap, hints, V1_NET_MAX_ARP_HINTS);
+    assert(n == 2);
+    int saw_gw = 0;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(hints[i].ip, "192.168.1.1") == 0) {
+            assert(hints[i].is_gateway == 1);
+            saw_gw = 1;
+        } else {
+            assert(strcmp(hints[i].ip, "192.168.1.50") == 0);
+            assert(hints[i].is_gateway == 0);
+        }
+    }
+    assert(saw_gw == 1);
+
+    /* No duplicates, no hints. */
+    memset(&snap, 0, sizeof snap);
+    strcpy(snap.arp[0].ip, "192.168.1.1");
+    strcpy(snap.arp[0].mac, "aa:aa:aa:aa:aa:aa");
+    strcpy(snap.arp[1].ip, "192.168.1.2");
+    strcpy(snap.arp[1].mac, "bb:bb:bb:bb:bb:bb");
+    snap.n_arp = 2;
+    assert(v1_netdiag_arp_spoof_hints(&snap, hints, V1_NET_MAX_ARP_HINTS) == 0);
+
+    /* Incomplete rows (all-zero MAC) never count as a shared MAC. */
+    memset(&snap, 0, sizeof snap);
+    strcpy(snap.arp[0].ip, "192.168.1.1");
+    strcpy(snap.arp[0].mac, "00:00:00:00:00:00");
+    strcpy(snap.arp[1].ip, "192.168.1.2");
+    strcpy(snap.arp[1].mac, "00:00:00:00:00:00");
+    snap.n_arp = 2;
+    assert(v1_netdiag_arp_spoof_hints(&snap, hints, V1_NET_MAX_ARP_HINTS) == 0);
+}
+
 static void test_live_tcp_and_export(void)
 {
     /* Bind a local ephemeral TCP listener to verify OPEN and REFUSED states deterministically */
@@ -119,6 +168,7 @@ int main(void)
     test_host_validation();
     test_route_parser();
     test_arp_parser();
+    test_arp_spoof_hints();
     test_live_tcp_and_export();
     puts("test_netdiag: OK");
     return 0;

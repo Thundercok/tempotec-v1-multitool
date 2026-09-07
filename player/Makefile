@@ -17,7 +17,7 @@ OUT     ?= build/player
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
-       src/modem.c src/toolbox.c src/netdiag.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/btdac.c src/ui.c
+       src/modem.c src/toolbox.c src/netdiag.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/btdac.c src/ducky.c src/hidkbd.c src/ui.c
 
 .PHONY: test test-drivers check check-elf device elf-report clean render check-bt-dac
 
@@ -88,10 +88,16 @@ tests/test_serial: tests/test_serial.c src/serial_ui.c src/serial_ui.h
 tests/test_smartpl: tests/test_smartpl.c src/smartpl.c src/smartpl.h src/index.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_smartpl.c src/smartpl.c
 
+tests/test_ducky: tests/test_ducky.c src/ducky.c src/ducky.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_ducky.c src/ducky.c -lm
+
+tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src/ducky.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_hidkbd.c src/hidkbd.c src/ducky.c -lm
+
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac
+check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd
 	./tests/test_eq
 	./tests/test_autoeq
 	./tests/test_crossfeed
@@ -111,8 +117,10 @@ check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests
 	./tests/test_remote
 	./tests/test_usbplug
 	./tests/test_btdac
+	./tests/test_ducky
+	./tests/test_hidkbd
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac
+test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd
 	./tests/test_eq
 	./tests/test_autoeq
 	./tests/test_crossfeed
@@ -128,6 +136,8 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/
 	./tests/test_remote
 	./tests/test_usbplug
 	./tests/test_btdac
+	./tests/test_ducky
+	./tests/test_hidkbd
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	./tests/test_lyrics
@@ -172,4 +182,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac build/player build/player.v1
+	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd build/player build/player.v1
