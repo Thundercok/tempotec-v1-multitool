@@ -37,6 +37,7 @@
 #include "modem.h"
 #include "netdiag.h"
 #include "serial_ui.h"
+#include "btdac.h"
 #include "smartpl.h"
 #include "toolbox.h"
 #include "usbplug.h"
@@ -53,7 +54,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
-               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART } mode_t_;
+               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -69,7 +70,7 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 29  /* screens reached from Home, numbered 1-29 (open_tile) */
+#define N_TILES 30  /* screens reached from Home, numbered 1-30 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
 #define HOME_TOOLS 5
@@ -81,7 +82,7 @@ static const hgroup_t hgroups[] = {
     {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28, 0, 0, 0}},                    /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
     {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},                     /* Playback, Settings */
     {"TOOLS", 12, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22}},            /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO */
-    {"AUDIO LAB", 4, {9, 29, 11, 18, 0, 0, 0, 0, 0, 0, 0, 0}},                  /* Playback & DSP, AutoEQ Profiles, USB DAC, Signal Gen */
+    {"AUDIO LAB", 5, {9, 29, 11, 30, 18, 0, 0, 0, 0, 0, 0, 0}},                /* Playback & DSP, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -214,6 +215,8 @@ static long sleep_ended;            /* when the timer ended; 0: no count-down */
 
 /* USB-Serial (CDC-ACM) Pocket Console state */
 static v1_serial_console_t ser_con;
+static btdac_t bt_dac;
+static int bt_inited;
 static int ser_inited;
 
 /* Smart Dynamic Playlists state */
@@ -4872,6 +4875,62 @@ int ui_autoeq_apply(int idx)
 const char *ui_autoeq_active_name(void) { return aeq_has_cur ? aeq_cur_name : ""; }
 int ui_autoeq_eq_on(void) { return eq_cfg.on ? 1 : 0; }
 
+/* ---- Bluetooth DAC (A2DP sink, docs/bt-dac.md) ---- */
+
+static void bt_ensure_init(void)
+{
+    if (!bt_inited) {
+        btdac_init(&bt_dac);
+        bt_inited = 1;
+    }
+}
+
+static void open_btdac(void)
+{
+    bt_ensure_init();
+    mode = MODE_BTDAC;
+    dirty = 1;
+}
+
+/* Turns the sink on: the player lets go of the DAC first. */
+static void btdac_begin(void)
+{
+    bt_ensure_init();
+    if (bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED)
+        return;
+    if (uac2_active()) {
+        show_toast("Stop USB DAC first");
+        return;
+    }
+    save_position();
+    engine_halt();
+    audio_close();
+    if (btdac_start(&bt_dac) != 0)
+        show_toast(bt_dac.msg[0] ? bt_dac.msg : "Bluetooth DAC failed");
+    dirty = 1;
+}
+
+static void btdac_action(action_t a)
+{
+    bt_ensure_init();
+    switch (a) {
+    case ACT_PLAYPAUSE:
+        if (bt_dac.state == BTD_OFF || bt_dac.state == BTD_FAILED)
+            btdac_begin();
+        else
+            btdac_stop(&bt_dac);
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        btdac_stop(&bt_dac);
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
 static void shuffle_play(void);
 
 /* Open one of the screens 1-29 (the Home/Group tiles). */
@@ -4917,6 +4976,7 @@ static void open_tile(int t)
         shuffle_play();
         return;
     case 29: ui_autoeq_open(); return;
+    case 30: open_btdac(); return;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     }
     dirty = 1;
@@ -6502,7 +6562,7 @@ static void poweroff_now(long now_ms);
 static void autooff_tick(long now_ms)
 {
     if (engine_state() == ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
-        !opt_autooff) {
+        !opt_autooff || (bt_inited && bt_dac.state != BTD_OFF)) {
         active_ms = now_ms;
         return;
     }
@@ -7053,6 +7113,7 @@ static void ui_action_(action_t a)
     case MODE_NETDIAG: netdiag_action(a); break;
     case MODE_ISO: iso_action(a); break;
     case MODE_SERIAL: serial_action(a); break;
+    case MODE_BTDAC: btdac_action(a); break;
     case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
@@ -7308,6 +7369,8 @@ void ui_tick(long now_ms)
             dirty = 1;
         }
     }
+    if (bt_inited && btdac_tick(&bt_dac, now_ms) && mode == MODE_BTDAC)
+        dirty = 1;
     if (mode == MODE_SERIAL) {
         serial_ensure_init();
         v1_serial_poll(&ser_con);
@@ -8360,6 +8423,7 @@ static void home_subs(void)
     }
     snprintf(subs[27], sizeof subs[27], "All songs");
     snprintf(subs[28], sizeof subs[28], "%s", aeq_has_cur ? aeq_cur_name : "Parametric EQ");
+    snprintf(subs[29], sizeof subs[29], "%s", bt_inited ? btdac_state_text(&bt_dac) : "Phone to DAC");
 }
 
 static void draw_home(void)
@@ -8627,7 +8691,8 @@ static void draw_group(void)
                                                    "Signal Gen", "2FA Vault", "Hex / SHA-256",
                                                    "Net Diag", "Rescue ISO", "Wi-Fi Radar",
                                                    "USB Serial", "Recently Added", "Unplayed",
-                                                   "Top 25", "Shuffle all", "AutoEQ Profiles"};
+                                                   "Top 25", "Shuffle all", "AutoEQ Profiles",
+                                                   "Bluetooth DAC"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -10616,6 +10681,61 @@ static void draw_serial(void)
     text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
 }
 
+static void draw_btdac(void)
+{
+    bt_ensure_init();
+    const btdac_t *b = &bt_dac;
+    gfx_clear(C_BG);
+    draw_header("BLUETOOTH DAC");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int live = b->state == BTD_READY;
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "A2DP SINK · CS43198", live ? C_SOFT : C_MUTED, 150);
+    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, btdac_state_text(b),
+                   b->connected ? C_GOLD : C_MUTED);
+
+    int x = 12, w = 216, y = LIST_Y + 14;
+    gfx_rect(x, y, w, 120, C_WELL);
+    ui_outline(x, y, w, 120, b->connected ? C_GOLD : C_BORDER);
+    if (b->connected) {
+        char line[48];
+        text_mid_center(&font_g9, x, w, y + 14, 20, b->name[0] ? b->name : b->mac, C_FG);
+        snprintf(line, sizeof line, "%s%s%u.%u kHz", b->codec, b->codec[0] ? " · " : "",
+                 b->rate / 1000, (b->rate % 1000) / 100);
+        if (!b->rate)
+            snprintf(line, sizeof line, "%s", b->codec[0] ? b->codec : "Playing");
+        text_mid_center(&font_g9, x, w, y + 44, 20, line, C_CYAN);
+        text_mid_center(&font_g7, x, w, y + 78, 14, b->mac, C_DIM);
+        text_mid_center(&font_g7, x, w, y + 96, 14, "Volume on the phone", C_MUTED);
+    } else if (live) {
+        text_mid_center(&font_g9, x, w, y + 16, 20, "Pick \"TempoTec V1\"", C_FG);
+        text_mid_center(&font_g9, x, w, y + 40, 20, "on your phone", C_FG);
+        text_mid_center(&font_g7, x, w, y + 74, 14, "Pairing is open: it accepts", C_SOFT);
+        text_mid_center(&font_g7, x, w, y + 90, 14, "and trusts any phone", C_SOFT);
+        if (b->paired) {
+            char pc[32];
+            snprintf(pc, sizeof pc, "%d paired", b->paired);
+            text_mid_center(&font_g7, x, w, y + 104, 14, pc, C_GOLD);
+        }
+    } else if (b->state == BTD_FAILED) {
+        text_mid_center(&font_g9, x, w, y + 24, 20, "Could not start", 0xFF4D5Eu);
+        text_mid(&font_g7, x + 8, y + 56, 14, b->msg, C_SOFT, w - 16);
+    } else if (b->state == BTD_OFF) {
+        text_mid_center(&font_g9, x, w, y + 30, 20, "Phone → V1 DAC", C_FG);
+        text_mid_center(&font_g7, x, w, y + 62, 14, "PLAY stops the player", C_SOFT);
+        text_mid_center(&font_g7, x, w, y + 78, 14, "and opens pairing", C_SOFT);
+    } else {
+        text_mid_center(&font_g9, x, w, y + 50, 20, btdac_state_text(b), C_SOFT);
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
+             b->state == BTD_OFF || b->state == BTD_FAILED ? "PLAY: START" : "PLAY: STOP",
+             C_MUTED, 184);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
 static void draw_smart(void)
 {
     gfx_clear(C_BG);
@@ -10828,6 +10948,7 @@ void ui_draw(void)
     case MODE_NETDIAG: draw_netdiag(); break;
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
+    case MODE_BTDAC: draw_btdac(); break;
     case MODE_SMART: draw_smart(); break;
     default: draw_settings(); break;
     }
