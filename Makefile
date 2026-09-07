@@ -1,10 +1,11 @@
 # Canonical entry point. `make test` runs every deterministic host-side suite:
-# player (unit, decoder, tags, UI render, ELF tool, bt-dac script), link, fetch.
-# Needs: cc, make, python3, ffmpeg, lame, readelf (Docker instead on macOS).
+# player (unit, decoder, tags, UI render, ELF tool, bt-dac script), link, fetch,
+# firmware tools. Needs: cc, make, python3, ffmpeg, lame, readelf (Docker
+# instead on macOS); unsquashfs/mksquashfs optional (that case is skipped).
 # Nothing here touches a V1 or cross-compiles; see docs/build.md.
-.PHONY: test check test-player test-link test-fetch clean
+.PHONY: test check check-san test-player test-link test-fetch test-firmware clean
 
-test: test-player test-link test-fetch
+test: test-player test-link test-fetch test-firmware
 
 check:
 	$(MAKE) -C player check
@@ -17,6 +18,15 @@ test-link:
 
 test-fetch:
 	$(MAKE) -C fetch test
+
+test-firmware:
+	sh firmware/tests/test_launcher.sh
+	sh firmware/tests/test_player_launcher.sh
+	python3 firmware/tests/test_upt_pack.py
+
+# Player unit tests again under ASan + UBSan (copy in player/build/san).
+check-san:
+	$(MAKE) -C player check-san
 
 clean:
 	$(MAKE) -C player clean
