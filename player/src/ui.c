@@ -9534,6 +9534,13 @@ static void draw_lr_badge(int x, int y, int w, int h, int right)
     }
 }
 
+/* Y of the torn scrubber line at x: a small triangle wave around row 234. */
+static float scrub_y(int x)
+{
+    int p = x % 8;
+    return 234.0f + (float)(p < 4 ? p : 8 - p) * 0.5f - 1.0f;
+}
+
 /* White slanted tag (dark text goes on it) with an accent slash after it. */
 static void strip_tag(int sx, int sy, int strip_h)
 {
@@ -9678,7 +9685,15 @@ static void draw_now(void)
      * zero scanlines): sleek royal-blue 01/11 slanted ribbon + single ice-cyan
      * slash, subtle measurement gridlines, blue-to-cyan bars + white peak caps. */
     int sx = 14, sy = 32, sw = 212, sh = 124;
-    gfx_rect(sx, sy, sw, sh, C_WELL);
+    if (opt_view != VIEW_SPECTRUM) {
+        gfx_rect(sx, sy, sw, sh, C_WELL);
+    } else {
+        /* Open stage: a few faint torn slashes across the canvas. */
+        for (int k = 0; k < 4; k++) {
+            float x0 = -30.0f + (float)k * 78.0f;
+            lr_stroke(x0 + 70.0f, 34.0f, x0, 156.0f, 9.0f, C_WELL);
+        }
+    }
     if (cue_playing)
         cue_sync_live();
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
@@ -9725,72 +9740,71 @@ static void draw_now(void)
     else
         line[0] = '\0';
     text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
-    gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
+    if (opt_view != VIEW_SPECTRUM)
+        gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
 
     if (opt_view == VIEW_METER || opt_view == VIEW_METER2) {
         draw_meters(sx, sy, sw, strip_h, opt_view == VIEW_METER2);
     } else {
-    /* Subtle horizontal & vertical measurement gridlines */
-    int plot_y = sy + 24;
-    int plot_h = 80;
-    int plot_b = plot_y + plot_h;
-    for (int g = 1; g <= 3; g++)
-        gfx_rect(sx + 4, plot_y + (plot_h * g) / 4, sw - 8, 1, C_GRID);
-
-    /* 20 crisp spectrum bars (7px wide, 3px gap) + floating white peak-hold caps */
-    int bx0 = sx + 7;
+    /* Open stage: 20 leaning bars standing on a torn double line that rises to
+     * the right, the same edge as the meter ribbons. */
     for (int b = 0; b < SPEC_BANDS; b++) {
-        int bx = bx0 + b * 10;
-        int bh = (spec_cur[b] * (plot_h - 6)) / 100;
+        int bx = 10 + b * 11;
+        int bh = (spec_cur[b] * 80) / 100;
         if (bh < 3)
             bh = 3;
-        int ph = (spec_peak[b] * (plot_h - 4)) / 100;
-        if (ph < bh + 2)
-            ph = bh + 2;
-        if (ph > plot_h - 2)
-            ph = plot_h - 2;
-        /* leaning white bars, accent caps */
-        float tp = (float)(plot_b - bh), cp = (float)(plot_b - ph);
-        gfx_quad((float)bx + 3.0f, tp, (float)bx + 10.0f, tp, (float)bx + 7.0f, (float)plot_b, (float)bx, (float)plot_b, C_FG);
-        gfx_quad((float)bx + 3.0f, cp, (float)bx + 10.0f, cp, (float)bx + 9.5f, cp + 2.0f, (float)bx + 2.5f, cp + 2.0f, C_CYAN);
+        int ph = (spec_peak[b] * 84) / 100;
+        if (ph < bh + 3)
+            ph = bh + 3;
+        float yl = rip_y(bx, SCREEN_W, 141, 0), yr = rip_y(bx + 8, SCREEN_W, 141, 0);
+        gfx_quad((float)bx + 3.0f, yl - (float)bh, (float)bx + 11.0f, yr - (float)bh, (float)bx + 8.0f, yr, (float)bx, yl, C_FG);
+        gfx_quad((float)bx + 3.0f, yl - (float)ph, (float)bx + 11.0f, yr - (float)ph, (float)bx + 10.5f, yr - (float)ph + 2.0f,
+                 (float)bx + 2.5f, yl - (float)ph + 2.0f, C_CYAN);
+    }
+    for (int x = 0; x < SCREEN_W; x += 4) {
+        float ya = rip_y(x, SCREEN_W, 141, 0), yb = rip_y(x + 4, SCREEN_W, 141, 0);
+        lr_stroke((float)x, ya + 2.0f, (float)(x + 4), yb + 2.0f, 2.0f, C_FG);
+        lr_stroke((float)x, ya + 7.0f, (float)(x + 4), yb + 7.0f, 2.4f, C_CYAN);
+    }
+    }
     }
 
-    /* Axis labels under the bands centred on 63, 250, 1k, 4k, 16k Hz. */
-    static const char *const axis[5] = {"63", "250", "1k", "4k", "16k"};
-    for (int a = 0; a < 5; a++)
-        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 10 + 3 - 15, 30, plot_b + 3, 14, axis[a], C_DIM);
+    if (opt_view != VIEW_SPECTRUM) {
+        outline(sx, sy, sw, sh, C_BORDER);
+        /* accent corner bracket, lower left */
+        gfx_rect(sx - 3, sy + sh - 16, 2, 19, C_CYAN);
+        gfx_rect(sx - 3, sy + sh + 1, 17, 2, C_CYAN);
     }
-    }
-
-    outline(sx, sy, sw, sh, C_BORDER);
-    /* accent corner bracket, lower left */
-    gfx_rect(sx - 3, sy + sh - 16, 2, 19, C_CYAN);
-    gfx_rect(sx - 3, sy + sh + 1, 17, 2, C_CYAN);
 
     /* Track title (bold stark white) + surgical P4 gold favourite star ★ */
     char title[LIB_PATH];
     track_title(title, sizeof title);
     int is_fav = cur_path[0] && fav_index(cur_path) >= 0;
-    gfx_quad(17.0f, 164.0f, 214.0f, 164.0f, 207.0f, 186.0f, 10.0f, 186.0f, C_FG);
-    marquee_mid_bold(MQ_NOW, &font_g11, 18, 165, 20, title, C_INK_DARK, 184);
+    gfx_quad(22.0f, 167.0f, 211.0f, 167.0f, 204.0f, 189.0f, 15.0f, 189.0f, C_CYAN);   /* offset accent layer */
+    gfx_quad(17.0f, 164.0f, 206.0f, 164.0f, 199.0f, 186.0f, 10.0f, 186.0f, C_FG);
+    marquee_mid_bold(MQ_NOW, &font_g11, 18, 165, 20, title, C_INK_DARK, 176);
     icon_star(220, 176, is_fav, is_fav ? C_GOLD : C_DIM);
 
     const char *art_s = track_artist();
-    gfx_quad(17.0f, 191.0f, 21.0f, 191.0f, 17.0f, 202.0f, 13.0f, 202.0f, C_CYAN);
-    text_mid(&font_g9, 26, 189, 16, art_s, C_SOFT, 200);
+    gfx_quad(17.0f, 194.0f, 21.0f, 194.0f, 17.0f, 205.0f, 13.0f, 205.0f, C_CYAN);
+    text_mid(&font_g9, 26, 192, 16, art_s, C_SOFT, 200);
     if (cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0)
-        text_mid(&font_g7, 14, 207, 13, cur_tags.album, C_DIM, 212);
+        text_mid(&font_g7, 14, 210, 13, cur_tags.album, C_DIM, 212);
 
     /* Precision royal-blue scrubber + crisp stark-white playhead needle */
     char e[32];
     mmss(e, sizeof e, disp_el);
-    gfx_quad(18.0f, 232.0f, 230.0f, 232.0f, 226.0f, 236.0f, 14.0f, 236.0f, C_TRACK);
+    for (int x = 0; x < 212; x += 4)
+        lr_stroke(14.0f + (float)x, scrub_y(x), 18.0f + (float)x, scrub_y(x + 4), 1.4f, C_MUTED);
     if (disp_len) {
         int fw = (int)(disp_el * 212ULL / disp_len);
         if (fw > 212)
             fw = 212;
         if (fw > 0)
-            gfx_quad(18.0f, 232.0f, (float)(18 + fw), 232.0f, (float)(14 + fw), 236.0f, 14.0f, 236.0f, C_CYAN);
+            for (int x = 0; x < fw; x += 4) {
+                int x1 = x + 4 > fw ? fw : x + 4;
+                lr_stroke(14.0f + (float)x, scrub_y(x), 14.0f + (float)x1, scrub_y(x1), 3.6f, C_CYAN);
+            }
         if (ab_a >= 0 && len > 0) {
             int ax = 14 + (int)((unsigned long long)ab_a * 212ULL / len);
             if (ax > 224) ax = 224;
