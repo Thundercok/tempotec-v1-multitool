@@ -44,9 +44,14 @@ void vis_init(void)
     ready = 1;
 }
 
+static int16_t sring[2][VIS_N];                   /* L and R, same positions as ring */
+static int32_t dec_c[2];
+
 static void clear_locked(void)
 {
     memset(ring, 0, sizeof ring);
+    memset(sring, 0, sizeof sring);
+    dec_c[0] = dec_c[1] = 0;
     wpos = fill = 0;
     dec_n = 0;
     dec_acc = 0;
@@ -87,9 +92,14 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
             }
         }
         dec_acc += l + r;
+        dec_c[0] += l;
+        dec_c[1] += r;
         if (++dec_n == dec) {
             int32_t m = dec_acc / (2 * dec);
             ring[wpos] = (int16_t)m;
+            sring[0][wpos] = (int16_t)(dec_c[0] / dec);
+            sring[1][wpos] = (int16_t)(dec_c[1] / dec);
+            dec_c[0] = dec_c[1] = 0;
             wpos = (wpos + 1) & (VIS_N - 1);
             if (fill < VIS_N)
                 fill++;
@@ -107,6 +117,20 @@ int vis_snapshot(int16_t out[VIS_N], unsigned *rate)
     unsigned first = VIS_N - wpos;
     memcpy(out, ring + wpos, first * sizeof *out);
     memcpy(out + first, ring, wpos * sizeof *out);
+    int n = (int)fill;
+    *rate = ring_rate;
+    pthread_mutex_unlock(&mu);
+    return n;
+}
+
+int vis_scope(int16_t l[VIS_N], int16_t r[VIS_N], unsigned *rate)
+{
+    pthread_mutex_lock(&mu);
+    unsigned first = VIS_N - wpos;
+    memcpy(l, sring[0] + wpos, first * sizeof *l);
+    memcpy(l + first, sring[0], wpos * sizeof *l);
+    memcpy(r, sring[1] + wpos, first * sizeof *r);
+    memcpy(r + first, sring[1], wpos * sizeof *r);
     int n = (int)fill;
     *rate = ring_rate;
     pthread_mutex_unlock(&mu);
