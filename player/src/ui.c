@@ -4913,7 +4913,7 @@ static void open_tile(int t)
     case 26: ui_smart_open(SMART_UNPLAYED); return;
     case 27: ui_smart_open(SMART_TOP_25); return;
     case 28:
-        menu_mode = MODE_GROUP;
+        menu_mode = MODE_HOME;   /* the whole card, not the current folder */
         shuffle_play();
         return;
     case 29: ui_autoeq_open(); return;
