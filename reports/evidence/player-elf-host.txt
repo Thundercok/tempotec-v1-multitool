@@ -1,0 +1,7 @@
+type 2 machine 8 e_flags 0x70001007 O32 NAN legacy arch 0x70000000 PIC CPIC
+abiflags isa 32 rev 2 fp_abi 1 (0 any,1 double hard,2 single,3 soft,5 xx,6 64)
+comment GCC: (GNU) 9.5.0|
+GLIBC_2.0 GLIBC_2.17 GLIBC_2.2 GLIBC_2.3 GLIBC_2.3.2 GLIBC_2.7
+symtab: True debug sections: ['.debug_aranges', '.debug_info', '.debug_abbrev']
+[]
+[]

@@ -1,0 +1,86 @@
+$ adb shell 'ps'
+PID   USER     TIME  COMMAND
+    1 root      0:00 {linuxrc} init
+    2 root      0:00 [kthreadd]
+    3 root      0:00 [ksoftirqd/0]
+    5 root      0:00 [kworker/0:0H]
+    6 root      0:16 [kworker/u2:0]
+    7 root      0:02 [rcu_preempt]
+    8 root      0:00 [rcu_sched]
+    9 root      0:00 [rcu_bh]
+   10 root      0:00 [kdevtmpfs]
+   11 root      0:14 [kworker/u2:1]
+  201 root      0:00 [writeback]
+  203 root      0:00 [crypto]
+  204 root      0:00 [bioset]
+  206 root      0:00 [kblockd]
+  272 root      0:00 [cfg80211]
+  363 root      0:00 [kswapd0]
+  364 root      0:00 [fsnotify_mark]
+  365 root      0:00 [cifsiod]
+  399 root      0:00 [bioset]
+  402 root      0:00 [bioset]
+  406 root      0:00 [bioset]
+  409 root      0:00 [bioset]
+  412 root      0:00 [bioset]
+  415 root      0:00 [bioset]
+  418 root      0:00 [bioset]
+  421 root      0:00 [bioset]
+  455 root      0:00 [bioset]
+  458 root      0:00 [bioset]
+  463 root      0:00 [bioset]
+  466 root      0:00 [bioset]
+  471 root      0:00 [bioset]
+  474 root      0:00 [bioset]
+  479 root      0:00 [bioset]
+  482 root      0:00 [bioset]
+  487 root      0:00 [bioset]
+  490 root      0:00 [bioset]
+  495 root      0:00 [bioset]
+  498 root      0:00 [bioset]
+  503 root      0:00 [bioset]
+  506 root      0:00 [bioset]
+  518 root      0:00 [krfcommd]
+  523 root      0:00 [deferwq]
+  526 root      0:00 [kworker/0:1H]
+  544 root      0:00 /sbin/mdev -df
+  595 root      0:00 [irq/72-axp2101_]
+  617 root      0:03 [axp2101]
+  650 root      0:00 [cwfg_gauge]
+  706 root      0:00 [aic_work]
+  719 root      0:04 [irq/45-md_ingen]
+  723 root      0:00 [irq/44-md_ingen]
+  752 root      0:00 [bioset]
+  754 root      0:00 [mmcqd/1]
+  783 root      0:00 [hyn_wq]
+  796 root      0:00 [irq/100-hyn_ts]
+  834 root      0:04 [dhd_watchdog_th]
+  835 root      0:10 [dhd_dpc]
+  836 root      0:03 [dhd_rxf]
+  851 root      0:00 [aux_workqueue]
+  913 root      0:00 [snd_card]
+  931 root      0:00 [ubi_bgt1d]
+  938 root      0:00 [ubifs_bgt1_0]
+  947 dbus      0:00 dbus-daemon --system
+  968 root      0:19 /usr/bin/sys_server
+  994 root      0:00 {adbserver.sh} /bin/sh /sbin/adbserver.sh 440
+  999 root      0:00 -/bin/sh
+ 1002 root      0:00 adbd
+ 1052 root      0:00 [wl_event_handle]
+ 1054 root      0:00 brcm_patchram_plus --enable_hci --baudrate 3000000 --no2by
+ 1056 root      0:00 wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf -P 
+ 1067 root      0:00 [kworker/u3:0]
+ 1068 root      0:00 [hci0]
+ 1069 root      0:00 [hci0]
+ 1073 root      0:00 [kworker/u3:2]
+ 1084 root      0:00 /usr/libexec/bluetooth/bluetoothd -E -C
+ 1092 root      0:00 bt-agent -c NoInputNoOutput -p /usr/data/pin.conf
+ 1096 root      0:00 /usr/bin/bluealsa -p a2dp-source --a2dp-volume
+ 1217 root      0:00 {hiby_player.sh} /bin/sh /usr/bin/hiby_player.sh
+ 1222 root      1:25 /usr/data/player/bin/player /usr/data/mnt/sd_0
+ 1309 root      0:00 [kworker/u2:2]
+ 1446 root      0:00 [kworker/0:2]
+ 1448 root      0:00 [kworker/0:1]
+ 1451 root      0:00 [kworker/0:0]
+ 1467 root      0:00 ps
+[exit 0]

@@ -1,0 +1,38 @@
+$ adb shell 'cat /proc/meminfo; cat /proc/buddyinfo; cat /proc/swaps'
+MemTotal:          56936 kB
+MemFree:            1504 kB
+MemAvailable:      34948 kB
+Buffers:           12968 kB
+Cached:            20960 kB
+SwapCached:            0 kB
+Active:            21872 kB
+Inactive:          18268 kB
+Active(anon):       6224 kB
+Inactive(anon):       24 kB
+Active(file):      15648 kB
+Inactive(file):    18244 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:                 0 kB
+Writeback:             0 kB
+AnonPages:          6244 kB
+Mapped:             8760 kB
+Shmem:                36 kB
+Slab:               8300 kB
+SReclaimable:       3068 kB
+SUnreclaim:         5232 kB
+KernelStack:         856 kB
+PageTables:          352 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:       28468 kB
+Committed_AS:     123768 kB
+VmallocTotal:    1048372 kB
+VmallocUsed:           0 kB
+VmallocChunk:          0 kB
+Node 0, zone   Normal      0     13      9      3      2      0      0      0      1      0      0      0      0      0      0 
+cat: can't open '/proc/swaps': No such file or directory
+[exit 0]

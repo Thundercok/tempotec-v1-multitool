@@ -1,0 +1,60 @@
+$ adb shell 'ls -la /sys/class; echo UDC; ls /sys/class/udc; echo GADGET; ls /sys/kernel/config/usb_gadget 2>&1; echo PS; ls /sys/class/power_supply; echo FB; cat /sys/class/graphics/fb0/modes /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/bits_per_pixel 2>&1; echo LED; ls /sys/class/leds 2>&1; echo IR; ls /dev | grep -i -E "ir|lirc|rc"'
+total 0
+drwxr-xr-x   44 root     root             0 Dec 18 06:02 .
+dr-xr-xr-x   12 root     root             0 Dec 18 06:02 ..
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 axp
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 backlight
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 bdi
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 block
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 bluetooth
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 dma
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 gpio
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 graphics
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 hidraw
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 i2c-dev
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 ieee80211
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 input
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 jz-spinand-sn
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 lcd
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 leds
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 mem
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 misc
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 mmc_host
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 mtd
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 net
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 phy
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 power_supply
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 pps
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 ptp
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 regulator
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 remoteproc
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 rfkill
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 rtc
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 scsi_device
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 scsi_disk
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 scsi_host
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 sound
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 spi_master
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 switch
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 tty
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 ubi
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 udc
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 usb_gadget
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 usb_role
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 vc
+drwxr-xr-x    2 root     root             0 Dec 18 23:32 vtconsole
+drwxr-xr-x    2 root     root             0 Dec 18 06:02 watchdog
+UDC
+13500000.otg_new
+GADGET
+adb_demo
+PS
+ac           axp_battery  battery      usb
+FB
+U:240x320p-60
+240,640
+16
+LED
+sgm31324-leds
+IR
+[exit 0]

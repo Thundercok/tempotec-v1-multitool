@@ -1,0 +1,21 @@
+$ adb shell 'cat /proc/cpuinfo'
+system type		: XBurst-Based
+machine			: ingenic,x1600_halley6_module_base
+processor		: 0
+cpu model		: Xburst V0.0  FPU V0.0
+BogoMIPS		: 1001.88
+wait instruction	: yes
+microsecond timers	: no
+tlb_entries		: 32
+extra interrupt vector	: yes
+hardware watchpoint	: yes, count: 1, address/irw mask: [0x0fff]
+isa			: mips1 mips2 mips32r2
+ASEs implemented	:
+shadow register sets	: 1
+kscratch registers	: 7
+package			: 0
+core			: 0
+VCED exceptions		: not available
+VCEI exceptions		: not available
+
+[exit 0]

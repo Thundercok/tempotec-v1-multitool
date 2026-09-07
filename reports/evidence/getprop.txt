@@ -1,0 +1,3 @@
+$ adb shell 'which getprop; getprop 2>&1 | head -3'
+/bin/sh: getprop: not found
+[exit 0]
