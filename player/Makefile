@@ -19,7 +19,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/remote.c src/usbplug.c src/ui.c
 
-.PHONY: test test-drivers check device elf-report clean render
+.PHONY: test test-drivers check device elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -108,6 +108,10 @@ test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/
 	./tests/test_drivers_tools
 
 render: tests/render_ui
+
+# tools/bt-dac.sh against stub bluealsa/bluetoothctl/amixer; ~40 s (real sleeps).
+check-bt-dac:
+	sh tests/test_bt_dac.sh
 
 # V1: framebuffer, evdev keys, ALSA output.
 device:
