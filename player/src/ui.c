@@ -9151,6 +9151,38 @@ void ui_draw(void)
  * Unlike the keys, a command means the same thing on every screen, and it
  * neither wakes the screen nor switches it, except `now` and `screen on`. */
 
+/* The cover of `track` to RC_ART_PATH: the embedded picture first (what a
+ * tagger set for this file), else the folder's cover file. 0, or -1 when
+ * there is none or it is larger than RC_ART_MAX. */
+static int remote_write_art(const char *track)
+{
+    unsigned char *data = NULL;
+    unsigned size = 0;
+    int rc = -1;
+    if (tags_cover(track, &data, &size) == 1 && data && size > 0 && size <= RC_ART_MAX) {
+        rc = rc_write_bytes(RC_ART_PATH, data, size);
+        free(data);
+        return rc;
+    }
+    free(data);
+    char file[LIB_PATH];
+    if (!cover_find(track, file, sizeof file))
+        return -1;
+    FILE *f = fopen(file, "rb");
+    if (!f)
+        return -1;
+    struct stat sb;
+    if (fstat(fileno(f), &sb) == 0 && sb.st_size > 0 && (unsigned long long)sb.st_size <= RC_ART_MAX) {
+        size_t n = (size_t)sb.st_size;
+        unsigned char *buf = malloc(n);
+        if (buf && fread(buf, 1, n, f) == n)
+            rc = rc_write_bytes(RC_ART_PATH, buf, n);
+        free(buf);
+    }
+    fclose(f);
+    return rc;
+}
+
 int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
 {
 #define RC_FAIL(msg) do { snprintf(err, ecap, "%s", msg); return -1; } while (0)
@@ -9159,7 +9191,8 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
     if (powering_off)
         RC_FAIL("powering off");
     int playback = c->verb == RC_TOGGLE || c->verb == RC_PLAY || c->verb == RC_PAUSE ||
-                   c->verb == RC_NEXT || c->verb == RC_PREV;
+                   c->verb == RC_NEXT || c->verb == RC_PREV || c->verb == RC_SEEK ||
+                   c->verb == RC_ART;
     if (playback && usb_state != USB_OFF)
         RC_FAIL("card is on USB");
     if (playback && uac2_active())
@@ -9257,6 +9290,24 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
         if (!cur_path[0])
             RC_FAIL("nothing loaded");
         break;
+    case RC_SEEK: {
+        if (!cur_path[0] || engine_state() == ENG_STOPPED)
+            RC_FAIL("nothing playing");
+        unsigned long long to = (unsigned long long)c->arg * 1000ull, len = engine_length_ms();
+        if (len && to + 1000 >= len)
+            to = len > 1000 ? len - 1000 : 0;
+        engine_seek(to);
+        if (engine_state() == ENG_PAUSED)
+            save_position();
+        dirty = 1;
+        break;
+    }
+    case RC_ART:
+        if (!cur_path[0])
+            RC_FAIL("nothing loaded");
+        if (remote_write_art(cur_path) != 0)
+            RC_FAIL("no cover");
+        break;
     case RC_STATUS:
         break;
     default:
@@ -9287,6 +9338,20 @@ void ui_remote_state(rc_state_t *s)
     s->rg = opt_rg;
     s->screen = screen_on;
     s->usb = usb_state != USB_OFF ? "storage" : uac2_active() ? "dac" : "off";
+    if (cur_path[0] && es != ENG_STOPPED) {
+        unsigned long long el = engine_elapsed_ms(), len = engine_length_ms();
+        s->pos_ms = el > 0x7fffffffull ? 0x7fffffff : (int)el;
+        s->len_ms = len > 0x7fffffffull ? 0x7fffffff : (int)len;
+        s->rate = (int)engine_rate();
+    }
+    if (cur_path[0]) {
+        snprintf(s->title, sizeof s->title, "%s", cur_tags.title);
+        snprintf(s->artist, sizeof s->artist, "%s", cur_tags.artist);
+        snprintf(s->album, sizeof s->album, "%s", cur_tags.album);
+        snprintf(s->codec, sizeof s->codec, "%s", cur_codec);
+    }
+    s->cue = cue_playing ? 1 : 0;
+    s->qn = nq;
     s->eq_count = ui_autoeq_count();
     s->eq_listed = 0;
     for (int i = 0; i < s->eq_count && i < RC_EQ_LIST_MAX; i++) {

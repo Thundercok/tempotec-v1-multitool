@@ -164,6 +164,14 @@ int main(void)
     parse_ok("screen toggle", RC_SCREEN_TOGGLE, 0, "");
     parse_ok("now", RC_SHOW_NOW, 0, "");
     parse_ok("status #999999999999", RC_STATUS, 0, "999999999999");
+    parse_ok("seek 0", RC_SEEK, 0, "");
+    parse_ok("seek 9999 #5", RC_SEEK, 9999, "5");
+    parse_ok("art", RC_ART, 0, "");
+    parse_bad("seek", "");
+    parse_bad("seek 10000", "");
+    parse_bad("seek -3", "");
+    parse_bad("seek 1:30 #8", "8");
+    parse_bad("art now", "");
     parse_bad("", "");
     parse_bad("   ", "");
     parse_bad("jump", "");
@@ -219,6 +227,21 @@ int main(void)
     check(strstr(text, "eq.count=40\n") && strstr(text, "eq.31=P31\n") && !strstr(text, "eq.32="),
           "eq list clamped to RC_EQ_LIST_MAX");
     check(strstr(text, "usb=off\n") != NULL, "usb defaults to off");
+    st.pos_ms = 61234;
+    st.len_ms = 245000;
+    st.rate = 96000;
+    snprintf(st.title, sizeof st.title, "Ti\xe1\xba\xbfng = Bi\x1f" "c");   /* '=' kept, control byte not */
+    snprintf(st.artist, sizeof st.artist, "S\xc6\xa1n T\xc3\xb9ng");
+    snprintf(st.codec, sizeof st.codec, "FLAC");
+    st.cue = 1;
+    st.qn = 3;
+    n = rc_format_state(&st, text, sizeof text);
+    check(n > 0 && strstr(text, "pos_ms=61234\nlen_ms=245000\nrate=96000\n") != NULL,
+          "position, length and rate in the state");
+    check(strstr(text, "title=Ti\xe1\xba\xbfng = Bi?c\n") && strstr(text, "artist=S\xc6\xa1n T\xc3\xb9ng\n") &&
+              strstr(text, "album=\n"),
+          "tags: UTF-8 and '=' kept, control bytes become '?', empty album listed");
+    check(strstr(text, "codec=FLAC\ncue=1\nqn=3\n") != NULL, "codec, cue and queue length in the state");
     char tiny[32];
     check(rc_format_state(&st, tiny, sizeof tiny) == -1, "format reports a buffer too small");
 

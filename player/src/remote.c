@@ -118,7 +118,7 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
     static const struct { const char *name; rc_verb_t v; } bare[] = {
         {"toggle", RC_TOGGLE}, {"play", RC_PLAY}, {"pause", RC_PAUSE},
         {"next", RC_NEXT},     {"prev", RC_PREV}, {"now", RC_SHOW_NOW},
-        {"status", RC_STATUS},
+        {"status", RC_STATUS}, {"art", RC_ART},
     };
     for (size_t i = 0; i < sizeof bare / sizeof bare[0]; i++) {
         if (strcmp(verb, bare[i].name) == 0) {
@@ -133,7 +133,7 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
     if (!a) {
         set_err(err, ecap, strcmp(verb, "vol") == 0 || strcmp(verb, "eq") == 0 ||
                                    strcmp(verb, "xf") == 0 || strcmp(verb, "rg") == 0 ||
-                                   strcmp(verb, "screen") == 0
+                                   strcmp(verb, "screen") == 0 || strcmp(verb, "seek") == 0
                                ? "missing argument"
                                : "unknown command");
         return -1;
@@ -194,6 +194,14 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
             }
         }
         set_err(err, ecap, "rg wants off, track or album");
+        return -1;
+    }
+    if (strcmp(verb, "seek") == 0) {
+        if (parse_num(a, &out->arg) == 0) {
+            out->verb = RC_SEEK;
+            return 0;
+        }
+        set_err(err, ecap, "seek wants seconds (0..9999)");
         return -1;
     }
     if (strcmp(verb, "screen") == 0) {
@@ -286,6 +294,11 @@ int rc_format_state(const rc_state_t *s, char *out, size_t cap)
         put(out, cap, &at, "eq_name", s->eq_name) || put_int(out, cap, &at, "xf", s->xf) ||
         put_int(out, cap, &at, "rg", s->rg) || put_int(out, cap, &at, "screen", s->screen) ||
         put(out, cap, &at, "usb", s->usb ? s->usb : "off") ||
+        put_int(out, cap, &at, "pos_ms", s->pos_ms) || put_int(out, cap, &at, "len_ms", s->len_ms) ||
+        put_int(out, cap, &at, "rate", s->rate) || put(out, cap, &at, "title", s->title) ||
+        put(out, cap, &at, "artist", s->artist) || put(out, cap, &at, "album", s->album) ||
+        put(out, cap, &at, "codec", s->codec) || put_int(out, cap, &at, "cue", s->cue) ||
+        put_int(out, cap, &at, "qn", s->qn) ||
         put_int(out, cap, &at, "eq.count", s->eq_count))
         return -1;
     int listed = s->eq_listed < 0 ? 0 : s->eq_listed > RC_EQ_LIST_MAX ? RC_EQ_LIST_MAX : s->eq_listed;
@@ -342,15 +355,21 @@ int rc_server_poll(int fd, rc_reader_t *r, rc_line_fn fn, void *ctx)
 
 int rc_write_state(const char *path, const char *text)
 {
+    return rc_write_bytes(path, text, strlen(text));
+}
+
+int rc_write_bytes(const char *path, const void *data, size_t n)
+{
+    const char *bytes = data;
     char tmp[512];
     if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
         return -1;
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         return -1;
-    size_t n = strlen(text), done = 0;
+    size_t done = 0;
     while (done < n) {
-        ssize_t k = write(fd, text + done, n - done);
+        ssize_t k = write(fd, bytes + done, n - done);
         if (k < 0 && errno == EINTR)
             continue;
         if (k <= 0) {
