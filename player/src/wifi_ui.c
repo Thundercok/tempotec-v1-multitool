@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "font_data.h"
@@ -26,7 +27,7 @@
 #define WIFI_IFACE "wlan0"
 #define WIFI_CTRL_SOCK "/var/run/wpa_supplicant/" WIFI_IFACE
 #define WIFI_PAGE 5          /* list rows per screen */
-#define WIFI_MAX_APS 16
+#define WIFI_MAX_APS 32
 #define WIFI_SSID_MAX 33
 #define WIFI_PASS_MAX 63
 #define WIFI_PASS_MIN 8
@@ -45,14 +46,36 @@ static const char k_chars[] =
 #define TOK_OK (N_CHARS + 1)
 #define N_TOK (N_CHARS + 2)
 
-typedef enum { WS_LIST = 0, WS_PASS, WS_JOIN } wifi_scr_t;
+typedef enum { WS_LIST = 0, WS_PASS, WS_JOIN, WS_DETAIL } wifi_scr_t;
 
-typedef struct { char ssid[WIFI_SSID_MAX]; char bssid[18]; int freq; int rssi; char sec[8]; } wifi_ap_t;
+typedef struct {
+    char ssid[WIFI_SSID_MAX];
+    char bssid[18];
+    int freq;
+    int rssi;
+    char sec[8];
+    char flags[64];
+} wifi_ap_t;
+
+typedef struct {
+    int loaded;
+    int beacon_int;
+    int age;
+    int snr;
+    int has_noise;
+    int noise;
+    int est_mbps;
+    char caps[24];
+    char tsf[24];
+    char flags[96];
+} wifi_bss_t;
 
 static wifi_scr_t s_scr = WS_LIST;
 static wifi_ap_t s_aps[WIFI_MAX_APS];
 static int s_nap = 0;
 static int s_cur = 0;               /* 0..s_nap; s_nap is the "Scan again" row */
+static int s_detail = 0;
+static wifi_bss_t s_bss;
 static int s_scanning = 0;
 static int s_scan_pending = 0;      /* set on scan start; due time comes from the next tick */
 static long s_scan_due = 0;
@@ -60,6 +83,11 @@ static int s_scans = 0;
 static long s_last_tick = 0;
 static char s_msg[64] = "";
 static char s_link[WIFI_SSID_MAX] = "";   /* joined network, "" if none */
+static char s_user_creds_path[128] = "/usr/data/player/wifi.txt";
+static char s_creds_path[128] = "/usr/data/mnt/sd_0/wifi.txt";
+static int s_auto_join = 0;
+static int s_bg_active = 0;
+static int s_bg_joining = 0;
 
 /* Password entry and join */
 static char s_target[WIFI_SSID_MAX];
@@ -139,9 +167,76 @@ static int sec_known(const char *sec)
     return strcmp(sec, "WEP") != 0;
 }
 
+static const char *wifi_ap_label(const wifi_ap_t *ap)
+{
+    return ap->ssid[0] ? ap->ssid : "<hidden>";
+}
+
+static int wifi_freq_ch(int freq)
+{
+    if (freq >= 5000)
+        return (freq - 5000) / 5;
+    if (freq >= 2412)
+        return (freq - 2407) / 5;
+    return 0;
+}
+
+static void wifi_flags_summary(const char *flags, char *out, size_t size)
+{
+    static const char *const k_toks[] = {
+        "SAE", "PSK", "EAP", "CCMP", "TKIP", "MFP", "PMF", "WPS", "IBSS"
+    };
+    size_t pos = 0;
+    out[0] = '\0';
+    for (unsigned i = 0; i < sizeof k_toks / sizeof k_toks[0]; i++) {
+        if (!strstr(flags, k_toks[i]))
+            continue;
+        int n = snprintf(out + pos, size - pos, "%s%s", pos ? " · " : "", k_toks[i]);
+        if (n < 0 || pos + (size_t)n >= size)
+            break;
+        pos += (size_t)n;
+    }
+}
+
 /* ---- wpa_cli (device only; host builds stub the radio out) ---- */
 
 #ifdef PLAYER_DEVICE
+static const char *wifi_security(const char *flags)
+{
+    if (strstr(flags, "SAE")) return "WPA3";
+    if (strstr(flags, "WPA2")) return "WPA2";
+    if (strstr(flags, "WPA")) return "WPA";
+    if (strstr(flags, "WEP")) return "WEP";
+    return "OPEN";
+}
+
+/* Insert one scan line into s_aps: one row per BSSID (so multi-AP and hidden
+ * networks stay visible), strongest RSSI first. */
+static void wifi_add_ap(const char *ssid, const char *bssid, int freq, int rssi, const char *flags)
+{
+    int at = -1;
+    for (int i = 0; i < s_nap; i++)
+        if (strcmp(s_aps[i].bssid, bssid) == 0) { at = i; break; }
+    if (at < 0) {
+        if (s_nap >= WIFI_MAX_APS)
+            return;
+        at = s_nap++;
+    } else if (s_aps[at].rssi >= rssi) {
+        return;
+    }
+    wifi_ap_t *ap = &s_aps[at];
+    snprintf(ap->ssid, sizeof ap->ssid, "%.32s", ssid);
+    snprintf(ap->bssid, sizeof ap->bssid, "%.17s", bssid);
+    ap->freq = freq;
+    ap->rssi = rssi;
+    snprintf(ap->sec, sizeof ap->sec, "%.7s", wifi_security(flags));
+    snprintf(ap->flags, sizeof ap->flags, "%.63s", flags);
+    for (int i = at; i > 0 && s_aps[i].rssi > s_aps[i - 1].rssi; i--) {
+        wifi_ap_t t = s_aps[i];
+        s_aps[i] = s_aps[i - 1];
+        s_aps[i - 1] = t;
+    }
+}
 /* Runs `wpa_cli -i wlan0 <args>`. The reply goes to out (may be NULL).
  * Returns 0 if wpa_cli ran, -1 if not. Reply text decides success. */
 static int wpa_cli_run(const char *args, char *out, size_t outsz)
@@ -187,42 +282,6 @@ static void wifi_ensure_up(void)
     }
 }
 
-static const char *wifi_security(const char *flags)
-{
-    if (strstr(flags, "SAE")) return "WPA3";
-    if (strstr(flags, "WPA2")) return "WPA2";
-    if (strstr(flags, "WPA")) return "WPA";
-    if (strstr(flags, "WEP")) return "WEP";
-    return "OPEN";
-}
-
-/* Insert one scan line into s_aps: one row per SSID, strongest kept,
- * list sorted strongest first. */
-static void wifi_add_ap(const char *ssid, const char *bssid, int freq, int rssi, const char *sec)
-{
-    int at = -1;
-    for (int i = 0; i < s_nap; i++)
-        if (strcmp(s_aps[i].ssid, ssid) == 0) { at = i; break; }
-    if (at < 0) {
-        if (s_nap >= WIFI_MAX_APS)
-            return;
-        at = s_nap++;
-    } else if (s_aps[at].rssi >= rssi) {
-        return;
-    }
-    wifi_ap_t *ap = &s_aps[at];
-    snprintf(ap->ssid, sizeof ap->ssid, "%s", ssid);
-    snprintf(ap->bssid, sizeof ap->bssid, "%s", bssid);
-    ap->freq = freq;
-    ap->rssi = rssi;
-    snprintf(ap->sec, sizeof ap->sec, "%s", sec);
-    for (int i = at; i > 0 && s_aps[i].rssi > s_aps[i - 1].rssi; i--) {
-        wifi_ap_t t = s_aps[i];
-        s_aps[i] = s_aps[i - 1];
-        s_aps[i - 1] = t;
-    }
-}
-
 /* Read `wpa_cli scan_results`: bssid, freq, signal, flags, ssid (tab-separated). */
 static void wifi_read_results(void)
 {
@@ -252,8 +311,51 @@ static void wifi_read_results(void)
                 p = tab + 1;
                 f[nf++] = p;
             }
-            if (nf == 5 && f[4][0])
-                wifi_add_ap(f[4], f[0], atoi(f[1]), atoi(f[2]), wifi_security(f[3]));
+            if (nf == 5 && f[0][0])
+                wifi_add_ap(f[4], f[0], atoi(f[1]), atoi(f[2]), f[3]);
+        }
+        if (!nl)
+            break;
+        line = nl + 1;
+    }
+}
+
+static void wifi_read_bss(const char *bssid)
+{
+    char args[48];
+    static char res[2048];
+    memset(&s_bss, 0, sizeof s_bss);
+    snprintf(args, sizeof args, "bss %.17s", bssid);
+    if (wpa_cli_run(args, res, sizeof res) != 0 || !res[0])
+        return;
+    s_bss.loaded = 1;
+    char *line = res;
+    while (*line) {
+        char *nl = strchr(line, '\n');
+        if (nl)
+            *nl = '\0';
+        char *eq = strchr(line, '=');
+        if (eq) {
+            *eq = '\0';
+            const char *k = line;
+            const char *v = eq + 1;
+            if (strcmp(k, "beacon_int") == 0)
+                s_bss.beacon_int = atoi(v);
+            else if (strcmp(k, "age") == 0)
+                s_bss.age = atoi(v);
+            else if (strcmp(k, "snr") == 0)
+                s_bss.snr = atoi(v);
+            else if (strcmp(k, "noise") == 0) {
+                s_bss.noise = atoi(v);
+                s_bss.has_noise = 1;
+            } else if (strcmp(k, "est_throughput") == 0)
+                s_bss.est_mbps = atoi(v) / 1000;
+            else if (strcmp(k, "capabilities") == 0)
+                snprintf(s_bss.caps, sizeof s_bss.caps, "%.23s", v);
+            else if (strcmp(k, "tsf") == 0)
+                snprintf(s_bss.tsf, sizeof s_bss.tsf, "%.23s", v);
+            else if (strcmp(k, "flags") == 0)
+                snprintf(s_bss.flags, sizeof s_bss.flags, "%.95s", v);
         }
         if (!nl)
             break;
@@ -357,6 +459,7 @@ static void wifi_join_undo(void)
 }
 #else
 /* Host builds: no radio. */
+static int s_test_join_ok = 0;
 static void wifi_ensure_up(void) {}
 static void wifi_start_scan(void)
 {
@@ -368,13 +471,169 @@ static void wifi_read_results(void)
 {
     s_cur = 0;
 }
-static int wifi_link_up(void) { return 0; }
+static int wifi_link_up(void) { return s_test_join_ok; }
 static void wifi_read_link(void) { s_link[0] = '\0'; }
-static int wifi_join_start(void) { return -1; }
+static int wifi_join_start(void) { return s_test_join_ok ? 0 : -1; }
 static void wifi_join_undo(void) {}
+static void wifi_read_bss(const char *bssid)
+{
+    (void)bssid;
+    memset(&s_bss, 0, sizeof s_bss);
+    s_bss.loaded = 1;
+    s_bss.beacon_int = 100;
+    s_bss.age = 1;
+    snprintf(s_bss.caps, sizeof s_bss.caps, "0x0431");
+    if (s_detail >= 0 && s_detail < s_nap)
+        snprintf(s_bss.flags, sizeof s_bss.flags, "%.95s", s_aps[s_detail].flags);
+}
 #endif
 
 /* ---- screens ---- */
+
+void wifi_set_creds_path(const char *path)
+{
+    snprintf(s_creds_path, sizeof s_creds_path, "%s",
+             (path && path[0]) ? path : "/usr/data/mnt/sd_0/wifi.txt");
+}
+
+void wifi_set_user_creds_path(const char *path)
+{
+    snprintf(s_user_creds_path, sizeof s_user_creds_path, "%s",
+             (path && path[0]) ? path : "/usr/data/player/wifi.txt");
+}
+
+static int wifi_creds_safe(const char *pass)
+{
+    for (const unsigned char *p = (const unsigned char *)pass; *p; p++) {
+        if (*p < 0x20 || *p > 0x7e || strchr("'\"\\$`", *p) != NULL)
+            return 0;
+    }
+    return 1;
+}
+
+/* Look up SSID=password in one file. Returns 0 if found and valid, -1 if not. */
+static int wifi_creds_lookup_file(const char *path, const char *ssid,
+                                  char *pass, size_t pass_sz)
+{
+    if (!path || !path[0] || !ssid || !ssid[0])
+        return -1;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    char line[256];
+    int found = -1;
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'))
+            line[--n] = '\0';
+        char *p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p || *p == '#')
+            continue;
+        char *eq = strchr(p, '=');
+        if (!eq)
+            continue;
+        *eq = '\0';
+        const char *pw = eq + 1;
+        if (strcmp(p, ssid) != 0)
+            continue;
+        if (strlen(pw) >= pass_sz || !wifi_creds_safe(pw))
+            continue;
+        snprintf(pass, pass_sz, "%s", pw);
+        found = 0;
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+/* Check /usr/data/player/wifi.txt first, then fall back to microSD wifi.txt. */
+static int wifi_creds_lookup(const char *ssid, char *pass, size_t pass_sz)
+{
+    if (wifi_creds_lookup_file(s_user_creds_path, ssid, pass, pass_sz) == 0)
+        return 0;
+    return wifi_creds_lookup_file(s_creds_path, ssid, pass, pass_sz);
+}
+
+/* Save or update SSID=password in s_user_creds_path atomically. */
+static int wifi_creds_save(const char *ssid, const char *pass)
+{
+    if (!ssid || !ssid[0] || !pass || !s_user_creds_path[0])
+        return -1;
+    if (strchr(ssid, '=') || strchr(ssid, '\n') || strchr(ssid, '\r'))
+        return -1;
+    if (!wifi_creds_safe(pass))
+        return -1;
+
+    char dir[128];
+    snprintf(dir, sizeof dir, "%s", s_user_creds_path);
+    char *slash = strrchr(dir, '/');
+    if (slash && slash != dir) {
+        *slash = '\0';
+        mkdir(dir, 0755);
+    }
+
+    char tmp[144];
+    snprintf(tmp, sizeof tmp, "%s.tmp", s_user_creds_path);
+    FILE *out = fopen(tmp, "w");
+    if (!out)
+        return -1;
+
+    int ok = 1;
+    FILE *in = fopen(s_user_creds_path, "r");
+    if (in) {
+        char line[256];
+        while (fgets(line, sizeof line, in)) {
+            char copy[256];
+            snprintf(copy, sizeof copy, "%s", line);
+            size_t n = strlen(copy);
+            while (n > 0 && (copy[n - 1] == '\n' || copy[n - 1] == '\r'))
+                copy[--n] = '\0';
+            char *p = copy;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            char *eq = (*p && *p != '#') ? strchr(p, '=') : NULL;
+            if (eq) {
+                *eq = '\0';
+                if (strcmp(p, ssid) == 0)
+                    continue;
+            }
+            if (fputs(line, out) < 0) {
+                ok = 0;
+                break;
+            }
+            size_t len = strlen(line);
+            if (len == 0 || line[len - 1] != '\n') {
+                if (fputc('\n', out) == EOF) {
+                    ok = 0;
+                    break;
+                }
+            }
+        }
+        fclose(in);
+    }
+
+    if (ok && fprintf(out, "%s=%s\n", ssid, pass) < 0)
+        ok = 0;
+    if (fclose(out) != 0)
+        ok = 0;
+    if (!ok || rename(tmp, s_user_creds_path) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static void detail_open(int idx)
+{
+    if (idx < 0 || idx >= s_nap)
+        return;
+    s_detail = idx;
+    s_scr = WS_DETAIL;
+    set_msg("");
+    wifi_read_bss(s_aps[idx].bssid);
+}
 
 static void join_begin(void)
 {
@@ -387,6 +646,12 @@ static void join_begin(void)
     set_msg("");
 }
 
+static int wifi_has_creds(void)
+{
+    return (s_user_creds_path[0] && access(s_user_creds_path, R_OK) == 0) ||
+           (s_creds_path[0] && access(s_creds_path, R_OK) == 0);
+}
+
 /* Try the join now. On success the screen waits for the link. */
 static void join_go(void)
 {
@@ -396,23 +661,33 @@ static void join_go(void)
         snprintf(m, sizeof m, "Could not join %s", s_target);
         set_msg(m);
         s_scr = WS_LIST;
+        s_bg_active = 0;
+        s_bg_joining = 0;
         return;
     }
     s_join_pending = 1;
-    s_scr = WS_JOIN;
+    if (s_bg_active)
+        s_bg_joining = 1;
+    else
+        s_scr = WS_JOIN;
     set_msg("");
 }
 
 static void join_finish(int ok)
 {
+    int was_bg = s_bg_active;
+    s_bg_active = 0;
+    s_bg_joining = 0;
     if (ok) {
+        wifi_creds_save(s_target, is_open(s_target_sec) ? "" : s_pass);
         snprintf(s_link, sizeof s_link, "%s", s_target);
         char m[64];
         snprintf(m, sizeof m, "Joined %s", s_target);
         set_msg(m);
         s_net_id = -1;
         s_scr = WS_LIST;
-        wifi_start_scan();
+        if (!was_bg)
+            wifi_start_scan();
     } else {
         wifi_join_undo();
         char m[64];
@@ -422,12 +697,75 @@ static void join_finish(int ok)
     }
 }
 
+static void join_with_creds(int idx, const char *pass)
+{
+    s_cur = idx;
+    snprintf(s_target, sizeof s_target, "%s", s_aps[idx].ssid);
+    snprintf(s_target_sec, sizeof s_target_sec, "%s", s_aps[idx].sec);
+    snprintf(s_pass, sizeof s_pass, "%s", pass);
+    s_pass_len = (int)strlen(s_pass);
+    join_go();
+}
+
+static void wifi_try_auto_join(void)
+{
+    if (!s_auto_join || s_link[0] || s_scr != WS_LIST)
+        return;
+    s_auto_join = 0;
+    for (int i = 0; i < s_nap; i++) {
+        if (!s_aps[i].ssid[0] || !sec_known(s_aps[i].sec))
+            continue;
+        char pass[WIFI_PASS_MAX + 1];
+        if (wifi_creds_lookup(s_aps[i].ssid, pass, sizeof pass) != 0)
+            continue;
+        if (!is_open(s_aps[i].sec) && strlen(pass) < WIFI_PASS_MIN)
+            continue;
+        join_with_creds(i, pass);
+        return;
+    }
+    s_bg_active = 0;
+    s_bg_joining = 0;
+}
+
+void wifi_init(void)
+{
+    if (!wifi_has_creds())
+        return;
+    wifi_ensure_up();
+    wifi_read_link();
+    if (s_link[0])
+        return;
+    s_scr = WS_LIST;
+    s_nap = 0;
+    s_cur = 0;
+    s_auto_join = 1;
+    s_bg_active = 1;
+    s_bg_joining = 0;
+    wifi_start_scan();
+}
+
+int wifi_bg_active(void)
+{
+    return s_bg_active;
+}
+
 void wifi_open(void)
 {
+    if (s_bg_joining) {
+        s_bg_active = 0;
+        s_bg_joining = 0;
+        s_scr = WS_JOIN;
+        return;
+    }
+    s_bg_active = 0;
+    s_bg_joining = 0;
     s_scr = WS_LIST;
+    s_nap = 0;
+    s_cur = 0;
     set_msg("");
     wifi_ensure_up();
     wifi_read_link();
+    s_auto_join = (s_link[0] == '\0');
     wifi_start_scan();
 }
 
@@ -449,21 +787,43 @@ int wifi_action(action_t a)
             s_cur = (s_cur + 1) % total;
         } else if (a == ACT_PREV) {
             s_cur = (s_cur + total - 1) % total;
+        } else if (a == ACT_PLAY_HOLD) {
+            if (s_cur < s_nap)
+                detail_open(s_cur);
         } else if (a == ACT_PLAYPAUSE) {
             if (s_cur == s_nap) {
                 if (!s_scanning) wifi_start_scan();
+            } else if (!s_aps[s_cur].ssid[0]) {
+                detail_open(s_cur);
             } else if (!sec_known(s_aps[s_cur].sec)) {
                 set_msg("WEP networks are not supported");
-            } else if (strcmp(s_aps[s_cur].ssid, s_link) == 0) {
+            } else if (s_link[0] && strcmp(s_aps[s_cur].ssid, s_link) == 0) {
                 set_msg("Already joined");
             } else if (is_open(s_aps[s_cur].sec)) {
                 join_begin();
                 join_go();
+            } else if (wifi_creds_lookup(s_aps[s_cur].ssid, s_pass, sizeof s_pass) == 0 &&
+                       strlen(s_pass) >= WIFI_PASS_MIN) {
+                join_with_creds(s_cur, s_pass);
             } else {
                 join_begin();
             }
         } else if (a == ACT_BACK) {
             return 1;
+        }
+        return 0;
+    }
+
+    if (s_scr == WS_DETAIL) {
+        if (a == ACT_NEXT && s_nap > 0) {
+            detail_open((s_detail + 1) % s_nap);
+        } else if (a == ACT_PREV && s_nap > 0) {
+            detail_open((s_detail + s_nap - 1) % s_nap);
+        } else if (a == ACT_PLAYPAUSE) {
+            detail_open(s_detail);
+        } else if (a == ACT_BACK || a == ACT_PLAY_HOLD) {
+            s_cur = s_detail;
+            s_scr = WS_LIST;
         }
         return 0;
     }
@@ -515,10 +875,11 @@ int wifi_tick(long now_ms)
     if (s_scanning && now_ms >= s_scan_due) {
         s_scanning = 0;
         wifi_read_results();
+        wifi_try_auto_join();
         return 1;
     }
 
-    if (s_scr == WS_JOIN) {
+    if (s_scr == WS_JOIN || s_bg_joining) {
         if (s_join_pending) {
             s_join_pending = 0;
             s_join_due = now_ms + WIFI_JOIN_MS;
@@ -537,7 +898,7 @@ int wifi_tick(long now_ms)
 
 int wifi_wait_ms(void)
 {
-    if (s_scr == WS_JOIN)
+    if (s_scr == WS_JOIN || s_bg_joining)
         return 300;
     return s_scanning ? 90 : 250;
 }
@@ -550,9 +911,10 @@ void wifi_link_label(char *out, unsigned size)
 const char *wifi_screen_name(void)
 {
     switch (s_scr) {
-    case WS_PASS: return "wifi:pass";
-    case WS_JOIN: return "wifi:connect";
-    default:      return "wifi";
+    case WS_PASS:   return "wifi:pass";
+    case WS_JOIN:   return "wifi:connect";
+    case WS_DETAIL: return "wifi:detail";
+    default:        return "wifi";
     }
 }
 
@@ -564,9 +926,10 @@ const char *wifi_cursor_name(void)
         tok_label(s_tok, t, sizeof t);
         return t;
     }
-    case WS_JOIN: return s_target;
+    case WS_JOIN:   return s_target;
+    case WS_DETAIL: return (s_detail >= 0 && s_detail < s_nap) ? wifi_ap_label(&s_aps[s_detail]) : "";
     default:
-        return s_cur == s_nap ? "Scan again" : s_aps[s_cur].ssid;
+        return s_cur == s_nap ? "Scan again" : wifi_ap_label(&s_aps[s_cur]);
     }
 }
 
@@ -574,12 +937,23 @@ void wifi_test_add_ap(const char *ssid, const char *sec, int rssi)
 {
     if (s_nap >= WIFI_MAX_APS)
         return;
-    wifi_ap_t *ap = &s_aps[s_nap++];
-    snprintf(ap->ssid, sizeof ap->ssid, "%s", ssid);
-    snprintf(ap->bssid, sizeof ap->bssid, "00:00:00:00:00:00");
+    int idx = s_nap++;
+    wifi_ap_t *ap = &s_aps[idx];
+    snprintf(ap->ssid, sizeof ap->ssid, "%.32s", ssid);
+    snprintf(ap->bssid, sizeof ap->bssid, "00:11:22:33:44:%02x", idx & 0xff);
     ap->freq = 2412;
     ap->rssi = rssi;
-    snprintf(ap->sec, sizeof ap->sec, "%s", sec);
+    snprintf(ap->sec, sizeof ap->sec, "%.7s", sec);
+    snprintf(ap->flags, sizeof ap->flags, "%.63s", sec);
+}
+
+void wifi_test_set_join_ok(int ok)
+{
+#ifndef PLAYER_DEVICE
+    s_test_join_ok = ok;
+#else
+    (void)ok;
+#endif
 }
 
 static void draw_list(void)
@@ -619,17 +993,19 @@ static void draw_list(void)
                 text_mid(&font_g11, 18, y + 2, 32, "Scan again", C_SOFT, 190);
             continue;
         }
-        int joined = strcmp(s_aps[i].ssid, s_link) == 0;
+        int joined = s_aps[i].ssid[0] && s_link[0] && strcmp(s_aps[i].ssid, s_link) == 0;
+        const char *label = wifi_ap_label(&s_aps[i]);
         if (sel)
-            text_mid_bold(&font_g11, 18, y + 4, 15, s_aps[i].ssid, C_FG, 118);
+            text_mid_bold(&font_g11, 18, y + 4, 15, label, C_FG, 118);
         else
-            text_mid(&font_g11, 18, y + 4, 15, s_aps[i].ssid, joined ? C_CYAN : C_SOFT, 122);
+            text_mid(&font_g11, 18, y + 4, 15, label, joined ? C_CYAN : C_SOFT, 122);
 
         char info[48];
+        int ch = wifi_freq_ch(s_aps[i].freq);
         if (joined)
-            snprintf(info, sizeof info, "JOINED · %s", s_aps[i].sec);
+            snprintf(info, sizeof info, "JOINED · CH %d · %s", ch, s_aps[i].sec);
         else
-            snprintf(info, sizeof info, "%s", s_aps[i].sec);
+            snprintf(info, sizeof info, "CH %d · %s", ch, s_aps[i].sec);
         uint32_t info_c = sel ? (joined ? C_GOLD : C_SOFT) : (joined ? C_CYAN : C_DIM);
         text_mid(&font_g7, 18, y + 20, 12, info, info_c, 118);
 
@@ -647,12 +1023,13 @@ static void draw_list(void)
     gfx_rect(14, 224, 34, 2, C_BLUE);
     gfx_rect(48, 224, 10, 2, C_CYAN);
     if (s_cur < s_nap) {
-        char b1[64], b2[64];
+        char b1[64], b2[80], sum[40];
+        wifi_flags_summary(s_aps[s_cur].flags, sum, sizeof sum);
         snprintf(b1, sizeof b1, "BSSID %s", s_aps[s_cur].bssid);
-        snprintf(b2, sizeof b2, "CH %d · %d APs · Scans %d",
-                 s_aps[s_cur].freq >= 5000 ? (s_aps[s_cur].freq - 5000) / 5
-                                           : (s_aps[s_cur].freq - 2407) / 5,
-                 s_nap, s_scans);
+        snprintf(b2, sizeof b2, "CH %d · %s · %d APs",
+                 wifi_freq_ch(s_aps[s_cur].freq),
+                 sum[0] ? sum : s_aps[s_cur].sec,
+                 s_nap);
         text_mid(&font_g9, 22, 230, 16, b1, C_FG, 196);
         text_mid(&font_g7, 22, 248, 14, b2, C_MUTED, 196);
     }
@@ -662,7 +1039,7 @@ static void draw_list(void)
         text_mid(&font_g7, 22, 266, 14, s_link[0] ? s_link : "Not joined",
                  s_link[0] ? C_CYAN : C_DIM, 196);
 
-    draw_footer_hint(s_cur == s_nap ? "PLAY: SCAN" : "PREV / NEXT · PLAY: JOIN", "BACK");
+    draw_footer_hint(s_cur == s_nap ? "PLAY: SCAN" : "PLAY: JOIN · HOLD: DETAIL", "BACK");
 }
 
 static void draw_pass(void)
@@ -739,12 +1116,81 @@ static void draw_join(void)
     draw_footer_hint("", "BACK: CANCEL");
 }
 
+static void draw_detail(void)
+{
+    if (s_detail < 0 || s_detail >= s_nap) {
+        s_scr = WS_LIST;
+        draw_list();
+        return;
+    }
+    const wifi_ap_t *ap = &s_aps[s_detail];
+    int ch = wifi_freq_ch(ap->freq);
+    char badge[16];
+    snprintf(badge, sizeof badge, "CH %d", ch);
+    draw_reload_header("AP DETAIL", badge, ap->ssid[0] ? C_CYAN : C_GOLD);
+
+    gfx_rect(14, HDR_H + 8, W - 28, 244, C_SURF);
+    ui_outline(14, HDR_H + 8, W - 28, 244, C_BORDER);
+    gfx_rect(14, HDR_H + 8, 34, 2, C_BLUE);
+    gfx_rect(48, HDR_H + 8, 10, 2, C_CYAN);
+
+    const char *name = ap->ssid[0] ? ap->ssid : "<hidden SSID>";
+    text_mid_bold(&font_g11, 22, HDR_H + 16, 18, name, ap->ssid[0] ? C_FG : C_GOLD, 196);
+
+    char line[96];
+    snprintf(line, sizeof line, "BSSID %s", ap->bssid);
+    text_mid(&font_g9, 22, HDR_H + 40, 16, line, C_SOFT, 196);
+
+    ui_signal_bars(22, HDR_H + 66, ap->rssi, 1);
+    if (s_bss.loaded && s_bss.has_noise)
+        snprintf(line, sizeof line, "%d dBm · Noise %d · SNR %d", ap->rssi, s_bss.noise, s_bss.snr);
+    else
+        snprintf(line, sizeof line, "%d dBm · %s · %d MHz",
+                 ap->rssi, ap->freq >= 5000 ? "5 GHz" : "2.4 GHz", ap->freq);
+    text_mid(&font_g7, 48, HDR_H + 62, 14, line, C_CYAN, 170);
+
+    char sum[48];
+    const char *raw_flags = (s_bss.loaded && s_bss.flags[0]) ? s_bss.flags : ap->flags;
+    wifi_flags_summary(raw_flags, sum, sizeof sum);
+    snprintf(line, sizeof line, "Sec: %s%s%s", ap->sec, sum[0] ? " · " : "", sum);
+    text_mid(&font_g7, 22, HDR_H + 88, 14, line, C_FG, 196);
+
+    text_mid(&font_g7, 22, HDR_H + 110, 14, "Flags:", C_DIM, 196);
+    text_mid(&font_g7, 22, HDR_H + 126, 14, raw_flags[0] ? raw_flags : "-", C_MUTED, 196);
+
+    if (s_bss.loaded) {
+        snprintf(line, sizeof line, "Beacon %d ms · Age %d s", s_bss.beacon_int, s_bss.age);
+        text_mid(&font_g7, 22, HDR_H + 152, 14, line, C_SOFT, 196);
+        if (s_bss.caps[0] || s_bss.est_mbps > 0) {
+            snprintf(line, sizeof line, "Cap %s%s%d Mbps",
+                     s_bss.caps[0] ? s_bss.caps : "-",
+                     s_bss.est_mbps > 0 ? " · Est " : "",
+                     s_bss.est_mbps > 0 ? s_bss.est_mbps : 0);
+            if (s_bss.est_mbps <= 0)
+                snprintf(line, sizeof line, "Cap %s", s_bss.caps[0] ? s_bss.caps : "-");
+            text_mid(&font_g7, 22, HDR_H + 170, 14, line, C_MUTED, 196);
+        }
+        if (s_bss.tsf[0]) {
+            snprintf(line, sizeof line, "TSF %s", s_bss.tsf);
+            text_mid(&font_g7, 22, HDR_H + 188, 14, line, C_DIM, 196);
+        }
+    } else {
+        text_mid(&font_g7, 22, HDR_H + 152, 14, "No extra bss details from wpa_cli", C_DIM, 196);
+    }
+
+    snprintf(line, sizeof line, "AP %d of %d", s_detail + 1, s_nap);
+    text_mid(&font_g7, 22, HDR_H + 224, 14, line, C_DIM, 196);
+
+    draw_footer_hint("PREV / NEXT · PLAY: REFRESH", "BACK");
+}
+
 void wifi_draw(void)
 {
     gfx_clear(C_BG);
     switch (s_scr) {
-    case WS_PASS: draw_pass(); break;
-    case WS_JOIN: draw_join(); break;
-    default:      draw_list(); break;
+    case WS_PASS:   draw_pass(); break;
+    case WS_JOIN:   draw_join(); break;
+    case WS_DETAIL: draw_detail(); break;
+    default:        draw_list(); break;
     }
 }

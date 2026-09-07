@@ -5741,6 +5741,7 @@ void ui_init(const char *r)
     cur_path[0] = '\0';
     q_load();
     from_queue = 0;
+    wifi_init();
     menu_on = 0;
     resume_path[0] = '\0';
 
@@ -6199,7 +6200,7 @@ int ui_wait_ms(long now_ms)
         if (d < w)
             w = d < 5 ? 5 : (int)d;
     }
-    if (screen_on && mode == MODE_WIFI) {
+    if ((screen_on && mode == MODE_WIFI) || wifi_bg_active()) {
         int tw = wifi_wait_ms();
         if (tw < w)
             w = tw;
@@ -6235,8 +6236,10 @@ void ui_tick(long now_ms)
             dirty = 1;
         }
     }
-    if (screen_on && mode == MODE_WIFI && wifi_tick(now_ms))
-        dirty = 1;
+    if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
+        if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_SETTINGS))
+            dirty = 1;
+    }
     if (screen_on && mode == MODE_VAULT && !vault_qr) {
         int64_t sec = vault_now_sec();
         if (sec != vault_drawn_sec) {

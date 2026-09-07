@@ -10,6 +10,12 @@
 
 #include "input.h"
 
+/* Start background auto-join on boot if a saved wifi.txt file exists. */
+void wifi_init(void);
+
+/* Non-zero while background startup scan/join is running. */
+int wifi_bg_active(void);
+
 /* Open the Wi-Fi screen from Settings. Brings wlan0 up and starts a scan. */
 void wifi_open(void);
 
@@ -28,13 +34,22 @@ void wifi_draw(void);
 /* Settings row value: the joined network name, or "Off". */
 void wifi_link_label(char *out, unsigned size);
 
-/* Current screen label for status/tests: "wifi", "wifi:pass", "wifi:connect". */
+/* Current screen label for status/tests: "wifi", "wifi:pass", "wifi:connect", "wifi:detail". */
 const char *wifi_screen_name(void);
 
 /* Highlighted row for status/tests. */
 const char *wifi_cursor_name(void);
 
+/* Override the SD-card credentials file path (default: /usr/data/mnt/sd_0/wifi.txt). */
+void wifi_set_creds_path(const char *path);
+
+/* Override the internal credentials file path (default: /usr/data/player/wifi.txt). */
+void wifi_set_user_creds_path(const char *path);
+
 /* Host tests only: add a network to the list without a scan. */
 void wifi_test_add_ap(const char *ssid, const char *sec, int rssi);
+
+/* Host tests only: control whether simulated join succeeds. */
+void wifi_test_set_join_ok(int ok);
 
 #endif /* PLAYER_WIFI_UI_H */

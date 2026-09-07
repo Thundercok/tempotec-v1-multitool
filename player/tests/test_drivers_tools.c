@@ -131,6 +131,29 @@ int main(void)
     assert(strcmp(wifi_screen_name(), "wifi") == 0);
     wifi_draw();
 
+    /* PLAY_HOLD opens AP detail; NEXT cycles APs; BACK returns to list. */
+    assert(wifi_action(ACT_PLAY_HOLD) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:detail") == 0);
+    assert(strcmp(wifi_cursor_name(), "Cafe") == 0);
+    wifi_draw();
+    assert(wifi_action(ACT_NEXT) == 0);
+    assert(strcmp(wifi_cursor_name(), "Home") == 0);
+    assert(wifi_action(ACT_BACK) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+
+    /* Multi-BSSID (second Home) and hidden SSID stay visible; PLAY on hidden opens detail. */
+    wifi_test_add_ap("Home", "[WPA2-PSK-CCMP][WPS][ESS]", -55);
+    wifi_test_add_ap("", "[WPA2-PSK-CCMP][ESS]", -80);
+    assert(wifi_action(ACT_NEXT) == 0);               /* Cafe */
+    assert(wifi_action(ACT_NEXT) == 0);               /* Home (2nd BSSID) */
+    assert(strcmp(wifi_cursor_name(), "Home") == 0);
+    assert(wifi_action(ACT_NEXT) == 0);               /* <hidden> */
+    assert(strcmp(wifi_cursor_name(), "<hidden>") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:detail") == 0);
+    wifi_draw();
+    assert(wifi_action(ACT_BACK) == 0);
+
     /* Scan again: a scan finishes after the delay */
     assert(wifi_action(ACT_NEXT) == 0);
     assert(strcmp(wifi_cursor_name(), "Scan again") == 0);
@@ -140,6 +163,113 @@ int main(void)
 
     /* BACK from the list leaves the Wi-Fi screens for Settings */
     assert(wifi_action(ACT_BACK) == 1);
+
+    /* SD-card wifi.txt: auto-join on open + instant join from list */
+    const char *creds = "/tmp/test_v1_wifi_creds.txt";
+    FILE *cf = fopen(creds, "w");
+    assert(cf != NULL);
+    fprintf(cf, "# home wifi\nHome=supersecret\n");
+    fclose(cf);
+    wifi_set_creds_path(creds);
+    wifi_open();
+    wifi_test_add_ap("Other", "WPA2", -35);
+    wifi_test_add_ap("Home", "WPA2", -45);
+    /* Scan starts at 10000 ms, finishes at 15000 ms -> auto-join picks Home. */
+    assert(wifi_tick(10000) == 0);
+    assert(wifi_tick(15000) == 1);
+    assert(strcmp(wifi_cursor_name(), "Home") == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0); /* host join_start returns -1 */
+    /* Instant join from list: Home skips WS_PASS; Other opens WS_PASS. */
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+    assert(wifi_action(ACT_PREV) == 0);
+    assert(strcmp(wifi_cursor_name(), "Other") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:pass") == 0);
+    assert(wifi_action(ACT_BACK) == 0);
+    assert(wifi_action(ACT_BACK) == 1);
+    remove(creds);
+    wifi_set_creds_path(NULL);
+
+    /* /usr/data/player/wifi.txt takes priority over SD-card wifi.txt,
+     * falls back to SD card, and saves credentials on successful join. */
+    const char *user_creds = "/tmp/test_v1_user_wifi_creds.txt";
+    const char *sd_creds = "/tmp/test_v1_sd_wifi_creds.txt";
+    FILE *uf = fopen(user_creds, "w");
+    assert(uf != NULL);
+    fprintf(uf, "# saved networks\nHome=from_user\n");
+    fclose(uf);
+    FILE *sf = fopen(sd_creds, "w");
+    assert(sf != NULL);
+    fprintf(sf, "Home=from_sd\nCafe=cafepass1\n");
+    fclose(sf);
+
+    wifi_set_user_creds_path(user_creds);
+    wifi_set_creds_path(sd_creds);
+    wifi_test_set_join_ok(1);
+
+    /* Open Cafe via manual password entry ("aaaaaaaa") -> join succeeds -> saved to user_creds */
+    wifi_open();
+    wifi_test_add_ap("OtherNet", "WPA2", -35);
+    assert(wifi_tick(20000) == 0);
+    assert(wifi_tick(25000) == 1);
+    assert(strcmp(wifi_cursor_name(), "OtherNet") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi:pass") == 0);
+    for (int i = 0; i < 8; i++)
+        assert(wifi_action(ACT_PLAYPAUSE) == 0); /* 'a' x 8 */
+    assert(wifi_action(ACT_PREV) == 0);         /* wrap to OK */
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);    /* OK -> starts join */
+    assert(strcmp(wifi_screen_name(), "wifi:connect") == 0);
+    assert(wifi_tick(30000) == 1);              /* link up -> join_finish(1) */
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+    char label[64];
+    wifi_link_label(label, sizeof label);
+    assert(strcmp(label, "OtherNet") == 0);
+
+    /* Verify user_creds kept # comment, Home=from_user, and added OtherNet=aaaaaaaa */
+    FILE *vf = fopen(user_creds, "r");
+    assert(vf != NULL);
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof buf - 1, vf);
+    buf[n] = '\0';
+    fclose(vf);
+    assert(strstr(buf, "# saved networks\n") != NULL);
+    assert(strstr(buf, "Home=from_user\n") != NULL);
+    assert(strstr(buf, "OtherNet=aaaaaaaa\n") != NULL);
+
+    /* Verify SD-card fallback still works when SSID is only in sd_creds */
+    wifi_test_set_join_ok(0);
+    wifi_open();
+    wifi_test_add_ap("Cafe", "WPA2", -40);
+    assert(wifi_tick(35000) == 0);
+    assert(wifi_tick(40000) == 1);
+    assert(strcmp(wifi_cursor_name(), "Cafe") == 0);
+    assert(wifi_action(ACT_PLAYPAUSE) == 0);
+    assert(strcmp(wifi_screen_name(), "wifi") == 0); /* Cafe matched sd_creds, skipped WS_PASS */
+
+    /* Background startup auto-join connects without opening Wi-Fi Settings */
+    FILE *bf = fopen(user_creds, "w");
+    assert(bf != NULL);
+    fprintf(bf, "BgNet=bgsecret1\n");
+    fclose(bf);
+    wifi_test_set_join_ok(1);
+    wifi_init();
+    assert(wifi_bg_active() == 1);
+    wifi_test_add_ap("BgNet", "WPA2", -38);
+    assert(wifi_tick(45000) == 0);
+    assert(wifi_tick(50000) == 1); /* scan finishes -> auto-join starts in bg */
+    assert(strcmp(wifi_screen_name(), "wifi") == 0);
+    assert(wifi_bg_active() == 1);
+    assert(wifi_tick(55000) == 1); /* link up -> join_finish(1) */
+    assert(wifi_bg_active() == 0);
+    wifi_link_label(label, sizeof label);
+    assert(strcmp(label, "BgNet") == 0);
+
+    remove(user_creds);
+    remove(sd_creds);
+    wifi_set_user_creds_path(NULL);
+    wifi_set_creds_path(NULL);
     gfx_close();
 
     printf("PASS v1_display + v1_dac + wifi_ui (all checks OK)\n");
