@@ -229,6 +229,20 @@ int main(int argc, char **argv)
     check(strcmp(name, "Foo") == 0, "name: Foo.TXT -> Foo");
     aeq_name("/x/Moondrop_Aria_PEQ.txt", name, sizeof name);
     check(strcmp(name, "Moondrop_Aria") == 0, "name: _PEQ suffix dropped");
+    {   /* a short buffer gives the same name as a long one, cut, never a cut "ParametricEQ" or UTF-8 */
+        const char *path = "/x/Sennheiser HD 800 S (2020, Oratory1990 measurement) ParametricEQ.txt";
+        char full[LIB_NAME], small[64];
+        aeq_name(path, full, sizeof full);
+        aeq_name(path, small, sizeof small);
+        check(strcmp(full, "Sennheiser HD 800 S (2020, Oratory1990 measurement)") == 0, "name: long tail dropped");
+        check(strncmp(full, small, strlen(small)) == 0 && strstr(small, "Param") == NULL,
+              "name: 64-byte buffer is a prefix of the full name");
+        char tiny[8];
+        aeq_name("/x/\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9 PEQ.txt", tiny, sizeof tiny);
+        check(strcmp(tiny, "\xc3\xa9\xc3\xa9\xc3\xa9") == 0, "name: cut on a UTF-8 boundary");
+        aeq_name("/x/abc.txt", tiny, 4);
+        check(strcmp(tiny, "abc") == 0, "name: fits exactly");
+    }
 
     /* ---- Folder search ---- */
     {

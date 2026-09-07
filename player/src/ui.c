@@ -12000,7 +12000,17 @@ void ui_remote_state(rc_state_t *s)
         snprintf(s->track, sizeof s->track, "%s", t);
     }
     s->eq_on = eq_cfg.on ? 1 : 0;
-    snprintf(s->eq_name, sizeof s->eq_name, "%s", aeq_has_cur ? aeq_cur_name : "");
+    {   /* cut like aeq_name() cuts the list entries, so the two still match */
+        const char *e = aeq_has_cur ? aeq_cur_name : "";
+        size_t n = strlen(e);
+        if (n >= sizeof s->eq_name) {
+            n = sizeof s->eq_name - 1;
+            while (n > 0 && ((unsigned char)e[n] & 0xC0) == 0x80)
+                n--;
+        }
+        memcpy(s->eq_name, e, n);
+        s->eq_name[n] = '\0';
+    }
     s->xf = opt_xfeed;
     s->rg = opt_rg;
     if (cast_enabled() && cast_url(s->cast, sizeof s->cast) != 0)
