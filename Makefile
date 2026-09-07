@@ -22,6 +22,7 @@ test-fetch:
 test-firmware:
 	sh firmware/tests/test_launcher.sh
 	sh firmware/tests/test_player_launcher.sh
+	sh firmware/tests/test_wifi_scripts.sh
 	python3 firmware/tests/test_upt_pack.py
 
 # Player unit tests again under ASan + UBSan (copy in player/build/san).

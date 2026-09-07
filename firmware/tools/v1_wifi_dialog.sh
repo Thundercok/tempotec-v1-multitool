@@ -165,6 +165,11 @@ if [ -n "$pass" ]; then
         osascript -e 'display alert "Invalid Password" message "Password cannot contain quotes, backslash, $, or backtick."' >/dev/null
         exit 1
     fi
+    # The player reads only printable ASCII (wifi_creds_safe in wifi_ui.c).
+    if printf '%s' "$pass" | LC_ALL=C grep -q '[^ -~]'; then
+        osascript -e 'display alert "Invalid Password" message "Password must be plain ASCII (no accents or emoji): the V1 skips it otherwise."' >/dev/null
+        exit 1
+    fi
 fi
 
 tmp_local="$(mktemp /tmp/v1_wifi_dialog.XXXXXX)"
@@ -181,5 +186,7 @@ printf "%s=%s\n" "$ssid" "$pass" >> "$tmp_local"
 
 adb push "$tmp_local" "$REMOTE_TMP" >/dev/null
 adb shell "chmod 600 '$REMOTE_TMP' && mv '$REMOTE_TMP' '$REMOTE_FILE'"
-adb shell "killall player 2>/dev/null || true; sleep 1; start-stop-daemon -S -b -x /usr/data/player/start.sh"
-notify "Saved $ssid; V1 is restarting to auto-join."
+# A reboot is the safe restart (see v1_wifi_sync.sh).
+adb shell sync
+adb reboot
+notify "Saved $ssid; V1 is rebooting to auto-join."
