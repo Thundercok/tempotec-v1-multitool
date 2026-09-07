@@ -24,3 +24,5 @@ tests/test_smartpl
 tests/test_tempo
 tests/test_ducky
 tests/test_hidkbd
+tests/test_cast
+tests/test_sysinfo

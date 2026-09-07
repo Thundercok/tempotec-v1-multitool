@@ -1,6 +1,8 @@
 # V1 standalone player.
 #
-#   make test            host unit tests (decoder, EQ...) and the UI render check
+#   make check           compile + unit tests (fast; no ffmpeg or Docker)
+#   make test            everything deterministic on the host: check + decoder,
+#                        tags, UI render, ELF tool and bt-dac script tests
 #   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
 #   make elf-report      ELF report of $(OUT); fails above GLIBC_2.22
 #
@@ -19,7 +21,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/btdac.c src/ducky.c src/hidkbd.c src/cast.c src/ui.c
 
-.PHONY: test test-drivers check check-elf device elf-report clean render check-bt-dac
+.PHONY: test test-drivers check check-lists check-deps check-elf device elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -100,62 +102,50 @@ tests/test_ducky: tests/test_ducky.c src/ducky.c src/ducky.h
 tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src/ducky.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_hidkbd.c src/hidkbd.c src/ducky.c -lm
 
+# Every host unit test that runs on its own (exit status = result). Add a new
+# test_*.c here once; check, test and clean all use this list, and
+# check-lists fails if a tests/test_*.c is missing from it or from .gitignore.
+UNIT_TESTS = test_eq test_autoeq test_crossfeed test_tempo test_bookmark \
+       test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist \
+       test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
+       test_sysinfo test_remote test_usbplug test_btdac test_ducky \
+       test_hidkbd test_cast
+UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
+# Built by the shell tests below (they need ffmpeg and lame), or by render.
+SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags
+
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_sysinfo tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd tests/test_cast
-	./tests/test_eq
-	./tests/test_autoeq
-	./tests/test_crossfeed
-	./tests/test_tempo
-	./tests/test_bookmark
-	./tests/test_serial
-	./tests/test_smartpl
-	./tests/test_vis
-	./tests/test_lyrics
-	./tests/test_jpeg
-	./tests/test_playlist
-	./tests/test_drivers_tools
-	./tests/test_modem
-	./tests/test_cue
-	./tests/test_toolbox
-	./tests/test_netdiag
-	./tests/test_sysinfo
-	./tests/test_remote
-	./tests/test_usbplug
-	./tests/test_btdac
-	./tests/test_ducky
-	./tests/test_hidkbd
-	./tests/test_cast
+# Fast: compile everything and run the unit tests (no ffmpeg, no Docker).
+check: check-lists $(SCRIPT_BINS) $(UNIT_BINS)
+	@set -e; for t in $(UNIT_BINS); do echo "./$$t"; ./$$t; done
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_sysinfo tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd tests/test_cast
-	./tests/test_eq
-	./tests/test_autoeq
-	./tests/test_crossfeed
-	./tests/test_tempo
-	./tests/test_bookmark
-	./tests/test_serial
-	./tests/test_smartpl
-	./tests/test_vis
-	./tests/test_modem
-	./tests/test_cue
-	./tests/test_toolbox
-	./tests/test_netdiag
-	./tests/test_sysinfo
-	./tests/test_remote
-	./tests/test_usbplug
-	./tests/test_btdac
-	./tests/test_ducky
-	./tests/test_hidkbd
-	./tests/test_cast
+# Complete deterministic host suite: `check`, then the decoder, tag, UI and
+# ELF-tool checks, then the bt-dac script. Needs ffmpeg, lame, python3;
+# check-elf and check-bt-dac need Docker on macOS. Nothing here needs a V1.
+test: check-deps check
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
-	./tests/test_lyrics
-	./tests/test_jpeg
-	./tests/test_playlist
 	sh tests/run_ui.sh
 	$(MAKE) check-elf
-	./tests/test_drivers_tools
+	$(MAKE) check-bt-dac
+
+# The shell tests need these; fail early with a clear message.
+check-deps:
+	@for c in ffmpeg lame python3; do \
+	  command -v $$c >/dev/null 2>&1 || { echo "make test: '$$c' not found (needed for the decoder/tag/UI fixtures; see docs/build.md)" >&2; exit 1; }; \
+	done
+
+# A test source without a list entry or a .gitignore line is silently
+# skipped or leaves a stray binary in git status.
+check-lists:
+	@set -e; for f in tests/test_*.c; do \
+	  n=$$(basename $$f .c); \
+	  case " $(UNIT_TESTS) test_decode test_tags " in *" $$n "*) ;; \
+	    *) echo "check-lists: $$n is not in UNIT_TESTS" >&2; exit 1;; esac; \
+	  grep -qx "tests/$$n" .gitignore || { echo "check-lists: tests/$$n is not in .gitignore" >&2; exit 1; }; \
+	done
 
 # run_elf.sh needs a host that builds ELF with glibc (readelf reads only ELF).
 # On macOS it runs in a Debian container instead; the copy drops the Mach-O
@@ -192,4 +182,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_tempo tests/test_bookmark tests/test_serial tests/test_smartpl tests/test_vis tests/test_drivers_tools tests/test_modem tests/test_cue tests/test_toolbox tests/test_netdiag tests/test_sysinfo tests/test_remote tests/test_usbplug tests/test_btdac tests/test_ducky tests/test_hidkbd tests/test_cast build/player build/player.v1
+	rm -f $(SCRIPT_BINS) $(UNIT_BINS) build/player build/player.v1

@@ -6,9 +6,13 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Set up Bun
@@ -19,7 +23,9 @@ jobs:
         run: bun run lint
       - name: Build web
         run: bun run build
-      - name: Check C player & drivers
-        run: make -C player check && make -C link test
-      - name: Test album fetcher
-        run: make -C fetch test
+      - name: Install host test tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3
+      - name: Host tests (canonical suite, no V1 needed)
+        # Host compile and host tests only. Cross-compile, glibc 2.22 ELF check
+        # of the device binary and the physical V1 are NOT covered here.
+        run: make test
