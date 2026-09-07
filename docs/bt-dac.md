@@ -35,12 +35,13 @@ bt-dac.sh stop             undo start
    else). `adb reboot` brings the player back.
 2. Powers the controller (`bluetoothctl power on`, `hciconfig hci0 up` as a
    fallback) and remembers whether it was off.
-3. Starts `bluealsa -p a2dp-sink -B sink -c SBC -c AAC -c aptX -c aptX-HD -c LDAC`
-   beside the stock source. If that instance does not stay up (for example the
-   D-Bus policy only lets `org.bluealsa` be owned), it stops the stock source,
-   saves its argv and starts the sink without the suffix. If the codec list is
-   refused, it retries with bluealsa's defaults. If something restarts the
+3. Stops the stock source, saves its argv and starts
+   `bluealsa -p a2dp-sink -c SBC -c AAC -c aptX -c aptX-HD -c LDAC` as
+   `org.bluealsa` (no D-Bus suffix, see "Result on the V1"). If the codec list
+   is refused, it retries with bluealsa's defaults. If something restarts the
    stock source, it stops and prints that process's parent.
+   `BT_DAC_DBUS_SUFFIX=sink` opts in to running beside the stock source with
+   `-B sink`; on the V1 that pairs but does not play.
 4. Sets `DOP_EN` 0, `Output Port Switch` 2 (headset) and `Mute Output` 0, as the
    player does. It refuses to play if `Output Port Switch` cannot be set: the
    V1 restarted during playback with it at 0 (player/src/audio.c).
@@ -87,9 +88,28 @@ Play something on the phone, then:
 adb shell '/usr/data/player/bin/bt-dac.sh status; top -b -n 1 | head -15'
 ```
 
-`status` shows the connected PCM with its codec and rate, and the DAC's
-`hw_params`. `top` shows what decoding costs the CPU (LDAC is the one to watch;
+`status` shows the connected PCM with its codec and rate, and who holds the
+DAC. The V1 kernel has no `/proc/asound`, so the holder is the pid that has
+`/dev/snd/pcmC0D0p` open (found by scanning `/proc/*/fd`). `top` shows what decoding costs the CPU (LDAC is the one to watch;
 not measured yet). To end: `bt-dac.sh stop`, then `adb reboot` for the player.
+
+### Result on the V1 (2026-12-15)
+
+The `-B sink` D-Bus suffix does not work. Tried with a phone paired:
+
+- `bluealsa -p a2dp-sink -B sink` starts and takes the name `org.bluealsa.sink`.
+- `bluealsa-aplay -B sink` then fails at `Open` on `org.bluealsa.PCM1`:
+  `Rejected send message ... destination="org.bluealsa.sink"`.
+- `/etc/dbus-1/system.d/bluealsa.conf` allows owning `org.bluealsa.sink` but
+  only allows sending to `send_destination="org.bluealsa"`. The file is on the
+  read-only rootfs, so the policy cannot be widened.
+- The phone pairs and connects (A2DP, AAC 44.1 kHz) but nothing plays.
+
+So the default is no suffix: `bt-dac.sh start --take` stops the stock source
+and runs the sink as `org.bluealsa`. Checked with a phone
+playing: transport `Running`, AAC S16_LE 44.1 kHz stereo, `bluealsa-aplay`
+holding the DAC. Phone volume is bluealsa's software volume; there is no
+`Master` mixer, so `bluealsa-aplay` logs "Mixer element not found" (harmless).
 
 ## Stage 2 (planned)
 
