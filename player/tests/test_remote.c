@@ -167,9 +167,14 @@ int main(void)
     parse_ok("seek 0", RC_SEEK, 0, "");
     parse_ok("seek 9999 #5", RC_SEEK, 9999, "5");
     parse_ok("art", RC_ART, 0, "");
+    parse_ok("cast on", RC_CAST_ON, 0, "");
+    parse_ok("cast off", RC_CAST_OFF, 0, "");
+    parse_ok("cast toggle", RC_CAST_TOGGLE, 0, "");
     parse_bad("seek", "");
     parse_bad("seek 10000", "");
     parse_bad("seek -3", "");
+    parse_bad("cast", "");
+    parse_bad("cast maybe", "");
     parse_bad("seek 1:30 #8", "8");
     parse_bad("art now", "");
     parse_bad("", "");
@@ -235,6 +240,7 @@ int main(void)
     snprintf(st.codec, sizeof st.codec, "FLAC");
     st.cue = 1;
     st.qn = 3;
+    snprintf(st.cast, sizeof st.cast, "http://10.0.0.5:8080/");
     n = rc_format_state(&st, text, sizeof text);
     check(n > 0 && strstr(text, "pos_ms=61234\nlen_ms=245000\nrate=96000\n") != NULL,
           "position, length and rate in the state");
@@ -242,6 +248,7 @@ int main(void)
               strstr(text, "album=\n"),
           "tags: UTF-8 and '=' kept, control bytes become '?', empty album listed");
     check(strstr(text, "codec=FLAC\ncue=1\nqn=3\n") != NULL, "codec, cue and queue length in the state");
+    check(strstr(text, "cast=http://10.0.0.5:8080/\n") != NULL, "cast link in the state");
     char tiny[32];
     check(rc_format_state(&st, tiny, sizeof tiny) == -1, "format reports a buffer too small");
 

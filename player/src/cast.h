@@ -1,0 +1,54 @@
+/* Wi-Fi listen link: while on, the V1 serves what it plays as an HTTP stream
+ * on port CAST_PORT. Open http://<V1 address>:8080/ in a phone or computer
+ * browser: a page with a player, which reads /live (16-bit stereo WAV, no
+ * length, so it plays until the browser stops).
+ *
+ * Off by default (nothing is listening); anyone on the same Wi-Fi can listen
+ * while it is on. One listener at a time; a second gets 503.
+ *
+ * The engine calls cast_feed with the samples the DAC gets. It never waits:
+ * with no listener it returns at once, with one it copies into a ring and
+ * drops the oldest audio if the network is slow. A track with another sample
+ * rate closes the stream; the page reconnects by itself. While nothing plays
+ * the stream carries silence, so the browser keeps the connection. */
+#ifndef PLAYER_CAST_H
+#define PLAYER_CAST_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define CAST_PORT 8080
+#define CAST_IFACE "wlan0"
+
+/* What a request line asks for. */
+typedef enum { CAST_REQ_BAD = 0, CAST_REQ_PAGE, CAST_REQ_LIVE } cast_req_t;
+
+/* Parses "GET /live HTTP/1.1" (a query string is ignored). Anything but GET
+ * on / or /live is CAST_REQ_BAD. */
+cast_req_t cast_parse_request(const char *line);
+
+/* The 44-byte WAV header for an endless 16-bit stereo stream. */
+void cast_wav_header(uint8_t out[44], unsigned rate);
+
+/* Starts or stops the server thread. Returns 0, or -1 if the port cannot be
+ * bound (then it stays off). Safe to call when already in that state. */
+int cast_set_enabled(int on);
+int cast_enabled(void);
+
+/* 1 while a browser is listening. */
+int cast_listening(void);
+
+/* Engine thread: the samples just written to the DAC. */
+void cast_feed(const int16_t *buf, unsigned frames, unsigned rate);
+
+/* "http://192.168.1.5:8080/" for the address of CAST_IFACE; returns 0, or -1
+ * when the interface has no IPv4 address. */
+int cast_url(char *out, size_t cap);
+int cast_url_iface(const char *iface, char *out, size_t cap);
+
+/* Tests: choose the port before cast_set_enabled (0: any free one), and read
+ * the port actually bound. */
+void cast_set_port(unsigned short p);
+unsigned short cast_port(void);
+
+#endif
