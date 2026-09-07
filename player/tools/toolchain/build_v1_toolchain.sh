@@ -21,28 +21,42 @@ mkdir -p "$2"
 PREFIX=$(cd "$2" && pwd)
 TARGET=mipsel-linux-gnu
 SYSROOT=$PREFIX/sysroot
-BUILD=$PREFIX/build
+# BUILD must be case-sensitive: glibc writes both foo.os and foo.oS (a macOS
+# bind mount merges them and libc_pic.a loses open, close, errno ...).
+BUILD=${BUILD:-$PREFIX/build}
 STAMPS=$PREFIX/.stamps
 JOBS=${JOBS:-$(nproc)}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$SYSROOT" "$BUILD" "$STAMPS" "$PREFIX/bin" "$PREFIX/$TARGET/bin"
 
-for d in gcc-9.5.0 glibc-2.22 linux-4.4.94 alsa-lib-1.0.26; do
+for d in gcc-9.5.0 glibc-2.22 linux-4.4.94 alsa-lib-1.0.26 binutils-2.26; do
     [ -d "$SRC/$d" ] || { echo "missing $SRC/$d" >&2; exit 2; }
 done
-for t in as ld ar ranlib nm objcopy objdump strip readelf; do
-    command -v $TARGET-$t >/dev/null || { echo "no $TARGET-$t (apt install binutils-$TARGET)" >&2; exit 2; }
-    # gcc looks for binutils next to itself, under PREFIX/bin.
-    ln -sf "$(command -v $TARGET-$t)" "$PREFIX/bin/$TARGET-$t"
-    # and, unprefixed, in its tooldir.
-    ln -sf "$(command -v $TARGET-$t)" "$PREFIX/$TARGET/bin/$t"
-done
-export PATH="$PREFIX/bin:$PATH"
 
 step() { [ -f "$STAMPS/$1" ]; }
 done_step() { touch "$STAMPS/$1"; echo "== $1 done"; }
 log() { echo "== $1 (log: $BUILD/$1.log)"; }
 fail() { echo "== $1 FAILED, last lines of $BUILD/$1.log:" >&2; tail -n 20 "$BUILD/$1.log" >&2; exit 1; }
+
+# Binutils 2.26 built here, not the host's 2.42: glibc 2.22's ld.so does not
+# link with the newer ld (undefined __open, rtld_errno, ... in librtld).
+# --with-sysroot: ld then finds a library's own DT_NEEDED (libasound.so ->
+# libm, libdl, libpthread) in the sysroot; without it the link fails.
+if ! step binutils; then
+    log binutils
+    # Drop links to host binutils so make install does not write through them.
+    find "$PREFIX/bin" "$PREFIX/$TARGET/bin" -type l -delete
+    rm -rf "$BUILD/binutils" && mkdir -p "$BUILD/binutils" && cd "$BUILD/binutils"
+    { "$SRC/binutils-2.26/configure" --target=$TARGET --prefix="$PREFIX" \
+        --with-sysroot="$SYSROOT" --disable-nls --disable-werror --disable-gdb --disable-sim --disable-gprof \
+      && make -j"$JOBS" && make install; } >"$BUILD/binutils.log" 2>&1 || fail binutils
+    done_step binutils
+fi
+export PATH="$PREFIX/bin:$PATH"
+# gcc looks for binutils unprefixed, in its tooldir.
+for t in as ld ar ranlib nm objcopy objdump strip readelf; do
+    ln -sf "$PREFIX/bin/$TARGET-$t" "$PREFIX/$TARGET/bin/$t"
+done
 
 GCC_OPTS="--target=$TARGET --prefix=$PREFIX --with-sysroot=$SYSROOT \
   --with-arch=mips32r2 --with-abi=32 --with-float=hard \
