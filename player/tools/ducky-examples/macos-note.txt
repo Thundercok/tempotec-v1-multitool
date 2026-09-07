@@ -1,0 +1,10 @@
+REM Harmless demo: open TextEdit via Spotlight and type a line.
+REM Runs ONLY on a Mac you are allowed to use. No payload here.
+DEFAULTDELAY 300
+GUI SPACE
+DELAY 500
+STRINGLN textedit
+DELAY 1200
+GUI n
+DELAY 500
+STRING Hello from the TempoTec V1.

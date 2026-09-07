@@ -1,0 +1,7 @@
+REM Harmless demo: open a terminal (most desktops bind this) and echo a line.
+REM Runs ONLY on a Linux box you are allowed to use. No payload here.
+REM Adjust CTRL ALT T if your desktop binds a different terminal shortcut.
+DEFAULTDELAY 300
+CTRL ALT t
+DELAY 1200
+STRINGLN echo Hello from the TempoTec V1.
