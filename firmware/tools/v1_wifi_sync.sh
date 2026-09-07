@@ -107,9 +107,15 @@ fi
 adb shell "mkdir -p /usr/data/player"
 adb push "$LOCAL_FILE" "$REMOTE_TMP" >/dev/null
 adb shell "chmod 600 '$REMOTE_TMP' && mv '$REMOTE_TMP' '$REMOTE_FILE'"
-# A reboot is the safe restart: start-stop-daemon beside a running player
-# started a second one (2026-12-14, HANDOFF.md), and restarting the audio
-# without a reboot has given static before (docs/build.md).
 adb shell sync
-adb reboot
-echo "Synced $LOCAL_FILE to $REMOTE_FILE; the V1 reboots to join."
+# This runs unattended (LaunchAgent: on every edit and every plug-in), so it
+# does not reboot the V1 under a playing track. The player reads wifi.txt
+# each time it joins: picking the network in Wi-Fi uses the new password now,
+# and the next boot joins on its own. V1_WIFI_SYNC_REBOOT=1 reboots at once
+# (a reboot is the only safe restart, HANDOFF.md).
+if [ "${V1_WIFI_SYNC_REBOOT:-0}" = 1 ]; then
+    adb reboot
+    echo "Synced $LOCAL_FILE to $REMOTE_FILE; the V1 reboots to join."
+else
+    echo "Synced $LOCAL_FILE to $REMOTE_FILE; pick the network in Wi-Fi on the V1, or it joins on its next boot."
+fi
