@@ -14,8 +14,8 @@
 #endif
 
 /* The drawing buffer is 0xRRGGBB per pixel; the panel is packed on present. */
-static inline unsigned dither(unsigned v, unsigned bits, int x, int y);
 static uint32_t *buf;
+static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 static int W, H;
 int ui_theme_accent = 0;
 
@@ -74,20 +74,66 @@ int gfx_open_device(const char *path)
     return 0;
 }
 
+/* Per-channel dither tables: lut[c][bayer cell][value] is the packed 16-bit
+ * contribution, so a pixel is three loads and two ORs. Built on first use. */
+static uint16_t lut_r[16][256], lut_g[16][256], lut_b[16][256];
+static int lut_ready;
+static uint32_t *shadow;   /* the frame the panel already shows */
+
+static void lut_build(void)
+{
+    for (int cell = 0; cell < 16; cell++) {
+        unsigned bv = bayer[cell >> 2][cell & 3];
+        for (unsigned v = 0; v < 256; v++) {
+            unsigned r = v + (bv * (1u << (8 - rl)) / 16);
+            unsigned g = v + (bv * (1u << (8 - gl)) / 16);
+            unsigned b = v + (bv * (1u << (8 - bl)) / 16);
+            lut_r[cell][v] = (uint16_t)(((r > 255 ? 255 : r) >> (8 - rl)) << ro);
+            lut_g[cell][v] = (uint16_t)(((g > 255 ? 255 : g) >> (8 - gl)) << go);
+            lut_b[cell][v] = (uint16_t)(((b > 255 ? 255 : b) >> (8 - bl)) << bo);
+        }
+    }
+    lut_ready = 1;
+}
+
+void gfx_invalidate(void)
+{
+    free(shadow);
+    shadow = NULL;
+}
+
 void gfx_present(void)
 {
     if (fb_fd < 0)
         return;
+    if (!lut_ready)
+        lut_build();
+    int full = 0;
+    if (!shadow) {
+        shadow = malloc((size_t)W * H * sizeof *shadow);
+        full = 1;
+    }
+    int changed = 0;
     for (int y = 0; y < H; y++) {
-        uint16_t *row = (uint16_t *)(fb + (size_t)y * fb_stride);
         const uint32_t *src = buf + (size_t)y * W;
+        uint32_t *old = shadow ? shadow + (size_t)y * W : NULL;
+        if (!full && old && memcmp(src, old, (size_t)W * sizeof *src) == 0)
+            continue;
+        if (old)
+            memcpy(old, src, (size_t)W * sizeof *src);
+        uint16_t *row = (uint16_t *)(fb + (size_t)y * fb_stride);
+        const int by = (y & 3) << 2;
         for (int x = 0; x < W; x++) {
             uint32_t c = src[x];
-            row[x] = (uint16_t)(dither((c >> 16) & 0xFF, rl, x, y) << ro |
-                                dither((c >> 8) & 0xFF, gl, x, y) << go |
-                                dither(c & 0xFF, bl, x, y) << bo);
+            int cell = by | (x & 3);
+            row[x] = (uint16_t)(lut_r[cell][(c >> 16) & 0xFF] |
+                                lut_g[cell][(c >> 8) & 0xFF] |
+                                lut_b[cell][c & 0xFF]);
         }
+        changed = 1;
     }
+    if (!changed)
+        return;
     struct fb_var_screeninfo var;
     if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &var) != 0)
         return;
@@ -102,11 +148,13 @@ int gfx_open_device(const char *path)
 }
 
 void gfx_present(void) {}
+void gfx_invalidate(void) {}
 #endif
 
 void gfx_close(void)
 {
 #ifdef PLAYER_DEVICE
+    gfx_invalidate();
     if (fb_fd >= 0) {
         munmap(fb, fb_len);
         close(fb_fd);
@@ -125,7 +173,6 @@ int gfx_height(void) { return H; }
 /* ---- pixels ---- */
 
 /* 4x4 ordered dither, so gradients do not band on the 16-bit panel. */
-static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
 static inline unsigned dither(unsigned v, unsigned bits, int x, int y)
 {
