@@ -20,7 +20,7 @@ OUT     ?= build/player
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
-       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/prof_ui.c src/tagwatch.c src/tag_ui.c src/ui.c
+       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/tagwatch.c src/tag_ui.c src/ui.c
 
 .PHONY: test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
 
@@ -45,8 +45,8 @@ tests/test_feed: tests/test_feed.c src/feed.c src/pcm.c src/decode.c src/vendor_
 
 tests/test_tagwatch: tests/test_tagwatch.c src/tagwatch.c src/tagwatch.h src/blescan.c src/blescan.h src/audio.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tagwatch.c src/tagwatch.c src/blescan.c -lpthread
-tests/test_blescan: tests/test_blescan.c src/blescan.c src/blescan.h src/audio.h
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_blescan.c src/blescan.c -lpthread
+tests/test_blescan: tests/test_blescan.c src/blescan.c src/blescan.h src/chime.c src/chime.h src/audio.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_blescan.c src/blescan.c src/chime.c -lpthread -lm
 
 tests/test_battlog: tests/test_battlog.c src/battlog.c src/battlog.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_battlog.c src/battlog.c

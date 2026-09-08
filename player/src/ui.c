@@ -8777,7 +8777,7 @@ int ui_wait_ms(long now_ms)
     }
     if (bleui_on() && w > bleui_wait_ms())
         w = bleui_wait_ms();
-    if (screen_on && profui_on() && w > profui_wait_ms())
+    if ((screen_on || profui_singing()) && profui_on() && w > profui_wait_ms())
         w = profui_wait_ms();
     if (profui_on() && w > 250)
         w = 250;                             /* the radio, with the screen off */

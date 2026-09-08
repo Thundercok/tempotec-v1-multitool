@@ -21,12 +21,18 @@ int profui_action(action_t a, long now_ms);
 /* Call often, screen on or off. 1 when the picture changed. */
 int profui_tick(long now_ms);
 int profui_wait_ms(void);
+int profui_singing(void);                       /* each message is a note */
 void profui_draw(void);
 
 #define PROF_ROWS 9
 typedef struct {
     char what[16], val[40];
 } prof_row_t;
+/* The creature of an address, 9 x 8: bit 8 is the left column. tag: one eye. */
+#define CRIT_W 9
+#define CRIT_H 8
+enum { CRIT_ASLEEP, CRIT_AWAKE, CRIT_TALKS };
+void prof_creature(const uint8_t *addr, int tag, int mood, int step, uint16_t *row);
 /* What is known about one device; returns the rows, at most PROF_ROWS. */
 int prof_rows(const ble_dev_t *d, long now_ms, prof_row_t *r);
 

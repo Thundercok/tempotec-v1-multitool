@@ -7,6 +7,7 @@
 
 #include "audio.h"
 #include "blescan.h"
+#include "chime.h"
 
 static int pass, fail;
 #define OK(c, m) do { if (c) pass++; else { fail++; printf("FAIL %s (line %d)\n", m, __LINE__); } } while (0)
@@ -224,6 +225,34 @@ int main(void)
     blegeiger_stop();
     blegeiger_stop();
     OK(!blegeiger_on(), "stop");
+
+    /* the notes of Profiler */
+    static chime_t bell;
+    static int16_t cs[2 * 48000];
+    chime_hit(&bell, 48000, 5, 1.0f, -1.0f, 100);
+    chime_fill(&bell, cs, 48000);
+    int early = 0, lp = 0, rp = 0, cross = 0, tail = 0;
+    for (int i = 0; i < 48000; i++) {
+        int l = abs(cs[2 * i]), r = abs(cs[2 * i + 1]);
+        early |= i < 4800 && (l || r);
+        lp = l > lp ? l : lp;
+        rp = r > rp ? r : rp;
+        cross += i > 4801 && i < 9600 && (cs[2 * i - 2] < 0) != (cs[2 * i] < 0);
+        tail |= i > 4800 + 24000 && l;
+    }
+    OK(!early && lp > 5000 && lp <= 7000 && rp == 0 && !tail, "a note waits, sounds on its side, and ends");
+    OK(cross >= 103 && cross <= 106, "note 5 is C5, 523 Hz");
+    for (int i = 0; i < 40; i++)
+        chime_hit(&bell, 48000, i, 1.0f, 0, 0);
+    chime_fill(&bell, cs, 48000);
+    lp = 0;
+    for (int i = 0; i < 96000; i++)
+        lp = abs(cs[i]) > lp ? abs(cs[i]) : lp;
+    OK(lp <= 14000, "a crowd stays below -7 dB");
+    OK(chime_start() == 0 && chime_on(), "the bells start");
+    chime_play(3, 0.5f, 0, 0);
+    chime_stop();
+    OK(!chime_on(), "and stop");
 
     /* what Apple devices say about themselves */
     blescan_init(&b);

@@ -89,6 +89,14 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   last 18 min (red: in use), and what changed: a state, a new signal, one that is
   gone. A device that changes its address counts as gone and new; Profiler does
   not try to tie the two together, the address changes so that nobody can.
+- Every device is a creature, made from its address (`prof_creature()`): the same
+  address is always the same one, a new address a new one. Eyes open: in use.
+  Asleep: idle. One eye: a tag. Pale: says nothing about itself. Red: in use, or
+  a tag without its owner.
+- Each message really heard makes it jump and sends a dot to the V1. With the
+  sound on (Play on the V1 in the middle, then Play) it is a note as well, one
+  per device, louder when near (`src/chime.c`). New: two notes up. Gone: down.
+- After 8 s without a key the frame goes around by itself, first to who has news.
 - Next / Prev choose a device, Play opens its file: what it is, in use or idle,
   Wi-Fi, AirPods batteries, whether its address can be followed, and its last
   three states. Play again finds it by ear, with the clicks of the radar.
@@ -97,8 +105,7 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   "continuity" notes), not published by Apple; an unknown one shows its number.
 - It only listens, never connects, and forgets everything when it closes. The
   music stops while it is open, as with the radar.
-- Drawn in the style of the V1, like every other screen. On the map red is in
-  use, a triangle is a tag without its owner, hollow says nothing about itself.
+- Drawn in the style of the V1, like every other screen.
 
 ## 2026-12-25: Tag Watch
 
