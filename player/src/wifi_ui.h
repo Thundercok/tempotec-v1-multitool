@@ -85,6 +85,9 @@ typedef struct {
 /* Open directly into the 2.4 GHz channel congestion radar & BSSID CSV logger. */
 void wifi_open_radar(void);
 
+/* Radio on for scans only: no screen, no joining by the player. */
+void wifi_listen(void);
+
 /* Trigger a fresh scan while preserving the active Wi-Fi screen. */
 void wifi_trigger_scan(void);
 

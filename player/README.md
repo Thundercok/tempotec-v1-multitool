@@ -168,6 +168,57 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   (`docs/music-sync.md`). USB storage during a sync and the listen link's key
   were not tried there.
 
+## 2026-12-26: Breach, the owner's Mac in the Profiler
+
+- With `v1breach` running on the Mac (`host/v1breach`) and the V1 on its cable,
+  the Mac stands under the V1 on the Profiler map. Nothing is installed on either
+  side for the line between them; `docs/breach.md` has the protocol.
+- Its file has three pages (Next, Prev): what it is, what it does (processor,
+  memory, which app was in front for how long), and the ways in.
+- Play: break in, at three depths. The puzzle is made from the programs that run
+  on the Mac at that moment. The volume keys belong to it. The best time of each
+  depth is kept (`breach_easy`, `breach_normal`, `breach_hard`).
+- After a win: a list of what the Mac does for the V1, and the takeover of its
+  screen, which ends with Back, the cable out, Esc on the Mac, or after 90 s.
+- Unplugged, or the Profiler closed: control ends, and a new break-in is needed.
+- `src/maclink.c` is the line (two FIFOs in `/tmp`, only while the Profiler is
+  open), `src/mac_ui.c` the screens. `UI_ONLY=mac tests/render_ui CARD OUT` runs
+  only the Profiler's part of the screen test.
+
+## 2026-12-26: Profiler
+
+- Tools > Profiler shows the Bluetooth LE devices around the V1 as a map
+  (`src/prof_ui.c`): the middle is the V1, nearer to it is a stronger signal.
+  The direction means nothing, the radio cannot know it.
+- The strongest 8 Wi-Fi networks are on the map too, as rings. The file of one
+  tells its lock, channel, and how many others share the channel. Profiler turns
+  Wi-Fi on; it goes off by itself later, like after the Wi-Fi screen. It scans
+  every 30 s: a scan every 7 s cost 14% of the Bluetooth messages (measured).
+- The V1 in the middle has a file as well: how many signals there were in the
+  last 18 min (red: in use), and what changed: a state, a new signal, one that is
+  gone. A device that changes its address counts as gone and new; Profiler does
+  not try to tie the two together, the address changes so that nobody can.
+- Every device is a creature, made from its address (`prof_creature()`): the same
+  address is always the same one, a new address a new one. Eyes open: in use.
+  Asleep: idle. One eye: a tag. Pale: says nothing about itself. Red: in use, or
+  a tag without its owner.
+- The map stands still. Only the chosen creature jumps when it is heard, at most
+  every 1.5 s. One moves when its signal has clearly changed, not at every wobble.
+  Flying dots, jumps by all and a frame that wandered by itself gave the owner a
+  headache; do not bring them back.
+- With the sound on (Play on the V1 in the middle, then Play) each message is a
+  note, one per device, louder when near (`src/chime.c`). New: two notes up.
+  Gone: down.
+- Next / Prev choose a device, Play opens its file: what it is, in use or idle,
+  Wi-Fi, AirPods batteries, whether its address can be followed, and its last
+  three states. Play again finds it by ear, with the clicks of the radar.
+- The states are what Apple devices broadcast unencrypted (`apple_state()` in
+  `src/blescan.c`). The codes were found by watching devices (furiousMAC
+  "continuity" notes), not published by Apple; an unknown one shows its number.
+- It only listens, never connects, and forgets everything when it closes. The
+  music stops while it is open, as with the radar.
+- Drawn in the style of the V1, like every other screen.
+
 ## 2026-12-25: Tag Watch
 
 - Tools > Tag Watch warns when a tracker tag travels with you. Off until it is
