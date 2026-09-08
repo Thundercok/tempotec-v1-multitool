@@ -100,7 +100,7 @@ static void quick_to(const char *want)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 9 && strncmp(ui_quick_row(), want, n) != 0; i++)
+    for (int i = 0; i < 10 && strncmp(ui_quick_row(), want, n) != 0; i++)
         ui_action(ACT_NEXT);
     if (strcmp(ui_quick_row(), want) != 0)
         ui_action(ACT_PLAYPAUSE);
@@ -118,7 +118,7 @@ static void quick_row_to(const char *label)
 {
     size_t n = strlen(label);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 9 && strncmp(ui_quick_row(), label, n) != 0; i++)
+    for (int i = 0; i < 10 && strncmp(ui_quick_row(), label, n) != 0; i++)
         ui_action(ACT_NEXT);
     if (strncmp(ui_quick_row(), label, n) != 0) {
         printf("FAIL quick panel: no row \"%s\"\n", label);
@@ -793,6 +793,10 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(300);
     quick_to("Order: In order");
+    quick_row_to("Order");
+    ui_action(ACT_PLAYPAUSE);                 /* edit */
+    ui_action(ACT_PLAYPAUSE);                 /* and keep */
+    ui_action(ACT_PLAY_HOLD);
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);                 /* Now Playing */
     check(strcmp(ui_screen(), "now") == 0 && ui_quick_row()[0] == '\0', "quick: closed at first");
@@ -800,8 +804,16 @@ static void test_quick(const char *out, const char *song_dir)
     shot(out, "70-quick-before");
     ui_tick(955000);
     ui_action(ACT_PLAY_HOLD);
-    check(strcmp(ui_quick_row(), "Favourite: No") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
-          "quick: hold Play opens it on Favourite, the song goes on");
+    check(strcmp(ui_quick_row(), "Order: In order") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
+          "quick: hold Play opens it on the row set last, the song goes on");
+    ui_action(ACT_PLAY_HOLD);
+    quick_row_to("Favourite: No");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAY_HOLD);
+    ui_tick(957000);
+    ui_action(ACT_PLAY_HOLD);
+    check(strcmp(ui_quick_row(), "Favourite: No") == 0, "quick: after a row that is done once, on Favourite");
     ui_draw();                                /* the first frame: still below the screen */
     static unsigned char s0[SCR_MAX], s1[SCR_MAX];
     size_t n0 = screen_read(out, s0);
@@ -1015,6 +1027,200 @@ static void test_trail(const char *root)
     ui_draw();
     check(ui_now_shift() == 0, "and stands in its place soon after");
     ui_now_view_set(was);
+    engine_halt();
+    sleep_ms(100);
+    ui_home(0);
+}
+
+static void run_ms(long *t, int ms)
+{
+    for (int i = 0; i < ms; i += 50) {
+        sleep_ms(50);
+        ui_mark(*t += 50);
+        ui_tick(*t);
+    }
+}
+
+/* Slips and short cuts: Prev after a Next, the list on the song that plays,
+ * the album of a song. */
+static void test_shortcuts(const char *out, const char *root)
+{
+    char dir[1024], first[1024];
+    long t = 3000000;
+    snprintf(dir, sizeof dir, "%s/Album One", root);
+    ui_now_view_set(0);
+    ui_home(0);
+    ui_browse(dir);
+    ui_mark(t);
+    ui_tick(t);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    snprintf(first, sizeof first, "%s", ui_now_path());
+    ui_action(ACT_NEXT);
+    run_ms(&t, 700);
+    check(strcmp(ui_now_path(), first) != 0 && !ui_now_undo(), "undo: a song left in its first 3 s has nothing to go back to");
+    ui_action(ACT_PREV);
+    run_ms(&t, 700);
+    check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() < 2000, "Prev there is the song before, from its start");
+    engine_seek(3500);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    check(strcmp(ui_now_path(), first) != 0 && ui_now_undo(), "undo: Next in the middle of a song can be taken back");
+    ui_draw();
+    shot(out, "79-undo");
+    ui_action(ACT_PREV);
+    run_ms(&t, 500);
+    check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400 && !ui_now_undo(),
+          "undo: Prev is the song before, where it was left");
+    /* Paused: the hint still goes when its time is over. */
+    engine_seek(3200);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    ui_draw();
+    ui_mark(t += 11000);
+    ui_tick(t);
+    check(engine_state() == ENG_PAUSED && ui_wants_draw() && !ui_now_undo(), "undo: paused, the hint is taken away in time");
+    /* Shuffle set in between: still the same song and place. */
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);
+    run_ms(&t, 600);
+    engine_seek(3500);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    quick_to("Order: Shuffle");
+    ui_action(ACT_PREV);
+    run_ms(&t, 600);
+    check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400, "undo: also with Shuffle set in between");
+    quick_to("Order: In order");
+
+    /* Two slips: the place waits two Prev away. */
+    quick_to("Order: Repeat all");            /* so that two songs follow */
+    ui_home(2);                               /* Test Band, all tracks */
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Test Band") != 0; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "A Sine Tone") != 0; i++)
+        ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), "A Sine Tone") == 0, "undo: a list of tracks");
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    snprintf(first, sizeof first, "%s", ui_now_path());
+    engine_seek(3500);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    check(!ui_now_undo(), "undo: after a second Next, Prev is the song between");
+    ui_action(ACT_PREV);
+    run_ms(&t, 600);
+    check(ui_now_undo(), "undo: and there the place is offered again");
+    ui_action(ACT_PREV);
+    run_ms(&t, 600);
+    check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400, "undo: Prev twice takes Next twice back");
+    quick_to("Order: In order");
+    /* The last song of a folder: Next goes on to the next folder. */
+    int chain = settings_load_int("chain", 0);
+    if (!chain) {
+        set_open("Settings", "Next folder");
+        ui_action(ACT_PLAYPAUSE);
+    }
+    snprintf(dir, sizeof dir, "%s/Album One", root);
+    ui_home(0);
+    ui_browse(dir);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    snprintf(first, sizeof first, "%s", ui_now_path());
+    engine_seek(3500);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    check(strstr(ui_now_path(), "/Album Two/") != NULL && ui_now_undo(), "undo: also when Next went on to the next folder");
+    ui_action(ACT_PREV);
+    run_ms(&t, 600);
+    check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400, "undo: back in the folder before, at the place");
+    if (!chain) {
+        set_open("Settings", "Next folder");
+        ui_action(ACT_PLAYPAUSE);
+    }
+    ui_home(0);
+    ui_browse(dir);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    engine_seek(3200);
+    run_ms(&t, 100);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    ui_tick(t += 11000);
+    check(!ui_now_undo(), "undo: only for 10 s");
+
+    /* Back: the list stands on the song that plays, not on the first one. */
+    char want[1024];
+    snprintf(want, sizeof want, "%s", strrchr(ui_now_path(), '/') + 1);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), want) == 0,
+          "Back: the list is on the song that plays");
+
+    /* Same album, and out again. */
+    ui_action(ACT_PLAYPAUSE);
+    quick_row_to("Same album");
+    run_ms(&t, 200);
+    ui_draw();
+    shot(out, "79-quick-album");
+    check(strcmp(ui_quick_row(), "Same album: Its folder ›") == 0, "Same album: no album tag, its folder");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), want) == 0 && ui_quick_row()[0] == '\0',
+          "Same album: opens the folder, on the song");
+    ui_home(0);
+    snprintf(dir, sizeof dir, "%s/S\xc6\xa1n T\xc3\xb9ng M-TP", root);
+    ui_browse(dir);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    snprintf(first, sizeof first, "%s", ui_now_path());
+    quick_row_to("Same album");
+    check(strcmp(ui_quick_row(), "Same album: Its folder ›") != 0, "Same album: names the album");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "tracks") == 0 && strcmp(ui_cursor_name(), "") != 0, "Same album: its tracks");
+    ui_draw();
+    shot(out, "79-same-album");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "now") == 0 && strcmp(ui_now_path(), first) == 0,
+          "Same album: the cursor is on the song that plays");
+    quick_row_to("Same album");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "now") == 0, "Same album: Back is the song again");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "browse") == 0, "and Back from there the list it came from, no circle");
+
+    /* The same from an artist's album: the list of albums is still theirs. */
+    ui_home(2);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Sơn Tùng M-TP") != 0; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    snprintf(want, sizeof want, "%s", ui_cursor_name());
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    quick_row_to("Same album");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "tracks") == 0, "Same album: from an artist's album");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "now") == 0, "then the song");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "albums") == 0 && strcmp(ui_cursor_name(), want) == 0, "then the artist's albums, where they were");
+    ui_action(ACT_PREV);
+    check(strcmp(ui_cursor_name(), "All tracks") == 0, "still the artist's, with All tracks first");
     engine_halt();
     sleep_ms(100);
     ui_home(0);
@@ -3091,6 +3297,7 @@ int main(int argc, char **argv)
     test_strip(out, one);
     test_titles(out, root);
     test_trail(root);
+    test_shortcuts(out, root);
     test_style(out);
     test_contrast();
 
