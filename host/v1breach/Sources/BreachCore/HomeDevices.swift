@@ -129,7 +129,7 @@ public final class HomeDevices {
             slots.keys.sorted().flatMap { i -> [(Act, Int?)] in
                 let d = slots[i]!, name = privacy.scrub(d.r.name, instead: "Player \(i)")
                 return HomeDevices.verbs.filter { has(d, $0.id) }.map { v in
-                    (Act(id: "d\(i)\(v.id)", kind: v.kind, title: "\(Wire.cut(name, bytes: 40)): \(v.title)"),
+                    (Act(id: "d\(i)\(v.id)", kind: v.kind, title: "\(Wire.cut(name, bytes: 30)): \(v.title)"),
                      v.id == "vol" ? d.volume : v.id == "mute" ? d.muted.map { $0 ? 1 : 0 } : nil)
                 }
             }

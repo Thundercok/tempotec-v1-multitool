@@ -13,7 +13,9 @@
 #define ML_OPTS 24
 
 typedef enum { ML_OS, ML_CHIP, ML_UP, ML_APP, ML_BATTERY, ML_POWER, ML_CPU, ML_MEM, ML_DISK,
-               ML_VOL, ML_MUTE, ML_OUT, ML_NET, ML_PROCS, ML_FACTS } ml_fact_t;
+               ML_VOL, ML_MUTE, ML_OUT, ML_NET, ML_PROCS,
+               ML_FIREWALL, ML_ENCRYPT, ML_INTEGRITY, ML_SSH, ML_SCREEN,
+               ML_MIC, ML_CAM, ML_EXPOSED, ML_LOCAL, ML_FACTS } ml_fact_t;
 typedef enum { ML_TAP, ML_LEVEL, ML_FLIP, ML_PICK } ml_kind_t;
 typedef enum { ML_SHUT, ML_WAIT, ML_OPEN } ml_gate_t;
 

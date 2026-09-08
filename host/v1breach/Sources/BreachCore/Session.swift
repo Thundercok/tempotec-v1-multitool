@@ -15,6 +15,11 @@ public final class Session {
     public static let readEvery: TimeInterval = 1
     public static let nodesEvery: TimeInterval = 60
     public static let panelStays: TimeInterval = 5
+    /// The V1 waits 3 s for the answer to a `do`.
+    public static let answerWithin: TimeInterval = 2.5
+    /// So long after the last `do` of a level its value is not told: an old one
+    /// would push back what the V1 already shows while a key is held.
+    public static let levelRests: TimeInterval = 0.6
 
     private let profile: MacProfile
     private let engine: ActionEngine
@@ -40,7 +45,11 @@ public final class Session {
 
     private var heard: TimeInterval = 0, linkedAt: TimeInterval = 0, spoke: TimeInterval = 0, lastRead = -TimeInterval.infinity
     private var nodesRead = -TimeInterval.infinity
-    private var reading = false, doing = 0
+    private var reading = false
+    private var doing: [Int: (id: String, since: TimeInterval)] = [:], doings = 0
+    private var nextLevel: [String: Int?] = [:]    /* came while that level was being set */
+    private var levelAt: [String: TimeInterval] = [:]
+    private var fresh = false                      /* the way is new, and the player has not said hi on it */
     private var round = 0                          /* counts the hellos: an answer to an old one is dropped */
     private var feed = FactFeed()
     private var toldCatalog: Catalog?, toldNodes: [Node]?
@@ -68,6 +77,7 @@ public final class Session {
     /// adbd drops a long shell now and then) leaves the gate as it was.
     public func linkUp(now: TimeInterval) {
         linked = true
+        fresh = true
         linkedAt = now
         hello(now)
     }
@@ -79,10 +89,17 @@ public final class Session {
         log("the V1 is not reachable, trying again")
     }
 
-    /// From the first line again. `clean`: the player started anew, nothing before counts.
+    /// The player closed Profiler, or started anew: nothing before counts.
+    public func playerLeft(now: TimeInterval) {
+        if present { gone(now) }
+    }
+
+    /// From the first line again.
     private func hello(_ now: TimeInterval) {
         round += 1
         reading = false
+        nextLevel = [:]
+        doing = [:]
         feed = FactFeed()
         toldCatalog = nil
         toldNodes = nil
@@ -90,6 +107,7 @@ public final class Session {
         lastRead = -.infinity
         var s = seed()
         if s == 0 { s = 1 }
+        gateOpen = true
         say(.hello(seed: s, model: profile.model), now)
         sayGate(now)
         read(now)
@@ -104,7 +122,7 @@ public final class Session {
         sayGate(now)
         let e = engine
         work.run(remote: false, { e.letGo() }, done: {})
-        log("the V1 went quiet: the gate is shut")
+        log("the V1 is gone: the gate is shut")
     }
 
     public func tick(now: TimeInterval) {
@@ -116,6 +134,10 @@ public final class Session {
         if linked, now - max(heard, linkedAt) >= Session.silence {
             linkedAt = now                         /* once per silence */
             relink()
+        }
+        for (k, d) in doing where now - d.since >= Session.answerWithin {
+            doing[k] = nil
+            say(.did(d.id, no: "It takes too long"), now)
         }
         if let t = waitUntil, now >= t {
             waitUntil = nil
@@ -166,6 +188,7 @@ public final class Session {
                     self.say(.nodes(n), now)
                 }
             }
+            for (id, t) in self.levelAt where now - t < Session.levelRests { c.vals[id] = self.toldCatalog?.vals[id] }
             c.news(since: self.toldCatalog).forEach { self.say($0, now) }
             self.toldCatalog = c
         })
@@ -174,7 +197,11 @@ public final class Session {
     // MARK: the gate
 
     private func sayGate(_ now: TimeInterval) {
-        if let t = waitUntil, now < t { say(.gate(.wait(Int((t - now).rounded(.up)))), now) } else { say(.gate(gateOpen ? .open : .shut), now) }
+        if let t = waitUntil, now < t {
+            say(.gate(.wait(Int((t - now).rounded(.up)))), now)
+        } else {
+            say(.gate(gateOpen ? .open : .shut), now)
+        }
     }
 
     // MARK: what the V1 says
@@ -188,9 +215,11 @@ public final class Session {
         if back { log("the V1 is here") }
         switch m {
         case .hi:
-            endShow(.restarted, now)
-            gateOpen = false
-            endPuzzle(nil, now)
+            if !fresh {
+                endShow(.restarted, now)
+                endPuzzle(nil, now)
+            }
+            fresh = false
             hello(now)
         case .alive:
             break
@@ -246,17 +275,28 @@ public final class Session {
 
     private func act(_ id: String, _ value: Int?, _ now: TimeInterval) {
         guard gateOpen else { return say(.did(id, no: "Break in first"), now) }
-        guard doing < 8 else { return say(.did(id, no: "The Mac is busy"), now) }
-        doing += 1
-        let e = engine, r = round
+        if engine.isLevel(id) {
+            levelAt[id] = now
+            if doing.values.contains(where: { $0.id == id }) {
+                nextLevel[id] = .some(value)
+                return
+            }
+        }
+        guard doing.count < 8 else { return say(.did(id, no: "The Mac is busy"), now) }
+        doings += 1
+        let e = engine, k = doings
+        doing[k] = (id, now)
         var no: Refusal?
         work.run(remote: e.isRemote(id), { no = e.perform(id, value) }, done: { [weak self] in
             guard let self else { return }
-            self.doing -= 1
-            guard r == self.round else { return }
-            self.say(.did(id, no: no), now)
             self.log(no.map { "\(id): \($0)" } ?? "\(id): done")
             self.lastRead = -.infinity             /* its new value goes with the next tick */
+            guard self.doing.removeValue(forKey: k) != nil else { return }     /* answered already, or before a restart */
+            if let v = self.nextLevel.removeValue(forKey: id) {
+                self.act(id, v, max(now, self.spoke))      /* one answer, for the last */
+            } else {
+                self.say(.did(id, no: no), now)
+            }
         })
     }
 

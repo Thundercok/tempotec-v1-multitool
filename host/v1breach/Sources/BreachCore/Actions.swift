@@ -48,6 +48,14 @@ public protocol MacSystem: AnyObject {
 
     /// The V1 is gone: what would bother the owner goes back (the screen's light).
     func letGo()
+
+    var wifiOn: Bool? { get }
+    func setWifi(_ on: Bool) -> Refusal?
+}
+
+public extension MacSystem {
+    var wifiOn: Bool? { nil }
+    func setWifi(_ on: Bool) -> Refusal? { "Not supported here" }
 }
 
 /// One thing the V1 can make the Mac do. All of them are in `Actions.table`.
@@ -62,11 +70,11 @@ public struct ActionSpec {
 public enum Actions {
     /// What the Mac can be made to say. Text from the V1 is never spoken.
     public static let sentences = [
-        "Hello. The V1 is in control now.",
+        "Hello. The V1 is in control.",
         "I can see you.",
-        "Somebody left the back door open.",
+        "The back door was open.",
         "Your music player says hello.",
-        "Please step away from the keyboard.",
+        "Step away from the keyboard.",
         "Nothing was changed. Probably.",
     ]
 
@@ -83,10 +91,14 @@ public enum Actions {
         ActionSpec(id: "front", kind: .pick, title: "Bring to the front", there: { !$0.dockApps.isEmpty },
                    choices: { $0.dockApps }, stands: { $0.frontApp }, run: { $0.bringToFront($1) }),
         ActionSpec(id: "hide", kind: .tap, title: "Hide all the others", run: { m, _ in m.hideOthers() }),
-        ActionSpec(id: "say", kind: .pick, title: "Make it speak",
-                   choices: { _ in sentences.enumerated().map { Choice(token: $0.offset, title: $0.element) } },
-                   run: { m, i in m.speak(sentences[i]) }),
-        ActionSpec(id: "sound", kind: .tap, title: "Play a sound", run: { m, _ in m.playSound() }),
+        ActionSpec(id: "wifi", kind: .flip, title: "Wi-Fi", there: { $0.wifiOn != nil },
+                   stands: { $0.wifiOn.map { $0 ? 1 : 0 } }, run: { $0.setWifi($1 == 1) }),
+        ActionSpec(id: "walkaway", kind: .tap, title: "Walk-away (lock + mute)", run: { m, _ in
+            _ = m.setMuted(true)
+            if m.mayPressKeys { _ = m.press(.playPause) }
+            _ = m.screenToSleep()
+            return m.canLock ? m.lock() : nil
+        }),
         ActionSpec(id: "bright", kind: .level, title: "Screen light", there: { $0.brightness != nil },
                    stands: { $0.brightness }, run: { $0.setBrightness($1) }),
         ActionSpec(id: "awake", kind: .flip, title: "Keep it awake",
@@ -152,6 +164,11 @@ public final class ActionEngine {
 
     /// True for an action that goes over the network and may be slow.
     public func isRemote(_ id: String) -> Bool { !Actions.table.contains { $0.id == id } }
+
+    /// A level comes again and again while a key is held: only the last one counts.
+    public func isLevel(_ id: String) -> Bool {
+        Actions.table.first { $0.id == id }.map { $0.kind == .level } ?? (home?.knows(id) == true && id.hasSuffix("vol"))
+    }
 
     public func perform(_ id: String, _ value: Int?) -> Refusal? {
         guard let a = Actions.table.first(where: { $0.id == id }) else {

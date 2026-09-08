@@ -99,6 +99,7 @@ link.onEvent = { e in
     switch e {
     case .up: session.linkUp(now: now())
     case .line(let l): session.receive(l, now: now())
+    case .left: session.playerLeft(now: now())
     case .down(let why):
         if options.stdio {                         /* what was asked last still gets its answer */
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { leave(0) }

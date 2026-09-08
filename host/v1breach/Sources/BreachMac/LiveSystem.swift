@@ -72,7 +72,7 @@ public final class LiveSystem: MacSystem {
             failed = e != nil
             done.signal()
         }
-        return done.wait(timeout: .now() + 4) == .timedOut || failed ? "It did not come" : nil
+        return done.wait(timeout: .now() + 2) == .timedOut || failed ? "It did not come" : nil
     }
 
     public func hideOthers() -> Refusal? {
@@ -195,6 +195,33 @@ public final class LiveSystem: MacSystem {
     }
 
     public var canLock: Bool { LiveSystem.lockNow != nil }
+
+    public var wifiOn: Bool? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        p.arguments = ["-getairportpower", "en0"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let s = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.lowercased() ?? ""
+        if s.contains(": on") { return true }
+        if s.contains(": off") { return false }
+        return nil
+    }
+
+    public func setWifi(_ on: Bool) -> Refusal? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        p.arguments = ["-setairportpower", "en0", on ? "on" : "off"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return "The Mac said no" }
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? nil : "The Mac said no"
+    }
 
     public func lock() -> Refusal? {
         if LiveSystem.isLocked { return "It is locked already" }

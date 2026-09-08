@@ -7,6 +7,9 @@ public struct MacFacts: Equatable, Sendable {
     public var cpu: Int?, mem: Int?, disk: Int?
     public var vol: Int?, mute: Bool?, out: String?
     public var net: String?, procs: Int?
+    public var firewall: String?, encrypt: String?, integrity: String?
+    public var ssh: String?, screen: String?, mic: String?, cam: String?
+    public var exposed: Int?, local: Int?
     public init() {}
 
     public func text(_ k: FactKey) -> String? {
@@ -26,6 +29,15 @@ public struct MacFacts: Equatable, Sendable {
         case .out: return out
         case .net: return net
         case .procs: return procs.map(String.init)
+        case .firewall: return firewall
+        case .encrypt: return encrypt
+        case .integrity: return integrity
+        case .ssh: return ssh
+        case .screen: return screen
+        case .mic: return mic
+        case .cam: return cam
+        case .exposed: return exposed.map { String(max(0, $0)) }
+        case .local: return local.map { String(max(0, $0)) }
         }
     }
 }

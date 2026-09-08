@@ -31,7 +31,9 @@ static char new_opt[ML_OPTS][32], opt_id[13];
 static int want_opt, got_opt;
 
 static const char *const fact_key[ML_FACTS] = { "os", "chip", "up", "app", "battery", "power", "cpu", "mem", "disk",
-                                                "vol", "mute", "out", "net", "procs" };
+                                                "vol", "mute", "out", "net", "procs",
+                                                "firewall", "encrypt", "integrity", "ssh", "screen",
+                                                "mic", "cam", "exposed", "local" };
 
 void maclink_dir(const char *dir)
 {
