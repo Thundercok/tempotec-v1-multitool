@@ -47,6 +47,22 @@ Accessibility or Input Monitoring permission.
 - A refusal (`card is on USB`, `USB DAC mode`, `player not running`) stays in
   the footer for a few seconds.
 
+## When it does not work
+
+The footer (palette) or the window says what failed:
+
+- `adb not found`: `brew install android-platform-tools`, or set `adbPath`.
+- `V1 not reachable over ADB: ... no devices`: cable, then `adb devices`
+  should list `ingenic_2233`. Starting or stopping USB storage on the V1
+  drops the ADB connection for a moment.
+- `V1 not reachable over ADB: ... more than one device`: set
+  `adbSerial ingenic_2233` (below).
+- `player not installed on the V1`: push a build (player/README.md, "Run on
+  the V1").
+- `player not running` (or `no answer from the V1 in time`): the player is
+  not up; `adb shell pidof player`, and see
+  `/tmp/v1-player-launcher.log` on the V1.
+
 ## Settings
 
 `defaults write io.github.thundercok.v1quickpick KEY VALUE` for the bundled
