@@ -1785,7 +1785,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("keylock", 0) == 1, "key lock on saved");
     set_open("This V1", "USB storage");
-    check(strcmp(ui_setting_row(), "USB storage: Read/write") == 0,
+    check(strcmp(ui_setting_row(), "USB storage: Read and write") == 0,
           "Settings: USB storage row defaults to Read/write");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_setting_row(), "USB storage: Read-only") == 0 &&
@@ -2378,7 +2378,7 @@ int main(int argc, char **argv)
         ui_action(ACT_PLAYPAUSE);             /* EQ page */
         for (int i = 0; i < 4; i++)
             ui_action(ACT_NEXT);              /* Band 1 */
-        check(strcmp(ui_setting_row(), "Band 1: Low 100 0.0") == 0, "Band 1 row: low shelf 100 Hz, 0 dB");
+        check(strcmp(ui_setting_row(), "Band 1: Low, 100 Hz, 0.0 dB") == 0, "Band 1 row: low shelf 100 Hz, 0 dB");
         ui_action(ACT_PLAYPAUSE);             /* edit: gain */
         for (int i = 0; i < 6; i++)
             ui_action(ACT_NEXT);
@@ -2395,7 +2395,7 @@ int main(int argc, char **argv)
         ui_action(ACT_PREV);
         check(strcmp(ui_setting_row(), "Band 1 type: < Peak >") == 0, "type: Prev from Low shelf is Peak");
         ui_action(ACT_PLAYPAUSE);             /* past the last field: keep */
-        check(strcmp(ui_setting_row(), "Band 1: Peak 125 +3.0") == 0, "Play after the type ends the edit");
+        check(strcmp(ui_setting_row(), "Band 1: Peak, 125 Hz, +3.0 dB") == 0, "Play after the type ends the edit");
         check(eq_saved(&ep) == 0 && ep.band[0].type == EQ_PEAK && ep.band[0].freq == 125 &&
                   ep.band[0].gain_hd == 6 && ep.band[0].q100 == 100 && ep.preamp_hd == -12,
               "band 1 saved: peak 125 Hz +3 dB Q 1");

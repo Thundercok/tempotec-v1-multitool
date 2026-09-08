@@ -42,6 +42,21 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
   Not yet confirmed: the clicks by ear, and the screen inside the installed
   player.
 
+## 2026-12-25: the tool screens, one set of parts
+
+On the V1 since 2026-12-25 21:19. Home, Tools and Net Diag were looked at on the
+real screen; the other screens were checked on the computer only.
+
+- Every tool, Bluetooth, Wi-Fi and USB screen is drawn from the same few parts
+  (`src/ui_parts.h`: card, fact row, small heading, empty state), in the four
+  styles. Before, each had its own boxes, sizes and gaps.
+- Pop-ups, states and hints say it in plain words, without chip names or
+  settings nobody can act on ("Sent: LG TV Power", "Sample rate: 48 kHz").
+- An empty screen says what is missing and what to do about it.
+- The start screen no longer shows a progress strip that measured nothing.
+- Home: the level bars show only when there is music; no numbers on the cards.
+- Equaliser rows carry units: "Peak, 250 Hz, 0.0 dB".
+
 ## 2026-12-25: Paper, the default style
 
 - Settings > This V1 > Style: Paper (default), Ice Blue, Amber Pager,

@@ -206,14 +206,17 @@ static void draw_list_(void)
     snprintf(l, sizeof l, tags ? "%d AROUND YOU, %d %s" : "%d AROUND YOU", scan.n, tags,
              tags == 1 ? "TAG" : "TAGS");
     if (scan.n)
-        snprintf(r, sizeof r, "%d/%d", cursor + 1, scan.n);
+        snprintf(r, sizeof r, "%d / %d", cursor + 1, scan.n);
+    if (!scan.n)
+        snprintf(l, sizeof l, "NOTHING HEARD YET");
     draw_info(lost[0] ? lost : l, lost[0] ? C_GOLD : C_MUTED, r, C_DIM);
     if (!scan.n) {
-        text_mid(&font_g11, 12, PART_TOP + 80, 20, lost[0] ? "The radio stopped" :
-                 blehw_starting() ? "Starting Bluetooth..." : "Listening...", C_SOFT, 204);
-        text_mid(&font_g9, 12, PART_TOP + 104, 16,
-                 lost[0] ? "Go back and open it again" :
-                 blehw_starting() ? "The first time takes 10 seconds" : "It only listens, it never connects", C_MUTED, 204);
+        draw_none(PART_TOP, lost[0] ? "The radio stopped" :
+                  blehw_starting() ? "Starting Bluetooth…" : "Listening…",
+                  lost[0] ? "Go back and open it again" :
+                  blehw_starting() ? "The first time takes 10 seconds" : "It only listens, it never connects");
+        draw_help("");
+        return;
     }
     for (int k = 0; k < VIS && top + k < scan.n; k++) {
         const ble_dev_t *d = &scan.d[top + k];
@@ -249,7 +252,7 @@ static void draw_hunt(void)
     gfx_text_scaled(&font_g11b, 12, 134, quiet ? "No signal" : ble_near_text(dbm),
                     quiet ? C_DIM : heat(pct), 2);
     text_mid_bold(&font_g11, 12, 142, 18,
-                  lost[0] ? lost : quiet ? (now - prey.last_ms > 30000 ? "Off, or it changed address" : "Listening...") :
+                  lost[0] ? lost : quiet ? (now - prey.last_ms > 30000 ? "Off, or it changed address" : "Listening…") :
                   trend > 0 ? "Warmer" : trend < 0 ? "Colder" : "Steady",
                   trend > 0 && !quiet ? C_GOLD : C_SOFT, 212);
     if (!quiet) {
@@ -266,8 +269,10 @@ static void draw_hunt(void)
         gfx_rect(12, y + h * i / 4, 216, 1, C_GRID);
     for (int i = 0; i < N_HIST; i++) {
         int bar = hist[i] * (h - 4) / 100;
-        if (hist[i])
-            gfx_rect(20 + i * 2, y + h - bar - 1, 2, bar + 1, heat(hist[i]));
+        if (hist[i]) {                        /* a line over a soft fill, as on the Battery screen */
+            gfx_rect(20 + i * 2, y + h - bar - 1, 2, bar + 1, C_TRACK);
+            gfx_rect(20 + i * 2, y + h - bar - 1, 2, 2, heat(hist[i]));
+        }
     }
     draw_help(sound ? "PLAY: CLICKS OFF" : "PLAY: CLICKS ON");
 }

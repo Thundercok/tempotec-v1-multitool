@@ -117,13 +117,13 @@ void usbplug_fmt_rate(unsigned kbs, char *out, size_t cap)
 const char *usbplug_host_text(const usbplug_sample_t *s)
 {
     if (s->adb_shells > 0)
-        return "COMPUTER · ADB SHELL OPEN";
+        return "COMPUTER, WITH A SHELL OPEN";
     switch (s->host) {
     case UP_HOST_CONFIGURED: return "COMPUTER CONNECTED";
-    case UP_HOST_ENUM: return "COMPUTER · CONNECTING";
+    case UP_HOST_ENUM: return "COMPUTER, CONNECTING";
     case UP_HOST_SUSPENDED: return "COMPUTER ASLEEP";
-    case UP_HOST_NONE: return "NO DATA LINK (CHARGER?)";
-    default: return "CABLE IN · HOST UNKNOWN";
+    case UP_HOST_NONE: return "NO COMPUTER, MAYBE A CHARGER";
+    default: return "THE CABLE IS IN";
     }
 }
 
