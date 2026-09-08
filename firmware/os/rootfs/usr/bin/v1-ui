@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs the player through its launcher (/usr/bin/hiby_player.sh, which mounts
+# the card). The installed player lives in userdata; the image carries a spare
+# one for when that is missing or crashes right after the start.
+R=${V1_ROOT:-}
+# First in PATH: our wpa_supplicant and bluetoothctl, which start the radio
+# parts when the player calls them.
+PATH=$R/usr/libexec/v1os:$PATH
+export PATH
+MAIN=$R/usr/data/player/bin/player
+SPARE=$R/usr/bin/v1-player
+export PL_LOG=$R/tmp/v1-player-launcher.log
+
+seconds() { cut -d. -f1 "$R/proc/uptime"; }
+play() { PL_BIN=$1 sh "$R/usr/bin/hiby_player.sh"; }
+
+if [ ! -x "$MAIN" ]; then
+  echo "v1-ui: no player in userdata, running the spare one"
+  play "$SPARE"
+  exit 0
+fi
+
+t0=$(seconds)
+play "$MAIN"
+rc=$(sed -n 's/.*player exited with \([0-9]*\);.*/\1/p' "$PL_LOG" | tail -n 1)
+# Only for a crash right after the start, and only once: not when somebody
+# stopped the player (SIGHUP, INT, KILL, TERM) or the V1 is going down.
+[ -e "$R/run/v1-stopping" ] && exit 0
+[ $(($(seconds) - t0)) -lt 20 ] || exit 0
+case "$rc" in
+  129|130|137|143) ;;
+  12[67]|1[3-9][0-9])
+    echo "v1-ui: the player died with $rc, running the spare one"
+    play "$SPARE" ;;
+esac
+exit 0

@@ -1,0 +1,34 @@
+#!/bin/sh
+# ADB over USB: builds the gadget and starts the vendor's adbserver.sh, which
+# keeps adbd running (adbd binds the controller with /sbin/usb_adb_enable.sh).
+#
+#   v1-adb start
+#
+# Same gadget name and strings as the vendor's S440adb, because v1-usbdisk and
+# probe_v1.py look for them. Two differences: the serial is fixed instead of
+# read from the Wi-Fi chip, which is not loaded yet; and /usr/data/disableadb
+# is not looked at, because ADB must not depend on userdata.
+R=${V1_ROOT:-}
+G=$R/sys/kernel/config/usb_gadget/adb_demo
+SERIAL=ingenic_2233
+
+[ "$1" = start ] || { echo "usage: v1-adb start" >&2; exit 2; }
+mkdir "$R/run/v1-adb.started" 2>/dev/null || { echo "already started"; exit 0; }
+
+mount -t configfs none "$R/sys/kernel/config"
+mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" "$G/functions/ffs.adb" || {
+  rmdir "$R/run/v1-adb.started"; exit 1; }     # the late start in rcS tries again
+echo 0x18d1 > "$G/idVendor"
+echo 0xd002 > "$G/idProduct"
+echo 0x200 > "$G/bcdUSB"
+echo 0x100 > "$G/bcdDevice"
+echo ingenic > "$G/strings/0x409/manufacturer"
+echo composite-adb > "$G/strings/0x409/product"
+echo "$SERIAL" > "$G/strings/0x409/serialnumber"
+echo 120 > "$G/configs/c.1/MaxPower"
+echo adb > "$G/configs/c.1/strings/0x409/configuration"
+ln -s "$G/functions/ffs.adb" "$G/configs/c.1/ffs.adb"
+
+mkdir -p "$R/dev/usb-ffs/adb"
+"$R/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 &
+exit 0

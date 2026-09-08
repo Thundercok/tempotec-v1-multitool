@@ -1,0 +1,43 @@
+#!/bin/sh
+# Mounts the userdata partition on /usr/data.
+#
+#   v1-data mount
+#
+# The vendor's mount_ubifs.sh erases the whole partition when attaching or
+# mounting fails. This never writes to it: userdata holds the player, the
+# settings and the paired devices. On failure /usr/data becomes a RAM disk, the
+# spare player runs from the image, and ADB is there to look at the real one.
+R=${V1_ROOT:-}
+DATA=$R/usr/data
+log() { echo "v1-data: $*" | tee -a "$R/run/v1-boot.log"; }
+
+wait_for() { # up to 5 s
+  i=0
+  until [ -e "$1" ]; do
+    [ $i -ge ${V1_WAIT:-250} ] && { log "$1 did not appear"; return 1; }
+    sleep 0.02; i=$((i + 1))
+  done
+}
+
+real() {
+  n=$(sed -n 's/^mtd\([0-9]*\):.*"userdata"$/\1/p' "$R/proc/mtd")
+  [ -n "$n" ] || { log "no userdata partition"; return 1; }
+  wait_for "$R/dev/mtd$n" && wait_for "$R/dev/ubi_ctrl" || return 1
+  ubiattach -m "$n" -d 1 || { log "ubiattach mtd$n failed"; return 1; }
+  wait_for "$R/dev/ubi1_0" || return 1
+  mount -t ubifs -o sync "$R/dev/ubi1_0" "$DATA" && return 0
+  log "mount failed, trying read-only"
+  mount -t ubifs -o ro "$R/dev/ubi1_0" "$DATA" && { touch "$R/run/v1-data-failed"; return 0; }
+  log "read-only failed too"
+  return 1
+}
+
+case "$1" in
+  mount)
+    real && exit 0
+    touch "$R/run/v1-data-failed"
+    log "using a RAM disk; nothing was erased"
+    mount -t tmpfs -o size=8m tmpfs "$DATA" && mkdir -p "$DATA/player" "$DATA/mnt"
+    exit 1 ;;
+  *) echo "usage: v1-data mount" >&2; exit 2 ;;
+esac

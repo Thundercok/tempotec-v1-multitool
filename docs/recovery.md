@@ -74,6 +74,13 @@ separate recovery OS, and SD updates are applied from it. mtd5 read
   `console::respawn:-/bin/sh`, so the serial console gives a root shell there
   too.
 
+- **Volume Up held at power-on starts slot B** (**confirmed on the V1** by the
+  owner, 2026-12-25). From the mtd0 dump: the boot loader takes `kernel2` when
+  ADC channel 0 reads 1650-1850 mV, whatever `mtd5` says, and the key sits at
+  1750. Next held at power-on gives a normal start.
+- **With no package on the card, recovery counts down and restarts into the main
+  system by itself** (confirmed the same day; `/usr/data` was untouched).
+
 ### The player's "Recovery" entry
 
 `hiby_player` contains `/usr/bin/bootmode.sh Recovery`, which writes the fixed
@@ -87,13 +94,13 @@ firmware restore.
 
 ### Unknown
 
-- **Bootloader fallback.** Nothing in the rootfs records a successful boot or
-  counts attempts, and u-boot is not in the `.upt`. Assume there is **no**
-  automatic fallback: a slot whose kernel panics will boot-loop.
+- **Bootloader fallback: none** (read from the mtd0 dump, 2026-12-25). It
+  keeps no count of failed starts, so a slot whose kernel panics will
+  boot-loop.
 - The MTD partition table comes from u-boot's `mtdparts=` command line, so the
   full map (u-boot, slots, `ota`, `userdata`, others) can only be read on the
   device (`cat /proc/mtd`).
-- Whether u-boot has a button combo for slot B or for USB boot.
+- A button for USB boot is still unknown.
 
 ## USB modes: ADB vs storage vs USB DAC
 
@@ -265,7 +272,8 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 | `v1.3/mod-rockbox-async/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0005), ran 2026-12-08 13:32 to 21:59 | `e78f43454ebd18455d02c9bcb66576c8` (2026-12-08) |
 | `v1.3/mod-rockbox-blankfix/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0006), ran from 2026-12-08 21:59 | `1efe5afba85500abe6ee276c3cfc8f4b` (2026-12-08) |
 | `v1.3/mod-player/v1.upt` (`enable-adb` + `fast-boot`, `firmware/tools/device/v1-player-launcher` as `/usr/bin/hiby_player.sh`: standalone player, card as FAT only), ran 2026-12-09 00:21 to 18:12 | `6c290d536ecdfb61dedb422911f05dc4` (2026-12-09) |
-| `v1.3/mod-player-exfat/v1.upt` (same, launcher also mounts exFAT), **running since 2026-12-09 18:13**, flashed over ADB from a 256 GB exFAT card. A copy is on the card as `mod-player-exfat-v1.upt.bak`. Rootfs checked against `mod-player`: of 3316 files only `hiby_player.sh` differs; kernel identical | `656524e965ba295ee5c2d79c664fbb6c` (2026-12-09) |
+| `v1.3/mod-player-exfat/v1.upt` (same, launcher also mounts exFAT), ran 2026-12-09 18:13 to 2026-12-25 04:18, flashed over ADB from a 256 GB exFAT card. A copy is on the card as `mod-player-exfat-v1.upt.bak`. Rootfs checked against `mod-player`: of 3316 files only `hiby_player.sh` differs; kernel identical | `656524e965ba295ee5c2d79c664fbb6c` (2026-12-09) |
+| `v1.3/own-os-2/v1.upt` (our own start-up, [own-os.md](own-os.md)), **running since 2026-12-25 04:18**, flashed over ADB from the exFAT card | `723eaa4a1061c34dd80c52566ee65421` (2026-12-25) |
 
 **exFAT cards and the recovery OS (2026-12-09, confirmed on the V1 18:12):**
 the update from the exFAT card was accepted: about 40 s from reboot to ADB,
@@ -305,9 +313,10 @@ adb shell 'setsid sh -c "sleep 2; sync; reboot" </dev/null >/dev/null 2>&1 & sle
   23 MB package.
 - **Back to HiBy:** rename `hiby-usbmode-v1.upt.bak` (and its `_md5.txt.bak`)
   to `v1.upt` / `v1_md5.txt` and run the same commands. Not tried yet.
-- Not confirmed: what `recoveryd` does if it finds no `.upt` or cannot read the
-  card. If it reboots into recovery again (ADB is off there), a card with a
-  good `v1.upt` written on a card reader should get it out.
+- With no `.upt` or no card, `recoveryd` counts down 11 tries and reboots.
+  It sets the flag to `ota:kernel` as soon as it starts, so that reboot goes to
+  the main system. It sets `ota:kernel2` just before writing, and it reboots
+  after 600 s in any case. Read from its code 2026-12-25, not tried.
 
 ## Attempt log
 

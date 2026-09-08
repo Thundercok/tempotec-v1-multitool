@@ -1,0 +1,63 @@
+#!/bin/sh
+# Start-up of our own OS on the V1 (docs/own-os.md). inittab runs this once,
+# after it has mounted /dev, /proc, /sys, /run and /tmp.
+#
+# Order: device nodes, drivers, ADB (the way in when the rest fails), userdata,
+# the player. The radios come last and stay off until the player asks.
+# Nothing here reboots. The only flash written is the boot selector, by v1-guard
+# and only until a new image has proven itself.
+#
+# V1_ROOT is a fake root for the tests; empty on the V1.
+R=${V1_ROOT:-}
+. "$R/etc/profile"     # PATH, umask
+[ -n "$R" ] && PATH=$R/usr/bin:$PATH
+
+LOG=$R/run/v1-boot.log
+mark() { read -r up _ < "$R/proc/uptime"; echo "$up $*" >> "$LOG"; }
+
+# The vendor's order (module_driver/driver_default_init_script.sh) without
+# cywdhd, the Wi-Fi driver, which v1-radio loads after the player. Keep the
+# rest: the order decides the /dev/input numbers the player opens.
+MODULES="utils rmem_manager soc_utils soc_i2c i2c_gpio_add axp2101 cw2015 keyboard_gpio_add soc_gpio soc_pwm pwm_backlight soc_fb soc_aic soc_msc soc_adc sa_sound_switch sa_sound_hbc3000 codec_cs43198_dual cst8xx_touch keyboard_adc lcd_st7789_8080_8bit leds_sgm31324_add sa_config sa_earpods_adc sa_hgl_dma sau soc_efuse tcs1421 x1600_tempotec_v1_sound_card"
+
+splash() {
+  i=0
+  until [ -e "$R/dev/fb0" ]; do
+    [ $i -ge 250 ] && return 1
+    sleep 0.02; i=$((i + 1))
+  done
+  cmd_jpeg_display "$R/etc/logo.jpeg"
+  sleep 0.1
+  echo 60 > "$R/sys/class/backlight/backlight_pwm0/brightness"
+}
+
+mark start
+v1-guard arm < /dev/null > "$R/tmp/v1-guard.log" 2>&1      # before anything that can hang
+mark guard
+# If anything below hangs, ADB still comes up. A second start does nothing.
+( sleep ${V1_LATE:-20}; exec v1-adb start ) < /dev/null > /dev/null 2>&1 &
+
+start-stop-daemon -S -b -m -p /var/run/mdev.pid -x /sbin/mdev -- -df
+splash < /dev/null > /dev/null 2>&1 &
+splash_pid=$!
+
+cd "$R/module_driver" && for m in $MODULES; do sh "$m.sh"; done
+cd /
+mark modules
+
+v1-adb start < /dev/null > "$R/tmp/v1-adb.log" 2>&1 &
+ifconfig lo up
+v1-data mount
+mark userdata
+
+# The splash must not land on top of the player's first screen.
+i=0
+while kill -0 $splash_pid 2>/dev/null && [ $i -lt 75 ]; do sleep 0.02; i=$((i + 1)); done
+
+mark player
+v1-ui < /dev/null > "$R/tmp/v1-ui.log" 2>&1 &
+v1-guard confirm < /dev/null >> "$R/tmp/v1-guard.log" 2>&1 &
+
+# Load the Wi-Fi driver while memory is still in one piece; the radio stays off.
+( sleep 3; exec v1-radio load ) < /dev/null > "$R/tmp/v1-radio.log" 2>&1 &
+exit 0

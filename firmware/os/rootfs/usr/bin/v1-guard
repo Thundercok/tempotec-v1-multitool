@@ -1,0 +1,60 @@
+#!/bin/sh
+# The way back after a bad flash, without holding any key (docs/own-os.md).
+#
+#   v1-guard arm      first thing at start: an image that has not proven itself
+#                     sets the boot selector to the recovery system
+#   v1-guard confirm  waits until the player and ADB have run for a while, then
+#                     marks the image as proven; later starts write nothing
+#   v1-guard cancel   clean power-off before that: back to a normal start
+#
+# If the start hangs in between, switching the V1 off and on lands in recovery,
+# which installs v1.upt from the card, or starts the main system again when
+# there is none. The recovery system writes a plain "ota:kernel" after every
+# flash, so each new image arms itself once.
+#
+# The boot loader compares only the first 11 characters with "ota:kernel2".
+# This writes the first block of the partition named "ota" and nothing else.
+# (Block 1 of it holds a vendor setting.)
+R=${V1_ROOT:-}
+ARMED="ota:kernel2 armed"
+PROVEN="ota:kernel proven"
+
+N=$(sed -n 's/^mtd\([0-9]*\): .* "ota"$/\1/p' "$R/proc/mtd")
+case "$N" in ''|*[!0-9]*) echo "v1-guard: no single partition named ota" >&2; exit 1 ;; esac
+DEV=$R/dev/mtd$N
+if [ ! -e "$DEV" ]; then       # arm runs before mdev
+  IFS=: read -r major minor < "$R/sys/class/mtd/mtd$N/dev" && mknod "$DEV" c "$major" "$minor" || exit 1
+fi
+
+current() { nanddump -q -l 2048 "$DEV" 2>/dev/null | head -c 32; }
+is() { case "$(current)" in "$1"*) return 0 ;; esac; return 1; }
+write() {
+  flash_erase "$DEV" 0 1 > /dev/null && printf "%-256s" "$1" | nandwrite -s 0 -p "$DEV" - > /dev/null
+  is "$1" || { echo "v1-guard: could not write '$1'" >&2; return 1; }
+  echo "v1-guard: $1"
+}
+player() { pidof player v1-player 2>/dev/null; }
+adb_up() { pidof adbd > /dev/null 2>&1 && [ -n "$(cat "$R"/sys/kernel/config/usb_gadget/adb_demo/UDC 2>/dev/null)" ]; }
+
+case "$1" in
+  arm)
+    is "$PROVEN" || write "$ARMED" ;;
+  confirm)
+    is "$ARMED" || exit 0
+    # The same player for V1_PROVE seconds, with ADB up at the end of them.
+    i=0
+    while [ $i -lt 40 ]; do
+      p=$(player)
+      sleep "${V1_PROVE:-20}"
+      [ -e "$R/run/v1-stopping" ] && exit 0
+      if [ -n "$p" ] && [ "$p" = "$(player)" ] && adb_up; then write "$PROVEN"; exit; fi
+      i=$((i + 1))
+    done
+    echo "v1-guard: not proven, the next start goes to recovery" >&2
+    exit 1 ;;
+  cancel)
+    # Only our own mark: "ota:kernel2" from bootmode.sh is somebody's wish.
+    if is "$ARMED" && [ -n "$(player)" ]; then write "ota:kernel"; fi ;;
+  *)
+    echo "usage: v1-guard arm|confirm|cancel" >&2; exit 2 ;;
+esac
