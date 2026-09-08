@@ -701,11 +701,21 @@ The V1 has glibc 2.22. Check the built ELF's required GLIBC symbol versions and 
 ## Run on the V1
 
 The flashed launcher starts `/usr/data/player/bin/player` with the card as
-its music root. To try a new build, push it there and restart:
+its music root. To try a new build, keep the old one, push the new one and
+restart:
 
 ```sh
+adb shell 'cp /usr/data/player/bin/player /usr/data/player/bin/player.bak'
 adb push build/player.v1 /usr/data/player/bin/player
 adb shell 'chmod 755 /usr/data/player/bin/player'
+adb reboot
+```
+
+If the new build does not come up (black screen; `adb shell cat
+/tmp/v1-player-launcher.log` says why), put the old one back:
+
+```sh
+adb shell 'cp /usr/data/player/bin/player.bak /usr/data/player/bin/player'
 adb reboot
 ```
 
