@@ -174,7 +174,7 @@ SAN_FLAGS = -O1 -g -Wall -Wextra -std=gnu99 -fsanitize=address,undefined \
 check-san:
 	rm -rf build/san
 	mkdir -p build/san
-	cp -R Makefile src tests third_party build/san/
+	cp -R Makefile .gitignore src tests third_party build/san/
 	$(MAKE) -C build/san check CFLAGS="$(SAN_FLAGS)"
 
 # tools/bt-dac.sh against stub bluealsa/bluetoothctl/amixer; ~40 s (real sleeps).

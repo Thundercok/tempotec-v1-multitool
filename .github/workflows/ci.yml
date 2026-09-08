@@ -26,7 +26,7 @@ jobs:
       - name: Test web toolkit (src/**/*.test.ts)
         run: bun run test
       - name: Install host test tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3 squashfs-tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3 squashfs-tools libarchive-tools
       - name: Host tests (canonical suite, no V1 needed)
         # Host compile and host tests only (player, link, fetch, firmware tools).
         # Cross-compile, glibc 2.22 ELF check of the device binary and the
