@@ -163,8 +163,31 @@ static void test_live_tcp_and_export(void)
     unlink("/tmp/netdiag.txt");
 }
 
+/* With Wi-Fi off only the loopback is left: that is no address to show. */
+static void test_primary(void)
+{
+    v1_netdiag_snapshot_t s;
+    memset(&s, 0, sizeof s);
+    s.n_ifaces = 1;
+    snprintf(s.ifaces[0].name, sizeof s.ifaces[0].name, "lo");
+    snprintf(s.ifaces[0].ip, sizeof s.ifaces[0].ip, "127.0.0.1");
+    s.ifaces[0].up = s.ifaces[0].loopback = 1;
+    v1_netdiag_pick_primary(&s);
+    assert(s.primary_ip[0] == '\0' && s.primary_iface[0] == '\0');
+
+    s.n_ifaces = 2;
+    snprintf(s.ifaces[1].name, sizeof s.ifaces[1].name, "wlan0");
+    snprintf(s.ifaces[1].ip, sizeof s.ifaces[1].ip, "192.168.2.7");
+    v1_netdiag_pick_primary(&s);             /* there, but down */
+    assert(s.primary_ip[0] == '\0');
+    s.ifaces[1].up = 1;
+    v1_netdiag_pick_primary(&s);
+    assert(strcmp(s.primary_ip, "192.168.2.7") == 0 && strcmp(s.primary_iface, "wlan0") == 0);
+}
+
 int main(void)
 {
+    test_primary();
     test_host_validation();
     test_route_parser();
     test_arp_parser();

@@ -42,6 +42,19 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
   Not yet confirmed: the clicks by ear, and the screen inside the installed
   player.
 
+## 2026-12-25: the equaliser drawn, and the last odd lists
+
+Not on the V1 yet. Checked on the computer only.
+
+- The equaliser page shows what the five bands do to the sound as a line, with
+  a mark on it for the band being edited (`eq_curve`). The preamp is left out.
+- Recently Added, Unplayed, Top 25 and CUE sheets use the same rows as every
+  other list: number, playing mark, scrolling title, mini bar.
+- Folders say how many tracks are in them, from the index.
+- Empty lists say what is missing and what to do, all in one form.
+- Net Diag: with Wi-Fi off the address is "Not on a network", not 127.0.0.1,
+  and the loopback is no longer listed.
+
 ## 2026-12-25: the tool screens, one set of parts
 
 On the V1 since 2026-12-25 21:19. Home, Tools and Net Diag were looked at on the

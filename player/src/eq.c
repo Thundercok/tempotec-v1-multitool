@@ -298,6 +298,30 @@ int eq_boosts(const eq_params_t *p, unsigned rate)
     return 0;
 }
 
+/* ln of the 1000 between 20 Hz and 20 kHz */
+#define CURVE_SPAN 6.90775527898213705205
+
+void eq_curve(const eq_params_t *p, unsigned rate, int *tenth_db, int n)
+{
+    double c[EQ_BANDS][5];
+    int nb = 0;
+    for (int b = 0; b < EQ_BANDS; b++)
+        if (!eq_design(&p->band[b], rate, c[nb]))
+            nb++;
+    for (int i = 0; i < n; i++) {
+        double f = 20 * eq_exp(n > 1 ? CURVE_SPAN * i / (n - 1) : 0);
+        double top = 0.4999 * rate;
+        double db = nb ? 100 * eq_ln(total_mag2(c, nb, 1, f < top ? f : top, rate)) / LN10 : 0;
+        tenth_db[i] = (int)(db < 0 ? db - 0.5 : db + 0.5);
+    }
+}
+
+int eq_curve_at(int freq, int n)
+{
+    double x = eq_ln((freq < 20 ? 20 : freq) / 20.0) / CURVE_SPAN;
+    return x >= 1 ? n - 1 : (int)(x * (n - 1) + 0.5);
+}
+
 double eq_max_db(const eq_params_t *p, unsigned rate)
 {
     if (!rate)

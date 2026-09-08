@@ -1396,8 +1396,9 @@ static void draw_list(void)
         else
             gfx_rect(12, y + PART_ROW2 - 1, W - 24, 1, C_HAIR);
         if (i == s_nap) {
-            text_mid(&font_g11b, 12, y, PART_ROW2 - 1, s_scanning ? "Looking…" : "Look again",
-                     sel ? C_ON : C_SOFT, 190);
+            text_mid(s_scanning ? &font_g9 : &font_g11b, 12, y, PART_ROW2 - 1,
+                     s_scanning ? "Looking for more…" : "Look again",
+                     sel ? C_ON : s_scanning ? C_MUTED : C_SOFT, 190);
             continue;
         }
         const wifi_ap_t *ap = &s_aps[i];

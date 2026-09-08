@@ -63,7 +63,7 @@ typedef struct {
     v1_net_arp_t   arp[V1_NET_MAX_ARP];
     int            n_arp;
     char           default_gw[20];
-    char           primary_ip[20];
+    char           primary_ip[20];     /* "" when only the machine itself answers */
     char           primary_iface[20];
     v1_net_probe_t last_probe;
 } v1_netdiag_snapshot_t;
@@ -78,6 +78,9 @@ int v1_netdiag_parse_arp(const char *text, v1_net_arp_t *out, int max_out);
 
 /* Live POSIX/Linux inspection (zero shell calls). */
 int v1_netdiag_read_ifaces(v1_net_iface_t *out, int max_out);
+/* Picks primary_ip and primary_iface from the interfaces read: the first one
+ * that is up and leads off the machine, or "" when there is none. */
+void v1_netdiag_pick_primary(v1_netdiag_snapshot_t *snap);
 void v1_netdiag_refresh(v1_netdiag_snapshot_t *snap);
 
 /* Non-blocking POSIX socket probes with strict timeout bounds (50..1500 ms). */

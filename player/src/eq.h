@@ -87,6 +87,13 @@ int eq_boosts(const eq_params_t *p, unsigned rate);
  * same frequencies eq_boosts looks at; the preamp and `on` are left out. */
 double eq_max_db(const eq_params_t *p, unsigned rate);
 
+/* What the bands do to each note: n points in tenths of a dB, evenly spread
+ * by octave from 20 Hz to 20 kHz (0 everywhere without a band in use). The
+ * preamp and `on` are left out. For the picture on the equaliser's page. */
+void eq_curve(const eq_params_t *p, unsigned rate, int *tenth_db, int n);
+/* Where a frequency falls on eq_curve's points, 0..n-1. */
+int eq_curve_at(int freq, int n);
+
 /* Filter state for one stream. Plain data: a static or a member, nothing to
  * free, no allocation. */
 typedef struct {

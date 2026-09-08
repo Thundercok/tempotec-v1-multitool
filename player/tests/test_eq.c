@@ -602,8 +602,39 @@ static void bench(void)
            s / (5.0 * N) * 1e9, s / 5 * 100);
 }
 
+static void test_curve(void)
+{
+    enum { N = 109 };
+    int c[N];
+    eq_params_t p;
+    eq_defaults(&p);
+    eq_curve(&p, 44100, c, N);
+    int flat = 1;
+    for (int i = 0; i < N; i++)
+        flat = flat && c[i] == 0;
+    check(flat, "curve: flat bands draw a flat line");
+    check(eq_curve_at(20, N) == 0 && eq_curve_at(20000, N) == N - 1, "curve: 20 Hz and 20 kHz are the ends");
+    int m = eq_curve_at(632, N);
+    check(m >= N / 2 - 1 && m <= N / 2 + 1, "curve: 632 Hz is the middle");
+
+    p.band[2].gain_hd = 12;                 /* +6 dB at 1 kHz */
+    p.preamp_hd = -12;
+    eq_curve(&p, 44100, c, N);
+    int k = eq_curve_at(1000, N), best = 0;
+    for (int i = 0; i < N; i++)
+        if (c[i] > c[best])
+            best = i;
+    check(c[k] >= 58 && c[k] <= 60 && best >= k - 1 && best <= k + 1, "curve: a +6 dB peak tops out at its note, preamp left out");
+    check(c[0] < 3 && c[N - 1] < 3, "curve: the peak leaves the ends alone");
+
+    eq_apply_preset(&p, 1);                 /* Bass: +6 dB low shelf */
+    eq_curve(&p, 44100, c, N);
+    check(c[0] >= 55 && c[0] <= 62 && c[N - 1] == 0, "curve: Bass lifts the left and not the right");
+}
+
 int main(void)
 {
+    test_curve();
     test_math();
     test_design();
     test_bypass();
