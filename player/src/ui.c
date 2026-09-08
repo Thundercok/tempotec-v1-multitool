@@ -379,7 +379,7 @@ static const int fade_ms_of[] = {0, 300, 600, 1000, 2000};
 /* What the Now Playing stage shows. */
 enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, VIEW_WAVE, N_VIEWS };
 static int opt_view;
-#define COVER_BOX 122                /* the stage is 124 high with its outline */
+#define COVER_BOX 108                /* fits the ink panel under its top row */
 static char cov_dir[LIB_PATH];      /* folder whose cover was asked for */
 static int cov_wait;                 /* asked, no answer yet */
 static lyrics_t lyr;
@@ -9498,27 +9498,32 @@ int ui_meter_over(int ch)
 }
 
 /* Battery: outline and fill; red only when low. A red bolt beside it while charging. */
-static void battery(int x, int y)
+static void battery_c(int x, int y, uint32_t ink, uint32_t soft, uint32_t mark)
 {
     if (batt_pct < 0)
         return;
     if (batt_charging) {
         int bx = x - 8;
-        gfx_rect(bx + 3, y,     2, 2, C_GOLD);
-        gfx_rect(bx + 2, y + 2, 2, 2, C_GOLD);
-        gfx_rect(bx + 1, y + 4, 5, 1, C_GOLD);
-        gfx_rect(bx + 3, y + 5, 2, 2, C_GOLD);
-        gfx_rect(bx + 2, y + 7, 2, 2, C_GOLD);
+        gfx_rect(bx + 3, y,     2, 2, mark);
+        gfx_rect(bx + 2, y + 2, 2, 2, mark);
+        gfx_rect(bx + 1, y + 4, 5, 1, mark);
+        gfx_rect(bx + 3, y + 5, 2, 2, mark);
+        gfx_rect(bx + 2, y + 7, 2, 2, mark);
     }
     int low = !batt_charging && batt_pct <= 15;
-    uint32_t frame_c = low ? C_GOLD : C_MUTED;
+    uint32_t frame_c = low ? mark : soft;
     outline(x, y, 18, 9, frame_c);
     gfx_rect(x + 18, y + 3, 2, 3, frame_c);
     int fw = batt_pct * 14 / 100;
     if (fw < 1)
         fw = 1;
-    uint32_t fill_c = low ? C_GOLD : C_FG;
+    uint32_t fill_c = low ? mark : ink;
     gfx_rect(x + 2, y + 2, fw, 5, fill_c);
+}
+
+static void battery(int x, int y)
+{
+    battery_c(x, y, C_FG, C_MUTED, C_GOLD);
 }
 
 /* ---- the parts every screen shares: one-line row, info bar, scroll bar,
@@ -10484,39 +10489,39 @@ static void draw_menucard(int x, int y, int w, int h, int sel, const char *icon,
 }
 
 /* One card of a group. */
-static void draw_gcard(int it, int x, int y, int w, int h, int sel)
+static const char *item_words(int it, char *set, size_t cap, const char **val, const char *idle)
 {
-    const char *name = "", *val, *about, *idle, *icon = item_icon(it, &about, &idle);
-    char set[64];
-    int editing = it >= SET_BASE && row_edit == it - SET_BASE + 1;
+    const char *name = "";
     if (it < SET_BASE) {
-        name = tile_names[it];
-        val = subs[it - 1][0] ? subs[it - 1] : idle;
-    } else {
-        setting_text(it - SET_BASE, &name, set, sizeof set);
-        val = set;
+        *val = subs[it - 1][0] ? subs[it - 1] : idle;
+        return tile_names[it];
     }
-    if (it == SET(R_BRIGHT)) {
-        int gap = (h - ICON_PX * ICON_K - 27) / 3, my = y + h - gap - 9, mx = x + 10;
-        draw_menucard(x, y, w, h, sel, icon, name, editing ? "<" : "", C_ON_ACC);
-        if (editing) {
-            mx += 9;
-            text_mid(&font_g7, mx + N_BRIGHT * 6 + 3, y + h - gap - 11, 12, ">", C_ON_ACC, 0);
-        }
-        ui_level_meter(mx, my, opt_bright + 1, N_BRIGHT, sel);
-        return;
-    }
-    draw_menucard(x, y, w, h, sel, icon, name, val, editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED);
+    setting_text(it - SET_BASE, &name, set, cap);
+    *val = set;
+    return name;
+}
+
+static void draw_gtile(int it, int x, int y, int w, int h, int sel)
+{
+    char set[64];
+    const char *val, *about, *idle, *icon = item_icon(it, &about, &idle);
+    const char *name = item_words(it, set, sizeof set, &val, idle);
+    gfx_rect(x, y, w, h, sel ? C_SURFHI : C_WELL);
+    icon_draw(icon, x + (w - ICON_PX * 3) / 2, y + 14, 3, sel ? C_ON_ACC : C_FG);
+    text_mid_center(&font_g7, x + 1, w - 2, y + h - 24, 13, name, sel ? C_ON : C_FG);
 }
 
 /* One page of a group, its left edge at x. */
-static void draw_gpage(const hgroup_t *g, int page, int x, int h)
+static void draw_gpage(const hgroup_t *g, int page, int x)
 {
-    int pitch = (h - 6) / 3, k = 0;
+    int n = 0, k = 0;
+    for (int i = 0; i < g->n; i++)
+        n += g->items[i] != NEXT_PAGE && grp_page(g, i) == page;
+    int cols = n > 4 ? 3 : 2, w = (216 - (cols - 1) * 6) / cols;
     for (int i = 0; i < g->n; i++) {
         if (grp_page(g, i) != page || g->items[i] == NEXT_PAGE)
             continue;
-        draw_gcard(g->items[i], x + 12 + k % 2 * 112, LIST_Y + 8 + k / 2 * pitch, 104, pitch - 8, i == grp_cursor);
+        draw_gtile(g->items[i], x + 12 + k % cols * (w + 6), 114 + k / cols * 88, w, 82, i == grp_cursor);
         k++;
     }
 }
@@ -10535,20 +10540,31 @@ int ui_card_ok(void)
 static void draw_group(void)
 {
     const hgroup_t *g = &hgroups[home_group];
-    int h = HELP_Y - LIST_Y, cur = g->items[grp_cursor];
-    int page = grp_page(g, grp_cursor), pages = grp_page(g, g->n);
-    int off = slide_offset(now_cache);
-    const char *about, *idle;
+    int cur = g->items[grp_cursor], page = grp_page(g, grp_cursor), pages = grp_page(g, g->n);
+    int off = slide_offset(now_cache), editing = row_edit && cur >= SET_BASE;
+    const char *about, *idle, *val;
+    char set[64], line[96];
     home_subs();
     (void)item_icon(cur, &about, &idle);
+    const char *name = item_words(cur, set, sizeof set, &val, idle);
     gfx_clear(C_BG);
-    draw_gpage(g, page, off, h);
+    draw_gpage(g, page, off);
     if (off)
-        draw_gpage(g, grp_top, off > 0 ? off - SCREEN_W : off + SCREEN_W, h);
+        draw_gpage(g, grp_top, off > 0 ? off - SCREEN_W : off + SCREEN_W);
     draw_header(g->name);
     draw_info(about, C_MUTED, "", C_MUTED);
     for (int i = 0; pages > 1 && i < pages; i++)             /* which page this is */
         gfx_rect(SCREEN_W - 12 - (pages - i) * 11 + 3, HDR_H + 8, 8, 4, i == page ? C_ACCENT : C_TRACK);
+
+    /* The marked one, large, with what it holds now. */
+    gfx_text_scaled(&font_g11b, 12, 86, name, C_FG, gfx_text_width(&font_g11b, name) <= 108 ? 2 : 1);
+    if (cur == SET(R_BRIGHT)) {
+        for (int i = 0; i < N_BRIGHT; i++)
+            gfx_rect(12 + i * 36, 96, 33, editing ? 10 : 6, i > opt_bright ? C_TRACK : editing ? C_ACCENT : C_FG);
+    } else {
+        snprintf(line, sizeof line, editing ? "‹ %s ›" : "%s", val);
+        text_mid(&font_g9, 12, 93, 15, line, editing ? C_ACCENT : C_MUTED, 216);
+    }
     draw_help(row_edit                         ? "PREV / NEXT: SET · PLAY: KEEP"
               : cur == 28                      ? "PLAY: START"
               : cur < SET_BASE                 ? "PLAY: OPEN"
@@ -10817,23 +10833,17 @@ static void next_title(char *out, unsigned size)
 
 /* The lyrics stage: the line now sung in bold white on the third row, the
  * ones before it dim, the next ones grey. Long lines wrap. */
-static void strip_tag(int sx, int sy, int strip_h, const char *s);
 static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
                         unsigned long long len)
 {
-    int strip_h = 19;
-    strip_tag(sx, sy, strip_h, "LYRICS");
-    text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h,
-                   !lyr.n ? "NONE" : lyr.synced ? "SYNCED" : "NOT TIMED", C_MUTED);
-    gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
-    const int row_h = 16, top_y = sy + strip_h + 4, nrows = (sh - strip_h - 6) / row_h;
+    const int row_h = 16, top_y = sy + 2, nrows = (sh - 2) / row_h;
     int cur = lyr_line(el, len);
     drawn_lyr = cur;
     if (!lyr.n) {
         text_mid_center(&font_g9, sx, sw, top_y + row_h * 2 - 4, row_h, "No lyrics for this track",
-                        C_SOFT);
+                        C_ON);
         text_mid_center(&font_g7, sx, sw, top_y + row_h * 3, row_h,
-                        "Put Song.lrc beside Song.flac", C_DIM);
+                        "Put Song.lrc beside Song.flac", C_ON_DIM);
         return;
     }
     /* Wrap the lines around the one shown into screen rows. */
@@ -10876,12 +10886,12 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
         buf[n] = '\0';
         int ln = rw[first + r].line, y = top_y + r * row_h;
         if (!lyr.synced) {
-            text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, C_SOFT);
+            text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, C_ON);
         } else if (ln == cur) {
             text_mid_center(gfx_text_width(&font_g11b, buf) <= maxw ? &font_g11b : &font_g9,
-                            sx + 4, sw - 8, y, row_h, buf, C_FG);
+                            sx + 4, sw - 8, y, row_h, buf, C_ON);
         } else {
-            text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, ln < cur ? C_DIM : C_MUTED);
+            text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, ln < cur ? C_ON_DIM : C_ON_SOFT);
         }
     }
 }
@@ -10890,63 +10900,55 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
 static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
 {
     (void)sh;
-    int bx = sx + 1, by = sy + 1, bs = COVER_BOX;
+    int bx = sx, by = sy, bs = COVER_BOX;
     const cover_img_t *c = cov_wait ? NULL : cover_current();
     if (c) {
         gfx_blit(bx + (bs - c->w) / 2, by + (bs - c->h) / 2, c->w, c->h, c->px);
     } else if (!cov_wait) {
+        ui_outline(bx, by, bs, bs, C_ON_DIM);
         int bad = cover_status() == COVER_BAD;
-        text_mid_center(&font_g9, bx, bs, by + 34, 16, bad ? "Can't show" : "No cover", C_SOFT);
-        text_mid_center(&font_g9, bx, bs, by + 50, 16, bad ? "this cover" : "", C_SOFT);
-        text_mid_center(&font_g7, bx, bs, by + 72, 13, bad ? "Save it as a" : "Put cover.jpg", C_DIM);
-        text_mid_center(&font_g7, bx, bs, by + 85, 13, bad ? "baseline JPEG" : "in the folder", C_DIM);
+        text_mid_center(&font_g9, bx, bs, by + 28, 16, bad ? "Can't show" : "No cover", C_ON);
+        text_mid_center(&font_g9, bx, bs, by + 44, 16, bad ? "this cover" : "", C_ON);
+        text_mid_center(&font_g7, bx, bs, by + 64, 13, bad ? "Save it as a" : "Put cover.jpg", C_ON_DIM);
+        text_mid_center(&font_g7, bx, bs, by + 77, 13, bad ? "baseline JPEG" : "in the folder", C_ON_DIM);
     }
-    int tx = bx + bs + 6, tw = sx + sw - 6 - tx;
+    int tx = bx + bs + 10, tw = sx + sw - tx;
     char line[TAG_MAX + 32];
-    if (from_queue || pidx < 0)
-        snprintf(line, sizeof line, "QUEUE");
-    else
-        snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
-    text_mid(&font_g7, tx, sy + 6, 13, line, C_CYAN, tw);
     /* The album name over up to three rows. */
     const char *al = cur_tags.album[0] ? cur_tags.album : "Unknown album";
-    int y = sy + 22;
+    int y = sy;
     for (int r = 0; r < 3 && *al; r++, y += 15) {
         int k = gfx_text_fit(&font_g9, al, tw);
         if (k <= 0)
             k = (int)strlen(al);
         if (r == 2 && al[k]) {
-            text_mid(&font_g9, tx, y, 15, al, C_FG, tw);   /* cut with an ellipsis */
+            text_mid(&font_g9, tx, y, 15, al, C_ON, tw);   /* cut with an ellipsis */
             y += 15;
             break;
         }
         char part[TAG_MAX];
         snprintf(part, sizeof part, "%.*s", k, al);
-        text_mid(&font_g9, tx, y, 15, part, C_FG, tw);
+        text_mid(&font_g9, tx, y, 15, part, C_ON, tw);
         al += k;
         while (*al == ' ')
             al++;
     }
     const char *aa = cur_tags.albumartist[0] ? cur_tags.albumartist : cur_tags.artist;
     if (aa[0])
-        text_mid(&font_g7, tx, y + 2, 13, aa, C_MUTED, tw);
+        text_mid(&font_g7, tx, y + 2, 13, aa, C_ON_SOFT, tw);
     if (cur_tags.track) {
         snprintf(line, sizeof line, "TRACK %d", cur_tags.track);
-        text_mid(&font_g7, tx, sy + sh - 34, 13, line, C_DIM, tw);
+        text_mid(&font_g7, tx, sy + sh - 34, 13, line, C_ON_DIM, tw);
     }
     unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
     if (kbps >= 32)
         snprintf(line, sizeof line, "%s %lluK", cur_codec, kbps);
     else
         snprintf(line, sizeof line, "%s", cur_codec);
-    text_mid(&font_g7, tx, sy + sh - 20, 13, line, C_DIM, tw);
+    text_mid(&font_g7, tx, sy + sh - 20, 13, line, C_ON_DIM, tw);
 }
 
 /* White tag (dark text goes on it) with an accent bar after it. */
-static void strip_tag(int sx, int sy, int strip_h, const char *s)
-{
-    ui_tag(&font_g9, sx, sy + 2, strip_h - 2, s, 1);
-}
 
 /* The real wave: the last samples of one channel as the DAC got them, drawn
  * as a scope. It starts at a rising zero crossing so a steady tone holds
@@ -10959,7 +10961,7 @@ static int scope_n;
 static void draw_scope(int x0, int y0, int x1, int y1, int ch, uint32_t line, int gain_q4)
 {
     int cy = (y0 + y1) / 2, amp = (y1 - y0) / 2 - 2, w = x1 - x0;
-    gfx_rect(x0, cy, w, 1, C_HAIR);
+    gfx_rect(x0, cy, w, 1, C_BLUE_DARK);
     if (scope_n < VIS_N / 2 || w <= 0)
         return;
     const int16_t *s = scope_buf[ch];
@@ -10992,7 +10994,7 @@ static void draw_scope(int x0, int y0, int x1, int y1, int ch, uint32_t line, in
 }
 
 /* Waves view: L and R, one scope each. */
-static void draw_waves(int sx, int sy, int sw, int strip_h)
+static void draw_waves(int sx, int sy, int sw, int sh)
 {
     unsigned rate;
     scope_n = engine_state() == ENG_PLAYING ? vis_scope(scope_buf[0], scope_buf[1], &rate) : 0;
@@ -11010,69 +11012,37 @@ static void draw_waves(int sx, int sy, int sw, int strip_h)
         gain_q4 = 64 * 16;
     if (gain_q4 < 16)
         gain_q4 = 16;
-    int top = sy + strip_h + 4, mid = sy + strip_h + 4 + (124 - strip_h - 8) / 2;
     for (int c = 0; c < 2; c++) {
-        int y0 = c ? mid + 2 : top, y1 = c ? sy + 120 : mid - 2;
-        text_mid_center(&font_g11b, sx + 2, 18, (y0 + y1) / 2 - 8, 16, c ? "R" : "L", C_FG);
-        draw_scope(sx + 22, y0, sx + sw - 4, y1, c, ui_meter_over(c) ? C_GOLD : C_CYAN, gain_q4);
+        int y0 = sy + c * (sh / 2) + 2, y1 = y0 + sh / 2 - 4;
+        text_mid(&font_g9, sx, (y0 + y1) / 2 - 8, 16, c ? "R" : "L", C_ON_DIM, 0);
+        draw_scope(sx + 14, y0, sx + sw, y1, c, ui_meter_over(c) ? C_ON_ACC : C_ON, gain_q4);
     }
 }
 
+/* The title as large as it goes: twice the size on one line or two broken
+ * between words, else the normal size. Gives the scale. */
+static int fit_title(const char *title)
+{
+    split_title(title, 108);
+    int whole = !now_lines[1][0] || strlen(now_lines[0]) + strlen(now_lines[1]) < strlen(title);
+    if (whole && gfx_text_width(&font_g11b, now_lines[0]) <= 108 &&
+        gfx_text_width(&font_g11b, now_lines[1]) <= 108)
+        return 2;
+    split_title(title, 216);
+    return 1;
+}
+
+/* Now Playing: an ink panel with what the music does, and on the ground under
+ * it the song, how far it is and what comes next. */
+#define NP_PANEL 140
+
 static void draw_now(void)
 {
-    gfx_clear(C_BG);
     eng_state_t st = engine_state();
+    char line[TAG_MAX + 64], khz[16];
+    gfx_clear(C_BG);
+    gfx_rect(0, 0, SCREEN_W, NP_PANEL, C_SURFHI);
     spec_step();
-
-    /* Quiet top status bar. */
-    char khz[16];
-    rate_text(khz, sizeof khz);
-    if (vol_shown) {
-        char v[32];
-        volume_text(v, sizeof v);
-        text_mid(&font_g9, 12, 0, 28, v, C_GOLD, 92);
-    } else if (st == ENG_PLAYING) {
-        gfx_rect(12, 11, 5, 5, C_GOLD);
-        char bl[24];
-        snprintf(bl, sizeof bl, "BT %s", hp.codec);
-        text_mid(&font_g7, 22, 0, 28, hp_music ? bl : "PLAYING", hp_music ? C_CYAN : C_FG, 60);
-    } else if (st == ENG_PAUSED) {
-        text_mid(&font_g7, 12, 0, 28, "PAUSED", C_GOLD, 64);
-    } else {
-        text_mid(&font_g7, 12, 0, 28, "STOPPED", C_DIM, 64);
-    }
-
-    if (!vol_shown && (sleep_until || sleep_mode_val == -1)) {
-        char z[24];
-        if (sleep_mode_val == -1)
-            snprintf(z, sizeof z, "SLP END");
-        else if (sleep_fade_active)
-            snprintf(z, sizeof z, "FADE %lds", (sleep_until - now_cache + 999) / 1000);
-        else
-            snprintf(z, sizeof z, "SLP %ldm", (sleep_until - now_cache + 59999) / 60000);
-        text_mid_center(&font_g7, 74, 84, 0, 28, z, C_GOLD);
-    } else if (engine_speed() != 100) {
-        char sp[32];
-        int spct = engine_speed();
-        snprintf(sp, sizeof sp, "%d.%02dx %s", spct / 100, spct % 100, khz[0] ? khz : cur_codec);
-        text_mid_center(&font_g7, 74, 92, 0, 28, sp, C_GOLD);
-    } else if (khz[0]) {
-        char spec_hdr[32];
-        snprintf(spec_hdr, sizeof spec_hdr, "%s %s", cur_codec, khz);
-        text_mid_center(&font_g7, 74, 92, 0, 28, spec_hdr, C_MUTED);
-    }
-
-    char clk[8];
-    clock_text(clk, sizeof clk);
-    int clk_x = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 228;
-    text_mid_right(&font_g7, clk_x, 0, 28, clk, C_MUTED);
-    battery(208, 9);
-
-    /* The stage: 20 live bands with peak caps, or lyrics, cover, waves. */
-    int sx = 12, sy = 28, sw = 216, sh = 124;
-    if (opt_view == VIEW_COVER) {
-        gfx_rect(sx, sy, sw, sh, C_WELL);
-    }
     if (cue_playing)
         cue_sync_live();
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
@@ -11087,150 +11057,152 @@ static void draw_now(void)
                 disp_el = disp_len;
         }
     }
-    char line[TAG_MAX + 64];
-    if (opt_view == VIEW_LYRICS) {
-        lyr_sync();
-        draw_lyrics(sx, sy, sw, sh, el, len);
-    } else if (opt_view == VIEW_COVER) {
-        cover_sync();
-        draw_cover(sx, sy, sw, sh, len);
-    } else {
 
-    /* Top strip inside spectrum stage */
-    int strip_h = 19;
+    /* Top row: the state as a picture, which song of how many, what is set
+     * for a while (sleep, speed, A-B), the clock. */
+    if (st == ENG_PLAYING) {
+        for (int i = 0; i < 5; i++)
+            gfx_rect(12 + i, 9 + i, 1, 9 - 2 * i, C_ON_ACC);
+    } else if (st == ENG_PAUSED) {
+        gfx_rect(12, 9, 2, 9, C_ON_ACC);
+        gfx_rect(16, 9, 2, 9, C_ON_ACC);
+    } else {
+        gfx_rect(12, 10, 7, 7, C_ON_DIM);
+    }
     if (cue_playing && cue_loaded && cue_track_idx >= 0)
-        snprintf(line, sizeof line, "C%02d/%02d", cue_track_idx + 1, active_cue.ntracks);
+        snprintf(line, sizeof line, "%d / %d", cue_track_idx + 1, active_cue.ntracks);
     else if (from_queue || pidx < 0)
         snprintf(line, sizeof line, "QUEUE");
     else
-        snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
-    strip_tag(sx, sy, strip_h, line);
+        snprintf(line, sizeof line, "%d / %d", pidx + 1, nplist);
+    text_mid(&font_g7, 24, 0, 28, line, C_ON, 56);
 
-    unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
-    if (ab_b >= 0)
+    line[0] = '\0';
+    if (sleep_mode_val == -1)
+        snprintf(line, sizeof line, "SLEEP AT END");
+    else if (sleep_until && sleep_fade_active)
+        snprintf(line, sizeof line, "FADE %lds", (sleep_until - now_cache + 999) / 1000);
+    else if (sleep_until)
+        snprintf(line, sizeof line, "SLEEP %ldm", (sleep_until - now_cache + 59999) / 60000);
+    else if (ab_b >= 0)
         snprintf(line, sizeof line, "A-B REPEAT");
     else if (ab_a >= 0)
-        snprintf(line, sizeof line, "A SET · HOLD FOR B");
-    else if (opt_view == VIEW_WAVE)
-        snprintf(line, sizeof line, "L · R");
-    else if (kbps >= 32)
-        snprintf(line, sizeof line, "%lluK", kbps);
-    else
-        line[0] = '\0';
-    text_mid_right(&font_g7, sx + sw, sy + 1, strip_h, line, C_MUTED);
+        snprintf(line, sizeof line, "A SET");
+    else if (engine_speed() != 100)
+        snprintf(line, sizeof line, "%d.%02dx", engine_speed() / 100, engine_speed() % 100);
+    text_mid_center(&font_g7, 82, 84, 0, 28, line, C_ON_ACC);
 
-    if (opt_view == VIEW_WAVE) {
-        draw_waves(sx, sy, sw, strip_h);
+    char clk[8];
+    clock_text(clk, sizeof clk);
+    text_mid_right(&font_g7, batt_pct < 0 ? 228 : batt_charging ? 194 : 202, 0, 28, clk, C_ON_SOFT);
+    battery_c(208, 9, C_ON, C_ON_SOFT, C_ON_ACC);
+
+    /* The panel: 20 live bands, lyrics, cover or waves. */
+    if (opt_view == VIEW_LYRICS) {
+        lyr_sync();
+        draw_lyrics(12, 28, 216, NP_PANEL - 32, el, len);
+    } else if (opt_view == VIEW_COVER) {
+        cover_sync();
+        draw_cover(12, 27, 216, COVER_BOX, len);
+    } else if (opt_view == VIEW_WAVE) {
+        draw_waves(12, 28, 216, NP_PANEL - 34);
     } else {
-    int plot_y = sy + 24;
-    int plot_h = 80;
-    int plot_b = plot_y + plot_h;
-    int bx0 = sx;
-    gfx_rect(sx, plot_b + 1, sw, 1, C_BORDER);
-    for (int b = 0; b < SPEC_BANDS; b++) {
-        int bx = bx0 + b * 11;
-        int bh = (spec_cur[b] * (plot_h - 6)) / 100;
-        if (bh < 3)
-            bh = 3;
-        int ph = (spec_peak[b] * (plot_h - 4)) / 100;
-        if (ph < bh + 2)
-            ph = bh + 2;
-        if (ph > plot_h - 2)
-            ph = plot_h - 2;
-        gfx_rect(bx, plot_b - bh, 7, bh, C_FG);
-        if (spec_peak[b] > 2)
-            gfx_rect(bx, plot_b - ph, 7, 2, C_ACCENT);
-    }
-    static const char *const axis[5] = {"63", "250", "1k", "4k", "16k"};
-    for (int a = 0; a < 5; a++)
-        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 11 + 3 - 15, 30, plot_b + 4, 14, axis[a], C_DIM);
-    }
+        /* the bars stand on the edge of the panel, right across it */
+        const int plot_h = NP_PANEL - 32, dark = ui_theme_accent != UI_ACCENT_PAPER;
+        int top = 0;
+        for (int b = 0; b < SPEC_BANDS; b++) {
+            int bx = 1 + b * 12;
+            int bh = 2 + spec_cur[b] * (plot_h - 6) / 100, ph = 2 + spec_peak[b] * (plot_h - 6) / 100;
+            gfx_rect(bx, NP_PANEL - bh, 10, bh, dark ? C_CYAN : C_ON);
+            if (spec_peak[b] > 2)
+                gfx_rect(bx, NP_PANEL - (ph < bh ? bh : ph) - 4, 10, 2, dark ? C_ON : C_ACCENT);
+            top = spec_peak[b] > top ? spec_peak[b] : top;
+        }
+        if (st == ENG_PAUSED && top < 40)
+            gfx_text_scaled(&font_g11b, (SCREEN_W - 2 * gfx_text_width(&font_g11b, "Paused")) / 2, 88,
+                            "Paused", C_ON_DIM, 2);
     }
 
-    /* Track title (bold stark white) + surgical P4 gold favourite star ★ */
+    /* The song: its name large, who, and the album where there is room. */
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    int is_fav = cur_path[0] && fav_index(cur_path) >= 0;
-    split_title(title, 194);
-    int two = now_lines[1][0] != '\0';
-    int th = two ? 40 : 24, ty = 158 + (40 - th) / 2;
-    ty = 158;
-    th = 40;
-    ui_focus_bar(0, ty, SCREEN_W, th);
-    if (two) {
-        text_mid(&font_g11b, 12, ty + 2, 18, now_lines[0], C_ON, 0);
-        marquee_mid(MQ_NOW, &font_g11b, 12, ty + 20, 18, now_lines[1], C_ON, 194);
-    } else {
-        text_mid(&font_g11b, 12, ty, th, title, C_ON, 0);
-    }
-    icon_star(223, 178, is_fav, is_fav ? C_ON_ACC : C_DIM);
-
+    int k = fit_title(title), two = now_lines[1][0] != '\0';
+    int lh = k == 2 ? 30 : 18, th = lh * (1 + two);
     const char *art_s = track_artist();
-    text_mid(&font_g9, 12, 203, 16, art_s, C_FG, 216);
-    if (cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0)
-        text_mid(&font_g7, 12, 219, 13, cur_tags.album, C_MUTED, 216);
+    int album = !(k == 2 && two) && cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0;
+    int y = NP_PANEL + 2 + (82 - th - 18 - album * 14) / 2;
+    for (int i = 0; i <= two; i++) {
+        if (k == 2)
+            gfx_text_scaled(&font_g11b, 12, y + i * lh + 25, now_lines[i], C_FG, 2);
+        else
+            marquee_mid(MQ_NOW, &font_g11b, 12, y + i * lh, lh, now_lines[i], C_FG, 216);
+    }
+    y += th + 2;
+    int fav = cur_path[0] && fav_index(cur_path) >= 0;
+    text_mid(&font_g9, 12, y, 16, art_s, C_MUTED, fav ? 196 : 216);
+    if (fav)
+        icon_star(223, y + 8, 1, C_GOLD);
+    if (album)
+        text_mid(&font_g7, 12, y + 16, 13, cur_tags.album, C_DIM, 216);
 
-    /* The progress bar and its needle */
-    char e[32];
-    mmss(e, sizeof e, disp_el);
-    gfx_rect(12, 239, 216, 2, C_TRACK);
+    /* How far it is. */
+    const int by = 228, bh = 6;
+    gfx_rect(12, by, 216, bh, C_TRACK);
     if (disp_len) {
         int fw = (int)(disp_el * 216ULL / disp_len);
         if (fw > 216)
             fw = 216;
-        if (fw > 0)
-            gfx_rect(12, 238, fw, 4, C_ACCENT);
+        gfx_rect(12, by, fw, bh, C_ACCENT);
         if (ab_a >= 0 && len > 0) {
-            int ax = 12 + (int)((unsigned long long)ab_a * 216ULL / len);
-            if (ax > 226) ax = 226;
-            if (ab_b > ab_a) {
-                int bx = 12 + (int)((unsigned long long)ab_b * 216ULL / len);
-                if (bx > 226) bx = 226;
-                if (bx > ax)
-                    gfx_rect(ax, 238, bx - ax, 5, C_GOLD_WELL);
-                gfx_rect(ax, 239, bx > ax ? bx - ax : 2, 3, C_GOLD);
-                gfx_rect(bx, 235, 2, 10, C_GOLD);
+            int ax = 12 + (int)((unsigned long long)ab_a * 216ULL / len), bx = ax;
+            if (ab_b > ab_a)
+                bx = 12 + (int)((unsigned long long)ab_b * 216ULL / len);
+            if (ax > 226)
+                ax = 226;
+            if (bx > 226)
+                bx = 226;
+            gfx_rect(ax, by - 3, 2, bh + 6, C_FG);
+            if (bx > ax) {
+                gfx_rect(ax, by - 3, bx - ax, 1, C_FG);
+                gfx_rect(ax, by + bh + 2, bx - ax, 1, C_FG);
+                gfx_rect(bx, by - 3, 2, bh + 6, C_FG);
             }
-            gfx_rect(ax, 235, 2, 10, C_GOLD);
         }
-        int nx = 12 + fw - 1;
-        if (nx > 226)
-            nx = 226;
-        gfx_rect(nx, 235, 2, 11, C_FG);
-
-        char rem[24], r[32];
-        mmss(rem, sizeof rem, disp_len > disp_el ? disp_len - disp_el : 0);
-        snprintf(r, sizeof r, "-%s", rem);
-        text_mid_right(&font_g9, 228, 250, 16, r, C_MUTED);
+        mmss(line, sizeof line, disp_len);
+        text_mid_right(&font_g9, 228, by + 10, 16, line, C_MUTED);
     }
-    text_mid(&font_g9, 12, 250, 16, e, C_FG, 0);
+    mmss(line, sizeof line, disp_el);
+    text_mid(&font_g9, 12, by + 10, 16, line, C_FG, 0);
 
-    /* Centered quiet button-only mode badges (replaces touch-only shuffle/repeat) */
-    char flags[32] = "";
-    if (opt_shuffle && opt_repeat != REP_OFF)
-        snprintf(flags, sizeof flags, "SHUF · %s", opt_repeat == REP_ONE ? "REP1" : "REP");
-    else if (opt_shuffle)
-        snprintf(flags, sizeof flags, "SHUF");
-    else if (opt_repeat != REP_OFF)
-        snprintf(flags, sizeof flags, "%s", opt_repeat == REP_ONE ? "REP1" : "REP");
-    if (flags[0]) {
-        text_mid_center(&font_g7, 68, 104, 250, 16, flags, C_GOLD);
-    } else if (disp_len) {
-        char tot[24];
-        mmss(tot, sizeof tot, disp_len);
-        text_mid_center(&font_g7, 68, 104, 250, 16, tot, C_DIM);
-    }
+    /* In the middle: the order when it is not the plain one, else the file. */
+    rate_text(khz, sizeof khz);
+    unsigned long long kbps = len && cur_size ? cur_size * 8 / len : 0;
+    int order = opt_shuffle || opt_repeat != REP_OFF;
+    if (order)
+        snprintf(line, sizeof line, "%s%s%s", opt_shuffle ? "SHUFFLE" : "",
+                 opt_shuffle && opt_repeat != REP_OFF ? " · " : "",
+                 opt_repeat == REP_ONE ? "REPEAT 1" : opt_repeat != REP_OFF ? "REPEAT" : "");
+    else if (hp_music)
+        snprintf(line, sizeof line, "BT %s", hp.codec);
+    else if (kbps >= 32 && khz[0])
+        snprintf(line, sizeof line, "%s %s · %lluK", cur_codec, khz, kbps);
+    else
+        snprintf(line, sizeof line, "%s %s", cur_codec, khz);
+    text_mid_center(&font_g7, 52, 136, by + 10, 16, line, order ? C_GOLD : C_DIM);
 
-    /* What comes next, then the help bar with the volume */
+    /* What comes next, then the help bar. While the volume changes it is a
+     * bar there too. */
     const char *nl = nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT";
-    int nw = gfx_text_width(&font_g7, nl) + 9;
-    ui_outline(12, 272, nw, 15, C_FG);
-    text_mid(&font_g7, 17, 272, 15, nl, C_FG, 0);
     char nt[LIB_PATH];
+    int nx = text_mid(&font_g7, 12, 266, 18, nl, C_GOLD, 0) + 8;
     next_title(nt, sizeof nt);
-    text_mid(&font_g9, 12 + nw + 8, 270, 20, nt, C_FG, 208 - nw);
+    text_mid(&font_g9, nx, 266, 18, nt, C_FG, 228 - nx);
     volume_text(line, sizeof line);
-    draw_help2("HOLD PLAY: QUICK", C_MUTED, line, vol_shown ? C_GOLD : C_FG);
+    draw_help2(vol_shown ? "" : "HOLD PLAY: QUICK", C_MUTED, line, vol_shown ? C_GOLD : C_FG);
+    if (vol_shown) {
+        gfx_rect(12, HELP_Y + 10, 140, 6, C_TRACK);
+        gfx_rect(12, HELP_Y + 10, 140 * engine_volume() / VOL_MAX, 6, C_ACCENT);
+    }
 }
 
 static void recent_row(int i, row_t *r)
