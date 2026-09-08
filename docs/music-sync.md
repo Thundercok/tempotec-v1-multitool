@@ -63,8 +63,8 @@ a made-up album: 10 FLACs of 16 MB, then one of 45 MB. All removed afterwards.
   explains only about 8 of the 59 s.
 - Found and fixed here: `udhcpc` needs `v1-sync` to be executable; the first
   request on a new address can fail, so it is tried three times.
-- Only tested in the container (`host/v1drop/test_v1wifi.py`, 14 tests), not on
-  the V1: cable pulled out, damaged file, full card, read-only card.
+- Only tested in the container (`host/v1drop/test_v1wifi.py`, 17 tests), not on
+  the V1: cable pulled out, damaged file, full card, read-only card, `rescan`.
 
 ### Try it
 
@@ -85,7 +85,9 @@ accepts a file somebody offers.** That is most of the security.
 1. The V1 is charging and on Wi-Fi. It gets an address and finds the Mac.
 2. It asks for the list: one line per file, with SHA-256, size and path.
 3. It fetches each file it has not had before, checks it, and gives it its name.
-4. It tells the player to read the card again, and drops the address.
+4. It drops the address and tells the player to read the card again, once per
+   round and only if a song arrived. Not when the player itself stops the round
+   for USB storage: it reads the card afterwards anyway.
 
 ### Finding the Mac
 
@@ -179,7 +181,9 @@ needs an automatic start.
    address today; with one, anyone on the Wi-Fi could listen in during a sync.
 4. Later, if wanted: one line in Settings with the last sync.
 
-Points 1 to 3 come before it runs by itself.
+Points 1 to 3 come before it runs by itself. They are written, but not in the
+installed player: with that one, `v1-sync` says that new songs show after the
+next start.
 
 ## Order of work
 
