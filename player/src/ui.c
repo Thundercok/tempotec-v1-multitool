@@ -74,10 +74,9 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
-/* The settings pages: the topics that are plain rows (in set_topics[]
- * order), the list of topics, and the two EQ pages under Volume. */
-typedef enum { PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, PAGE_BUTTONS, PAGE_THISV1,
-               PAGE_TOPICS, PAGE_EQ, PAGE_AUTOEQ } page_t;
+/* The settings that need a page of their own; the others are rows of the
+ * lists behind Home (hgroups[]). */
+typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* the title block and its line */
 #define BAR_H 20     /* count bar under header */
@@ -95,24 +94,46 @@ typedef enum { PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, PAGE_BUTTONS, PAGE_THISV1
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 37  /* numbers of the screens in the groups (open_tile): 1-37, some unused */
+#define N_TILES 40  /* numbers of the screens in the groups (open_tile): 1-40, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
-#define HOME_AUDIOLAB 3
-#define HOME_SETTINGS 4
-#define HOME_TOOLS 5
 
-/* Home cards 1, 2, 3 and 5 open a scrollable list (a group) of screens; card
- * 4 is Settings, a list of its own. Each screen has one place. */
-typedef struct { const char *name; int n; int tiles[14]; } hgroup_t;
-enum { GRP_LIBRARY, GRP_LISTS, GRP_TOOLS, GRP_AUDIOLAB };
-static const hgroup_t hgroups[] = {
-    {"LIBRARY", 5, {1, 2, 3, 14, 4}},                     /* Folders, Artists, Albums, Genres, Search */
-    {"LISTS", 8, {25, 26, 5, 6, 8, 15, 7, 28}},           /* Recently Added, Unplayed, Recently Played, Most Played, Favourites, Playlists, Queue, Shuffle all */
-    {"TOOLS", 14, {12, 24, 31, 22,                        /* USB: storage, Serial, Ducky Script, Rescue ISO */
-                   23, 21,                                /* Network: Wi-Fi Radar, Net Diag */
-                   35, 37, 16, 17,                        /* Signals: Bluetooth Radar, Tag Watch, Modem, IR Blaster */
-                   19, 20, 32, 33}},                      /* Files & system: Vault, Hex/SHA, System Info, Storage */
-    {"AUDIO LAB", 5, {36, 34, 11, 30, 18}},               /* Equalizer, BT Headphones, USB DAC, Bluetooth DAC, Signal Gen */
+#define N_KEYS 5    /* the keys whose job can be changed */
+
+/* Every setting, once. Saved values keep the names and numbers they had.
+ * Speed, order (shuffle and repeat) and the sleep timer are in the quick
+ * panel, not here. */
+typedef enum { R_CHAIN, R_RESUME, R_FADE, R_SLEEPEND, R_PLAYIDLE,
+               R_MAXVOL, R_BOOTVOL, R_BALANCE, R_RG, R_XFEED,
+               R_TIMEOUT, R_BRIGHT,
+               R_LOCK, R_KEY, R_KEYRESET = R_KEY + N_KEYS,
+               R_DEVNAME, R_ACCENT, R_AALIST, R_USBRO } setrow_t;
+
+/* Home cards 1-5, in this order, open a scrollable list (a group) of screens
+ * and settings. Each has one place. An item is a screen's number (open_tile)
+ * or a setting, SET(row). */
+#define SET_BASE 100
+#define SET(r) (SET_BASE + (r))
+typedef struct { const char *name, *info; int n; int items[14]; } hgroup_t;
+enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, N_GRP };
+static const hgroup_t hgroups[N_GRP] = {
+    {"MUSIC", "THE MUSIC ON THE CARD", 12,
+     {1, 2, 3, 14, 4,                                      /* Folders, Artists, Albums, Genres, Search */
+      8, 15, 25, 5, 6, 26, 28}},                           /* Favourites, Playlists, Recently Added, Recently Played, Most Played, Unplayed, Shuffle all */
+    {"SOUND", "HOW IT SOUNDS, HOW LOUD", 7,
+     {36, SET(R_XFEED), SET(R_BALANCE),                    /* 36: Equalizer */
+      SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},
+    {"CONNECT", "WITHOUT A CABLE, OR WITH ONE", 6,
+     {38, 34, 30,                                          /* Wi-Fi, BT Headphones, Bluetooth DAC */
+      12, SET(R_USBRO), 11}},                              /* USB storage, what the computer may do, USB DAC */
+    {"SETTINGS", "THE V1 ITSELF", 11,
+     {SET(R_TIMEOUT), SET(R_BRIGHT), 39, 40,               /* 39, 40: Battery, Buttons */
+      SET(R_CHAIN), SET(R_RESUME), SET(R_SLEEPEND), SET(R_PLAYIDLE),
+      SET(R_DEVNAME), SET(R_ACCENT), SET(R_AALIST)}},
+    {"TOOLS", "RADIO, SIGNALS, USB, FILES", 14,
+     {35, 37, 23, 21,                                      /* Bluetooth Radar, Tag Watch, Wi-Fi Radar, Net Diag */
+      17, 16, 18,                                          /* IR Blaster, Modem, Signal Gen */
+      24, 31, 22,                                          /* USB Serial, Ducky Script, Rescue ISO */
+      19, 20, 32, 33}},                                    /* Vault, Hex/SHA, System Info, Storage */
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
@@ -123,12 +144,13 @@ static const char *const tile_names[N_TILES + 1] = {
     [23] = "Wi-Fi Radar", [24] = "USB Serial", [25] = "Recently Added", [26] = "Unplayed",
     [28] = "Shuffle all", [30] = "Bluetooth DAC",
     [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "BT Headphones", [35] = "Bluetooth Radar",
-    [36] = "Equalizer", [37] = "Tag Watch",
+    [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
 static int grp_top;
-static mode_t_ wifi_back = MODE_SETTINGS;
+static int grp_was[N_GRP];            /* the row each group was left on */
+static mode_t_ wifi_back = MODE_HOME;
 static v1_bookmark_store_t bm_store;
 static int bm_dirty;
 static int opt_speed = 100;
@@ -182,7 +204,6 @@ static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
-static int set_direct;                /* the Equalizer was opened from Audio Lab: Back goes there */
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
 static long last_key_ms;            /* time of the last key */
@@ -312,7 +333,7 @@ static int drawn_lyr = -2;           /* the lyric line last drawn */
  * Next and Prev; Play or Back keeps it. */
 static int bal_edit;
 
-/* Equalizer (Settings > Volume > Equalizer). eq_cfg is what plays; eq_custom keeps
+/* Equalizer (Sound > Equalizer). eq_cfg is what plays; eq_custom keeps
  * the owner's own bands while presets are tried, so the Preset row can come
  * back to them. Changes reach the engine at once and are saved when an edit
  * ends. */
@@ -341,7 +362,7 @@ static char aeq_cur_name[LIB_NAME];
 static eq_params_t aeq_cur;
 static int aeq_has_cur;
 
-/* Crossfeed level (Settings > Volume > Crossfeed), XF_LEVELS values, Off by default. */
+/* Crossfeed level (Sound > Crossfeed), XF_LEVELS values, Off by default. */
 static int opt_xfeed;
 static const char *const xfeed_names[XF_LEVELS] = {"Off", "Low", "Medium", "High"};
 
@@ -355,7 +376,6 @@ static const int bootvol_step[] = {0, 16, 14, 12, 10, 8};
 /* Buttons: in Now Playing each of the five keys can do another key's job.
  * key_map[physical] = job, both in key_acts order. Menus and lists keep the
  * printed keys, so a bad mapping can always be undone. */
-#define N_KEYS 5
 static const action_t key_acts[N_KEYS] = {ACT_PLAYPAUSE, ACT_PREV, ACT_NEXT,
                                           ACT_VOL_UP, ACT_VOL_DOWN};
 static const char *const key_job_names[N_KEYS] = {"Play/Pause", "Previous", "Next",
@@ -1206,6 +1226,16 @@ static int decide_next(int at_end, char *path, unsigned size, int *pos)
     return NX_NONE;
 }
 
+/* To Now Playing; Back will leave it to this screen. A queue that was itself
+ * opened from Now Playing is no place to go back to: the two would lead to
+ * each other and never out. */
+static void now_show(void)
+{
+    if (mode != MODE_NOW && !(mode == MODE_QUEUE && q_back == MODE_NOW))
+        now_back = mode;
+    mode = MODE_NOW;
+}
+
 /* Tells the engine which track follows the current one, so it can open it
  * ahead of time and switch without a gap. */
 static void queue_next(void)
@@ -1245,9 +1275,7 @@ static void start_track(const char *path, int show)
         at = resume_ms;
     resume_path[0] = '\0';
     if (engine_play_at(p, at) == 0 && show) {
-        if (mode != MODE_NOW)
-            now_back = mode;
-        mode = MODE_NOW;
+        now_show();
     }
     queue_next();
     pos_save_at = now_cache + POS_SAVE_MS;
@@ -1474,9 +1502,7 @@ static void open_now(void)
             show_toast("Nothing is playing");
         return;
     }
-    if (mode != MODE_NOW)
-        now_back = mode;
-    mode = MODE_NOW;
+    now_show();
     dirty = 1;
 }
 
@@ -5490,7 +5516,7 @@ static void battery_action(action_t a)
         }
         break;
     case ACT_BACK:
-        mode = MODE_SETTINGS;   /* the topics, on Battery */
+        mode = MODE_HOME;       /* ui_action: Settings, on Battery */
         break;
     default:
         return;
@@ -5948,15 +5974,6 @@ static void ducky_ui_action(action_t a)
 
 static void shuffle_play(void);
 
-/* The Settings card: its list of topics. */
-static void open_settings(void)
-{
-    mode = MODE_SETTINGS;
-    page = PAGE_TOPICS;
-    set_cursor = set_top = bal_edit = eq_edit = set_direct = 0;
-    dirty = 1;
-}
-
 static void set_goto(page_t p, int cursor);
 
 /* Open one of the screens in the groups on Home. */
@@ -6004,7 +6021,6 @@ static void open_tile(int t)
     case 15: open_playlists(); break;
     case 5: mode = MODE_RECENT; rec_cursor = rec_top = 0; break;
     case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
-    case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
     case 11: open_dac(); return;
     case 16: open_modem(); return;
@@ -6035,35 +6051,43 @@ static void open_tile(int t)
     case 35: open_radar(); return;
     case 36:
         mode = MODE_SETTINGS;
+        eq_edit = 0;
         set_goto(PAGE_EQ, EQ_ROW_ON);
-        set_direct = 1;
         break;
     case 37:
         tag_back = MODE_HOME;
         tagui_open(now_cache);
         mode = MODE_TAGS;
         break;
+    case 38:
+        wifi_back = MODE_GROUP;
+        wifi_open();
+        mode = MODE_WIFI;
+        break;
+    case 39: mode = MODE_BATTERY; bat_cursor = 0; break;
+    case 40:
+        mode = MODE_SETTINGS;
+        set_goto(PAGE_BUTTONS, 0);
+        break;
     default: return;
     }
     dirty = 1;
 }
 
-/* Home card c (1-5) to its group in hgroups[]; -1: Settings, no group. */
-static int card_group(int c)
-{
-    return c == 1 ? GRP_LIBRARY : c == 2 ? GRP_LISTS : c == HOME_AUDIOLAB ? GRP_AUDIOLAB : c == HOME_TOOLS ? GRP_TOOLS : -1;
-}
-
-/* A small heading stands above these screens in their group. */
-static const struct { int tile; const char *text; } grp_heads[] = {
-    {12, "USB"}, {23, "NETWORK"}, {35, "SIGNALS"}, {19, "FILES & SYSTEM"},
+/* A small heading stands above these items in their group. */
+static const struct { int item; const char *text; } grp_heads[] = {
+    {1, "BROWSE"}, {8, "LISTS"},
+    {36, "TONE"}, {SET(R_RG), "LOUDNESS"},
+    {38, "WIRELESS"}, {12, "USB CABLE"},
+    {SET(R_TIMEOUT), "SCREEN & POWER"}, {SET(R_CHAIN), "PLAYING"}, {SET(R_DEVNAME), "THIS V1"},
+    {35, "RADIO & NETWORK"}, {17, "SIGNALS"}, {24, "USB"}, {19, "FILES & SYSTEM"},
 };
 #define GRP_HEAD_H HEAD_H
 
-static const char *grp_head(int tile)
+static const char *grp_head(int item)
 {
     for (unsigned i = 0; i < sizeof grp_heads / sizeof grp_heads[0]; i++)
-        if (grp_heads[i].tile == tile)
+        if (grp_heads[i].item == item)
             return grp_heads[i].text;
     return NULL;
 }
@@ -6073,7 +6097,7 @@ static int grp_fit(const hgroup_t *g, int from, int h)
 {
     int n = 0;
     for (int i = from; i < g->n; i++, n++) {
-        h -= ROW1_H + (grp_head(g->tiles[i]) ? GRP_HEAD_H : 0);
+        h -= ROW1_H + (grp_head(g->items[i]) ? GRP_HEAD_H : 0);
         if (h < 0)
             break;
     }
@@ -6109,13 +6133,10 @@ static void home_action(action_t a)
             else
                 mode = MODE_BROWSE;
         } else {
-            home_group = card_group(home_cursor);
-            if (home_group < 0) {
-                open_settings();
-                break;
-            }
-            grp_cursor = 0;
+            home_group = home_cursor - 1;
+            grp_cursor = grp_was[home_group];
             grp_top = 0;
+            bal_edit = 0;
             mode = MODE_GROUP;
         }
         dirty = 1;
@@ -6129,9 +6150,28 @@ static void home_action(action_t a)
     }
 }
 
+static void row_change(int r);
+
+/* Balance edit: Next moves the sound right (the left goes down), Prev left. */
+static void balance_action(action_t a)
+{
+    if (a == ACT_NEXT || a == ACT_PREV) {
+        engine_set_balance(engine_balance() + (a == ACT_NEXT ? 1 : -1));
+    } else if (a == ACT_PLAYPAUSE || a == ACT_BACK) {
+        bal_edit = 0;
+        settings_save_int("balance", engine_balance());
+    }
+    dirty = 1;
+}
+
 static void group_action(action_t a)
 {
     const hgroup_t *g = &hgroups[home_group];
+    int it = g->items[grp_cursor];
+    if (bal_edit) {
+        balance_action(a);
+        return;
+    }
     switch (a) {
     case ACT_NEXT:
         grp_cursor = (grp_cursor + 1) % g->n;
@@ -6142,9 +6182,15 @@ static void group_action(action_t a)
         dirty = 1;
         break;
     case ACT_PLAYPAUSE:
-        open_tile(g->tiles[grp_cursor]);
+        grp_was[home_group] = grp_cursor;
+        if (it >= SET_BASE)
+            row_change(it - SET_BASE);
+        else
+            open_tile(it);
+        dirty = 1;
         break;
     case ACT_BACK:
+        grp_was[home_group] = grp_cursor;
         home_group = -1;
         mode = MODE_HOME;
         dirty = 1;
@@ -6311,7 +6357,6 @@ static int menu_open(void)
             return 0;
         snprintf(menu_path, sizeof menu_path, "%s", cur_path);
         menu_add(M_FAV);
-        menu_add(M_SHOW_QUEUE);
         if (nq)
             menu_add(M_CLEAR);
         menu_add(M_VIEW);
@@ -6735,34 +6780,15 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-/* Every setting, once. Saved values keep the names and numbers they had. */
-typedef enum { R_SHUFFLE, R_REPEAT, R_CHAIN, R_RESUME, R_FADE, R_SPEED, R_SLEEP, R_SLEEPEND, R_PLAYIDLE,
-               R_MAXVOL, R_BOOTVOL, R_BALANCE, R_RG, R_EQ, R_XFEED,
-               R_TIMEOUT, R_BRIGHT,
-               R_LOCK, R_KEY, R_KEYRESET = R_KEY + N_KEYS,
-               R_DEVNAME, R_ACCENT, R_AALIST, R_USBRO, R_CARD, R_BUILD } setrow_t;
-typedef struct { const char *name, *head; int n; signed char rows[9]; } set_topic_t;
-static const set_topic_t set_topics[] = {
-    [PAGE_PLAYING] = {"Playing", "PLAYING", 9,
-                      {R_SHUFFLE, R_REPEAT, R_CHAIN, R_RESUME, R_FADE, R_SPEED, R_SLEEP, R_SLEEPEND, R_PLAYIDLE}},
-    [PAGE_VOLUME] = {"Volume", "VOLUME", 6, {R_MAXVOL, R_BOOTVOL, R_BALANCE, R_RG, R_EQ, R_XFEED}},
-    [PAGE_SCREEN] = {"Screen", "SCREEN", 2, {R_TIMEOUT, R_BRIGHT}},
-    [PAGE_BUTTONS] = {"Buttons", "BUTTONS", 7,
-                      {R_LOCK, R_KEY, R_KEY + 1, R_KEY + 2, R_KEY + 3, R_KEY + 4, R_KEYRESET}},
-    [PAGE_THISV1] = {"This V1", "THIS V1", 6, {R_DEVNAME, R_ACCENT, R_AALIST, R_USBRO, R_CARD, R_BUILD}},
-};
-/* The list of topics. Battery and Wi-Fi are screens of their own. */
-enum { TOPIC_BATTERY = -1, TOPIC_WIFI = -2 };
-#define N_TOPICS 7
-static const signed char topic_rows[N_TOPICS] = {PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, TOPIC_BATTERY,
-                                                 PAGE_BUTTONS, TOPIC_WIFI, PAGE_THISV1};
+/* The Buttons page. */
+static const signed char button_rows[] = {R_LOCK, R_KEY, R_KEY + 1, R_KEY + 2, R_KEY + 3, R_KEY + 4, R_KEYRESET};
+#define N_BUTTON_ROWS ((int)sizeof button_rows)
 
 static int set_count(void)
 {
-    return page == PAGE_TOPICS   ? N_TOPICS
-           : page == PAGE_EQ     ? N_EQ_ROWS
+    return page == PAGE_EQ       ? N_EQ_ROWS
            : page == PAGE_AUTOEQ ? (aeq_n ? aeq_n : 1)
-                                 : set_topics[page].n;
+                                 : N_BUTTON_ROWS;
 }
 
 /* Back to page p, the cursor on the row that led here. */
@@ -6772,22 +6798,6 @@ static void set_goto(page_t p, int cursor)
     set_cursor = cursor;
     set_top = 0;
     dirty = 1;
-}
-
-static int topic_index(page_t p)
-{
-    for (int i = 0; i < N_TOPICS; i++)
-        if (topic_rows[i] == (int)p)
-            return i;
-    return 0;
-}
-
-static int set_index(page_t p, setrow_t r)
-{
-    for (int i = 0; i < set_topics[p].n; i++)
-        if (set_topics[p].rows[i] == (int)r)
-            return i;
-    return 0;
 }
 
 /* ---- Equalizer ---- */
@@ -7047,12 +7057,10 @@ static void xfeed_step(int d)
     engine_set_crossfeed(opt_xfeed);
 }
 
-/* Play on a row of a topic: the next value, saved at once. */
+/* Play on a setting: the next value, saved at once. */
 static void row_change(int r)
 {
     switch (r) {
-    case R_SHUFFLE: order_apply(!opt_shuffle, opt_repeat); break;
-    case R_REPEAT: order_apply(opt_shuffle, (opt_repeat + 1) % 3); break;
     case R_CHAIN:
         opt_chain = !opt_chain;
         settings_save_int("chain", opt_chain);
@@ -7067,8 +7075,6 @@ static void row_change(int r)
         settings_save_int("fade", opt_fade);
         engine_set_fade(fade_ms_of[opt_fade]);
         break;
-    case R_SPEED: speed_step(1); break;
-    case R_SLEEP: sleep_step(1); break;
     case R_SLEEPEND:
         opt_sleepoff = !opt_sleepoff;
         settings_save_int("sleepoff", opt_sleepoff);
@@ -7089,19 +7095,11 @@ static void row_change(int r)
         opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
         settings_save_int("bootvol", opt_bootvol);
         break;
-    case R_BALANCE:
-        bal_edit = !bal_edit;
-        if (!bal_edit)
-            settings_save_int("balance", engine_balance());
-        break;
+    case R_BALANCE: bal_edit = 1; break;     /* balance_action() takes the keys */
     case R_RG:
         opt_rg = (opt_rg + 1) % 3;
         settings_save_int("replaygain", opt_rg);
         engine_set_replaygain(opt_rg);
-        break;
-    case R_EQ:
-        eq_edit = 0;
-        set_goto(PAGE_EQ, EQ_ROW_ON);
         break;
     case R_XFEED: xfeed_step(1); break;
     case R_TIMEOUT:
@@ -7143,8 +7141,6 @@ static void row_change(int r)
         index_refresh();
         break;
     case R_USBRO: (void)ui_usb_set_ro(!usb_ro); break;
-    case R_CARD:
-    case R_BUILD: break;
     default: {                                /* one of the five keys */
         int k = r - R_KEY;
         key_map[k] = (key_map[k] + 1) % N_KEYS;
@@ -7154,26 +7150,10 @@ static void row_change(int r)
     }
 }
 
-static void topic_open(int t)
-{
-    if (t == TOPIC_BATTERY) {
-        mode = MODE_BATTERY;
-        bat_cursor = 0;
-    } else if (t == TOPIC_WIFI) {
-        wifi_back = MODE_SETTINGS;
-        wifi_open();
-        mode = MODE_WIFI;
-    } else {
-        set_goto((page_t)t, 0);
-    }
-}
-
 /* Play on a settings row. */
 static void set_change(void)
 {
-    if (page == PAGE_TOPICS) {
-        topic_open(topic_rows[set_cursor]);
-    } else if (page == PAGE_EQ) {
+    if (page == PAGE_EQ) {
         if (set_cursor == EQ_ROW_ON) {
             eq_cfg.on = !eq_cfg.on;
             eq_changed(1);
@@ -7188,16 +7168,8 @@ static void set_change(void)
     } else if (page == PAGE_AUTOEQ) {
         aeq_pick(set_cursor);
     } else {
-        row_change(set_topics[page].rows[set_cursor]);
+        row_change(button_rows[set_cursor]);
     }
-    dirty = 1;
-}
-
-/* Balance edit: Next moves the sound right (the left goes down), Prev left. */
-static void balance_step(int d)
-{
-    int b = engine_balance() + d;
-    engine_set_balance(b);
     dirty = 1;
 }
 
@@ -7206,16 +7178,6 @@ static void settings_action(action_t a)
     int n = set_count();
     if (page == PAGE_EQ && eq_edit) {
         eq_edit_action(a);
-        return;
-    }
-    if (bal_edit) {
-        if (a == ACT_NEXT || a == ACT_PREV) {
-            balance_step(a == ACT_NEXT ? 1 : -1);
-        } else if (a == ACT_PLAYPAUSE || a == ACT_BACK) {
-            bal_edit = 0;
-            settings_save_int("balance", engine_balance());
-            dirty = 1;
-        }
         return;
     }
     switch (a) {
@@ -7231,14 +7193,10 @@ static void settings_action(action_t a)
         set_change();
         break;
     case ACT_BACK:
-        if (page == PAGE_TOPICS || (set_direct && page == PAGE_EQ))
-            mode = MODE_HOME;                 /* ui_action: the group, when it came from one */
-        else if (page == PAGE_EQ)
-            set_goto(PAGE_VOLUME, set_index(PAGE_VOLUME, R_EQ));
-        else if (page == PAGE_AUTOEQ)
+        if (page == PAGE_AUTOEQ)
             set_goto(PAGE_EQ, EQ_ROW_AUTOEQ);
         else
-            set_goto(PAGE_TOPICS, topic_index(page));
+            mode = MODE_HOME;                 /* ui_action: the group it came from */
         dirty = 1;
         break;
     default:
@@ -8153,6 +8111,8 @@ const char *ui_dir(void)
     return dir;
 }
 
+static const char *item_name(int it);
+
 const char *ui_cursor_name(void)
 {
     static const char *const dac_rows[N_DAC_ROWS] = {
@@ -8160,7 +8120,7 @@ const char *ui_cursor_name(void)
     };
     switch (mode) {
     case MODE_GROUP:
-        return home_group >= 0 ? tile_names[hgroups[home_group].tiles[grp_cursor]] : "";
+        return home_group >= 0 ? item_name(hgroups[home_group].items[grp_cursor]) : "";
     case MODE_ARTISTS:
         return nart ? cname(art[art_cursor].rep) : "";
     case MODE_ALBUMS:
@@ -8340,7 +8300,8 @@ static void order_step(int d)
         order_apply(i & 1, i & 2 ? REP_ALL : REP_OFF);
 }
 
-enum { QP_SOUND, QP_XFEED, QP_SPEED, QP_ORDER, QP_SLEEP, QP_SONG, N_QP };
+/* The last two rows open a screen; the others hold a value. */
+enum { QP_SOUND, QP_SPEED, QP_ORDER, QP_SLEEP, QP_QUEUE, QP_SONG, N_QP };
 static int quick_cur;
 static long quick_at;                 /* when it opened; it slides in from there */
 
@@ -8355,13 +8316,13 @@ static void quick_open(void)
 
 static const char *quick_text(int row, char *val, unsigned size)
 {
-    static const char *const l[N_QP] = {"Sound", "Crossfeed", "Speed", "Order", "Sleep timer", "Song options"};
+    static const char *const l[N_QP] = {"Sound", "Speed", "Order", "Sleep timer", "Queue", "Song options"};
     switch (row) {
     case QP_SOUND: snprintf(val, size, "%s", sound_name()); break;
-    case QP_XFEED: snprintf(val, size, "%s", xfeed_names[opt_xfeed]); break;
     case QP_SPEED: snprintf(val, size, "%s", speed_name()); break;
     case QP_ORDER: order_name(val, size); break;
     case QP_SLEEP: sleep_text(val, size); break;
+    case QP_QUEUE: snprintf(val, size, nq ? "%d up next ›" : "Empty ›", nq); break;
     default: snprintf(val, size, "›"); break;
     }
     return l[row];
@@ -8380,10 +8341,16 @@ static void quick_action(action_t a)
             break;                            /* one press, one value */
         switch (quick_cur) {
         case QP_SOUND: sound_step(d); break;
-        case QP_XFEED: xfeed_step(d); break;
         case QP_SPEED: speed_step(d); break;
         case QP_ORDER: order_step(d); break;
         case QP_SLEEP: sleep_step(d); break;
+        case QP_QUEUE:
+            if (a == ACT_PREV)
+                break;
+            quick_on = 0;
+            q_back = MODE_NOW;
+            mode = MODE_QUEUE;
+            break;
         default:
             if (a != ACT_PREV && menu_open())
                 quick_on = 0;
@@ -8415,15 +8382,17 @@ void ui_home(int tile)
     mode = MODE_HOME;
     home_group = -1;
     menu_on = quick_on = 0;
-    home_cursor = tile == 10 ? HOME_SETTINGS : 0;
-    for (int g = 0; tile > 0 && g < (int)(sizeof hgroups / sizeof hgroups[0]); g++)
+    bal_edit = 0;
+    memset(grp_was, 0, sizeof grp_was);
+    home_cursor = tile == 10 ? 1 + GRP_SETTINGS : 0;
+    for (int g = 0; tile > 0 && g < N_GRP; g++)
         for (int i = 0; i < hgroups[g].n; i++)
-            if (hgroups[g].tiles[i] == tile) {
+            if (hgroups[g].items[i] == tile) {
                 mode = MODE_GROUP;
                 home_group = g;
                 grp_cursor = i;
                 grp_top = 0;
-                home_cursor = g == GRP_LIBRARY ? 1 : g == GRP_LISTS ? 2 : g == GRP_AUDIOLAB ? HOME_AUDIOLAB : HOME_TOOLS;
+                home_cursor = 1 + g;
                 dirty = 1;
                 return;
             }
@@ -8837,7 +8806,7 @@ void ui_tick(long now_ms)
     }
     tags_tick(now_ms);
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
-        if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_SETTINGS))
+        if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_HOME))
             dirty = 1;
     }
     if (screen_on && mode == MODE_VAULT && !vault_qr) {
@@ -9348,14 +9317,11 @@ static void icon_library(int x, int y, uint32_t c)
     gfx_rect(x, y + 8, 7,  2, c);
 }
 
-static void icon_lists(int x, int y, uint32_t c)
+/* Four rising bars, as for a signal. */
+static void icon_connect(int x, int y, uint32_t c)
 {
-    gfx_rect(x, y,     6,  2, c);
-    gfx_rect(x, y + 4, 6,  2, c);
-    gfx_rect(x, y + 8, 11, 2, c);
-    gfx_rect(x + 8, y, 1, 5, c);
-    gfx_rect(x + 9, y + 1, 1, 3, c);
-    gfx_rect(x + 10, y + 2, 1, 1, c);
+    for (int b = 0; b < 4; b++)
+        gfx_rect(x + b * 3, y + 7 - b * 2, 2, 3 + b * 2, c);
 }
 
 static void icon_audiolab(int x, int y, uint32_t c)
@@ -10129,11 +10095,6 @@ static void draw_favs(void)
 
 /* ---- Home: the Now Playing card, four cards, Tools ---- */
 
-static const char *repeat_name(void)
-{
-    return opt_repeat == REP_ONE ? "One" : opt_repeat == REP_ALL ? "All" : "Off";
-}
-
 static void draw_status_row(const char *centre, uint32_t centre_c)
 {
     char clk[8];
@@ -10186,7 +10147,6 @@ static void home_subs(void)
         snprintf(subs[5], sizeof subs[5], "%d track%s", ntop, ntop == 1 ? "" : "s");
     else
         snprintf(subs[5], sizeof subs[5], "None yet");
-    snprintf(subs[6], sizeof subs[6], nq ? "%d up next" : "Empty", nq);
     snprintf(subs[7], sizeof subs[7], "%d track%s", nfav, nfav == 1 ? "" : "s");
     if (uac2.mode == V1_UAC2_STREAMING) {
         char rs[16];
@@ -10198,8 +10158,7 @@ static void home_subs(void)
     } else {
         snprintf(subs[10], sizeof subs[10], uac2.mode == V1_UAC2_MUTED ? "Muted" : "Off");
     }
-    snprintf(subs[11], sizeof subs[11], usb_state == USB_ON && !usb_iso_active ? "On the computer"
-             : usb_ro ? "Read-only" : "Read and write");
+    snprintf(subs[11], sizeof subs[11], usb_state == USB_ON && !usb_iso_active ? "On the computer" : "Off");
     if (ngen)
         snprintf(subs[13], sizeof subs[13], "%d genre%s", ngen, ngen == 1 ? "" : "s");
     else
@@ -10244,10 +10203,16 @@ static void home_subs(void)
         snprintf(subs[30], sizeof subs[30], "Types for you");
     else
         snprintf(subs[30], sizeof subs[30], "%d script%s", duck_n, duck_n == 1 ? "" : "s");
-    snprintf(subs[31], sizeof subs[31], "How it runs");
+    snprintf(subs[31], sizeof subs[31], "Built " __DATE__);
     snprintf(subs[32], sizeof subs[32], "Files on the card");
     snprintf(subs[34], sizeof subs[34], "Find things");
     snprintf(subs[36], sizeof subs[36], "%s", tagui_state());
+    if (wifi_asleep)
+        snprintf(subs[37], sizeof subs[37], "Asleep");
+    else
+        wifi_link_label(subs[37], sizeof subs[37]);
+    battery_text(subs[38], sizeof subs[38]);
+    snprintf(subs[39], sizeof subs[39], "%s", keys_custom() ? "Custom" : "Default");
     snprintf(subs[33], sizeof subs[33], "%s", hp.state == HP_ON ? hp_name(hp.mac) : bthp_state_text(&hp));
 }
 
@@ -10262,6 +10227,12 @@ static void draw_home(void)
         draw_status_row(line, C_GOLD);
     } else if (hp_music) {
         snprintf(line, sizeof line, "BT%s%s", hp.codec[0] ? " · " : "", hp.codec);
+        draw_status_row(line, C_CYAN);
+    } else if (sleep_mode_val == -1 || sleep_until) {
+        if (sleep_until)
+            snprintf(line, sizeof line, "SLEEP IN %ld MIN", (sleep_until - now_cache + 59999) / 60000);
+        else
+            snprintf(line, sizeof line, "SLEEP AFTER THIS");
         draw_status_row(line, C_CYAN);
     } else {
         draw_status_row(opt_device_name, C_MUTED);
@@ -10340,25 +10311,18 @@ static void draw_home(void)
     static char cs[4][LIB_PATH];
     home_subs();
     snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
-    if (nq)
-        snprintf(cs[1], sizeof cs[1], "%d in the queue", nq);
+    snprintf(cs[1], sizeof cs[1], eq_cfg.on ? "EQ %.40s" : "EQ off", sound_name());
+    if (dac_live || dac_muted)
+        snprintf(cs[2], sizeof cs[2], uac2.simulated ? "USB DAC, test" : dac_muted ? "USB DAC, muted" : "USB DAC on");
+    else if (hp.state == HP_ON)
+        snprintf(cs[2], sizeof cs[2], "%.60s", hp_name(hp.mac));
+    else if (wifi_asleep)
+        snprintf(cs[2], sizeof cs[2], "Wi-Fi asleep");
     else
-        snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
-    if (sleep_mode_val == -1)
-        snprintf(cs[2], sizeof cs[2], "Sleeps after this");
-    else if (sleep_until)
-        snprintf(cs[2], sizeof cs[2], "Sleeps in %ld min", (sleep_until - now_cache + 59999) / 60000);
-    else if (ab_b >= 0)
-        snprintf(cs[2], sizeof cs[2], "A-B repeat");
-    else if (eq_cfg.on && aeq_has_cur)
-        snprintf(cs[2], sizeof cs[2], "%.40s", aeq_cur_name);
-    else if (opt_speed != 100)
-        snprintf(cs[2], sizeof cs[2], "Speed %d.%02dx", opt_speed / 100, opt_speed % 100);
-    else
-        snprintf(cs[2], sizeof cs[2], "EQ %s", eq_cfg.on ? "on" : "off");
+        snprintf(cs[2], sizeof cs[2], "Wi-Fi: %.60s", subs[37]);
     snprintf(cs[3], sizeof cs[3], "Brightness %d", opt_bright + 1);
 
-    static const char *const labels[4] = {"Library", "Lists", "Audio Lab", "Settings"};
+    static const char *const labels[4] = {"Music", "Sound", "Connect", "Settings"};
     for (int i = 0; i < 4; i++) {
         int cx = 12 + (i & 1) * 112, cy = 95 + (i >> 1) * 70, cw = 104, ch = 64;
         int sel = i + 1 == home_cursor;
@@ -10369,28 +10333,23 @@ static void draw_home(void)
         if (i == 0)
             icon_library(ix0, iy0, ic);
         else if (i == 1)
-            icon_lists(ix0, iy0, ic);
-        else if (i == 2)
             icon_audiolab(ix0, iy0, ic);
+        else if (i == 2)
+            icon_connect(ix0, iy0, ic);
         else
             icon_sliders(ix0, iy0, ic);
         text_mid(&font_g11b, cx + 10, cy + 27, 16, labels[i], sel ? C_ON : C_FG, cw - 18);
-        text_mid(&font_g7, cx + 10, cy + 45, 12, cs[i], sel ? C_ON_SOFT : C_MUTED, cw - 18);
+        text_mid(&font_g7, cx + 10, cy + 45, 12, cs[i],
+                 sel ? C_ON_SOFT : i == 2 && (dac_live || dac_muted) ? C_GOLD : C_MUTED, cw - 18);
     }
 
-    /* Cursor 5: the Tools card, which also says that the USB DAC is on. */
-    int tools_sel = home_cursor == HOME_TOOLS;
+    /* Cursor 5: the Tools card. */
+    int tools_sel = home_cursor == 1 + GRP_TOOLS;
     int dx = 12, dy = 236, dw = 216, dh = 48;
     ui_tile_card(dx, dy, dw, dh, tools_sel);
     icon_dac(dx + 10, dy + 18, tools_sel ? C_ON_ACC : C_FG);
     text_mid(&font_g11b, dx + 32, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 175);
-    if (dac_live || dac_muted)
-        snprintf(line, sizeof line, uac2.simulated ? "USB DAC, test only"
-                 : dac_muted ? "USB DAC, muted" : "USB DAC on, %s", rate);
-    else
-        snprintf(line, sizeof line, "USB, network, signals, files");
-    text_mid(&font_g7, dx + 32, dy + 27, 13, line,
-             tools_sel ? C_ON_SOFT : dac_live || dac_muted ? C_GOLD : C_MUTED, 175);
+    text_mid(&font_g7, dx + 32, dy + 27, 13, "Radio, signals, USB, files", tools_sel ? C_ON_SOFT : C_MUTED, 175);
 
     /* The help bar: the sound that goes out and its volume, or the keys. */
     char khz[16];
@@ -10408,76 +10367,26 @@ static void draw_home(void)
     draw_help2(line, C_MUTED, vol, vol_shown ? C_GOLD : C_MUTED);
 }
 
-/* A group: its screens as scrollable rows, with what each holds. */
-static void draw_group(void)
-{
-    const hgroup_t *g = &hgroups[home_group];
-    int h = list_bottom() - LIST_Y;
-    home_subs();
-    grp_scroll(g, h);
-    gfx_clear(C_BG);
-    draw_header(g->name);
-    char cnt[20];
-    snprintf(cnt, sizeof cnt, "%d / %d", grp_cursor + 1, g->n);
-    draw_info(home_group == GRP_LIBRARY    ? "THE MUSIC ON THE CARD"
-              : home_group == GRP_LISTS    ? "READY TO PLAY"
-              : home_group == GRP_AUDIOLAB ? "HOW IT SOUNDS, WHERE IT GOES"
-                                           : "USB, NETWORK, SIGNALS, FILES",
-              C_DIM, cnt, C_MUTED);
-    int vis = grp_fit(g, grp_top, h), y = LIST_Y;
-    for (int i = grp_top; i < grp_top + vis; i++) {
-        int t = g->tiles[i];
-        const char *head = grp_head(t);
-        if (head) {
-            draw_head(y, head);
-            y += GRP_HEAD_H;
-        }
-        draw_row1(y, i == grp_cursor, tile_names[t], subs[t - 1], 1);
-        y += ROW1_H;
-    }
-    draw_scroll(LIST_Y, h, grp_top, vis, g->n);
-    if (mini_on())
-        draw_mini();
-    draw_help("PLAY: OPEN");
-}
-
 /* ---- settings pages ---- */
 
-static void card_space(char *out, unsigned size)
-{
-    struct statvfs v;
-    if (statvfs(root, &v) != 0) {
-        snprintf(out, size, "-");
-        return;
-    }
-    double gb = 1024.0 * 1024.0 * 1024.0;
-    snprintf(out, size, "%.1f of %.0f GB free", (double)v.f_bavail * v.f_frsize / gb,
-             (double)v.f_blocks * v.f_frsize / gb);
-}
-
-/* One row of a topic: its label, its value, and whether Play changes it. */
-static void topic_row(int r, const char **label, char *val, unsigned size, int *editable)
+/* A setting: its name and its value. */
+static void setting_text(int r, const char **label, char *val, unsigned size)
 {
     static const char *const l[] = {
-        [R_SHUFFLE] = "Shuffle", [R_REPEAT] = "Repeat", [R_CHAIN] = "Next folder",
-        [R_RESUME] = "Resume position", [R_FADE] = "Fade", [R_SPEED] = "Speed",
-        [R_SLEEP] = "Sleep timer", [R_SLEEPEND] = "At sleep end", [R_PLAYIDLE] = "Stop if no key",
+        [R_CHAIN] = "Next folder", [R_RESUME] = "Resume position", [R_FADE] = "Fade",
+        [R_SLEEPEND] = "At sleep end", [R_PLAYIDLE] = "Stop if no key",
         [R_MAXVOL] = "Max volume", [R_BOOTVOL] = "Volume at start", [R_BALANCE] = "Balance",
-        [R_RG] = "ReplayGain", [R_EQ] = "Equalizer", [R_XFEED] = "Crossfeed",
+        [R_RG] = "ReplayGain", [R_XFEED] = "Crossfeed",
         [R_TIMEOUT] = "Screen timeout", [R_BRIGHT] = "Brightness", [R_LOCK] = "Key lock",
         [R_KEYRESET] = "Reset keys", [R_DEVNAME] = "Device name", [R_ACCENT] = "Style",
-        [R_AALIST] = "Artists list", [R_USBRO] = "USB storage", [R_CARD] = "Card", [R_BUILD] = "Build",
+        [R_AALIST] = "Artists list", [R_USBRO] = "Computer access",
     };
     const char *v = "";
     *label = l[r];
     switch (r) {
-    case R_SHUFFLE: v = opt_shuffle ? "On" : "Off"; break;
-    case R_REPEAT: v = repeat_name(); break;
     case R_CHAIN: v = opt_chain ? "On" : "Off"; break;
     case R_RESUME: v = opt_resume ? "On" : "Off"; break;
     case R_FADE: v = fade_names[opt_fade]; break;
-    case R_SPEED: v = speed_name(); break;
-    case R_SLEEP: sleep_text(val, size); return;
     case R_SLEEPEND: v = opt_sleepoff ? "Power off" : "Pause"; break;
     case R_PLAYIDLE: v = playidle_names[opt_playidle]; break;
     case R_MAXVOL: v = maxvol_names[opt_maxvol]; break;
@@ -10489,7 +10398,6 @@ static void topic_row(int r, const char **label, char *val, unsigned size, int *
         return;
     }
     case R_RG: v = rg_names[opt_rg]; break;
-    case R_EQ: v = eq_name(); break;
     case R_XFEED: v = xfeed_names[opt_xfeed]; break;
     case R_TIMEOUT: v = timeout_names[opt_timeout]; break;
     case R_BRIGHT: snprintf(val, size, "%d/%d", opt_bright + 1, N_BRIGHT); return;
@@ -10499,8 +10407,6 @@ static void topic_row(int r, const char **label, char *val, unsigned size, int *
     case R_ACCENT: v = accent_names[ui_theme_accent]; break;
     case R_AALIST: v = opt_aa_list ? "Album artist" : "Track artist"; break;
     case R_USBRO: v = usb_ro ? "Read-only" : "Read and write"; break;
-    case R_CARD: *editable = 0; card_space(val, size); return;
-    case R_BUILD: *editable = 0; v = __DATE__; break;
     default:
         *label = key_row_names[r - R_KEY];
         v = key_job_names[key_map[r - R_KEY]];
@@ -10509,41 +10415,57 @@ static void topic_row(int r, const char **label, char *val, unsigned size, int *
     snprintf(val, size, "%s", v);
 }
 
-/* A topic in the list, and the settings in it that matter most. */
-static void topic_line(int t, const char **label, char *val, unsigned size)
+/* The name of a group's item. */
+static const char *item_name(int it)
 {
-    char a[40];
-    if (t == TOPIC_BATTERY) {
-        *label = "Battery";
-        battery_text(val, size);
-        return;
+    const char *label;
+    char val[64];
+    if (it < SET_BASE)
+        return tile_names[it];
+    setting_text(it - SET_BASE, &label, val, sizeof val);
+    return label;
+}
+
+/* A group: its screens and settings as scrollable rows, with what each holds. */
+static void draw_group(void)
+{
+    const hgroup_t *g = &hgroups[home_group];
+    int h = list_bottom() - LIST_Y, cur = g->items[grp_cursor];
+    home_subs();
+    grp_scroll(g, h);
+    gfx_clear(C_BG);
+    draw_header(g->name);
+    char cnt[20];
+    snprintf(cnt, sizeof cnt, "%d / %d", grp_cursor + 1, g->n);
+    draw_info(g->info, C_DIM, cnt, C_MUTED);
+    int vis = grp_fit(g, grp_top, h), y = LIST_Y;
+    for (int i = grp_top; i < grp_top + vis; i++) {
+        int it = g->items[i];
+        const char *head = grp_head(it);
+        if (head) {
+            draw_head(y, head);
+            y += GRP_HEAD_H;
+        }
+        if (it < SET_BASE) {
+            draw_row1(y, i == grp_cursor, tile_names[it], subs[it - 1], 1);
+        } else {
+            const char *label;
+            char val[64];
+            setting_text(it - SET_BASE, &label, val, sizeof val);
+            draw_row1(y, i == grp_cursor, label, val, 1);
+            if (it == SET(R_BRIGHT))
+                ui_level_meter(182 - N_BRIGHT * 6, y + (ROW1_H - 1 - 7) / 2, opt_bright + 1, N_BRIGHT,
+                               i == grp_cursor);
+        }
+        y += ROW1_H;
     }
-    if (t == TOPIC_WIFI) {
-        *label = "Wi-Fi";
-        if (wifi_asleep)
-            snprintf(val, size, "Asleep");
-        else
-            wifi_link_label(val, size);
-        return;
-    }
-    *label = set_topics[t].name;
-    switch (t) {
-    case PAGE_PLAYING: order_name(val, size); break;
-    case PAGE_VOLUME:
-        if (eq_cfg.on)
-            snprintf(val, size, "EQ %s", sound_name());
-        else
-            snprintf(val, size, opt_maxvol ? "Max %s" : "No limit", maxvol_names[opt_maxvol]);
-        break;
-    case PAGE_SCREEN:
-        snprintf(val, size, "%s · Light %d", timeout_names[opt_timeout], opt_bright + 1);
-        break;
-    case PAGE_BUTTONS: snprintf(val, size, "%s", keys_custom() ? "Custom" : "Default"); break;
-    default:
-        snprintf(a, sizeof a, "%s", opt_device_name);
-        snprintf(val, size, "%s", a);
-        break;
-    }
+    draw_scroll(LIST_Y, h, grp_top, vis, g->n);
+    if (mini_on())
+        draw_mini();
+    draw_help(bal_edit                ? "PREV / NEXT: SET · PLAY: KEEP"
+              : cur == SET(R_BALANCE) ? "PLAY: EDIT"
+              : cur >= SET_BASE       ? "PLAY: CHANGE"
+                                      : "PLAY: OPEN");
 }
 
 /* A band's frequency with its unit: "250 Hz", "4 kHz". */
@@ -10563,9 +10485,7 @@ static const char *eq_hz_text(int hz)
 static void set_row(int i, const char **label, char *val, unsigned size, int *editable)
 {
     *editable = 1;
-    if (page == PAGE_TOPICS) {
-        topic_line(topic_rows[i], label, val, size);
-    } else if (page == PAGE_EQ) {
+    if (page == PAGE_EQ) {
         static const char *const band_label[EQ_BANDS] = {"Band 1", "Band 2", "Band 3",
                                                          "Band 4", "Band 5"};
         static char edit_label[32];
@@ -10624,7 +10544,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             snprintf(val, size, "%s", aeq_in_use() && strcmp(name, aeq_cur_name) == 0 ? "In use" : "Load");
         }
     } else {
-        topic_row(set_topics[page].rows[i], label, val, size, editable);
+        setting_text(button_rows[i], label, val, size);
     }
 }
 
@@ -10634,9 +10554,19 @@ const char *ui_setting_row(void)
     const char *label = "";
     char val[64];
     int editable;
-    if (mode != MODE_SETTINGS)
+    if (mode == MODE_GROUP && home_group >= 0) {
+        int it = hgroups[home_group].items[grp_cursor];
+        if (it < SET_BASE) {
+            home_subs();
+            snprintf(row, sizeof row, "%s: %.60s", tile_names[it], subs[it - 1]);
+            return row;
+        }
+        setting_text(it - SET_BASE, &label, val, sizeof val);
+    } else if (mode == MODE_SETTINGS) {
+        set_row(set_cursor, &label, val, sizeof val, &editable);
+    } else {
         return "";
-    set_row(set_cursor, &label, val, sizeof val, &editable);
+    }
     snprintf(row, sizeof row, "%s: %s", label, val);
     return row;
 }
@@ -10693,19 +10623,11 @@ static void draw_eq_plot(void)
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
-    draw_header(page == PAGE_TOPICS   ? "SETTINGS"
-                : page == PAGE_EQ     ? "EQUALIZER"
-                : page == PAGE_AUTOEQ ? "AUTOEQ"
-                                      : set_topics[page].head);
+    draw_header(page == PAGE_EQ ? "EQUALIZER" : page == PAGE_AUTOEQ ? "AUTOEQ" : "BUTTONS");
     int n = set_count(), warn = page == PAGE_EQ && eq_cfg.on && eq_warn && !eq_edit;
     char pos[16];
     snprintf(pos, sizeof pos, "%d / %d", set_cursor + 1, n);
-    draw_info(page == PAGE_TOPICS     ? "BY TOPIC"
-              : page == PAGE_PLAYING  ? "WHAT PLAYS NEXT, AND WHEN IT STOPS"
-              : page == PAGE_VOLUME   ? "HOW LOUD, AND HOW IT SOUNDS"
-              : page == PAGE_SCREEN   ? "LESS LIGHT, LONGER BATTERY"
-              : page == PAGE_BUTTONS  ? "KEYS IN NOW PLAYING ONLY"
-              : page == PAGE_THISV1   ? "NAME, COLOUR AND CARD"
+    draw_info(page == PAGE_BUTTONS    ? "KEYS IN NOW PLAYING ONLY"
               : page == PAGE_AUTOEQ   ? (aeq_n ? "FITTED INTO THE 5 BANDS" : "PUT THEM IN THE EQ FOLDER")
               : warn                  ? "BOOST ABOVE 0 DB: LOWER THE PREAMP"
                                       : "FIVE BANDS",
@@ -10736,21 +10658,15 @@ static void draw_settings(void)
         set_row(i, &label, val, sizeof val, &editable);
         int y = y0 + (i - set_top) * ROW1_H;
         draw_row1(y, i == set_cursor, label, val, editable);
-        if (page == PAGE_SCREEN && set_topics[page].rows[i] == R_BRIGHT)
-            ui_level_meter(182 - N_BRIGHT * 6, y + (ROW1_H - 1 - 7) / 2, opt_bright + 1, N_BRIGHT,
-                           i == set_cursor);
     }
     draw_scroll(y0, vis * ROW1_H, set_top, vis, n);
     if (mini_on())
         draw_mini();
-    draw_help(bal_edit || eq_edit ? (eq_edit >= EQ_ROW_BAND ? "PREV / NEXT: SET · PLAY: NEXT FIELD"
+    draw_help(eq_edit ? (eq_edit >= EQ_ROW_BAND ? "PREV / NEXT: SET · PLAY: NEXT FIELD"
                                                             : "PREV / NEXT: SET · PLAY: KEEP")
-              : page == PAGE_TOPICS                             ? "PLAY: OPEN"
               : page == PAGE_AUTOEQ                             ? (aeq_n ? "PLAY: LOAD" : "")
               : page == PAGE_EQ && set_cursor == EQ_ROW_AUTOEQ  ? "PLAY: OPEN"
               : page == PAGE_EQ && set_cursor > EQ_ROW_AUTOEQ   ? "PLAY: EDIT"
-              : page == PAGE_VOLUME && set_topics[page].rows[set_cursor] == R_EQ      ? "PLAY: OPEN"
-              : page == PAGE_VOLUME && set_topics[page].rows[set_cursor] == R_BALANCE ? "PLAY: EDIT"
                                                                 : "PLAY: CHANGE");
 }
 
@@ -11452,11 +11368,11 @@ static void draw_quick(void)
         char val[96], v[112];
         int sel = i == quick_cur;
         const char *l = quick_text(i, val, sizeof val);
-        snprintf(v, sizeof v, sel && i != QP_SONG ? "‹ %s ›" : "%s", val);
+        snprintf(v, sizeof v, sel && i < QP_QUEUE ? "‹ %s ›" : "%s", val);
         draw_row1(y + 29 + i * ROW1_H, sel, l, v, 1);
     }
     if (y + QUICK_H <= SCREEN_H)
-        draw_help(quick_cur == QP_SONG ? "VOL: MOVE · PLAY: OPEN" : "VOL: MOVE · PREV / NEXT: CHANGE");
+        draw_help(quick_cur >= QP_QUEUE ? "VOL: MOVE · PLAY: OPEN" : "VOL: MOVE · PREV / NEXT: CHANGE");
 }
 
 /* Start screen: quiet, authentic 2000s pocket-MP3 / OLED Walkman power-on.

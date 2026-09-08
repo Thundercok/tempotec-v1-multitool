@@ -116,7 +116,7 @@ holding the DAC. Phone volume is bluealsa's software volume; there is no
 **Status (2026-12-15):** written, host-tested (`tests/test_btdac.c`, stub
 scripts, in `make check`). **Not run on a V1 yet.**
 
-Audio Lab > Bluetooth DAC (tile 30, `player/src/btdac.c`). PLAY starts, PLAY
+Connect > Bluetooth DAC (tile 30, `player/src/btdac.c`). PLAY starts, PLAY
 again stops, BACK stops and leaves.
 
 - Start: the player stops playback, saves its position, closes its PCM
