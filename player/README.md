@@ -36,9 +36,15 @@ sections below are the old ones.
 - Now Playing is an ink panel over the song. The panel holds the state, the
   place in the list and the clock, and the view: bars, lyrics, cover
   (104 x 104) or waves. Under it the title in thin letters, twice as large when
-  it fits on one line or two broken between words (`fit_title`), then who, the
-  time, the file or the play order, and what comes next. While the volume
-  changes, the help bar shows it as a bar.
+  it fits on one line or two broken between words (`fit_title`; "(Remastered
+  2011)" goes to the artist's line), then who, the time, the file or the play
+  order, and what comes next. While the volume changes, the help bar shows it
+  as a bar.
+- The progress bar takes the shape of the song as it is heard (`trail_add`, 72
+  slots, average loudness, also with the screen off). Nothing is read ahead:
+  what was not heard yet is flat, and another song starts flat.
+- Next / Prev held shows the time large and how far it went. A skip brings the
+  new name in from that side. Lyrics get a taller panel and a small title.
 - A setting with more than two values is changed in place: Play, then Prev /
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.

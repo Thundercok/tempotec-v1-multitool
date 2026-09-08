@@ -957,6 +957,69 @@ static void test_quick(const char *out, const char *song_dir)
     sleep_ms(100);
 }
 
+/* The progress bar: its shape where the song was heard, flat elsewhere. */
+static void test_trail(const char *root)
+{
+    char dir[1024];
+    long t = 2000000;
+    snprintf(dir, sizeof dir, "%s/Album One", root);
+    int was = ui_now_view_get();
+    ui_now_view_set(0);
+    ui_home(0);
+    ui_browse(dir);
+    ui_mark(t);
+    ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac, 5 s */
+    for (int i = 0; i < 16; i++, t += 100) {
+        sleep_ms(100);
+        ui_mark(t);
+        ui_tick(t);
+        ui_draw();
+    }
+    int heard = 0;
+    for (int i = 0; i < 72; i++)
+        heard += ui_now_trail(i) > 0;
+    check(heard >= 8 && heard < 40 && ui_now_trail(71) == 0, "progress: a shape where it was heard, flat ahead");
+    check(ui_now_trail(-1) == -1 && ui_now_trail(72) == -1, "progress: 72 slots");
+    ui_home(0);                               /* not on this screen: still heard */
+    for (int i = 0; i < 12; i++, t += 100) {
+        sleep_ms(100);
+        ui_mark(t);
+        ui_tick(t);
+    }
+    int later = 0, holes = 0, last = 0;
+    for (int i = 0; i < 72; i++) {
+        later += ui_now_trail(i) > 0;
+        last = ui_now_trail(i) > 0 ? i : last;
+    }
+    for (int i = 10; i < last; i++)
+        holes += ui_now_trail(i) == 0;
+    check(later > heard && holes == 0, "progress: goes on behind other screens, with no holes");
+    ui_browse(dir);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* another song */
+    ui_tick(t += 1000);
+    ui_draw();
+    heard = 0;
+    for (int i = 0; i < 72; i++)
+        heard += ui_now_trail(i) > 0;
+    check(heard == 0, "progress: another song starts flat");
+    check(ui_now_shift() == 0, "a song opened from a list: its name stands still");
+    ui_mark(t += 1000);
+    ui_tick(t);
+    ui_draw();
+    ui_action(ACT_PREV);
+    ui_tick(t += 500);                        /* the skip */
+    ui_draw();
+    check(ui_now_shift() < 0, "Prev: the name comes in from the left");
+    ui_tick(t += 200);
+    ui_draw();
+    check(ui_now_shift() == 0, "and stands in its place soon after");
+    ui_now_view_set(was);
+    engine_halt();
+    sleep_ms(100);
+    ui_home(0);
+}
+
 /* Home's five lists, whole: every screen and every setting has one place. */
 static void test_map(const char *out)
 {
@@ -1286,10 +1349,10 @@ static void test_titles(const char *out, const char *root)
     check(ui_now_title_scale() == 2, "and is twice as large");
     snprintf(dir, sizeof dir, "%s/S\xc6\xa1n T\xc3\xb9ng M-TP", root);
     title_case(out, dir, 0, 0, "77-title-two");
-    check(strcmp(ui_now_title_line(0), "Nơi này có anh") == 0 &&
-              strcmp(ui_now_title_line(1), "(Acoustic Version)") == 0,
-          "a long Vietnamese title takes two lines, broken between words");
-    check(ui_now_title_scale() == 1, "too wide for the large size, it takes the normal one");
+    check(ui_now_title_scale() == 2 && strncmp(ui_now_title_line(0), "Nơi này", 9) == 0 &&
+              !strchr(ui_now_title_line(0), '(') && !strchr(ui_now_title_line(1), '(') &&
+              strcmp(ui_now_title_note(), "Acoustic Version") == 0,
+          "what stands in brackets goes to the artist's line, the name stays large");
     title_case(out, dir, 0, 1, "77-title-two-lyrics");
     title_case(out, dir, 0, 3, "77-title-two-waves");
     snprintf(dir, sizeof dir, "%s/Album One", root);
@@ -1305,6 +1368,7 @@ static void test_titles(const char *out, const char *root)
              " Một cái tên bài hát rất dài không vừa hai dòng");
     symlink(from, to);
     title_case(out, dir, 0, 0, "77-title-long");
+    check(ui_now_title_scale() == 1 && !ui_now_title_note()[0], "too long for the large size, it takes the normal one");
     const char *l1 = ui_now_title_line(1);
     check(ui_now_title_line(0)[0] && l1[0] && (unsigned char)l1[0] != 0xcc && ((unsigned char)l1[0] & 0xc0) != 0x80,
           "a word too long for the line breaks between whole letters");
@@ -1684,11 +1748,13 @@ int main(int argc, char **argv)
     ui_set_repeat(0);
     sleep_ms(150);
     check(engine_elapsed_ms() >= before + 3000, "held Next seeks forward");
+    check(ui_now_seek_shown() == 1, "and shows the time large meanwhile");
     ui_mark(300000);
     ui_tick(300000 + 1000);                   /* the press does not skip later */
     check(engine_state() == ENG_PLAYING, "still playing after the seek");
     ui_draw();
     shot(out, "14-seek");
+    check(ui_now_seek_shown() == 0, "the large time is gone a second after the hold");
 
     /* Playback settings: shuffle and repeat are saved. */
     ui_action(ACT_BACK);                      /* to Favourites */
@@ -3024,6 +3090,7 @@ int main(int argc, char **argv)
     test_go_home(one);
     test_strip(out, one);
     test_titles(out, root);
+    test_trail(root);
     test_style(out);
     test_contrast();
 
