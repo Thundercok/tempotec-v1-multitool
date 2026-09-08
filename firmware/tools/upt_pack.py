@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from upt_unpack import unpack  # noqa: E402
+from upt_unpack import check_inputs, unpack  # noqa: E402
 
 CHUNK = 512 * 1024
 SQUASHFS_COMP = {1: "gzip", 2: "lzma", 3: "lzo", 4: "xz", 5: "lz4", 6: "zstd"}
@@ -269,6 +269,7 @@ def main() -> int:
     ap.add_argument("--rockbox", type=Path, metavar="BUILD_DIR",
                     help="replace hiby_player with BUILD_DIR/rockbox.v1 and the launcher")
     args = ap.parse_args()
+    check_inputs("upt_pack", args.stock, ["bsdtar", "unsquashfs", "mksquashfs", "xorriso"])
     if args.rockbox:
         adds, removes = rockbox_edits(args.rockbox)
         if not adds[0].src.is_file():
