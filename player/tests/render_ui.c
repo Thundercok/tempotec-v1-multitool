@@ -942,14 +942,14 @@ static void test_quick(const char *out, const char *song_dir)
 static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
-        {"Music", "Folders,Artists,Albums,Genres,Search,Favourites,Playlists,Shuffle all,"
+        {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,"
                   "New songs,History,Most played,Unplayed"},
-        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Fade,Max volume,Start volume"},
-        {"Connect", "Wi-Fi,Wi-Fi sleep,Headphones,BT DAC,USB storage,Card access,USB DAC"},
-        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Off if idle,Off if no key,After sleep,"
-                     "Next folder,Resume,Artists list,Device name"},
-        {"Tools", "BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Modem,Signal Gen,"
-                  "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,System Info,Storage"},
+        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Fade"},
+        {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
+        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,If paused,If playing,"
+                     "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
+        {"Tools", "BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Signal Gen,Modem,"
+                  "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,Storage,System Info"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
     static char seen[64][48];
@@ -1059,7 +1059,7 @@ static int is_setting(const char *name)
 {
     static const char *const l[] = {
         "Crossfeed", "Balance", "ReplayGain", "Max volume", "Start volume", "Fade", "Card access",
-        "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "Off if no key", "Off if idle",
+        "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "If playing", "If paused",
         "Wi-Fi sleep",
         "Device name", "Style", "Artists list"};
     for (unsigned i = 0; i < sizeof l / sizeof l[0]; i++)
@@ -2709,7 +2709,7 @@ int main(int argc, char **argv)
     check(engine_balance() == 0 && settings_load_int("balance", 1) == 0, "balance back to centre");
 
     /* Volume at start: -24 dB is used at the next start, whatever was saved. */
-    set_open("Sound", "Start volume");
+    set_open("Settings", "Start volume");
     turn(3);                                  /* -12, -18, -24 dB */
     check(settings_load_int("bootvol", 0) == 3, "volume at start -24 dB saved");
     ui_action(ACT_BACK);
@@ -3545,13 +3545,13 @@ int main(int argc, char **argv)
         ui_action(ACT_BACK);
     }
 
-    /* Off if no key (2 h by default): music left playing on battery with
+    /* If playing (2 h by default): music left playing on battery with
      * no key. This fake poweroff fails, so the keys must come back. */
     tf = fopen(poff, "w");
     fprintf(tf, "#!/bin/sh\ntouch '%s'\nexit 1\n", marker);
     fclose(tf);
     ui_set_battery(60, 0);
-    set_open("Settings", "Off if no key");
+    set_open("Settings", "If playing");
     ui_draw();
     shot(out, "33b-playidle");
     turn(1);                                  /* 2 h -> 3 h */
@@ -3658,7 +3658,7 @@ int main(int argc, char **argv)
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");
 
     /* Auto power off: 10 min after the last key with nothing playing. */
-    set_open("Settings", "Off if idle");
+    set_open("Settings", "If paused");
     turn(1);
     check(settings_load_int("autooff", 0) == 1, "auto power off 10 min saved");
     ui_draw();

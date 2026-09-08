@@ -6,7 +6,7 @@
 
 #define ICON_PX 11
 
-void icon_draw(const char *name, int x, int y, uint32_t c);
+void icon_draw(const char *name, int x, int y, int k, uint32_t c);
 int icon_has(const char *name);
 
 #endif
