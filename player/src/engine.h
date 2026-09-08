@@ -1,5 +1,5 @@
-/* Playback engine: one thread decodes and writes audio; the UI talks to it
- * through these calls. Only one track plays at a time. */
+/* Playback engine: feed.c decodes ahead, one thread here plays it; the UI
+ * talks to it through these calls. Only one track plays at a time. */
 #ifndef PLAYER_ENGINE_H
 #define PLAYER_ENGINE_H
 
@@ -38,9 +38,20 @@ unsigned engine_rate(void);
 void engine_set_replaygain(int mode);
 int engine_gain_cb(void);                     /* gain in use, hundredths of a dB (tests) */                   /* sample rate of the track, 0 if none */
 
-/* The track to start when this one ends, opened ahead of time. NULL: none.
- * When it ends and it is ready, the engine switches to it by itself. */
+/* The track to start when this one ends, decoded ahead of time. NULL: none.
+ * The engine switches to it by itself, once: name the one after it then. */
 void engine_set_next(const char *path);
+
+/* Where the music goes: Bluetooth headphones at `mac`, whose link runs at
+ * `rate` Hz with `bits` 16 or 24, or the jack (NULL or ""). To headphones it
+ * keeps playing; away from them it pauses, so nothing sounds by surprise. */
+void engine_set_output(const char *mac, unsigned rate, unsigned bits);
+/* Returns 1 once after the headphones stopped taking sound, then 0. The
+ * engine has paused; the output is still theirs. */
+int engine_output_lost(void);
+
+/* Times since the start that the card could not keep up (fault log). */
+unsigned engine_starved(void);
 
 /* Returns 1 once after the engine switched to the next track, then 0. */
 int engine_advanced(void);
@@ -73,8 +84,8 @@ int engine_tempo_active(void);
 /* Tests: the fade level now (0..FADE_ONE), and 1 while a pause still fades out. */
 int engine_fade_level(void);
 int engine_fading_out(void);
-/* Ramps interleaved stereo S16 `buf` from *gain toward `target` by `step`
+/* Ramps interleaved stereo `buf` from *gain toward `target` by `step`
  * per frame (Q16, squared curve) and leaves the new level in *gain. */
-void fade_ramp(int16_t *buf, unsigned frames, int *gain, int target, int step);
+void fade_ramp(int32_t *buf, unsigned frames, int *gain, int target, int step);
 
 #endif

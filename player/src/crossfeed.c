@@ -3,10 +3,11 @@
 #include <string.h>
 
 #include "eq.h"
+#include "pcm.h"
 
 #define PI 3.14159265358979323846
 #define LN10 2.30258509299404568402
-#define XQ 12                /* sample fraction bits */
+#define XS 4                 /* headroom: samples are worked on as 28-bit */
 
 const int xf_sep_db10[XF_LEVELS] = {0, 120, 90, 60};
 
@@ -53,12 +54,7 @@ void xf_set(xf_t *x, int level, unsigned rate)
     }
 }
 
-static int16_t clip16(int64_t v)
-{
-    return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
-}
-
-void xf_process(xf_t *x, int16_t *buf, unsigned frames)
+void xf_process(xf_t *x, int32_t *buf, unsigned frames)
 {
     if (!xf_active(x) || !x->rate)
         return;
@@ -87,7 +83,7 @@ void xf_process(xf_t *x, int16_t *buf, unsigned frames)
                 break;            /* off and faded out: the rest stays dry */
             continue;
         }
-        int32_t xl = (int32_t)buf[i * 2] * (1 << XQ), xr = (int32_t)buf[i * 2 + 1] * (1 << XQ);
+        int32_t xl = buf[i * 2] >> XS, xr = buf[i * 2 + 1] >> XS;
         l0 += (int32_t)(((int64_t)(xl - l0) * a + (1 << 29)) >> 30);
         l1 += (int32_t)(((int64_t)(xr - l1) * a + (1 << 29)) >> 30);
         int64_t wl = ((int64_t)x->s * xl + (int64_t)x->sg * ((int64_t)xl - l0 + l1) + (1 << 14)) >> 15;
@@ -96,8 +92,8 @@ void xf_process(xf_t *x, int16_t *buf, unsigned frames)
             wl = xl + (((wl - xl) * x->mix) >> 15);
             wr = xr + (((wr - xr) * x->mix) >> 15);
         }
-        buf[i * 2] = clip16((wl + (1 << (XQ - 1))) >> XQ);
-        buf[i * 2 + 1] = clip16((wr + (1 << (XQ - 1))) >> XQ);
+        buf[i * 2] = pcm_clip32(wl * (1 << XS));
+        buf[i * 2 + 1] = pcm_clip32(wr * (1 << XS));
     }
     x->lp[0] = l0;
     x->lp[1] = l1;

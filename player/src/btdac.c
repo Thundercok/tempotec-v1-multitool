@@ -21,7 +21,7 @@ static const char *env_or(const char *name, const char *def)
 /* ---- parsing (pure) ---- */
 
 /* raw -> out without ESC [ ... letter sequences, CR, and the prompt. */
-static void clean_line(const char *raw, char *out, size_t cap)
+void bt_clean_line(const char *raw, char *out, size_t cap)
 {
     size_t n = 0;
     for (const unsigned char *p = (const unsigned char *)raw; *p && n + 1 < cap; p++) {
@@ -59,7 +59,7 @@ static int is_mac(const char *s)
 }
 
 /* First MAC in s, after "Device " if present. */
-static int find_mac(const char *s, char mac[18])
+int bt_find_mac(const char *s, char mac[18])
 {
     const char *d = strstr(s, "Device ");
     for (const char *p = d ? d + 7 : s; *p; p++) {
@@ -78,16 +78,16 @@ btd_line_t btdac_parse_agent_line(const char *raw, char mac[18])
 {
     char l[200];
     mac[0] = '\0';
-    clean_line(raw ? raw : "", l, sizeof l);
+    bt_clean_line(raw ? raw : "", l, sizeof l);
     if (strstr(l, "(yes/no)") || strstr(l, "Confirm passkey") ||
         strstr(l, "Authorize service") || strstr(l, "Request authorization") ||
         strstr(l, "Request confirmation"))
         return BTD_L_YES;
-    if (strstr(l, "Paired: yes") && find_mac(l, mac))
+    if (strstr(l, "Paired: yes") && bt_find_mac(l, mac))
         return BTD_L_TRUST;
-    if (strstr(l, "Connected: yes") && find_mac(l, mac))
+    if (strstr(l, "Connected: yes") && bt_find_mac(l, mac))
         return BTD_L_CONN;
-    if (strstr(l, "Connected: no") && find_mac(l, mac))
+    if (strstr(l, "Connected: no") && bt_find_mac(l, mac))
         return BTD_L_DISC;
     return BTD_L_NONE;
 }
@@ -296,6 +296,11 @@ static int agent_lines(btdac_t *b)
             break;
         }
         start = nl + 1;
+    }
+    char m[18];
+    if (strstr(start, "(yes/no): ") && btdac_parse_agent_line(start, m) == BTD_L_YES) {
+        agent_say(b, "yes\n");         /* a question has no line end */
+        start += strlen(start);
     }
     b->buflen = strlen(start);
     memmove(b->buf, start, b->buflen + 1);

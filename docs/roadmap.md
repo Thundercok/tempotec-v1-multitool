@@ -32,9 +32,9 @@ See [recovery.md](recovery.md), [hardware.md](hardware.md), and
 - [x] Document the known build commands, target ABI, deployment boundary,
   and outstanding reproducibility gaps in [build.md](build.md).
 - [x] Record the Mac, Colima VM, cross-compiler target, and sysroot path.
-- [ ] Find or build a target sysroot compatible with the V1's glibc 2.22;
-  the currently installed sysroot contains glibc 2.27 and is not approved
-  for deployment.
+- [x] Find or build a target sysroot compatible with the V1's glibc 2.22
+  (`player/tools/toolchain/`, 2026-12-14; the old 2.27 sysroot is not approved
+  for deployment).
 - [ ] Record ALSA library/header versions and build inputs, plus an ELF
   symbol-version report for a binary built with the compatible toolchain.
   `make -C player elf-report` prints that report (2026-12-13, host-tested
@@ -122,8 +122,8 @@ mixing/resampling and hardware configuration, has been demonstrated.
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
   stable and measured.
-- [ ] Consider Bluetooth headphone output only after confirming the device's
-  actual Bluetooth audio support and available software stack.
+- [x] Bluetooth headphone output through the V1's own BlueALSA (2026-12-25,
+  `docs/bt-headphones.md`). Not yet tried with real headphones.
 
 **Exit condition:** long-session playback is stable, the audio path is
 documented, and remaining limitations are explicit.
@@ -186,6 +186,10 @@ and utilities over adding large dependencies.
   `MODE_HEX`, host-tested on 240×320 LCD).
 - [ ] Read-Only ISO / Rescue Disk mode: mount `.iso` / `.img` files from
   microSD as a read-only ConfigFS USB mass-storage image.
+- [x] Bluetooth Radar: nearby LE devices, and a hot / cold hunt with clicks
+  (2026-12-25, `player/README.md`). Installed and tried on the V1.
+- [ ] Bluetooth Radar: warn about a tag that travels with you. At home the
+  neighbours' tags are always near, so it has to notice a change of place.
 - [ ] Passive AP & Channel Radar in `wifi_ui.c`: live RSSI/channel congestion
   graph, Open/WPA2/WPA3 security breakdown, and microSD BSSID logger.
 - [ ] Pocket Net Diagnostics: ping, TCP port reachability check, ARP neighbor
@@ -212,6 +216,22 @@ and export enough evidence to investigate problems elsewhere.
   default build and main milestone path.
 
 No purchase is needed to complete the core roadmap.
+
+## Backlog (owner, 2026-12-25)
+
+In order. Not started; each is a round of its own.
+
+- [ ] **Music copies itself to the V1.** New albums in a Mac folder go over
+  Wi-Fi while the V1 charges. Resumes, only adds, paired devices only. First:
+  give the V1 an IP address and measure the speed.
+- [ ] **Our own OS image.** Keep the vendor kernel, u-boot and recovery slot;
+  replace the rootfs start-up and `sys_server`. Measured 2026-12-25, seconds
+  since the kernel started: kernel done 0.62, `sys_server` 3.60, player
+  started 4.40, last Bluetooth daemon 13.99. What `sys_server` does is
+  unknown. First phase flashes nothing.
+- [ ] **`tool-lm` on the V1.** A C engine that runs the owner's small
+  Transformer offline. First: match the PyTorch output, then measure speed.
+- [ ] **Deep sleep.** `/sys/power/state` lists `mem`; suspend never tried.
 
 ## Constraints and working rules
 

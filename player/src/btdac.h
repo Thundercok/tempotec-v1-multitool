@@ -60,6 +60,11 @@ typedef enum {
  * TRUST, CONN and DISC, else "". */
 btd_line_t btdac_parse_agent_line(const char *raw, char mac[18]);
 
+/* Shared with bthp.c. raw -> out without colours, CR and the prompt. */
+void bt_clean_line(const char *raw, char *out, size_t cap);
+/* The first address in s, after "Device " if present. 1 when found. */
+int bt_find_mac(const char *s, char mac[18]);
+
 /* Reads `bluealsa-aplay -L` output: finds the first A2DP device. Returns 1
  * and fills the outputs, or 0 when none is listed. Any output may be NULL. */
 int btdac_parse_list(const char *text, char *name, size_t ncap, char *mac,

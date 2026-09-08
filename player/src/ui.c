@@ -32,6 +32,9 @@
 #include "settings.h"
 #include "tags.h"
 #include "ui_theme.h"
+#include "usb_inspector.h"
+#include "ble_ui.h"
+#include "ui_parts.h"
 #include "v1_dac.h"
 #include "vis.h"
 #include "wifi_ui.h"
@@ -44,6 +47,8 @@
 #include "sysinfo.h"
 #include "serial_ui.h"
 #include "btdac.h"
+#include "battlog.h"
+#include "bthp.h"
 #include "ducky.h"
 #include "hidkbd.h"
 #include "smartpl.h"
@@ -56,22 +61,31 @@
 
 /* Screens: Home (tiles), the library, Now Playing, Favourites, the queue,
  * Artists / Albums / their tracks, Search, Recent, Most played, the
- * two settings pages, Wi-Fi, USB DAC, and pocket hardware tools. */
+ * settings pages, Wi-Fi, USB DAC, and pocket hardware tools. */
 typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_QUEUE,
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
-               MODE_SYSINFO, MODE_STORAGE } mode_t_;
-typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
+               MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_BLE } mode_t_;
+#define TOOL_Y 132   /* the rows of a tool with a panel above them */
+#define TOOL_ROWS 5
 
-#define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
+/* The settings pages: the topics that are plain rows (in set_topics[]
+ * order), the list of topics, and the two EQ pages under Volume. */
+typedef enum { PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, PAGE_BUTTONS, PAGE_THISV1,
+               PAGE_TOPICS, PAGE_EQ, PAGE_AUTOEQ } page_t;
+
+#define HDR_H 36     /* the title block and its line */
 #define BAR_H 20     /* count bar under header */
 #define LIST_Y (HDR_H + BAR_H)
 #define ROW_H 46     /* two-line rows */
 #define MINI_H 36    /* mini Now Playing bar at the bottom of lists */
-#define SET_ROW_H_FULL 28 /* settings rows (7 a page); clears the mini bar */
+#define ROW1_H 28    /* one-line rows, the same on every screen */
+#define HELP_H 26    /* the help bar at the bottom of every screen */
+#define HELP_Y (SCREEN_H - HELP_H)
+#define QUICK_H 224  /* the quick panel */
 #define VOL_SHOW_MS 1500
 #define TOAST_MS 1600
 #define BATT_POLL_MS 30000
@@ -79,19 +93,34 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 33  /* screens reached from Home, numbered 1-33 (open_tile) */
+#define N_TILES 35  /* numbers of the screens in the groups (open_tile): 1-35, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
+#define HOME_SETTINGS 4
 #define HOME_TOOLS 5
 
-/* Home cards 1..5 open a scrollable list (a group) of screens 1-29. */
+/* Home cards 1, 2, 3 and 5 open a scrollable list (a group) of screens; card
+ * 4 is Settings, a list of its own. Each screen has one place. */
 typedef struct { const char *name; int n; int tiles[14]; } hgroup_t;
+enum { GRP_LIBRARY, GRP_LISTS, GRP_TOOLS, GRP_AUDIOLAB };
 static const hgroup_t hgroups[] = {
-    {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},                      /* Folders, Artists, Albums, Genres, Search */
-    {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28, 0, 0, 0}},                    /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
-    {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},                     /* Playback, Settings */
-    {"TOOLS", 14, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22, 32, 33}},        /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO, System Info, Storage */
-    {"AUDIO LAB", 6, {9, 29, 11, 30, 18, 31, 0, 0, 0, 0, 0, 0}},               /* Playback & DSP, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen, Ducky Script */
+    {"LIBRARY", 5, {1, 2, 3, 14, 4}},                     /* Folders, Artists, Albums, Genres, Search */
+    {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28}},       /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
+    {"TOOLS", 13, {12, 24, 31, 22,                        /* USB: storage, Serial, Ducky Script, Rescue ISO */
+                   23, 21,                                /* Network: Wi-Fi Radar, Net Diag */
+                   35, 16, 17,                                /* Signals: Bluetooth Radar, Modem, IR Blaster */
+                   19, 20, 32, 33}},                      /* Files & system: Vault, Hex/SHA, System Info, Storage */
+    {"AUDIO LAB", 5, {34, 29, 11, 30, 18}},               /* BT Headphones, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen */
+};
+/* The names of the screens, by number (hgroups[], open_tile). */
+static const char *const tile_names[N_TILES + 1] = {
+    [1] = "Folders", [2] = "Artists", [3] = "Albums", [4] = "Search", [5] = "Recent",
+    [6] = "Top plays", [7] = "Queue", [8] = "Favourites", [11] = "USB DAC", [12] = "USB storage",
+    [14] = "Genres", [15] = "Playlists", [16] = "Modem", [17] = "IR Blaster", [18] = "Signal Gen",
+    [19] = "2FA Vault", [20] = "Hex / SHA-256", [21] = "Net Diag", [22] = "Rescue ISO",
+    [23] = "Wi-Fi Radar", [24] = "USB Serial", [25] = "Recently Added", [26] = "Unplayed",
+    [27] = "Top 25", [28] = "Shuffle all", [29] = "AutoEQ Profiles", [30] = "Bluetooth DAC",
+    [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "BT Headphones", [35] = "Bluetooth Radar",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -150,6 +179,7 @@ static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
+static int set_direct;                /* the EQ pages were opened from Audio Lab: Back goes there */
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
 static long last_key_ms;            /* time of the last key */
@@ -157,6 +187,12 @@ static long now_cache;              /* last ui_tick time */
 static long vol_until_ms;           /* show the volume until then */
 static int vol_shown;
 static int batt_pct = -1, batt_charging, batt_override;   /* -1: no battery info */
+static battlog_t batt_log;            /* use since the cable came out */
+static long power_from, power_next;   /* power_tick(): first and next look */
+static int opt_wifisave = 1;          /* the Wi-Fi radio sleeps while unused on battery */
+static int wifi_boot, wifi_asleep;    /* to be started yet; put to sleep by us */
+static long wifi_used_ms;
+static int bat_cursor;
 static long batt_next_ms;
 static int key_repeats;             /* of the action being handled */
 static long jump_until_ms;
@@ -198,6 +234,7 @@ static int slide_from;               /* pixels the rows start off by */
 static long slide_at;
 static char toast[64];
 static long toast_until;
+static int quick_on;                 /* the quick panel is open over Now Playing */
 static int skip_pending;            /* +1 / -1: a skip waiting to see if the key is held */
 static long skip_at;
 static long pos_save_at;
@@ -226,6 +263,7 @@ static long sleep_ended;            /* when the timer ended; 0: no count-down */
 static v1_serial_console_t ser_con;
 static btdac_t bt_dac;
 static int bt_inited;
+static bthp_t hp;                   /* Bluetooth headphones */
 static int ser_inited;
 
 /* Smart Dynamic Playlists state */
@@ -271,7 +309,7 @@ static int drawn_lyr = -2;           /* the lyric line last drawn */
  * Next and Prev; Play or Back keeps it. */
 static int bal_edit;
 
-/* Equalizer (Playback > Equalizer). eq_cfg is what plays; eq_custom keeps
+/* Equalizer (Settings > Volume > Equalizer). eq_cfg is what plays; eq_custom keeps
  * the owner's own bands while presets are tried, so the Preset row can come
  * back to them. Changes reach the engine at once and are saved when an edit
  * ends. */
@@ -300,7 +338,7 @@ static char aeq_cur_name[LIB_NAME];
 static eq_params_t aeq_cur;
 static int aeq_has_cur;
 
-/* Crossfeed level (Playback > Crossfeed), XF_LEVELS values, Off by default. */
+/* Crossfeed level (Settings > Volume > Crossfeed), XF_LEVELS values, Off by default. */
 static int opt_xfeed;
 static const char *const xfeed_names[XF_LEVELS] = {"Off", "Low", "Medium", "High"};
 
@@ -324,13 +362,8 @@ static const char *const key_row_names[N_KEYS] = {"Play key", "Prev key", "Next 
 static const char *const key_setting[N_KEYS] = {"key_play", "key_prev", "key_next",
                                                 "key_volup", "key_voldown"};
 static int key_map[N_KEYS] = {0, 1, 2, 3, 4};
-#define KEYS_ROW_IN_SETTINGS 4
-#define AALIST_ROW 5   /* Settings: Artists list (track or album artist) */
-#define ACCENT_ROW 6   /* Settings: OLED accent colorway */
-#define DEVNAME_ROW 7  /* Settings: Device name */
-#define USB_RO_ROW 8   /* Settings: USB mass-storage access mode (RW / RO) */
 static const char *const accent_names[UI_ACCENT_COUNT] = {
-    "Ice Blue", "Amber Pager", "Monochrome"
+    "Paper", "Ice Blue", "Amber Pager", "Monochrome"
 };
 static const char *const preset_device_names[] = {
     "THUNDERCOCK", "WALKMAN V1", "SEES-03", "MIDNIGHT"
@@ -392,6 +425,14 @@ static int plug_prev = -1;          /* last charging reading; -1: none yet (boot
 static long plug_poll_ms, plug_sample_ms;
 static void io_reset(long now_ms);
 static int io_update(long now_ms);
+
+/* Automatic USB Inspector overlay (auto-opens on device connect, closes on disconnect). */
+#define USBI_POLL_MS 1000
+enum { USBI_TAB_ID = 0, USBI_TAB_CAPS, USBI_TAB_IFACE, USBI_TAB_NOTES, N_USBI_TABS };
+static usbi_monitor_t usbi_mon;
+static int usbi_inited, usbi_on, usbi_tab, usbi_scroll;
+static long usbi_poll_ms;
+static long usbi_quiet_until;   /* what is plugged in at start does not open the screen */
 
 /* Configurable device name (default: THUNDERCOCK; on-device rename UI in backlog). */
 #define V1_DEFAULT_DEVICE_NAME "THUNDERCOCK"
@@ -465,6 +506,14 @@ void ui_set_lock(int on)
 }
 
 const char *ui_toast_text(void) { return toast; }
+static char now_lines[2][LIB_PATH];  /* Now Playing's title as drawn */
+
+const char *ui_now_title_line(int i)
+{
+    return now_lines[i == 1];
+}
+
+void ui_say(const char *msg) { snprintf(toast, sizeof toast, "%s", msg); dirty = 1; }
 
 static void show_toast(const char *msg)
 {
@@ -509,7 +558,7 @@ static int mini_on(void)
 
 static int rows(void)
 {
-    return (SCREEN_H - LIST_Y - (mini_on() ? MINI_H : 0)) / ROW_H;
+    return (HELP_Y - LIST_Y - (mini_on() ? MINI_H : 0)) / ROW_H;
 }
 
 /* Lyrics of the loaded track, read once per track. */
@@ -1185,6 +1234,10 @@ static void siggen_stop(void);
 static void start_track(const char *path, int show)
 {
     siggen_stop();
+    if (bleui_on()) {
+        bleui_close();
+        mode = MODE_HOME;
+    }
     cue_playing = 0;
     cue_track_idx = -1;
     char p[LIB_PATH];
@@ -1331,6 +1384,7 @@ static void set_volume(int delta)
     settings_save_volume(v);
     vol_until_ms = last_key_ms + VOL_SHOW_MS;   /* ui_mark ran just before */
     vol_shown = 1;
+    toast[0] = '\0';                          /* its strip is where the volume shows */
     dirty = 1;
 }
 
@@ -2414,6 +2468,14 @@ int ui_set_device_name(const char *name)
     return 0;
 }
 
+/* The start screen draws before ui_init, so both read it. The key is not the
+ * old "accent": every player starts on Paper once, whatever was saved there. */
+static void style_load(void)
+{
+    int s = settings_load_int("style", UI_ACCENT_PAPER);
+    ui_theme_accent = s < 0 || s >= UI_ACCENT_COUNT ? UI_ACCENT_PAPER : s;
+}
+
 int ui_accent(void)
 {
     return ui_theme_accent;
@@ -2424,7 +2486,7 @@ int ui_set_accent(int accent)
     if (accent < 0 || accent >= UI_ACCENT_COUNT)
         return -1;
     ui_theme_accent = accent;
-    (void)settings_save_int("accent", ui_theme_accent);
+    (void)settings_save_int("style", ui_theme_accent);
     dirty = 1;
     return 0;
 }
@@ -2613,7 +2675,7 @@ static unsigned modem_last_frames = 0;
 
 static void modem_sync_scroll(void)
 {
-    int vis = 4;
+    int vis = TOOL_ROWS;
     if (modem_idx < modem_top)
         modem_top = modem_idx;
     if (modem_idx >= modem_top + vis)
@@ -2731,7 +2793,7 @@ static void modem_action(action_t a)
         (void)modem_tx();
         break;
     case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -2879,7 +2941,7 @@ static int ir_find_pos_in_cat(v1_ir_cat_t cat, int global_idx)
 
 static void ir_sync_scroll(void)
 {
-    int vis = 4;
+    int vis = TOOL_ROWS;
     if (ir_cursor < ir_top)
         ir_top = ir_cursor;
     if (ir_cursor >= ir_top + vis)
@@ -3056,7 +3118,7 @@ static void ir_action(action_t a)
         }
         break;
     case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -3404,7 +3466,7 @@ static void siggen_action(action_t a)
         break;
     case ACT_BACK:
         siggen_stop();
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -3555,7 +3617,7 @@ static void vault_action(action_t a)
         dirty = 1;
         break;
     case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -3793,7 +3855,7 @@ static void hex_action(action_t a)
         dirty = 1;
         break;
     case ACT_BACK:
-        mode = (home_group == 3) ? MODE_GROUP : MODE_HOME;
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -4047,7 +4109,7 @@ static void sysinfo_action(action_t a)
 }
 
 /* ---- Storage explorer (Tools > Storage): read-only folder browse ---- */
-#define STOR_ROWS 5
+#define STOR_ROWS 6
 static char stor_root[LIB_PATH];   /* where the explorer opened; BACK stops here */
 static char stor_path[LIB_PATH];   /* folder being listed */
 static v1_sys_entry_t stor_ents[V1_SYS_MAX_ENTRIES];
@@ -4172,6 +4234,7 @@ static void storage_action(action_t a)
 static v1_iso_entry_t iso_entries[V1_ISO_MAX_ENTRIES];
 static int iso_n = 0;
 static int iso_idx = 0;
+#define ISO_ROWS 3
 static int iso_top = 0;
 static int usb_iso_active = 0;
 static int usb_iso_cdrom = 0;
@@ -4212,7 +4275,7 @@ int ui_iso_select(int idx)
         return -1;
     iso_idx = idx;
     if (iso_idx < iso_top) iso_top = iso_idx;
-    if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+    if (iso_idx >= iso_top + ISO_ROWS) iso_top = iso_idx - ISO_ROWS + 1;
     dirty = 1;
     return 0;
 }
@@ -4286,7 +4349,7 @@ static void iso_action(action_t a)
         if (iso_n > 0) {
             iso_idx = (iso_idx + 1) % iso_n;
             if (iso_idx < iso_top) iso_top = iso_idx;
-            if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+            if (iso_idx >= iso_top + ISO_ROWS) iso_top = iso_idx - ISO_ROWS + 1;
             dirty = 1;
         }
         break;
@@ -4294,7 +4357,7 @@ static void iso_action(action_t a)
         if (iso_n > 0) {
             iso_idx = (iso_idx + iso_n - 1) % iso_n;
             if (iso_idx < iso_top) iso_top = iso_idx;
-            if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+            if (iso_idx >= iso_top + ISO_ROWS) iso_top = iso_idx - ISO_ROWS + 1;
             dirty = 1;
         }
         break;
@@ -4748,6 +4811,28 @@ int ui_sleep_set(int m)
     return 0;
 }
 
+/* The sleep timer's next choice (d: +1 or -1): Off, the times in
+ * sleep_min[], the end of the track. */
+static void sleep_step(int d)
+{
+    int i = sleep_mode_val == -1 ? N_SLEEP : opt_sleep;
+    i = (i + d + N_SLEEP + 1) % (N_SLEEP + 1);
+    sleep_cancel_fade_restore();
+    sleep_ended = 0;
+    opt_sleep = i < N_SLEEP ? i : 0;
+    sleep_mode_val = i < N_SLEEP ? sleep_min[i] : -1;
+    sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
+}
+
+static void sleep_text(char *out, unsigned size)
+{
+    long left = (sleep_until - now_cache + 59999) / 60000;
+    if (sleep_until)
+        snprintf(out, size, "%ld min", left < 0 ? 0 : left);
+    else
+        snprintf(out, size, "%s", sleep_mode_val == -1 ? "End of track" : "Off");
+}
+
 void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out)
 {
     if (mode_out) *mode_out = sleep_mode_val;
@@ -5069,13 +5154,31 @@ int ui_speed_get(void)
     return engine_speed();
 }
 
+static void speed_apply(int pct)
+{
+    opt_speed = pct;
+    engine_set_speed(pct);
+    settings_save_int("speed_pct", pct);
+}
+
+/* The next of 0.75x, 1x, 1.25x (d: +1 or -1). */
+static void speed_step(int d)
+{
+    static const int pcts[] = {75, 100, 125};
+    int i = opt_speed == 75 ? 0 : opt_speed == 125 ? 2 : 1;
+    speed_apply(pcts[(i + d + 3) % 3]);
+}
+
+static const char *speed_name(void)
+{
+    return opt_speed == 75 ? "0.75x" : opt_speed == 125 ? "1.25x" : "1x";
+}
+
 int ui_speed_set(int pct)
 {
     if (pct != 75 && pct != 100 && pct != 125)
         return -1;
-    opt_speed = pct;
-    engine_set_speed(pct);
-    settings_save_int("speed_pct", pct);
+    speed_apply(pct);
     show_toast(pct == 75 ? "Practice: 0.75x (pitch locked)"
                : pct == 125 ? "Practice: 1.25x (pitch locked)"
                             : "Speed: 1.00x (bit-exact)");
@@ -5144,6 +5247,8 @@ int ui_bookmark_clear(int idx)
 }
 
 static void eq_changed(int save);
+static const char *sound_name(void);
+static void order_name(char *out, unsigned size);
 static void aeq_open(void);
 static void aeq_pick(int i);
 
@@ -5192,6 +5297,323 @@ int ui_autoeq_apply(int idx)
 const char *ui_autoeq_active_name(void) { return aeq_has_cur ? aeq_cur_name : ""; }
 int ui_autoeq_eq_on(void) { return eq_cfg.on ? 1 : 0; }
 
+/* ---- Bluetooth headphones (bthp.h) ---- */
+
+static int hp_cursor, hp_top;
+static int hp_boot;                  /* connect at the first tick */
+static int hp_look;                  /* search once the radio is on */
+static int hp_music;                 /* the music goes to them */
+static unsigned hp_rate, hp_bits;    /* as told to the engine */
+static char hp_forget[18];           /* hold Play again to forget this one */
+
+/* A message that no key asked for: it stays a little longer. */
+static void hp_toast(const char *msg)
+{
+    show_toast(msg);
+    toast_until = now_cache + 2 * TOAST_MS;
+}
+
+static const char *hp_name(const char *mac)
+{
+    const bthp_dev_t *d = bthp_find(&hp, mac);
+    return d && d->name[0] ? d->name : mac;
+}
+
+static void hp_last(char *mac, unsigned size)
+{
+    char p[256];
+    mac[0] = '\0';
+    settings_path(p, sizeof p, "bthp_mac");
+    FILE *f = fopen(p, "r");
+    if (!f)
+        return;
+    if (fgets(mac, (int)size, f))
+        mac[strcspn(mac, "\r\n")] = '\0';
+    fclose(f);
+}
+
+static void hp_start(void)
+{
+    char mac[18];
+    hp_last(mac, sizeof mac);
+    if (bthp_start(&hp, mac, now_cache) != 0)
+        show_toast("Bluetooth did not start");
+}
+
+/* The rows: headphones, then "Search", then "Turn off". */
+static int hp_rows(int idx[BTHP_MAX])
+{
+    int n = 0;
+    for (int pass = 1; pass >= 0; pass--)       /* paired ones first */
+        for (int i = 0; i < hp.ndev; i++)
+            if (hp.dev[i].audio && hp.dev[i].paired == pass)
+                idx[n++] = i;
+    return n;
+}
+
+static void open_bthp(void)
+{
+    if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED) {
+        show_toast("Stop Bluetooth DAC first");
+        return;
+    }
+    hp_cursor = hp_top = 0;
+    hp_forget[0] = '\0';
+    if (hp.state == HP_OFF) {
+        hp_start();
+        hp_look = !hp.want[0];
+    }
+    mode = MODE_BTHP;
+    dirty = 1;
+}
+
+/* The music back to the jack, paused if it was playing. */
+static void hp_to_jack(const char *why)
+{
+    int was = engine_state() == ENG_PLAYING;
+    hp_music = 0;
+    engine_set_output(NULL, 0, 0);
+    save_position();
+    hp_toast(was ? "Headphones gone: paused" : why);
+}
+
+static void hp_off(void)
+{
+    settings_save_int("bthp_on", 0);
+    bthp_stop(&hp);
+}
+
+/* ---- Battery: use since the cable came out, and what saves power ---- */
+
+#define POWER_TICK_MS 5000
+#define WIFI_IDLE_MS 180000              /* unused this long on battery: the radio goes off */
+
+enum { BAT_WIFI, BAT_OFF, N_BAT_ROWS };
+
+static void battlog_read(void)
+{
+    char p[LIB_PATH], text[4096];
+    settings_path(p, sizeof p, "battery");
+    FILE *f = fopen(p, "r");
+    battlog_init(&batt_log);
+    if (!f)
+        return;
+    text[fread(text, 1, sizeof text - 1, f)] = '\0';
+    fclose(f);
+    (void)battlog_load(&batt_log, text);
+}
+
+static void battlog_write(void)
+{
+    char text[4096];
+    battlog_save(&batt_log, text, sizeof text);
+    settings_write("battery", text);
+}
+
+/* Something is on the network, or about to be. */
+static int wifi_in_use(void)
+{
+    return mode == MODE_WIFI || mode == MODE_NETDIAG || cast_listening() || wifi_bg_active();
+}
+
+static void wifi_save_tick(long now_ms)
+{
+    int keep = !opt_wifisave || batt_charging;
+    if (wifi_boot) {
+        if (batt_pct < 0 && now_ms - power_from < POWER_TICK_MS)
+            return;                      /* cable or battery: not known yet */
+        wifi_boot = 0;
+        if (keep || batt_pct < 0)
+            wifi_init();
+        else
+            wifi_asleep = 1;
+    }
+    if (keep || wifi_in_use()) {
+        wifi_used_ms = now_ms;
+        if (wifi_asleep) {
+            wifi_asleep = 0;
+            if (keep)
+                wifi_init();             /* join again, as at a start */
+        }
+    } else if (now_ms - wifi_used_ms >= WIFI_IDLE_MS && batt_pct >= 0 && wifi_radio_on()) {
+        wifi_off();
+        wifi_asleep = 1;
+        dirty = 1;
+    }
+}
+
+static void power_tick(long now_ms)
+{
+    if (!power_from) {
+        power_from = wifi_used_ms = now_ms ? now_ms : 1;
+        power_next = 0;
+    }
+    if (now_ms < power_next)
+        return;
+    power_next = now_ms + (wifi_boot ? 250 : POWER_TICK_MS);
+    wifi_save_tick(now_ms);
+    battnow_t s = {batt_pct, batt_charging, screen_on, engine_state() == ENG_PLAYING,
+                   wifi_radio_on()};
+    if (battlog_tick(&batt_log, now_ms, &s)) {
+        battlog_write();
+        if (mode == MODE_BATTERY || mode == MODE_GROUP)
+            dirty = 1;
+    }
+}
+
+/* "83% · 9 h left" */
+static void battery_text(char *out, unsigned size)
+{
+    char t[24];
+    int left = battlog_left_min(&batt_log);
+    if (batt_pct < 0) {
+        snprintf(out, size, "Unknown");
+    } else if (batt_charging) {
+        snprintf(out, size, batt_pct >= 100 ? "%d%% · Full" : "%d%% · Charging", batt_pct);
+    } else if (left >= 0) {
+        battlog_time(left >= 120 ? (left + 30) / 60 * 60 : left / 10 * 10, t, sizeof t);
+        snprintf(out, size, "%d%% · %s left", batt_pct, t);
+    } else {
+        snprintf(out, size, "%d%%", batt_pct);
+    }
+}
+
+static void battery_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        bat_cursor = (bat_cursor + 1) % N_BAT_ROWS;
+        break;
+    case ACT_PREV:
+        bat_cursor = (bat_cursor + N_BAT_ROWS - 1) % N_BAT_ROWS;
+        break;
+    case ACT_PLAYPAUSE:
+        if (bat_cursor == BAT_WIFI) {
+            opt_wifisave = !opt_wifisave;
+            settings_save_int("wifisave", opt_wifisave);
+            power_next = 0;
+        } else {
+            opt_autooff = (opt_autooff + 1) % N_AUTOOFF;
+            settings_save_int("autooff", opt_autooff);
+        }
+        break;
+    case ACT_BACK:
+        mode = MODE_SETTINGS;   /* the topics, on Battery */
+        break;
+    default:
+        return;
+    }
+    dirty = 1;
+}
+
+static void hp_tick(long now_ms)
+{
+    if (hp_boot) {
+        hp_boot = 0;
+        hp_start();
+    }
+    int tried = hp.retry;
+    if (bthp_tick(&hp, now_ms) && (mode == MODE_BTHP || mode == MODE_HOME || mode == MODE_NOW || mode == MODE_GROUP))
+        dirty = 1;
+    if (hp.state == HP_READY) {
+        if (tried && !hp.retry && !hp.mac[0])
+            settings_save_int("bthp_on", 0);     /* not here: the next start leaves them */
+        if (hp_look) {
+            hp_look = 0;
+            bthp_search(&hp);
+        }
+    }
+    if (hp.state == HP_ON && (!hp_music || hp.rate != hp_rate || hp.bits != hp_bits)) {
+        if (!hp_music) {
+            char m[64];
+            snprintf(m, sizeof m, "Music to %s", hp_name(hp.mac));
+            hp_toast(m);
+            settings_write("bthp_mac", hp.mac);
+            settings_save_int("bthp_on", 1);
+        }
+        hp_music = 1;
+        hp_rate = hp.rate;
+        hp_bits = hp.bits;
+        engine_set_output(hp.mac, hp_rate, hp_bits);
+    } else if (hp.state != HP_ON && hp_music) {
+        hp_to_jack("Music to the jack");
+    }
+    if (engine_output_lost()) {
+        save_position();
+        hp_toast("Headphones silent: paused");
+    }
+    input_bt(hp_music);
+}
+
+static void bthp_action(action_t a)
+{
+    int idx[BTHP_MAX], n = hp_rows(idx), total = n + 2;
+    if (hp_cursor >= total)
+        hp_cursor = total - 1;
+    const bthp_dev_t *d = hp_cursor < n ? &hp.dev[idx[hp_cursor]] : NULL;
+    if (a != ACT_PLAY_HOLD)
+        hp_forget[0] = '\0';
+    switch (a) {
+    case ACT_NEXT:
+        hp_cursor = (hp_cursor + 1) % total;
+        break;
+    case ACT_PREV:
+        hp_cursor = (hp_cursor + total - 1) % total;
+        break;
+    case ACT_PLAYPAUSE:
+        if (d) {
+            if (strcmp(d->mac, hp.mac) == 0) {
+                bthp_disconnect(&hp);
+                settings_save_int("bthp_on", 0);
+            } else if (bthp_connect(&hp, d->mac) != 0) {
+                show_toast("Bluetooth is not ready");
+            }
+        } else if (hp_cursor == n) {
+            if (hp.state == HP_OFF) {
+                hp_start();
+                hp_look = 1;
+            } else if (hp.state == HP_READY) {
+                bthp_search(&hp);
+            } else if (hp.state == HP_ON) {
+                show_toast("Disconnect first");
+            }
+        } else {
+            hp_off();
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        }
+        break;
+    case ACT_PLAY_HOLD:
+        if (!d || !d->paired)
+            break;
+        if (strcmp(hp_forget, d->mac) == 0) {
+            bthp_forget(&hp, d->mac);
+            hp_forget[0] = '\0';
+            show_toast("Forgotten");
+        } else {
+            snprintf(hp_forget, sizeof hp_forget, "%s", d->mac);
+            show_toast("Hold again to forget");
+        }
+        break;
+    case ACT_BACK:
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        break;
+    default:
+        break;
+    }
+    dirty = 1;
+}
+
+/* A button on the headphones: the music only, whatever is on the screen. */
+static void bt_key(action_t a)
+{
+    rc_cmd_t c;
+    char err[64];
+    memset(&c, 0, sizeof c);
+    c.verb = a == ACT_BT_NEXT ? RC_NEXT : a == ACT_BT_PREV ? RC_PREV : a == ACT_BT_STOP ? RC_PAUSE
+                                                                                        : RC_TOGGLE;
+    (void)ui_remote(&c, err, sizeof err);
+}
+
 /* ---- Bluetooth DAC (A2DP sink, docs/bt-dac.md) ---- */
 
 static void bt_ensure_init(void)
@@ -5220,6 +5642,11 @@ static void btdac_begin(void)
         return;
     }
     save_position();
+    if (hp.state != HP_OFF) {            /* one radio, one use at a time */
+        if (hp_music)
+            hp_to_jack("Headphones off");
+        bthp_quit(&hp);
+    }
     engine_halt();
     audio_close();
     if (btdac_start(&bt_dac) != 0)
@@ -5528,7 +5955,45 @@ static void ducky_ui_action(action_t a)
 
 static void shuffle_play(void);
 
-/* Open one of the screens 1-29 (the Home/Group tiles). */
+/* The Settings card: its list of topics. */
+static void open_settings(void)
+{
+    mode = MODE_SETTINGS;
+    page = PAGE_TOPICS;
+    set_cursor = set_top = bal_edit = eq_edit = set_direct = 0;
+    dirty = 1;
+}
+
+/* Open one of the screens in the groups on Home. */
+/* Bluetooth Radar (ble_ui.c). The music stops: the clicks need the jack, and
+ * the radio does one thing at a time. */
+static void open_radar(void)
+{
+    if (uac2_active()) {
+        show_toast("Stop USB DAC first");
+        return;
+    }
+    if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED) {
+        show_toast("Stop Bluetooth DAC first");
+        return;
+    }
+    siggen_stop();
+    save_position();
+    if (hp.state != HP_OFF) {
+        if (hp_music)
+            hp_to_jack("Headphones off");
+        bthp_quit(&hp);
+    }
+    engine_halt();
+    audio_close();
+    if (bleui_open(now_cache) != 0) {
+        show_toast(blehw_error());
+        return;
+    }
+    mode = MODE_BLE;
+    dirty = 1;
+}
+
 static void open_tile(int t)
 {
     switch (t) {
@@ -5542,7 +6007,6 @@ static void open_tile(int t)
     case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
     case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
-    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     case 11: open_dac(); return;
     case 16: open_modem(); return;
     case 17: open_ir(); return;
@@ -5552,11 +6016,6 @@ static void open_tile(int t)
     case 21: open_netdiag(); return;
     case 22: open_iso(); return;
     case 12: usb_begin(); return;
-    case 13:
-        wifi_back = MODE_GROUP;
-        wifi_open();
-        mode = MODE_WIFI;
-        break;
     case 23:
         wifi_back = MODE_GROUP;
         wifi_open_radar();
@@ -5570,33 +6029,58 @@ static void open_tile(int t)
         menu_mode = MODE_HOME;   /* the whole card, not the current folder */
         shuffle_play();
         return;
-    case 29: ui_autoeq_open(); return;
+    case 29: ui_autoeq_open(); set_direct = 1; return;
     case 30: open_btdac(); return;
     case 31: open_ducky(); return;
     case 32: open_sysinfo(); return;
     case 33: open_storage(); return;
-    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
+    case 34: open_bthp(); return;
+    case 35: open_radar(); return;
+    default: return;
     }
     dirty = 1;
 }
 
-/* Home card c (1-5) to its group index in hgroups[]. */
+/* Home card c (1-5) to its group in hgroups[]; -1: Settings, no group. */
 static int card_group(int c)
 {
-    return c == 1 ? 0 : c == 2 ? 1 : c == HOME_AUDIOLAB ? 4 : c == 4 ? 2 : c == HOME_TOOLS ? 3 : -1;
+    return c == 1 ? GRP_LIBRARY : c == 2 ? GRP_LISTS : c == HOME_AUDIOLAB ? GRP_AUDIOLAB : c == HOME_TOOLS ? GRP_TOOLS : -1;
 }
 
-static void grp_sync_scroll(int n)
+/* A small heading stands above these screens in their group. */
+static const struct { int tile; const char *text; } grp_heads[] = {
+    {12, "USB"}, {23, "NETWORK"}, {35, "SIGNALS"}, {19, "FILES & SYSTEM"},
+};
+#define GRP_HEAD_H 16
+
+static const char *grp_head(int tile)
 {
-    int vis = 6;
+    for (unsigned i = 0; i < sizeof grp_heads / sizeof grp_heads[0]; i++)
+        if (grp_heads[i].tile == tile)
+            return grp_heads[i].text;
+    return NULL;
+}
+
+/* How many rows of the group fit in `h` pixels from row `from` on. */
+static int grp_fit(const hgroup_t *g, int from, int h)
+{
+    int n = 0;
+    for (int i = from; i < g->n; i++, n++) {
+        h -= ROW1_H + (grp_head(g->tiles[i]) ? GRP_HEAD_H : 0);
+        if (h < 0)
+            break;
+    }
+    return n;
+}
+
+static void grp_scroll(const hgroup_t *g, int h)
+{
     if (grp_cursor < grp_top)
         grp_top = grp_cursor;
-    if (grp_cursor >= grp_top + vis)
-        grp_top = grp_cursor - vis + 1;
-    if (grp_top > n - vis)
-        grp_top = n - vis;
-    if (grp_top < 0)
-        grp_top = 0;
+    while (grp_cursor >= grp_top + grp_fit(g, grp_top, h))
+        grp_top++;
+    while (grp_top > 0 && grp_top - 1 + grp_fit(g, grp_top - 1, h) >= g->n)
+        grp_top--;
 }
 
 static void home_action(action_t a)
@@ -5619,6 +6103,10 @@ static void home_action(action_t a)
                 mode = MODE_BROWSE;
         } else {
             home_group = card_group(home_cursor);
+            if (home_group < 0) {
+                open_settings();
+                break;
+            }
             grp_cursor = 0;
             grp_top = 0;
             mode = MODE_GROUP;
@@ -5640,12 +6128,10 @@ static void group_action(action_t a)
     switch (a) {
     case ACT_NEXT:
         grp_cursor = (grp_cursor + 1) % g->n;
-        grp_sync_scroll(g->n);
         dirty = 1;
         break;
     case ACT_PREV:
         grp_cursor = (grp_cursor + g->n - 1) % g->n;
-        grp_sync_scroll(g->n);
         dirty = 1;
         break;
     case ACT_PLAYPAUSE:
@@ -6242,22 +6728,59 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-#define N_PLAYBACK_ROWS 15
-#define ROW_FADE 9
-#define ROW_BALANCE 10
-#define ROW_BOOTVOL 11
-#define ROW_RESUME 12
-#define ROW_XFEED 13
-#define ROW_EQ 14
-#define SET_VIS 7          /* rows on screen; more scroll */
+/* Every setting, once. Saved values keep the names and numbers they had. */
+typedef enum { R_SHUFFLE, R_REPEAT, R_CHAIN, R_RESUME, R_FADE, R_SPEED, R_SLEEP, R_SLEEPEND, R_PLAYIDLE,
+               R_MAXVOL, R_BOOTVOL, R_BALANCE, R_RG, R_EQ, R_XFEED,
+               R_TIMEOUT, R_BRIGHT,
+               R_LOCK, R_KEY, R_KEYRESET = R_KEY + N_KEYS,
+               R_DEVNAME, R_ACCENT, R_AALIST, R_USBRO, R_CARD, R_BUILD } setrow_t;
+typedef struct { const char *name, *head; int n; signed char rows[9]; } set_topic_t;
+static const set_topic_t set_topics[] = {
+    [PAGE_PLAYING] = {"Playing", "PLAYING", 9,
+                      {R_SHUFFLE, R_REPEAT, R_CHAIN, R_RESUME, R_FADE, R_SPEED, R_SLEEP, R_SLEEPEND, R_PLAYIDLE}},
+    [PAGE_VOLUME] = {"Volume", "VOLUME", 6, {R_MAXVOL, R_BOOTVOL, R_BALANCE, R_RG, R_EQ, R_XFEED}},
+    [PAGE_SCREEN] = {"Screen", "SCREEN", 2, {R_TIMEOUT, R_BRIGHT}},
+    [PAGE_BUTTONS] = {"Buttons", "BUTTONS", 7,
+                      {R_LOCK, R_KEY, R_KEY + 1, R_KEY + 2, R_KEY + 3, R_KEY + 4, R_KEYRESET}},
+    [PAGE_THISV1] = {"This V1", "THIS V1", 6, {R_DEVNAME, R_ACCENT, R_AALIST, R_USBRO, R_CARD, R_BUILD}},
+};
+/* The list of topics. Battery and Wi-Fi are screens of their own. */
+enum { TOPIC_BATTERY = -1, TOPIC_WIFI = -2 };
+#define N_TOPICS 7
+static const signed char topic_rows[N_TOPICS] = {PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, TOPIC_BATTERY,
+                                                 PAGE_BUTTONS, TOPIC_WIFI, PAGE_THISV1};
 
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS
-           : page == PAGE_KEYS   ? N_KEYS + 1
+    return page == PAGE_TOPICS   ? N_TOPICS
            : page == PAGE_EQ     ? N_EQ_ROWS
            : page == PAGE_AUTOEQ ? (aeq_n ? aeq_n : 1)
-                                 : 12;
+                                 : set_topics[page].n;
+}
+
+/* Back to page p, the cursor on the row that led here. */
+static void set_goto(page_t p, int cursor)
+{
+    page = p;
+    set_cursor = cursor;
+    set_top = 0;
+    dirty = 1;
+}
+
+static int topic_index(page_t p)
+{
+    for (int i = 0; i < N_TOPICS; i++)
+        if (topic_rows[i] == (int)p)
+            return i;
+    return 0;
+}
+
+static int set_index(page_t p, setrow_t r)
+{
+    for (int i = 0; i < set_topics[p].n; i++)
+        if (set_topics[p].rows[i] == (int)r)
+            return i;
+    return 0;
 }
 
 /* ---- Equalizer ---- */
@@ -6494,91 +7017,155 @@ static void eq_edit_action(action_t a)
     }
 }
 
-/* Play on a settings row: the next value, saved at once. */
+/* Shuffle and repeat, saved; what plays next follows them. */
+static void order_apply(int shuffle, int repeat)
+{
+    int reorder = shuffle != opt_shuffle;
+    opt_shuffle = shuffle;
+    opt_repeat = repeat;
+    settings_save_int("shuffle", opt_shuffle);
+    settings_save_int("repeat", opt_repeat);
+    if (reorder && pidx >= 0 && nplist > 0) {
+        int pos, cur = order[pidx];
+        build_order(cur, &pos);
+        pidx = pos;
+    }
+    queue_next();
+}
+
+static void xfeed_step(int d)
+{
+    opt_xfeed = (opt_xfeed + d + XF_LEVELS) % XF_LEVELS;
+    settings_save_int("crossfeed", opt_xfeed);
+    engine_set_crossfeed(opt_xfeed);
+}
+
+/* Play on a row of a topic: the next value, saved at once. */
+static void row_change(int r)
+{
+    switch (r) {
+    case R_SHUFFLE: order_apply(!opt_shuffle, opt_repeat); break;
+    case R_REPEAT: order_apply(opt_shuffle, (opt_repeat + 1) % 3); break;
+    case R_CHAIN:
+        opt_chain = !opt_chain;
+        settings_save_int("chain", opt_chain);
+        queue_next();
+        break;
+    case R_RESUME:
+        opt_resume = !opt_resume;
+        settings_save_int("resume", opt_resume);
+        break;
+    case R_FADE:
+        opt_fade = (opt_fade + 1) % N_FADE;
+        settings_save_int("fade", opt_fade);
+        engine_set_fade(fade_ms_of[opt_fade]);
+        break;
+    case R_SPEED: speed_step(1); break;
+    case R_SLEEP: sleep_step(1); break;
+    case R_SLEEPEND:
+        opt_sleepoff = !opt_sleepoff;
+        settings_save_int("sleepoff", opt_sleepoff);
+        break;
+    case R_PLAYIDLE:
+        opt_playidle = (opt_playidle + 1) % N_PLAYIDLE;
+        settings_save_int("playidle", opt_playidle);
+        break;
+    case R_MAXVOL:
+        opt_maxvol = (opt_maxvol + 1) % N_MAXVOL;
+        settings_save_int("maxvol", opt_maxvol);
+        if (engine_volume() > vol_cap()) {
+            engine_set_volume(vol_cap());
+            settings_save_volume(vol_cap());
+        }
+        break;
+    case R_BOOTVOL:
+        opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
+        settings_save_int("bootvol", opt_bootvol);
+        break;
+    case R_BALANCE:
+        bal_edit = !bal_edit;
+        if (!bal_edit)
+            settings_save_int("balance", engine_balance());
+        break;
+    case R_RG:
+        opt_rg = (opt_rg + 1) % 3;
+        settings_save_int("replaygain", opt_rg);
+        engine_set_replaygain(opt_rg);
+        break;
+    case R_EQ:
+        eq_edit = 0;
+        set_goto(PAGE_EQ, EQ_ROW_ON);
+        break;
+    case R_XFEED: xfeed_step(1); break;
+    case R_TIMEOUT:
+        opt_timeout = (opt_timeout + 1) % N_TIMEOUT;
+        settings_save_int("timeout", opt_timeout);
+        break;
+    case R_BRIGHT:
+        opt_bright = (opt_bright + 1) % N_BRIGHT;
+        settings_save_int("brightness", opt_bright);
+        backlight_level(bright_values[opt_bright]);
+        break;
+    case R_LOCK:
+        opt_lock = !opt_lock;
+        settings_save_int("keylock", opt_lock);
+        break;
+    case R_KEYRESET:
+        for (int i = 0; i < N_KEYS; i++) {
+            key_map[i] = i;
+            settings_save_int(key_setting[i], i);
+        }
+        show_toast("Keys back to default");
+        break;
+    case R_DEVNAME: {
+        int next = 0;
+        for (int k = 0; k < N_PRESET_NAMES; k++) {
+            if (strcmp(opt_device_name, preset_device_names[k]) == 0) {
+                next = (k + 1) % N_PRESET_NAMES;
+                break;
+            }
+        }
+        (void)ui_set_device_name(preset_device_names[next]);
+        break;
+    }
+    case R_ACCENT: (void)ui_set_accent((ui_theme_accent + 1) % UI_ACCENT_COUNT); break;
+    case R_AALIST:
+        opt_aa_list = !opt_aa_list;
+        settings_save_int("aa_list", opt_aa_list);
+        art_cursor = art_top = 0;
+        index_refresh();
+        break;
+    case R_USBRO: (void)ui_usb_set_ro(!usb_ro); break;
+    case R_CARD:
+    case R_BUILD: break;
+    default: {                                /* one of the five keys */
+        int k = r - R_KEY;
+        key_map[k] = (key_map[k] + 1) % N_KEYS;
+        settings_save_int(key_setting[k], key_map[k]);
+        break;
+    }
+    }
+}
+
+static void topic_open(int t)
+{
+    if (t == TOPIC_BATTERY) {
+        mode = MODE_BATTERY;
+        bat_cursor = 0;
+    } else if (t == TOPIC_WIFI) {
+        wifi_back = MODE_SETTINGS;
+        wifi_open();
+        mode = MODE_WIFI;
+    } else {
+        set_goto((page_t)t, 0);
+    }
+}
+
+/* Play on a settings row. */
 static void set_change(void)
 {
-    if (page == PAGE_PLAYBACK) {
-        switch (set_cursor) {
-        case 0:
-            opt_shuffle = !opt_shuffle;
-            settings_save_int("shuffle", opt_shuffle);
-            if (pidx >= 0 && nplist > 0) {
-                int pos, cur = order[pidx];
-                build_order(cur, &pos);
-                pidx = pos;
-                queue_next();
-            }
-            break;
-        case 1:
-            opt_repeat = (opt_repeat + 1) % 3;
-            settings_save_int("repeat", opt_repeat);
-            queue_next();
-            break;
-        case 2:
-            opt_chain = !opt_chain;
-            settings_save_int("chain", opt_chain);
-            queue_next();
-            break;
-        case 3:
-            sleep_cancel_fade_restore();
-            opt_sleep = (opt_sleep + 1) % N_SLEEP;
-            sleep_mode_val = sleep_min[opt_sleep];
-            sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
-            sleep_ended = 0;
-            break;
-        case 4:
-            opt_sleepoff = !opt_sleepoff;
-            settings_save_int("sleepoff", opt_sleepoff);
-            break;
-        case 5:
-            opt_autooff = (opt_autooff + 1) % N_AUTOOFF;
-            settings_save_int("autooff", opt_autooff);
-            break;
-        case 6:
-            opt_playidle = (opt_playidle + 1) % N_PLAYIDLE;
-            settings_save_int("playidle", opt_playidle);
-            break;
-        case 7:
-            opt_rg = (opt_rg + 1) % 3;
-            settings_save_int("replaygain", opt_rg);
-            engine_set_replaygain(opt_rg);
-            break;
-        case 8:
-            opt_maxvol = (opt_maxvol + 1) % N_MAXVOL;
-            settings_save_int("maxvol", opt_maxvol);
-            if (engine_volume() > vol_cap()) {
-                engine_set_volume(vol_cap());
-                settings_save_volume(vol_cap());
-            }
-            break;
-        case ROW_FADE:
-            opt_fade = (opt_fade + 1) % N_FADE;
-            settings_save_int("fade", opt_fade);
-            engine_set_fade(fade_ms_of[opt_fade]);
-            break;
-        case ROW_BALANCE:
-            bal_edit = !bal_edit;
-            if (!bal_edit)
-                settings_save_int("balance", engine_balance());
-            break;
-        case ROW_BOOTVOL:
-            opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
-            settings_save_int("bootvol", opt_bootvol);
-            break;
-        case ROW_XFEED:
-            opt_xfeed = (opt_xfeed + 1) % XF_LEVELS;
-            settings_save_int("crossfeed", opt_xfeed);
-            engine_set_crossfeed(opt_xfeed);
-            break;
-        case ROW_EQ:
-            page = PAGE_EQ;
-            set_cursor = set_top = eq_edit = 0;
-            break;
-        default:
-            opt_resume = !opt_resume;
-            settings_save_int("resume", opt_resume);
-            break;
-        }
+    if (page == PAGE_TOPICS) {
+        topic_open(topic_rows[set_cursor]);
     } else if (page == PAGE_EQ) {
         if (set_cursor == EQ_ROW_ON) {
             eq_cfg.on = !eq_cfg.on;
@@ -6593,54 +7180,8 @@ static void set_change(void)
         }
     } else if (page == PAGE_AUTOEQ) {
         aeq_pick(set_cursor);
-    } else if (page == PAGE_KEYS) {
-        if (set_cursor < N_KEYS) {
-            key_map[set_cursor] = (key_map[set_cursor] + 1) % N_KEYS;
-            settings_save_int(key_setting[set_cursor], key_map[set_cursor]);
-        } else {
-            for (int i = 0; i < N_KEYS; i++) {
-                key_map[i] = i;
-                settings_save_int(key_setting[i], i);
-            }
-            show_toast("Keys back to default");
-        }
-    } else if (set_cursor <= 1) {
-        if (set_cursor == 0) {
-            opt_timeout = (opt_timeout + 1) % N_TIMEOUT;
-            settings_save_int("timeout", opt_timeout);
-        } else {
-            opt_bright = (opt_bright + 1) % N_BRIGHT;
-            settings_save_int("brightness", opt_bright);
-            backlight_level(bright_values[opt_bright]);
-        }
-    } else if (set_cursor == 2) {
-        opt_lock = !opt_lock;
-        settings_save_int("keylock", opt_lock);
-    } else if (set_cursor == 3) {
-        wifi_back = MODE_SETTINGS;
-        wifi_open();
-        mode = MODE_WIFI;
-    } else if (set_cursor == KEYS_ROW_IN_SETTINGS) {
-        page = PAGE_KEYS;
-        set_cursor = set_top = 0;
-    } else if (set_cursor == AALIST_ROW) {
-        opt_aa_list = !opt_aa_list;
-        settings_save_int("aa_list", opt_aa_list);
-        art_cursor = art_top = 0;
-        index_refresh();
-    } else if (set_cursor == ACCENT_ROW) {
-        (void)ui_set_accent((ui_theme_accent + 1) % UI_ACCENT_COUNT);
-    } else if (set_cursor == DEVNAME_ROW) {
-        int next = 0;
-        for (int k = 0; k < N_PRESET_NAMES; k++) {
-            if (strcmp(opt_device_name, preset_device_names[k]) == 0) {
-                next = (k + 1) % N_PRESET_NAMES;
-                break;
-            }
-        }
-        (void)ui_set_device_name(preset_device_names[next]);
-    } else if (set_cursor == USB_RO_ROW) {
-        (void)ui_usb_set_ro(!usb_ro);
+    } else {
+        row_change(set_topics[page].rows[set_cursor]);
     }
     dirty = 1;
 }
@@ -6683,21 +7224,14 @@ static void settings_action(action_t a)
         set_change();
         break;
     case ACT_BACK:
-        if (page == PAGE_KEYS) {
-            page = PAGE_SETTINGS;
-            set_cursor = KEYS_ROW_IN_SETTINGS;
-            set_top = 0;
-        } else if (page == PAGE_EQ) {
-            page = PAGE_PLAYBACK;
-            set_cursor = ROW_EQ;
-            set_top = 0;
-        } else if (page == PAGE_AUTOEQ) {
-            page = PAGE_EQ;
-            set_cursor = EQ_ROW_AUTOEQ;
-            set_top = 0;
-        } else {
-            mode = MODE_HOME;
-        }
+        if (page == PAGE_TOPICS || (set_direct && (page == PAGE_EQ || page == PAGE_AUTOEQ)))
+            mode = MODE_HOME;                 /* ui_action: the group, when it came from one */
+        else if (page == PAGE_EQ)
+            set_goto(PAGE_VOLUME, set_index(PAGE_VOLUME, R_EQ));
+        else if (page == PAGE_AUTOEQ)
+            set_goto(PAGE_EQ, EQ_ROW_AUTOEQ);
+        else
+            set_goto(PAGE_TOPICS, topic_index(page));
         dirty = 1;
         break;
     default:
@@ -7181,6 +7715,131 @@ const char *ui_plug_row(void)
     return plug_labels[plug_cursor];
 }
 
+/* ---- Automatic USB Inspector overlay ---- */
+#define USBI_QUIET_MS 20000   /* boot, the USB link and the computer's report */
+
+static long usbi_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+static void usbi_ensure_init(void)
+{
+    if (!usbi_inited) {
+        usbi_init(&usbi_mon, "");
+        usbi_open_uevent(&usbi_mon);
+        usbi_inited = 1;
+        usbi_quiet_until = usbi_now_ms() + USBI_QUIET_MS;
+    }
+}
+
+void ui_usb_inspect_set_root(const char *r)
+{
+    usbi_close(&usbi_mon);
+    usbi_init(&usbi_mon, r ? r : "");
+    usbi_inited = 1;
+    usbi_quiet_until = 0;
+    usbi_on = 0;
+    usbi_tab = USBI_TAB_ID;
+    usbi_scroll = 0;
+    usbi_poll_ms = 0;
+}
+
+int ui_usb_inspect_poll(void)
+{
+    usbi_ensure_init();
+    usbi_event_t ev = usbi_poll(&usbi_mon);
+    if (ev == USBI_EVT_CONNECTED) {
+        /* It takes the keys and lights the screen, so not at start and never
+           over music: a charger must not steal Play. */
+        if (!usbi_on && (usbi_now_ms() < usbi_quiet_until || engine_state() == ENG_PLAYING))
+            return 0;
+        usbi_on = 1;
+        usbi_tab = USBI_TAB_ID;
+        usbi_scroll = 0;
+        if (!screen_on) {
+            screen_on = 1;
+            backlight_set(1);
+        }
+        dirty = 1;
+        return 1;
+    }
+    if (ev == USBI_EVT_DISCONNECTED) {
+        usbi_on = 0;
+        usbi_scroll = 0;
+        dirty = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int ui_usb_inspect_shown(void)
+{
+    return usbi_on;
+}
+
+int ui_usb_inspect_tab(void)
+{
+    return usbi_tab;
+}
+
+int ui_usb_inspect_has_device(void)
+{
+    return usbi_has_active(&usbi_mon);
+}
+
+void ui_usb_inspect_close(void)
+{
+    if (usbi_on) {
+        usbi_on = 0;
+        dirty = 1;
+    }
+}
+
+static void usbi_action(action_t a)
+{
+    if (a == ACT_BACK) {
+        usbi_on = 0;
+        dirty = 1;
+    } else if (a == ACT_NEXT || a == ACT_PLAYPAUSE) {
+        int diag_rows = (usbi_mon.profile.is_host_diag && usbi_mon.profile.n_diag_rows > 0);
+        if (usbi_tab == USBI_TAB_IFACE && a == ACT_NEXT && diag_rows &&
+            usbi_mon.profile.n_diag_rows > 4 &&
+            usbi_scroll + 4 < usbi_mon.profile.n_diag_rows) {
+            usbi_scroll += 4;
+            if (usbi_scroll + 4 > usbi_mon.profile.n_diag_rows)
+                usbi_scroll = usbi_mon.profile.n_diag_rows - 4;
+        } else if (usbi_tab == USBI_TAB_IFACE && a == ACT_NEXT && !diag_rows &&
+                   usbi_mon.profile.n_ifaces > 4 &&
+                   usbi_scroll + 4 < usbi_mon.profile.n_ifaces) {
+            usbi_scroll++;
+        } else if (usbi_tab == USBI_TAB_NOTES && a == ACT_NEXT &&
+                   usbi_mon.profile.n_notes > 4 &&
+                   usbi_scroll + 4 < usbi_mon.profile.n_notes) {
+            usbi_scroll++;
+        } else {
+            usbi_tab = (usbi_tab + 1) % N_USBI_TABS;
+            usbi_scroll = 0;
+        }
+        dirty = 1;
+    } else if (a == ACT_PREV) {
+        if (usbi_scroll > 0) {
+            int diag_rows = (usbi_mon.profile.is_host_diag && usbi_mon.profile.n_diag_rows > 0);
+            if (usbi_tab == USBI_TAB_IFACE && diag_rows) {
+                usbi_scroll = usbi_scroll > 4 ? usbi_scroll - 4 : 0;
+            } else {
+                usbi_scroll--;
+            }
+        } else {
+            usbi_tab = (usbi_tab + N_USBI_TABS - 1) % N_USBI_TABS;
+            usbi_scroll = 0;
+        }
+        dirty = 1;
+    }
+}
+
 /* The last AUTOOFF_WARN_MS before a power off: the screen on and a
  * count-down. Returns 1 while time is left, 0 when it is time. */
 static int poweroff_countdown(long now_ms, long left, const char *what)
@@ -7250,6 +7909,8 @@ static void poweroff_now(long now_ms)
     if (q_dirty)
         q_save();
     engine_halt();
+    if (hp.state != HP_OFF)
+        bthp_quit(&hp);              /* lets the headphones know */
     sync();
     dirty = 1;
     if (run_tool(env_or("PLAYER_POWEROFF", "/sbin/poweroff"), "") != 0) {
@@ -7269,6 +7930,7 @@ int ui_powering_off(void)
 
 void ui_init(const char *r)
 {
+    usbi_ensure_init();
     snprintf(root, sizeof root, "%s", r);
     snprintf(dir, sizeof dir, "%s", r);
     srand((unsigned)time(NULL));
@@ -7362,12 +8024,7 @@ void ui_init(const char *r)
             fclose(df);
         }
     }
-    {
-        int saved_accent = settings_load_int("accent", UI_ACCENT_BLUE);
-        if (saved_accent < 0 || saved_accent >= UI_ACCENT_COUNT)
-            saved_accent = UI_ACCENT_BLUE;
-        ui_theme_accent = saved_accent;
-    }
+    style_load();
     v1_uac2_init(&uac2);
     {
         int saved_rate = settings_load_int("dac_rate", (int)V1_UAC2_DEFAULT_RATE_HZ);
@@ -7402,7 +8059,13 @@ void ui_init(const char *r)
     cur_path[0] = '\0';
     q_load();
     from_queue = 0;
-    wifi_init();
+    wifi_boot = 1;                       /* from the first tick, when the cable is known */
+    wifi_asleep = 0;
+    opt_wifisave = settings_load_int("wifisave", 1) != 0;
+    battlog_read();
+    bthp_init(&hp);
+    hp_music = 0;
+    hp_boot = settings_load_int("bthp_on", 0);
     if (settings_load_int("cast", 0))
         (void)cast_set_enabled(1);
     menu_on = 0;
@@ -7418,7 +8081,7 @@ void ui_init(const char *r)
         snprintf(resume_path, sizeof resume_path, "%s", last);
         resume_ms = (unsigned long long)settings_load_int("lastpos", 0) * 1000;
         char *slash = strrchr(last, '/');
-        if (slash > last + rl) {
+        if (slash >= last + rl) {          /* == : right in the card's root */
             *slash = '\0';
             snprintf(dir, sizeof dir, "%s", last);
             reload(slash + 1);
@@ -7438,11 +8101,17 @@ void ui_init(const char *r)
 
 void ui_shutdown(void)
 {
+    bleui_close();
+    usbi_close(&usbi_mon);
     siggen_stop();
+    if (hp.state != HP_OFF)
+        bthp_quit(&hp);
     cover_stop();
     cov_dir[0] = cov_track[0] = '\0';
     cov_wait = 0;
     save_position();
+    if (batt_log.live)
+        battlog_write();
     if (bm_dirty) {
         (void)v1_bm_save_settings(&bm_store);
         bm_dirty = 0;
@@ -7462,6 +8131,8 @@ const char *ui_cursor_name(void)
         "USB DAC Stream", "PCM Rate", "DAC Filter", "HW Vol · Gain"
     };
     switch (mode) {
+    case MODE_GROUP:
+        return home_group >= 0 ? tile_names[hgroups[home_group].tiles[grp_cursor]] : "";
     case MODE_ARTISTS:
         return nart ? cname(art[art_cursor].rep) : "";
     case MODE_ALBUMS:
@@ -7492,6 +8163,8 @@ const char *ui_cursor_name(void)
         v1_ir_preset_t p;
         return ir_get_preset_any(g, &p) ? p.name : "";
     }
+    case MODE_BLE:
+        return bleui_cursor_name();
     case MODE_SIGGEN: {
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
@@ -7524,7 +8197,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage"};
+                                        "storage", "bthp", "battery", "radar"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -7589,14 +8262,130 @@ int ui_plays_of(const char *path)
     return 0;
 }
 
-/* Tests: tile 0 is Home on the Now Playing card; 1-13 open the group that
- * holds that screen, the cursor on it. */
+/* ---- the quick panel ----
+ * Hold Play in Now Playing: the settings wanted while a song plays, heard as
+ * they change. Vol+ and Vol- move, Next and Prev change the value. */
+
+/* What the Sound row steps through: Off, the EQ presets (Flat is Off), then
+ * the owner's own bands when there are any. */
+static void sound_step(int d)
+{
+    int p = eq_preset_of(&eq_cfg);
+    int n = EQ_N_PRESETS + (eq_has_custom || p < 0);
+    int i = !eq_cfg.on ? 0 : p < 0 ? EQ_N_PRESETS : p;
+    i = (i + d + n) % n;
+    if (i > 0 && i < EQ_N_PRESETS)
+        eq_apply_preset(&eq_cfg, i);
+    else if (i == EQ_N_PRESETS && eq_has_custom)
+        eq_cfg = eq_custom;
+    eq_cfg.on = i > 0;
+    eq_changed(1);
+}
+
+static const char *sound_name(void)
+{
+    return eq_cfg.on && aeq_in_use() ? aeq_cur_name : eq_name();
+}
+
+/* Shuffle and repeat as one choice. */
+static const char *const order_names[] = {"In order", "Shuffle", "Repeat all", "Shuffle + repeat", "Repeat one"};
+#define N_ORDER 5
+
+static int order_index(void)
+{
+    return opt_repeat == REP_ONE ? 4 : (opt_repeat == REP_ALL ? 2 : 0) + (opt_shuffle ? 1 : 0);
+}
+
+static void order_name(char *out, unsigned size)
+{
+    snprintf(out, size, "%s", order_names[order_index()]);
+}
+
+static void order_step(int d)
+{
+    int i = (order_index() + d + N_ORDER) % N_ORDER;
+    if (i == 4)
+        order_apply(opt_shuffle, REP_ONE);
+    else
+        order_apply(i & 1, i & 2 ? REP_ALL : REP_OFF);
+}
+
+enum { QP_SOUND, QP_XFEED, QP_SPEED, QP_ORDER, QP_SLEEP, QP_SONG, N_QP };
+static int quick_cur;
+static long quick_at;                 /* when it opened; it slides in from there */
+
+static void quick_open(void)
+{
+    quick_on = 1;
+    quick_cur = QP_SOUND;
+    quick_at = now_cache;
+    skip_pending = 0;
+    dirty = 1;
+}
+
+static const char *quick_text(int row, char *val, unsigned size)
+{
+    static const char *const l[N_QP] = {"Sound", "Crossfeed", "Speed", "Order", "Sleep timer", "Song options"};
+    switch (row) {
+    case QP_SOUND: snprintf(val, size, "%s", sound_name()); break;
+    case QP_XFEED: snprintf(val, size, "%s", xfeed_names[opt_xfeed]); break;
+    case QP_SPEED: snprintf(val, size, "%s", speed_name()); break;
+    case QP_ORDER: order_name(val, size); break;
+    case QP_SLEEP: sleep_text(val, size); break;
+    default: snprintf(val, size, "›"); break;
+    }
+    return l[row];
+}
+
+static void quick_action(action_t a)
+{
+    int d = a == ACT_PREV ? -1 : 1;
+    switch (a) {
+    case ACT_VOL_UP: quick_cur = (quick_cur + N_QP - 1) % N_QP; break;
+    case ACT_VOL_DOWN: quick_cur = (quick_cur + 1) % N_QP; break;
+    case ACT_NEXT:
+    case ACT_PREV:
+    case ACT_PLAYPAUSE:
+        if (key_repeats > 0)
+            break;                            /* one press, one value */
+        switch (quick_cur) {
+        case QP_SOUND: sound_step(d); break;
+        case QP_XFEED: xfeed_step(d); break;
+        case QP_SPEED: speed_step(d); break;
+        case QP_ORDER: order_step(d); break;
+        case QP_SLEEP: sleep_step(d); break;
+        default:
+            if (a != ACT_PREV && menu_open())
+                quick_on = 0;
+            break;
+        }
+        break;
+    case ACT_BACK:
+    case ACT_PLAY_HOLD: quick_on = 0; break;
+    default: break;
+    }
+    dirty = 1;
+}
+
+const char *ui_quick_row(void)
+{
+    static char row[128];
+    char val[96];
+    if (!quick_on || mode != MODE_NOW)
+        return "";
+    const char *l = quick_text(quick_cur, val, sizeof val);
+    snprintf(row, sizeof row, "%s: %s", l, val);
+    return row;
+}
+
+/* Tests: tile 0 is Home on the Now Playing card, 10 Home on the Settings
+ * card; the others open the group that holds that screen, the cursor on it. */
 void ui_home(int tile)
 {
     mode = MODE_HOME;
     home_group = -1;
-    menu_on = 0;
-    home_cursor = 0;
+    menu_on = quick_on = 0;
+    home_cursor = tile == 10 ? HOME_SETTINGS : 0;
     for (int g = 0; tile > 0 && g < (int)(sizeof hgroups / sizeof hgroups[0]); g++)
         for (int i = 0; i < hgroups[g].n; i++)
             if (hgroups[g].tiles[i] == tile) {
@@ -7604,8 +8393,7 @@ void ui_home(int tile)
                 home_group = g;
                 grp_cursor = i;
                 grp_top = 0;
-                grp_sync_scroll(hgroups[g].n);
-                home_cursor = g == 0 ? 1 : g == 1 ? 2 : g == 2 ? 4 : g == 4 ? HOME_AUDIOLAB : HOME_TOOLS;
+                home_cursor = g == GRP_LIBRARY ? 1 : g == GRP_LISTS ? 2 : g == GRP_AUDIOLAB ? HOME_AUDIOLAB : HOME_TOOLS;
                 dirty = 1;
                 return;
             }
@@ -7665,6 +8453,10 @@ static void ui_action_(action_t a)
 {
     if (powering_off)
         return;
+    if (a >= ACT_BT_PLAY) {
+        bt_key(a);
+        return;
+    }
     if (mode == MODE_USB) {
         if (!screen_on) {
             screen_on = 1;
@@ -7687,20 +8479,31 @@ static void ui_action_(action_t a)
         dirty = 1;
         if (a == ACT_POWER || opt_lock)
             return;
-    } else if (a == ACT_POWER && mode == MODE_NOW && !plug_on) {
+    } else if (a == ACT_POWER && mode == MODE_NOW && !plug_on && !usbi_on && !quick_on && !menu_on) {
         screen_on = 0;
         backlight_set(0);
         return;
     }
     if (a == ACT_POWER)
         a = ACT_BACK;
+    /* Automatic USB Inspector overlay takes keys (volume still works). */
+    if (usbi_on && a != ACT_VOL_UP && a != ACT_VOL_DOWN) {
+        usbi_action(a);
+        return;
+    }
     /* The plug screen takes the keys (not the key map of Now Playing under
      * it); volume still works. */
     if (plug_on && a != ACT_VOL_UP && a != ACT_VOL_DOWN) {
         plug_action(a);
         return;
     }
-    if (mode == MODE_NOW && !menu_on && !plug_on) {
+    if (quick_on && mode != MODE_NOW)
+        quick_on = 0;
+    if (quick_on && !plug_on && !usbi_on) {
+        quick_action(a);
+        return;
+    }
+    if (mode == MODE_NOW && !menu_on && !plug_on && !usbi_on) {
         a = remap_key(a);
         if (a == ACT_NONE)
             return;
@@ -7720,7 +8523,11 @@ static void ui_action_(action_t a)
         menu_action(a);
         return;
     }
-    if (a == ACT_PLAY_HOLD && !(mode == MODE_SEARCH && !s_focus)) {
+    if (a == ACT_PLAY_HOLD && mode == MODE_NOW) {
+        quick_open();
+        return;
+    }
+    if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && !(mode == MODE_SEARCH && !s_focus)) {
         menu_open();
         return;
     }
@@ -7757,9 +8564,16 @@ static void ui_action_(action_t a)
     case MODE_ISO: iso_action(a); break;
     case MODE_SERIAL: serial_action(a); break;
     case MODE_BTDAC: btdac_action(a); break;
+    case MODE_BTHP: bthp_action(a); break;
+    case MODE_BATTERY: battery_action(a); break;
     case MODE_DUCKY: ducky_ui_action(a); break;
     case MODE_SYSINFO: sysinfo_action(a); break;
     case MODE_STORAGE: storage_action(a); break;
+    case MODE_BLE:
+        if (bleui_action(a, now_cache))
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
     case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
@@ -7869,14 +8683,24 @@ static int slide_offset(long now_ms)
 
 static int spec_active(void)
 {
-    return screen_on && cur_path[0] && engine_state() == ENG_PLAYING &&
+    return screen_on && cur_path[0] && engine_state() == ENG_PLAYING && !quick_on &&
            ((mode == MODE_NOW && (opt_view == VIEW_SPECTRUM || opt_view == VIEW_WAVE)) ||
             mode == MODE_HOME);
 }
 
+/* The panel's way still to go up, in pixels. */
+static int quick_offset(void)
+{
+    long t = now_cache - quick_at;
+    if (t < 0 || t >= SLIDE_MS)
+        return 0;
+    float k = 1.0f - (float)t / SLIDE_MS;
+    return (int)(QUICK_H * k * k);
+}
+
 static int animating(void)
 {
-    return screen_on && (marq_moving || slide_from);
+    return screen_on && (marq_moving || slide_from || (quick_on && mode == MODE_NOW && quick_offset()));
 }
 
 int ui_wait_ms(long now_ms)
@@ -7900,6 +8724,8 @@ int ui_wait_ms(long now_ms)
         if (tw < w)
             w = tw;
     }
+    if (bleui_on() && w > bleui_wait_ms())
+        w = bleui_wait_ms();
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
         if (w > 250)
             w = 250;
@@ -7932,6 +8758,12 @@ void ui_tick(long now_ms)
         }
     }
     duck_poll(now_ms);
+    if (bleui_on()) {                        /* also with the screen off */
+        if (mode != MODE_BLE)
+            bleui_close();                   /* left by another way than Back */
+        else if (bleui_tick(now_ms) && screen_on)
+            dirty = 1;
+    }
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_SETTINGS))
             dirty = 1;
@@ -7967,6 +8799,7 @@ void ui_tick(long now_ms)
     int tmo = timeout_ms[opt_timeout];
     if (screen_on && tmo && now_ms - last_key_ms >= tmo) {
         screen_on = 0;
+        quick_on = 0;
         backlight_set(0);
     }
     if (skip_pending && now_ms >= skip_at) {
@@ -8018,6 +8851,7 @@ void ui_tick(long now_ms)
     }
     if (bt_inited && btdac_tick(&bt_dac, now_ms) && mode == MODE_BTDAC)
         dirty = 1;
+    hp_tick(now_ms);
     if (mode == MODE_SERIAL) {
         serial_ensure_init();
         v1_serial_poll(&ser_con);
@@ -8074,10 +8908,15 @@ void ui_tick(long now_ms)
         if (st_ok)
             plug_note(chg, now_ms);
     }
+    power_tick(now_ms);
     if (plug_on && now_ms >= plug_sample_ms) {
         plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
         if (io_update(now_ms))
             dirty = 1;
+    }
+    if (usbi_inited && now_ms >= usbi_poll_ms) {
+        usbi_poll_ms = now_ms + USBI_POLL_MS;
+        (void)ui_usb_inspect_poll();
     }
 }
 
@@ -8132,15 +8971,20 @@ static void mmss(char *out, unsigned size, unsigned long long ms)
 
 /* Optical vertical centering: aligns the font's visible cap height cleanly
  * inside [box_y, box_y + box_h), eliminating upward/downward ascent drift. */
-static int text_mid(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
+int text_mid(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
                     int max_w)
 {
     return gfx_text(f, x, ui_center_base(f, box_y, box_h), s, c, max_w);
 }
 
-static int text_mid_bold(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
+int text_mid_bold(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
                          int max_w)
 {
+    if (f == &font_g11)
+        return gfx_text(&font_g11b, x, ui_center_base(f, box_y, box_h), s, c, max_w);
+    if (f == &font_g9)   /* no bold of its own: the bold face where it fits */
+        return gfx_text(max_w <= 0 || gfx_text_width(&font_g11b, s) <= max_w ? &font_g11b : f, x,
+                        ui_center_base(f, box_y, box_h) + 1, s, c, max_w);
     int by = ui_center_base(f, box_y, box_h);
     gfx_text(f, x, by, s, c, max_w);
     return gfx_text(f, x + 1, by, s, c, max_w);
@@ -8155,7 +8999,7 @@ static void text_mid_center(const font_t *f, int x, int w, int box_y, int box_h,
     gfx_text(f, x + (w - tw) / 2, ui_center_base(f, box_y, box_h), s, c, w);
 }
 
-static int text_mid_right(const font_t *f, int right, int box_y, int box_h, const char *s,
+int text_mid_right(const font_t *f, int right, int box_y, int box_h, const char *s,
                           uint32_t c)
 {
     int x = right - gfx_text_width(f, s);
@@ -8212,6 +9056,10 @@ static void marquee_mid(int slot, const font_t *f, int x, int box_y, int box_h, 
 static void marquee_mid_bold(int slot, const font_t *f, int x, int box_y, int box_h,
                              const char *s, uint32_t c, int w)
 {
+    if (f == &font_g11) {
+        marquee_mid(slot, &font_g11b, x, box_y, box_h, s, c, w);
+        return;
+    }
     int by = ui_center_base(f, box_y, box_h);
     int tw = gfx_text_width(f, s) + 1;
     if (tw <= w || w <= 0) {
@@ -8339,14 +9187,17 @@ static void icon_folder(int x, int y, uint32_t c)
 static void icon_star(int cx, int cy, int filled, uint32_t c)
 {
     if (filled) {
-        gfx_rect(cx,     cy - 4, 1, 9, c);
-        gfx_rect(cx - 1, cy - 2, 3, 5, c);
-        gfx_rect(cx - 4, cy - 1, 9, 2, c);
-        gfx_rect(cx - 3, cy + 1, 7, 1, c);
-        gfx_rect(cx - 2, cy + 2, 2, 2, c);
-        gfx_rect(cx + 1, cy + 2, 2, 2, c);
-        gfx_rect(cx - 3, cy + 3, 1, 1, c);
-        gfx_rect(cx + 3, cy + 3, 1, 1, c);
+        gfx_rect(cx+0, cy-4, 1, 1, c);
+        gfx_rect(cx+0, cy-3, 1, 1, c);
+        gfx_rect(cx-1, cy-2, 3, 1, c);
+        gfx_rect(cx-4, cy-1, 9, 1, c);
+        gfx_rect(cx-3, cy+0, 7, 1, c);
+        gfx_rect(cx-2, cy+1, 5, 1, c);
+        gfx_rect(cx-2, cy+2, 5, 1, c);
+        gfx_rect(cx-3, cy+3, 3, 1, c);
+        gfx_rect(cx+1, cy+3, 3, 1, c);
+        gfx_rect(cx-3, cy+4, 1, 1, c);
+        gfx_rect(cx+3, cy+4, 1, 1, c);
     } else {
         gfx_rect(cx,     cy - 4, 1, 2, c);
         gfx_rect(cx - 4, cy - 1, 3, 1, c);
@@ -8540,26 +9391,105 @@ static void battery(int x, int y)
     gfx_rect(x + 2, y + 2, fw, 5, fill_c);
 }
 
-/* Iconic P3R Reload section header: sleek royal-blue slanted title ribbon
- * chased by ONE crisp ice-cyan diagonal slash on pure jet black. */
-static void draw_header(const char *title)
+/* ---- the parts every screen shares: one-line row, info bar, scroll bar,
+ * help bar ---- */
+
+/* A one-line row, ROW1_H high: the label left, its value right. `live`: Play
+ * (or Next / Prev) does something with it. */
+static void draw_row1(int y, int sel, const char *label, const char *val, int live)
+{
+    if (sel)
+        ui_focus_bar(0, y, SCREEN_W, ROW1_H - 1);
+    else
+        gfx_rect(12, y + ROW1_H - 1, SCREEN_W - 24, 1, C_HAIR);
+    int rx = 228;
+    int room = rx - 12 - gfx_text_width(&font_g11b, label) - 12;
+    if (room < 70)
+        room = 70;                            /* a long label gives way to its value */
+    int vw = gfx_text_width(&font_g9, val);
+    if (vw > room)
+        vw = room;
+    text_mid(&font_g9, rx - vw, y, ROW1_H - 1, val,
+             sel ? (live ? C_ON : C_ON_SOFT) : live ? C_MUTED : C_DIM, room);
+    text_mid(live ? &font_g11b : &font_g11, 12, y, ROW1_H - 1, label,
+             sel ? C_ON : live ? C_SOFT : C_MUTED, rx - vw - 10 - 12);
+}
+
+/* A two-line row, ROW_H high, for the tools: draw_list has its own, with a
+ * number or a folder mark in front. */
+void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
+                      const char *right, uint32_t rc)
+{
+    if (sel) {
+        ui_focus_bar(0, y, SCREEN_W, ROW_H - 1);
+        c2 = C_ON_SOFT;
+        rc = rc == C_GOLD ? C_ON_ACC : C_ON_SOFT;
+    } else {
+        gfx_rect(12, y + ROW_H - 1, SCREEN_W - 24, 1, C_HAIR);
+    }
+    int rx = text_mid_right(&font_g7, 228, y + 6, 17, right, rc);
+    text_mid(&font_g11b, 12, y + 6, 17, l1, sel ? C_ON : C_SOFT, rx - 22);
+    text_mid(&font_g9, 12, y + 25, 14, l2, c2, 216);
+}
+
+/* The bar under the header: what the screen holds, and where the cursor is. */
+void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc)
+{
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int rx = right && right[0] ? text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, right, rc) : 228;
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, left, lc, rx - 22);
+}
+
+void draw_scroll(int y, int h, int top_row, int vis, int n)
+{
+    if (n <= vis)
+        return;
+    int th = h * vis / n;
+    if (th < 12)
+        th = 12;
+    gfx_rect(SCREEN_W - 6, y, 6, h, C_BG);
+    gfx_rect(SCREEN_W - 3, y + 2, 2, h - 4, C_HAIR);
+    gfx_rect(SCREEN_W - 3, y + (h - th) * top_row / (n - vis), 2, th, C_ACCENT);
+}
+
+/* The help bar: what the keys do here, and on the right what Back does. */
+static void draw_help2(const char *left, uint32_t lc, const char *right, uint32_t rc)
+{
+    gfx_rect(0, HELP_Y, SCREEN_W, HELP_H, C_WELL);
+    gfx_rect(0, HELP_Y, SCREEN_W, 1, C_HAIR);
+    int rx = text_mid_right(&font_g7, 228, HELP_Y + 1, HELP_H - 1, right, rc);
+    text_mid(&font_g7, 12, HELP_Y + 1, HELP_H - 1, left, lc, rx - 22);
+}
+
+void draw_help(const char *hint)
+{
+    draw_help2(hint, C_MUTED, "BACK", C_FG);
+}
+
+/* Where the rows of a list end: over the mini bar, or the help bar. */
+static int list_bottom(void)
+{
+    return HELP_Y - (mini_on() ? MINI_H : 0);
+}
+
+/* The title block, as wide as the title, with the clock or volume at the right. */
+void draw_header(const char *title)
 {
     int tw = gfx_text_width(&font_g11b, title);
-    int rw = tw + 36;
-    if (rw < 86)
-        rw = 86;
-    if (rw > 144)
-        rw = 144;
+    int rw = tw + 24;
+    if (rw > 156)
+        rw = 156;
     ui_header_reload(SCREEN_W, HDR_H, rw);
-    text_mid(&font_g11b, 14, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
+    text_mid(&font_g11b, 12, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
     char right[32];
     if (vol_shown) {
         volume_text(right, sizeof right);
-        text_mid_right(&font_g9, 226, 0, HDR_H - 1, right, C_GOLD);
+        text_mid_right(&font_g9, 228, 0, HDR_H - 1, right, C_GOLD);
         return;
     }
     clock_text(right, sizeof right);
-    int cx = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 226;
+    int cx = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 228;
     text_mid_right(&font_g9, cx, 0, HDR_H - 1, right, C_MUTED);
     battery(208, (HDR_H - 1 - 9) / 2);
 }
@@ -8639,7 +9569,7 @@ static void fav_row(int i, row_t *r)
 
 static void draw_mini(void)
 {
-    int y = SCREEN_H - MINI_H;
+    int y = HELP_Y - MINI_H;
     gfx_rect(0, y, SCREEN_W, MINI_H, C_WELL);
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     gfx_rect(0, y, SCREEN_W, 2, C_TRACK);
@@ -8648,31 +9578,29 @@ static void draw_mini(void)
         if (fw > SCREEN_W)
             fw = SCREEN_W;
         if (fw > 0) {
-            gfx_rect(0, y, fw, 2, C_BLUE);
-            if (fw >= 2)
-                gfx_rect(fw - 2, y, 2, 2, C_CYAN);
+            gfx_rect(0, y, fw, 2, C_ACCENT);
         }
     }
     int cy = y + 2 + (MINI_H - 2) / 2;
     if (engine_state() == ENG_PLAYING)
-        icon_pause(16, cy, 4, C_CYAN);
+        icon_pause(14, cy, 4, C_FG);
     else
-        icon_play(15, cy, 4, C_GOLD);
+        icon_play(13, cy, 4, C_FG);
     char t[32];
     mmss(t, sizeof t, el);
-    int tx = text_mid_right(&font_g9, 226, y + 2, MINI_H - 2, t, C_MUTED);
+    int tx = text_mid_right(&font_g9, 228, y + 2, MINI_H - 2, t, C_MUTED);
     char title[LIB_PATH];
     track_title(title, sizeof title);
     const char *art_s = track_artist();
     if (art_s[0]) {
-        marquee_mid(MQ_MINI, &font_g9, 30, y + 5, 14, title, C_FG, tx - 38);
-        text_mid(&font_g7, 30, y + 20, 12, art_s, C_DIM, tx - 38);
+        marquee_mid(MQ_MINI, &font_g9, 28, y + 5, 14, title, C_FG, tx - 38);
+        text_mid(&font_g7, 28, y + 20, 12, art_s, C_DIM, tx - 38);
     } else {
-        marquee_mid(MQ_MINI, &font_g9, 30, y + 2, MINI_H - 2, title, C_FG, tx - 38);
+        marquee_mid(MQ_MINI, &font_g9, 28, y + 2, MINI_H - 2, title, C_FG, tx - 38);
     }
 }
 
-static void draw_list(const char *title, const char *info, int n, int cur, int *tp,
+static void draw_list(const char *title, const char *info, const char *hint, int n, int cur, int *tp,
                       void (*get)(int, row_t *), const char *empty)
 {
     gfx_clear(C_BG);
@@ -8683,7 +9611,7 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
     if (cur < *tp)
         *tp = cur;
     if (n == 0)
-        text_mid(&font_g11, 14, LIST_Y + 12, 24, empty, C_MUTED, 212);
+        text_mid(&font_g11, 12, LIST_Y + 12, 24, empty, C_MUTED, 212);
     int scroll = n > nrows;
     int right = SCREEN_W - (scroll ? 6 : 0);
     int off = slide_offset(now_cache);
@@ -8696,33 +9624,33 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
         int y = LIST_Y + k * ROW_H + off;
         int sel = i == cur;
         if (sel)
-            ui_focus_bar(8, y + 3, right - 14, ROW_H - 6);
+            ui_focus_bar(0, y, right, ROW_H - 1);
         else
-            gfx_rect(14, y + ROW_H - 1, right - 28, 1, C_HAIR);
+            gfx_rect(12, y + ROW_H - 1, right - 24, 1, C_HAIR);
 
         /* Left column: folder glyph, playing mark, or 2-digit index. */
         if (r.is_dir) {
-            icon_folder(16, y + (ROW_H - 10) / 2, sel ? C_GOLD : C_DIM);
+            icon_folder(12, y + (ROW_H - 10) / 2, sel ? C_ON : C_MUTED);
         } else if (r.playing) {
             if (engine_state() == ENG_PLAYING)
-                icon_play(21, y + ROW_H / 2, 4, C_GOLD);
+                icon_play(15, y + ROW_H / 2, 4, sel ? C_ON_ACC : C_GOLD);
             else
-                icon_pause(22, y + ROW_H / 2, 4, C_GOLD);
+                icon_pause(16, y + ROW_H / 2, 4, sel ? C_ON_ACC : C_GOLD);
         } else if (r.number > 0) {
             char num[12];
             snprintf(num, sizeof num, "%02d", r.number);
-            text_mid_center(&font_g7, 12, 20, y, ROW_H, num, sel ? C_GOLD : C_DIM);
+            text_mid(&font_g7, 12, y, ROW_H, num, sel ? C_ON : C_DIM, 0);
         }
 
         /* Right column: safely inset inside the slanted focus cut. */
-        int rx = sel ? right - 20 : right - 14;
+        int rx = right - 12;
         int text_r;
         if (!r.right)
-            text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", sel ? C_CYAN : C_DIM);
+            text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", sel ? C_ON_SOFT : C_DIM);
         else
-            text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, sel ? C_CYAN : C_DIM);
+            text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, sel ? C_ON_SOFT : C_DIM);
 
-        uint32_t c1 = sel ? C_FG : (r.playing ? C_CYAN : C_SOFT);
+        uint32_t c1 = sel ? C_ON : C_SOFT;
         int text_w = text_r - 44;
         if (r.l2[0]) {
             if (sel) {
@@ -8731,9 +9659,9 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
                 else
                     text_mid_bold(&font_g11, 36, y + 6, 17, r.l1, c1, text_w);
             } else {
-                text_mid(&font_g11, 36, y + 6, 17, r.l1, c1, text_w);
+                text_mid(&font_g11b, 36, y + 6, 17, r.l1, c1, text_w);
             }
-            text_mid(&font_g9, 36, y + 25, 14, r.l2, sel ? C_SOFT : C_DIM, text_w);
+            text_mid(&font_g9, 36, y + 25, 14, r.l2, sel ? C_ON_SOFT : C_MUTED, text_w);
         } else {
             if (sel) {
                 if (!off)
@@ -8741,7 +9669,7 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
                 else
                     text_mid_bold(&font_g11, 36, y, ROW_H, r.l1, c1, text_w);
             } else {
-                text_mid(&font_g11, 36, y, ROW_H, r.l1, c1, text_w);
+                text_mid(&font_g11b, 36, y, ROW_H, r.l1, c1, text_w);
             }
         }
     }
@@ -8749,24 +9677,14 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
     if (off)
         gfx_rect(0, list_end, SCREEN_W, SCREEN_H - list_end, C_BG);
     draw_header(title);
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, info, C_DIM, 168);
-    if (n) {
-        char pos[32];
+    char pos[32] = "";
+    if (n)
         snprintf(pos, sizeof pos, "%d / %d", cur + 1, n);
-        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, pos, C_MUTED);
-    }
-    if (scroll) {
-        int track = nrows * ROW_H, th = track * nrows / n;
-        if (th < 12)
-            th = 12;
-        int ty = LIST_Y + (track - th) * *tp / (n - nrows);
-        gfx_rect(SCREEN_W - 3, LIST_Y + 2, 2, track - 4, C_HAIR);
-        gfx_rect(SCREEN_W - 3, ty, 2, th, C_CYAN);
-    }
+    draw_info(info, C_DIM, pos, C_MUTED);
+    draw_scroll(LIST_Y, nrows * ROW_H, *tp, nrows, n);
     if (mini_on())
         draw_mini();
+    draw_help(n ? hint : "");
 }
 
 static int card_missing;   /* the card did not mount at start (main.c) */
@@ -8800,7 +9718,8 @@ static void draw_browse(void)
         snprintf(info, sizeof info, "%d FOLDERS", nd);
     else
         snprintf(info, sizeof info, "%d TRACKS", nents);
-    draw_list(strcmp(dir, root) == 0 ? "LIBRARY" : base_name(dir), info, nents, cursor, &top,
+    draw_list(strcmp(dir, root) == 0 ? "LIBRARY" : base_name(dir), info,
+              nents && ents[cursor].is_dir ? "PLAY: OPEN · HOLD: OPTIONS" : "PLAY: START · HOLD: OPTIONS", nents, cursor, &top,
               browse_row, strcmp(dir, root) == 0 && card_missing ? "No card found"
                                                                  : "No music in this folder");
 }
@@ -8902,7 +9821,7 @@ static void draw_artists(void)
 {
     char info[64];
     index_info(info, sizeof info, nart, nart == 1 ? "ARTIST" : "ARTISTS");
-    draw_list("ARTISTS", info, nart, art_cursor, &art_top, artist_row,
+    draw_list("ARTISTS", info, "PLAY: OPEN · HOLD: OPTIONS", nart, art_cursor, &art_top, artist_row,
               lib_empty("No music on the card"));
 }
 
@@ -8911,23 +9830,23 @@ static void draw_albums(void)
     char info[64];
     int n = nalb - (f_artist[0] && nalb ? 1 : 0);
     index_info(info, sizeof info, n, n == 1 ? "ALBUM" : "ALBUMS");
-    draw_list(f_artist[0] ? f_artist : "ALBUMS", info, nalb, alb_cursor, &alb_top, album_row,
+    draw_list(f_artist[0] ? f_artist : "ALBUMS", info, "PLAY: OPEN · HOLD: OPTIONS", nalb, alb_cursor, &alb_top, album_row,
               lib_empty("No albums"));
 }
 
 static void draw_tracks(void)
 {
     char info[64];
-    snprintf(info, sizeof info, "%d TRACK%s · HOLD PLAY FOR OPTIONS", ntrk, ntrk == 1 ? "" : "S");
+    snprintf(info, sizeof info, "%d TRACK%s", ntrk, ntrk == 1 ? "" : "S");
     draw_list(f_genre[0] ? f_genre : f_album[0] ? f_album : f_artist[0] ? f_artist : "TRACKS", info,
-              ntrk, trk_cursor, &trk_top, track_row, "No tracks");
+              "PLAY: START · HOLD: OPTIONS", ntrk, trk_cursor, &trk_top, track_row, "No tracks");
 }
 
 static void draw_genres(void)
 {
     char info[64];
     index_info(info, sizeof info, ngen, ngen == 1 ? "GENRE" : "GENRES");
-    draw_list("GENRES", info, ngen, gen_cursor, &gen_top, genre_row,
+    draw_list("GENRES", info, "PLAY: OPEN · HOLD: OPTIONS", ngen, gen_cursor, &gen_top, genre_row,
               lib_empty("No music on the card"));
 }
 
@@ -8935,7 +9854,7 @@ static void draw_playlists(void)
 {
     char info[64];
     snprintf(info, sizeof info, "%d PLAYLIST%s · .M3U ON THE CARD", nm3u, nm3u == 1 ? "" : "S");
-    draw_list("PLAYLISTS", info, nm3u, m3u_cursor, &m3u_top, playlist_row,
+    draw_list("PLAYLISTS", info, "PLAY: OPEN", nm3u, m3u_cursor, &m3u_top, playlist_row,
               card_missing ? "No card found" : "No .m3u files on the card");
 }
 
@@ -8946,19 +9865,19 @@ static void draw_pltracks(void)
         snprintf(info, sizeof info, "%d TRACK%s · %d NOT FOUND", plm.n, plm.n == 1 ? "" : "S",
                  plm.missing);
     else
-        snprintf(info, sizeof info, "%d TRACK%s · HOLD PLAY FOR OPTIONS", plm.n, plm.n == 1 ? "" : "S");
-    draw_list(plm_name, info, plm.n, plm_cursor, &plm_top, pltrack_row, "No tracks");
+        snprintf(info, sizeof info, "%d TRACK%s", plm.n, plm.n == 1 ? "" : "S");
+    draw_list(plm_name, info, "PLAY: START · HOLD: OPTIONS", plm.n, plm_cursor, &plm_top, pltrack_row, "No tracks");
 }
 
 static void draw_favs(void)
 {
     char info[64];
-    snprintf(info, sizeof info, "%d TRACK%s · HOLD PLAY TO REMOVE", nfav, nfav == 1 ? "" : "S");
-    draw_list("FAVOURITES", info, nfav, fav_cursor, &fav_top, fav_row,
+    snprintf(info, sizeof info, "%d TRACK%s", nfav, nfav == 1 ? "" : "S");
+    draw_list("FAVOURITES", info, "PLAY: START · HOLD: OPTIONS", nfav, fav_cursor, &fav_top, fav_row,
               "Hold Play on a track to add it");
 }
 
-/* ---- Home: Editorial P3R x P4 Now Playing strip + straight command stack ---- */
+/* ---- Home: the Now Playing card, four cards, Tools ---- */
 
 static const char *repeat_name(void)
 {
@@ -8969,7 +9888,7 @@ static void draw_status_row(const char *centre, uint32_t centre_c)
 {
     char clk[8];
     clock_text(clk, sizeof clk);
-    text_mid(&font_g9, 14, 0, 28, clk, C_FG, 0);
+    text_mid(&font_g9, 12, 0, 28, clk, C_FG, 0);
     if (vol_shown) {
         char v[32];
         if (mode == MODE_DAC || uac2_active()) {
@@ -9019,15 +9938,6 @@ static void home_subs(void)
         snprintf(subs[5], sizeof subs[5], "None yet");
     snprintf(subs[6], sizeof subs[6], nq ? "%d up next" : "Empty", nq);
     snprintf(subs[7], sizeof subs[7], "%d track%s", nfav, nfav == 1 ? "" : "s");
-    if (opt_repeat == REP_OFF)
-        snprintf(subs[8], sizeof subs[8], "%s", opt_shuffle ? "Shuffle" : "In order");
-    else
-        snprintf(subs[8], sizeof subs[8], "%sRepeat %s", opt_shuffle ? "Shuf · " : "",
-                 opt_repeat == REP_ONE ? "one" : "all");
-    if (batt_pct >= 0)
-        snprintf(subs[9], sizeof subs[9], "Light %d · Batt %d%%", opt_bright + 1, batt_pct);
-    else
-        snprintf(subs[9], sizeof subs[9], "Light %d · %s", opt_bright + 1, timeout_names[opt_timeout]);
     {
         char rs[16];
         uac2_rate_short(uac2.sample_rate_hz, rs, sizeof rs);
@@ -9044,7 +9954,6 @@ static void home_subs(void)
     snprintf(subs[11], sizeof subs[11], "%s · %s",
              usb_state == USB_ON ? "Mounted" : "Connect",
              usb_ro ? "RO" : "RW");
-    wifi_link_label(subs[12], sizeof subs[12]);
     if (ngen)
         snprintf(subs[13], sizeof subs[13], "%d genre%s", ngen, ngen == 1 ? "" : "s");
     else
@@ -9095,6 +10004,9 @@ static void home_subs(void)
     else
         snprintf(subs[30], sizeof subs[30], "%d script%s", duck_n, duck_n == 1 ? "" : "s");
     snprintf(subs[31], sizeof subs[31], "Kernel · RAM · procs");
+    snprintf(subs[32], sizeof subs[32], "Files on the card");
+    snprintf(subs[34], sizeof subs[34], "Find things");
+    snprintf(subs[33], sizeof subs[33], "%s", hp.state == HP_ON ? hp_name(hp.mac) : bthp_state_text(&hp));
 }
 
 static void draw_home(void)
@@ -9108,14 +10020,15 @@ static void draw_home(void)
         draw_status_row(top_label, C_GOLD);
     } else if (uac2.mode == V1_UAC2_MUTED) {
         draw_status_row(uac2.simulated ? "DAC SIM · MUTED" : "UAC2 · MUTED", C_GOLD);
+    } else if (hp_music) {
+        snprintf(top_label, sizeof top_label, "BT%s%s", hp.codec[0] ? " · " : "", hp.codec);
+        draw_status_row(top_label, C_CYAN);
     } else {
-        draw_status_row(opt_device_name, C_GOLD);
+        draw_status_row(opt_device_name, C_MUTED);
     }
     spec_step();
 
-    /* Cursor 0: Iconic Diagonal-Split Now Playing Hero Card on pure jet black.
-     * Royal-blue slanted stage + single ice-cyan slash + 5-bar mini spectrum.
-     * Gains luminous Persona 4 yellow leading glow edge when focused. */
+    /* Cursor 0: the Now Playing card, with a 5-bar mini spectrum. */
     eng_state_t st = engine_state();
     int dac_real_stream = (!uac2.simulated && uac2.mode == V1_UAC2_STREAMING);
     int live_audio = (st == ENG_PLAYING || dac_real_stream);
@@ -9124,9 +10037,7 @@ static void draw_home(void)
     int hx = 12, hy = 28, hw = 216, hh = 60;
     int split_w = 156;
     (void)split_w;
-    if (np_sel)
-        gfx_rect(hx + 3, hy + 3, hw, hh, C_CYAN);       /* offset accent layer */
-    gfx_rect(hx, hy, hw, hh, np_sel ? C_SURFHI : C_WELL);
+    ui_tile_card(hx, hy, hw, hh, np_sel);
 
     /* Right dark wing: live 5-bar mini spectrum visualizer */
     static const int mini_idx[5] = { 2, 6, 10, 14, 17 };
@@ -9146,11 +10057,11 @@ static void draw_home(void)
         } else {
             bh = mini_rest[b];
         }
-        uint32_t bc = (b == 4) ? C_CYAN : C_FG;
+        uint32_t bc = np_sel ? C_ON : C_FG;
         int bx = eq_x + b * 7;
         gfx_rect(bx, eq_base - bh, 5, bh, bc);
     }
-    gfx_rect(eq_x - 3, eq_base + 2, 42, 1, C_MUTED);
+    gfx_rect(eq_x, eq_base + 1, 33, 1, np_sel ? C_ON_SOFT : C_BORDER);
 
     const char *tag = "NOW PLAYING";
     char np_title[LIB_PATH];
@@ -9172,33 +10083,23 @@ static void draw_home(void)
         snprintf(np_sub, sizeof np_sub, "Press Play to browse");
     }
 
-    int tx0 = hx + 11;
-    gfx_rect(tx0 - 4, hy + 5, 82, 13, st == ENG_PAUSED ? C_GOLD : C_FG);
-    text_mid(&font_g7, tx0 + 2, hy + 6, 12, tag, C_INK_DARK, 72);
-    marquee_mid_bold(MQ_HOME, &font_g11, tx0, hy + 20, 17, np_title, C_FG, 126);
-    text_mid(&font_g9, tx0, hy + 39, 13, np_sub, np_sel ? C_FG : C_MUTED, 118);
+    int tx0 = hx + 10;
+    if (np_sel)
+        text_mid(&font_g7, tx0, hy + 5, 12, tag, C_ON_ACC, 0);
+    else
+        ui_tag(&font_g7, hx, hy, 14, tag, 0);
+    marquee_mid(MQ_HOME, &font_g11b, tx0, hy + 20, 17, np_title, np_sel ? C_ON : C_FG, 150);
+    text_mid(&font_g9, tx0, hy + 38, 13, np_sub, np_sel ? C_ON_SOFT : C_MUTED, 150);
 
-    /* Bottom progress hairline inside hero card */
-    gfx_rect(hx + 1, hy + hh - 3, hw - 2, 2, C_TRACK);
+    /* How far the track is, along the bottom of the card. */
     if (cur_path[0] && st != ENG_STOPPED && len) {
-        int fw = (int)(el * (unsigned long long)(hw - 2) / len);
-        if (fw > hw - 2)
-            fw = hw - 2;
-        if (fw > 0) {
-            gfx_rect(hx + 1, hy + hh - 3, fw, 2, C_FG);
-            if (fw >= 4)
-                gfx_rect(hx + 1 + fw - 4, hy + hh - 3, 4, 2, C_CYAN);
-        }
-    }
-    if (np_sel) {
-        gfx_rect(hx, hy, hw, 2, C_FG);
-        gfx_rect(hx, hy, 4, hh, C_FG);
-    } else {
+        int fw = (int)(el * (unsigned long long)hw / len);
+        if (fw > hw)
+            fw = hw;
+        gfx_rect(hx, hy + hh - 2, fw, 2, np_sel ? C_ON_ACC : C_ACCENT);
     }
 
-    /* Cursors 1..4: Sharp 90-degree 2x2 Architectural P3R x P4 Instrument Cards.
-     * Linearly stepped by physical PREV/NEXT; active tile gains luminous P4
-     * yellow glow rails, warm gold inner edge, and high-contrast typography. */
+    /* Cursors 1..4: the 2 x 2 cards. */
     static char cs[4][LIB_PATH];
     home_subs();
     if (nart)
@@ -9237,7 +10138,7 @@ static void draw_home(void)
         int sel = (i + 1 == home_cursor);
         ui_tile_card(cx, cy, cw, ch, sel);
 
-        uint32_t ic = sel ? C_GOLD : C_CYAN;
+        uint32_t ic = sel ? C_ON_ACC : C_FG;
         int ix0 = cx + 10, iy0 = cy + 9;
         if (i == 0)
             icon_library(ix0, iy0, ic);
@@ -9248,20 +10149,12 @@ static void draw_home(void)
         else
             icon_sliders(ix0, iy0, ic);
 
-        if (sel) {
-            gfx_rect(cx + cw - 24, cy + 7, 18, 13, C_GOLD_WELL);
-            ui_outline(cx + cw - 24, cy + 7, 18, 13, C_GOLD_GLOW);
-            text_mid_center(&font_g7, cx + cw - 24, 18, cy + 7, 13, nums[i], C_GOLD);
-            text_mid_bold(&font_g11, cx + 10, cy + 27, 16, labels[i], C_FG, cw - 18);
-            text_mid(&font_g7, cx + 10, cy + 46, 12, cs[i], C_GOLD, cw - 18);
-        } else {
-            text_mid_right(&font_g7, cx + cw - 8, cy + 7, 13, nums[i], C_DIM);
-            text_mid(&font_g11, cx + 10, cy + 27, 16, labels[i], C_SOFT, cw - 18);
-            text_mid(&font_g7, cx + 10, cy + 46, 12, cs[i], C_MUTED, cw - 18);
-        }
+        text_mid_right(&font_g7, cx + cw - 9, cy + 7, 13, nums[i], sel ? C_ON_ACC : C_DIM);
+        text_mid(&font_g11b, cx + 10, cy + 27, 16, labels[i], sel ? C_ON : C_FG, cw - 18);
+        text_mid(&font_g7, cx + 10, cy + 45, 12, cs[i], sel ? C_ON_SOFT : C_MUTED, cw - 18);
     }
 
-    /* Cursor 5: Full-width Tools deck (USB DAC, USB storage, Wi-Fi, Field Lab). */
+    /* Cursor 5: Full-width Tools deck. */
     int tools_sel = (home_cursor == HOME_TOOLS);
     int dac_live = uac2_active();
     int dx = 12, dy = 236, dw = 216, dh = 48;
@@ -9270,7 +10163,7 @@ static void draw_home(void)
         gfx_rect(dx, dy, 3, dh, C_GOLD);
         gfx_rect(dx + 3, dy + 1, 1, dh - 2, C_GOLD_GLOW);
     }
-    icon_dac(dx + 11, dy + 19, (tools_sel || dac_live) ? C_GOLD : C_CYAN);
+    icon_dac(dx + 10, dy + 18, tools_sel ? C_ON_ACC : dac_live ? C_GOLD : C_FG);
 
     char dac_rate_s[16], dac_vol_s[16], tools_sub[56];
     uac2_rate_short(uac2.sample_rate_hz, dac_rate_s, sizeof dac_rate_s);
@@ -9282,7 +10175,7 @@ static void draw_home(void)
             snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
                      dac_vol_s, dac_filter_name((int)uac2.filter));
     } else {
-        snprintf(tools_sub, sizeof tools_sub, "RF · Serial · ISO · SigGen");
+        snprintf(tools_sub, sizeof tools_sub, "USB · Network · Signals · Files");
     }
 
     if (dac_live) {
@@ -9295,32 +10188,15 @@ static void draw_home(void)
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
         text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
     } else {
-        char tcnt[16];
-        snprintf(tcnt, sizeof tcnt, "%d TOOLS", hgroups[3].n);
-        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, tcnt,
-                                  tools_sel ? C_CYAN : C_MUTED);
-        if (tools_sel) {
-            gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
-            ui_outline(sx_r - 24, dy + 8, 18, 13, C_GOLD_GLOW);
-            text_mid_center(&font_g7, sx_r - 24, 18, dy + 8, 13, "05", C_GOLD);
-        } else {
-            text_mid_right(&font_g7, sx_r - 8, dy + 7, 15, "05", C_DIM);
-        }
+        text_mid_right(&font_g7, dx + dw - 9, dy + 7, 13, "05", tools_sel ? C_ON_ACC : C_DIM);
     }
-    if (tools_sel)
-        text_mid_bold(&font_g11, dx + 29, dy + 7, 16, "Tools", C_FG, 118);
-    else
-        text_mid(&font_g11, dx + 29, dy + 7, 16, "Tools", C_SOFT, 118);
-
-    text_mid(&font_g7, dx + 29, dy + 27, 13, tools_sub,
-             tools_sel ? C_SOFT : (dac_live ? C_MUTED : C_DIM), dac_live ? 142 : 178);
+    text_mid(&font_g11b, dx + 32, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 118);
+    text_mid(&font_g7, dx + 32, dy + 27, 13, tools_sub, tools_sel ? C_ON_SOFT : C_MUTED, dac_live ? 139 : 175);
     if (dac_live) {
         text_mid_right(&font_g7, dx + dw - 10, dy + 27, 13, dac_rate_s, C_GOLD);
     }
 
     /* Clean grounded audio / hardware status strip at bottom. */
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
     char left_info[36], vol_info[32];
     char khz[16];
     rate_text(khz, sizeof khz);
@@ -9333,73 +10209,44 @@ static void draw_home(void)
         snprintf(left_info, sizeof left_info, "%s %s", cur_codec, khz);
         volume_text(vol_info, sizeof vol_info);
     } else {
-        snprintf(left_info, sizeof left_info, "PREV/NEXT · PLAY");
+        snprintf(left_info, sizeof left_info, "PREV / NEXT: MOVE · PLAY: OPEN");
         volume_text(vol_info, sizeof vol_info);
     }
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, left_info,
-             dac_live ? C_GOLD : (cur_path[0] ? C_MUTED : C_DIM), 140);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, vol_info,
-                   (vol_shown || dac_live) ? C_GOLD : C_MUTED);
+    draw_help2(left_info, dac_live ? C_GOLD : C_MUTED, vol_info,
+               (vol_shown || dac_live) ? C_GOLD : C_MUTED);
 }
 
 /* A group: its screens as scrollable rows, with what each holds. */
 static void draw_group(void)
 {
-    static const char *const names[N_TILES + 1] = {"", "Folders", "Artists", "Albums", "Search",
-                                                   "Recent", "Top plays", "Favourites", "Queue",
-                                                   "Playback", "Settings", "USB DAC",
-                                                   "USB storage", "Wi-Fi", "Genres",
-                                                   "Playlists", "Modem", "IR Blaster",
-                                                   "Signal Gen", "2FA Vault", "Hex / SHA-256",
-                                                   "Net Diag", "Rescue ISO", "Wi-Fi Radar",
-                                                   "USB Serial", "Recently Added", "Unplayed",
-                                                   "Top 25", "Shuffle all", "AutoEQ Profiles",
-                                                   "Bluetooth DAC", "Ducky Script",
-                                                   "System Info", "Storage"};
     const hgroup_t *g = &hgroups[home_group];
+    int h = list_bottom() - LIST_Y;
     home_subs();
-    grp_sync_scroll(g->n);
+    grp_scroll(g, h);
     gfx_clear(C_BG);
     draw_header(g->name);
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    {
-        char cnt[20];
-        snprintf(cnt, sizeof cnt, "%d/%d", grp_cursor + 1, g->n);
-        int cx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, cnt, C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY OPENS", C_DIM, cx - 20);
-    }
-    int vis = 6;
-    int row_step = (g->n > 5) ? 36 : 38;
-    int row_h    = (g->n > 5) ? 32 : 34;
-    for (int k = 0; k < vis && grp_top + k < g->n; k++) {
-        int i = grp_top + k;
+    char cnt[20];
+    snprintf(cnt, sizeof cnt, "%d / %d", grp_cursor + 1, g->n);
+    draw_info(home_group == GRP_LIBRARY    ? "THE MUSIC ON THE CARD"
+              : home_group == GRP_LISTS    ? "READY TO PLAY"
+              : home_group == GRP_AUDIOLAB ? "WHERE THE SOUND GOES"
+                                           : "USB, NETWORK, SIGNALS, FILES",
+              C_DIM, cnt, C_MUTED);
+    int vis = grp_fit(g, grp_top, h), y = LIST_Y;
+    for (int i = grp_top; i < grp_top + vis; i++) {
         int t = g->tiles[i];
-        int y = LIST_Y + 4 + k * row_step;
-        int sel = i == grp_cursor;
-        if (sel) {
-            ui_focus_bar(8, y + 2, 222, row_h);
-            int vx = text_mid_right(&font_g9, 212, y + 2, row_h, subs[t - 1],
-                                    (t == 11 && uac2_active()) ? C_GOLD : C_CYAN);
-            text_mid_bold(&font_g11, 18, y + 2, row_h, names[t], C_FG, vx - 26);
-        } else {
-            gfx_rect(14, y + row_step - 1, 210, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 222, y + 2, row_h, subs[t - 1],
-                                    (t == 11 && uac2_active()) ? C_GOLD : C_DIM);
-            text_mid(&font_g11, 18, y + 2, row_h, names[t], C_SOFT, vx - 26);
+        const char *head = grp_head(t);
+        if (head) {
+            text_mid(&font_g7, 12, y + 2, GRP_HEAD_H - 2, head, C_MUTED, 200);
+            y += GRP_HEAD_H;
         }
+        draw_row1(y, i == grp_cursor, tile_names[t], subs[t - 1], 1);
+        y += ROW1_H;
     }
-    if (g->n > vis) {
-        int track_y = LIST_Y + 6;
-        int track_h = vis * row_step - 10;
-        int thumb_h = (track_h * vis) / g->n;
-        if (thumb_h < 22) thumb_h = 22;
-        int thumb_y = track_y + ((track_h - thumb_h) * grp_top) / (g->n - vis);
-        gfx_rect(235, track_y, 2, track_h, C_HAIR);
-        gfx_rect(235, thumb_y, 2, thumb_h, C_GOLD);
-    }
+    draw_scroll(LIST_Y, h, grp_top, vis, g->n);
     if (mini_on())
         draw_mini();
+    draw_help("PLAY: OPEN");
 }
 
 /* ---- settings pages ---- */
@@ -9416,56 +10263,102 @@ static void card_space(char *out, unsigned size)
              (double)v.f_blocks * v.f_frsize / gb);
 }
 
+/* One row of a topic: its label, its value, and whether Play changes it. */
+static void topic_row(int r, const char **label, char *val, unsigned size, int *editable)
+{
+    static const char *const l[] = {
+        [R_SHUFFLE] = "Shuffle", [R_REPEAT] = "Repeat", [R_CHAIN] = "Next folder",
+        [R_RESUME] = "Resume position", [R_FADE] = "Fade", [R_SPEED] = "Speed",
+        [R_SLEEP] = "Sleep timer", [R_SLEEPEND] = "At sleep end", [R_PLAYIDLE] = "Stop if no key",
+        [R_MAXVOL] = "Max volume", [R_BOOTVOL] = "Volume at start", [R_BALANCE] = "Balance",
+        [R_RG] = "ReplayGain", [R_EQ] = "Equalizer", [R_XFEED] = "Crossfeed",
+        [R_TIMEOUT] = "Screen timeout", [R_BRIGHT] = "Brightness", [R_LOCK] = "Key lock",
+        [R_KEYRESET] = "Reset keys", [R_DEVNAME] = "Device name", [R_ACCENT] = "Style",
+        [R_AALIST] = "Artists list", [R_USBRO] = "USB storage", [R_CARD] = "Card", [R_BUILD] = "Build",
+    };
+    const char *v = "";
+    *label = l[r];
+    switch (r) {
+    case R_SHUFFLE: v = opt_shuffle ? "On" : "Off"; break;
+    case R_REPEAT: v = repeat_name(); break;
+    case R_CHAIN: v = opt_chain ? "On" : "Off"; break;
+    case R_RESUME: v = opt_resume ? "On" : "Off"; break;
+    case R_FADE: v = fade_names[opt_fade]; break;
+    case R_SPEED: v = speed_name(); break;
+    case R_SLEEP: sleep_text(val, size); return;
+    case R_SLEEPEND: v = opt_sleepoff ? "Power off" : "Pause"; break;
+    case R_PLAYIDLE: v = playidle_names[opt_playidle]; break;
+    case R_MAXVOL: v = maxvol_names[opt_maxvol]; break;
+    case R_BOOTVOL: v = bootvol_names[opt_bootvol]; break;
+    case R_BALANCE: {
+        char b[24];
+        balance_text(b, sizeof b, engine_balance());
+        snprintf(val, size, bal_edit ? "< %s >" : "%s", b);
+        return;
+    }
+    case R_RG: v = rg_names[opt_rg]; break;
+    case R_EQ: v = eq_name(); break;
+    case R_XFEED: v = xfeed_names[opt_xfeed]; break;
+    case R_TIMEOUT: v = timeout_names[opt_timeout]; break;
+    case R_BRIGHT: snprintf(val, size, "%d/%d", opt_bright + 1, N_BRIGHT); return;
+    case R_LOCK: v = opt_lock ? "Screen off" : "Off"; break;
+    case R_KEYRESET: v = keys_custom() ? "Reset" : "Default"; break;
+    case R_DEVNAME: v = opt_device_name; break;
+    case R_ACCENT: v = accent_names[ui_theme_accent]; break;
+    case R_AALIST: v = opt_aa_list ? "Album artist" : "Track artist"; break;
+    case R_USBRO: v = usb_ro ? "Read-only" : "Read/write"; break;
+    case R_CARD: *editable = 0; card_space(val, size); return;
+    case R_BUILD: *editable = 0; v = __DATE__; break;
+    default:
+        *label = key_row_names[r - R_KEY];
+        v = key_job_names[key_map[r - R_KEY]];
+        break;
+    }
+    snprintf(val, size, "%s", v);
+}
+
+/* A topic in the list, and the settings in it that matter most. */
+static void topic_line(int t, const char **label, char *val, unsigned size)
+{
+    char a[40];
+    if (t == TOPIC_BATTERY) {
+        *label = "Battery";
+        battery_text(val, size);
+        return;
+    }
+    if (t == TOPIC_WIFI) {
+        *label = "Wi-Fi";
+        if (wifi_asleep)
+            snprintf(val, size, "Asleep");
+        else
+            wifi_link_label(val, size);
+        return;
+    }
+    *label = set_topics[t].name;
+    switch (t) {
+    case PAGE_PLAYING: order_name(val, size); break;
+    case PAGE_VOLUME:
+        if (eq_cfg.on)
+            snprintf(val, size, "EQ %s", sound_name());
+        else
+            snprintf(val, size, opt_maxvol ? "Max %s" : "No limit", maxvol_names[opt_maxvol]);
+        break;
+    case PAGE_SCREEN:
+        snprintf(val, size, "%s · Light %d", timeout_names[opt_timeout], opt_bright + 1);
+        break;
+    case PAGE_BUTTONS: snprintf(val, size, "%s", keys_custom() ? "Custom" : "Default"); break;
+    default:
+        snprintf(a, sizeof a, "%s", opt_device_name);
+        snprintf(val, size, "%s", a);
+        break;
+    }
+}
+
 static void set_row(int i, const char **label, char *val, unsigned size, int *editable)
 {
     *editable = 1;
-    if (page == PAGE_PLAYBACK) {
-        static const char *const l[] = {"Shuffle", "Repeat", "Next folder", "Sleep timer",
-                                        "At sleep end", "Auto power off", "Stop if no key",
-                                        "ReplayGain", "Max volume", "Fade",
-                                        "Balance", "Volume at start", "Resume position",
-                                        "Crossfeed", "Equalizer"};
-        *label = l[i];
-        if (i == 0)
-            snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
-        else if (i == 1)
-            snprintf(val, size, "%s", repeat_name());
-        else if (i == 2)
-            snprintf(val, size, "%s", opt_chain ? "On" : "Off");
-        else if (i == 3) {
-            if (sleep_until) {
-                long left = (sleep_until - now_cache + 59999) / 60000;
-                snprintf(val, size, "%ld min left", left < 0 ? 0 : left);
-            } else {
-                snprintf(val, size, "Off");
-            }
-        } else if (i == 4)
-            snprintf(val, size, "%s", opt_sleepoff ? "Power off" : "Pause");
-        else if (i == 5)
-            snprintf(val, size, "%s", autooff_names[opt_autooff]);
-        else if (i == 6)
-            snprintf(val, size, "%s", playidle_names[opt_playidle]);
-        else if (i == 7)
-            snprintf(val, size, "%s", rg_names[opt_rg]);
-        else if (i == 8)
-            snprintf(val, size, "%s", maxvol_names[opt_maxvol]);
-        else if (i == ROW_FADE)
-            snprintf(val, size, "%s", fade_names[opt_fade]);
-        else if (i == ROW_BALANCE) {
-            char b[24];
-            balance_text(b, sizeof b, engine_balance());
-            if (bal_edit)
-                snprintf(val, size, "< %s >", b);
-            else
-                snprintf(val, size, "%s", b);
-        } else if (i == ROW_BOOTVOL)
-            snprintf(val, size, "%s", bootvol_names[opt_bootvol]);
-        else if (i == ROW_XFEED)
-            snprintf(val, size, "%s", xfeed_names[opt_xfeed]);
-        else if (i == ROW_EQ)
-            snprintf(val, size, "%s", eq_name());
-        else
-            snprintf(val, size, "%s", opt_resume ? "On" : "Off");
+    if (page == PAGE_TOPICS) {
+        topic_line(topic_rows[i], label, val, size);
     } else if (page == PAGE_EQ) {
         static const char *const band_label[EQ_BANDS] = {"Band 1", "Band 2", "Band 3",
                                                          "Band 4", "Band 5"};
@@ -9525,59 +10418,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             *label = name;
             snprintf(val, size, "%s", aeq_in_use() && strcmp(name, aeq_cur_name) == 0 ? "In use" : "Load");
         }
-    } else if (page == PAGE_KEYS) {
-        if (i < N_KEYS) {
-            *label = key_row_names[i];
-            snprintf(val, size, "%s", key_job_names[key_map[i]]);
-        } else {
-            *label = "Reset keys";
-            int same = 1;
-            for (int k = 0; k < N_KEYS; k++)
-                same &= key_map[k] == k;
-            snprintf(val, size, "%s", same ? "Default" : "Reset");
-        }
-    } else if (i <= 1) {
-        static const char *const l[] = {"Screen timeout", "Brightness"};
-        *label = l[i];
-        if (i == 0)
-            snprintf(val, size, "%s", timeout_names[opt_timeout]);
-        else
-            snprintf(val, size, "%d/%d", opt_bright + 1, N_BRIGHT);
-    } else if (i == 2) {
-        *label = "Key lock";
-        snprintf(val, size, "%s", opt_lock ? "Screen off" : "Off");
-    } else if (i == 3) {
-        *label = "Wi-Fi";
-        wifi_link_label(val, size);
-    } else if (i == KEYS_ROW_IN_SETTINGS) {
-        *label = "Buttons";
-        snprintf(val, size, "%s", keys_custom() ? "Custom" : "Default");
-    } else if (i == AALIST_ROW) {
-        *label = "Artists list";
-        snprintf(val, size, "%s", opt_aa_list ? "Album artist" : "Track artist");
-    } else if (i == ACCENT_ROW) {
-        *label = "OLED accent";
-        snprintf(val, size, "%s", accent_names[ui_theme_accent]);
-    } else if (i == DEVNAME_ROW) {
-        *label = "Device name";
-        snprintf(val, size, "%s", opt_device_name);
-    } else if (i == USB_RO_ROW) {
-        *label = "USB storage";
-        snprintf(val, size, "%s", usb_ro ? "Read-only" : "Read/write");
     } else {
-        static const char *const l[] = {"Battery", "Card", "Build"};
-        *label = l[i - USB_RO_ROW - 1];
-        *editable = 0;
-        switch (i - USB_RO_ROW - 1) {
-        case 0:
-            if (batt_pct >= 0)
-                snprintf(val, size, "%d%%%s", batt_pct, batt_charging ? " charging" : "");
-            else
-                snprintf(val, size, "-");
-            break;
-        case 1: card_space(val, size); break;
-        default: snprintf(val, size, "%s", __DATE__); break;
-        }
+        topic_row(set_topics[page].rows[i], label, val, size, editable);
     }
 }
 
@@ -9597,17 +10439,24 @@ const char *ui_setting_row(void)
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
-    draw_header(page == PAGE_PLAYBACK ? "PLAYBACK"
-                : page == PAGE_KEYS   ? "BUTTONS"
+    draw_header(page == PAGE_TOPICS   ? "SETTINGS"
                 : page == PAGE_EQ     ? "EQUALIZER"
                 : page == PAGE_AUTOEQ ? "AUTOEQ"
-                                      : "SETTINGS");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
-    int n = set_count();
-    int rh = SET_ROW_H_FULL;
-    int vis = n < SET_VIS ? n : SET_VIS;
+                                      : set_topics[page].head);
+    int n = set_count(), warn = page == PAGE_EQ && eq_cfg.on && eq_warn && !eq_edit;
+    char pos[16];
+    snprintf(pos, sizeof pos, "%d / %d", set_cursor + 1, n);
+    draw_info(page == PAGE_TOPICS     ? "BY TOPIC"
+              : page == PAGE_PLAYING  ? "WHAT PLAYS NEXT, AND WHEN IT STOPS"
+              : page == PAGE_VOLUME   ? "HOW LOUD, AND HOW IT SOUNDS"
+              : page == PAGE_SCREEN   ? "LESS LIGHT, LONGER BATTERY"
+              : page == PAGE_BUTTONS  ? "KEYS IN NOW PLAYING ONLY"
+              : page == PAGE_THISV1   ? "NAME, COLOUR AND CARD"
+              : page == PAGE_AUTOEQ   ? (aeq_n ? "FITTED INTO THE 5 BANDS" : "PUT PARAMETRICEQ.TXT FILES IN EQ/")
+              : warn                  ? "BOOST ABOVE 0 DB: LOWER THE PREAMP"
+                                      : "FIVE BANDS",
+              warn ? C_GOLD : C_DIM, pos, C_MUTED);
+    int vis = (list_bottom() - LIST_Y) / ROW1_H;
     if (set_cursor < set_top)
         set_top = set_cursor;
     if (set_cursor >= set_top + vis)
@@ -9616,60 +10465,55 @@ static void draw_settings(void)
         set_top = n - vis;
     if (set_top < 0)
         set_top = 0;
-    if (n > vis) {                            /* scroll bar */
-        int th = vis * rh, bh = th * vis / n;
-        gfx_rect(SCREEN_W - 4, LIST_Y + th * set_top / n, 2, bh, C_MUTED);
-    }
-    for (int i = set_top; i < set_top + vis; i++) {
+    for (int i = set_top; i < set_top + vis && i < n; i++) {
         const char *label;
         char val[64];
         int editable;
         set_row(i, &label, val, sizeof val, &editable);
-        int y = LIST_Y + (i - set_top) * rh;
-        int sel = i == set_cursor;
-        if (sel)
-            ui_focus_bar(8, y + 1, 224, rh - 2);
-        else
-            gfx_rect(14, y + rh - 1, 212, 1, C_HAIR);
-
-        uint32_t vc = sel ? (editable ? C_CYAN : C_SOFT)
-                          : (editable ? C_MUTED : C_DIM);
-        int rx = sel ? 216 : 224;
-        int vx = text_mid_right(&font_g9, rx, y, rh, val, vc);
-        int label_w = vx - 24;
-        if (page == PAGE_SETTINGS && i == 1) {
-            int mw = N_BRIGHT * 6 - 2;
-            ui_level_meter(vx - mw - 8, y + (rh - 7) / 2, opt_bright + 1, N_BRIGHT, sel);
-            label_w = vx - mw - 30;
-        }
-        if (sel)
-            text_mid_bold(&font_g11, 16, y, rh, label, C_FG, label_w);
-        else
-            text_mid(&font_g11, 16, y, rh, label, editable ? C_SOFT : C_MUTED, label_w);
+        int y = LIST_Y + (i - set_top) * ROW1_H;
+        draw_row1(y, i == set_cursor, label, val, editable);
+        if (page == PAGE_SCREEN && set_topics[page].rows[i] == R_BRIGHT)
+            ui_level_meter(182 - N_BRIGHT * 6, y + (ROW1_H - 1 - 7) / 2, opt_bright + 1, N_BRIGHT,
+                           i == set_cursor);
     }
-    if (page == PAGE_PLAYBACK)
-        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
-                 bal_edit ? "NEXT / PREV MOVE IT, PLAY KEEPS IT"
-                          : "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 212);
-    else if (page == PAGE_KEYS)
-        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
-                 "NOW PLAYING ONLY. MENUS KEEP THE KEYS", C_DIM, 212);
-    else if (page == PAGE_AUTOEQ)
-        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
-                 aeq_n ? "PLAY LOADS IT INTO THE 5 BANDS" : "PUT PARAMETRICEQ.TXT FILES IN EQ/",
-                 C_DIM, 212);
-    else if (page == PAGE_EQ)
-        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
-                 eq_edit >= EQ_ROW_BAND        ? "NEXT / PREV CHANGE, PLAY NEXT FIELD"
-                 : eq_edit                     ? "NEXT / PREV CHANGE, PLAY KEEPS IT"
-                 : eq_cfg.on && eq_warn        ? "BOOST ABOVE 0 DB: LOWER THE PREAMP"
-                                               : "PLAY ON A BAND EDITS IT",
-                 eq_cfg.on && eq_warn && !eq_edit ? C_GOLD : C_DIM, 212);
+    draw_scroll(LIST_Y, vis * ROW1_H, set_top, vis, n);
     if (mini_on())
         draw_mini();
+    draw_help(bal_edit || eq_edit ? (eq_edit >= EQ_ROW_BAND ? "PREV / NEXT: SET · PLAY: NEXT FIELD"
+                                                            : "PREV / NEXT: SET · PLAY: KEEP")
+              : page == PAGE_TOPICS                             ? "PLAY: OPEN"
+              : page == PAGE_AUTOEQ                             ? (aeq_n ? "PLAY: LOAD" : "")
+              : page == PAGE_EQ && set_cursor == EQ_ROW_AUTOEQ  ? "PLAY: OPEN"
+              : page == PAGE_EQ && set_cursor > EQ_ROW_AUTOEQ   ? "PLAY: EDIT"
+              : page == PAGE_VOLUME && set_topics[page].rows[set_cursor] == R_EQ      ? "PLAY: OPEN"
+              : page == PAGE_VOLUME && set_topics[page].rows[set_cursor] == R_BALANCE ? "PLAY: EDIT"
+                                                                : "PLAY: CHANGE");
 }
 
 /* ---- Now Playing ---- */
+
+/* The title in one line, or in two when it is wider than `w`: broken before
+ * a bracket when both halves then fit, else at the last space, else after a
+ * whole letter. The second line may still be too long; it scrolls. */
+static void split_title(const char *s, int w)
+{
+    snprintf(now_lines[0], sizeof now_lines[0], "%s", s);
+    now_lines[1][0] = '\0';
+    if (gfx_text_width(&font_g11b, s) <= w)
+        return;
+    size_t n = (size_t)gfx_text_fit(&font_g11b, s, w);
+    for (size_t i = 1; i <= n && s[i]; i++)
+        if ((s[i] == '(' || s[i] == '[') && s[i - 1] == ' ' &&
+            gfx_text_width(&font_g11b, s + i) <= w)
+            n = i;
+    size_t from = n;
+    while (n > 0 && s[n - 1] == ' ')
+        n--;
+    while (s[from] == ' ')
+        from++;
+    now_lines[0][n] = '\0';
+    snprintf(now_lines[1], sizeof now_lines[1], "%s", s + from);
+}
 
 static void next_title(char *out, unsigned size)
 {
@@ -9702,13 +10546,12 @@ static void next_title(char *out, unsigned size)
 
 /* The lyrics stage: the line now sung in bold white on the third row, the
  * ones before it dim, the next ones grey. Long lines wrap. */
-static void strip_tag(int sx, int sy, int strip_h);
+static void strip_tag(int sx, int sy, int strip_h, const char *s);
 static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
                         unsigned long long len)
 {
     int strip_h = 19;
-    strip_tag(sx, sy, strip_h);
-    text_mid(&font_g9, sx + 9, sy + 1, strip_h, "LYRICS", C_INK_DARK, 46);
+    strip_tag(sx, sy, strip_h, "LYRICS");
     text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h,
                    !lyr.n ? "NONE" : lyr.synced ? "SYNCED" : "NOT TIMED", C_MUTED);
     gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
@@ -9764,11 +10607,8 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
         if (!lyr.synced) {
             text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, C_SOFT);
         } else if (ln == cur) {
-            int tw = gfx_text_width(&font_g9, buf);
-            if (tw > maxw)
-                tw = maxw;
-            int x = sx + (sw - tw) / 2;
-            text_mid_bold(&font_g9, x, y, row_h, buf, C_FG, maxw);
+            text_mid_center(gfx_text_width(&font_g11b, buf) <= maxw ? &font_g11b : &font_g9,
+                            sx + 4, sw - 8, y, row_h, buf, C_FG);
         } else {
             text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, ln < cur ? C_DIM : C_MUTED);
         }
@@ -9832,10 +10672,9 @@ static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
 }
 
 /* White tag (dark text goes on it) with an accent bar after it. */
-static void strip_tag(int sx, int sy, int strip_h)
+static void strip_tag(int sx, int sy, int strip_h, const char *s)
 {
-    gfx_rect(sx + 1, sy + 2, 58, strip_h - 2, C_FG);
-    gfx_rect(sx + 63, sy + 2, 4, strip_h - 2, C_CYAN);
+    ui_tag(&font_g9, sx, sy + 2, strip_h - 2, s, 1);
 }
 
 /* The real wave: the last samples of one channel as the DAC got them, drawn
@@ -9914,20 +10753,22 @@ static void draw_now(void)
     eng_state_t st = engine_state();
     spec_step();
 
-    /* Quiet top status bar on pure jet black (no touch back chevron). */
+    /* Quiet top status bar. */
     char khz[16];
     rate_text(khz, sizeof khz);
     if (vol_shown) {
         char v[32];
         volume_text(v, sizeof v);
-        text_mid(&font_g9, 14, 0, 28, v, C_GOLD, 92);
+        text_mid(&font_g9, 12, 0, 28, v, C_GOLD, 92);
     } else if (st == ENG_PLAYING) {
-        gfx_rect(14, 12, 4, 4, C_GOLD);
-        text_mid(&font_g7, 22, 0, 28, "PLAYING", C_FG, 60);
+        gfx_rect(12, 11, 5, 5, C_GOLD);
+        char bl[24];
+        snprintf(bl, sizeof bl, "BT %s", hp.codec);
+        text_mid(&font_g7, 22, 0, 28, hp_music ? bl : "PLAYING", hp_music ? C_CYAN : C_FG, 60);
     } else if (st == ENG_PAUSED) {
-        text_mid(&font_g7, 14, 0, 28, "PAUSED", C_GOLD, 64);
+        text_mid(&font_g7, 12, 0, 28, "PAUSED", C_GOLD, 64);
     } else {
-        text_mid(&font_g7, 14, 0, 28, "STOPPED", C_DIM, 64);
+        text_mid(&font_g7, 12, 0, 28, "STOPPED", C_DIM, 64);
     }
 
     if (!vol_shown && (sleep_until || sleep_mode_val == -1)) {
@@ -9952,15 +10793,13 @@ static void draw_now(void)
 
     char clk[8];
     clock_text(clk, sizeof clk);
-    int clk_x = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 226;
+    int clk_x = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 228;
     text_mid_right(&font_g7, clk_x, 0, 28, clk, C_MUTED);
     battery(208, 9);
 
-    /* Hero 20-Band Live Spectrum Analyzer Stage (pure integer, zero notches,
-     * zero scanlines): sleek royal-blue 01/11 slanted ribbon + single ice-cyan
-     * slash, subtle measurement gridlines, blue-to-cyan bars + white peak caps. */
-    int sx = 14, sy = 32, sw = 212, sh = 124;
-    if (opt_view != VIEW_SPECTRUM) {
+    /* The stage: 20 live bands with peak caps, or lyrics, cover, waves. */
+    int sx = 12, sy = 28, sw = 216, sh = 124;
+    if (opt_view == VIEW_COVER) {
         gfx_rect(sx, sy, sw, sh, C_WELL);
     }
     if (cue_playing)
@@ -9988,14 +10827,13 @@ static void draw_now(void)
 
     /* Top strip inside spectrum stage */
     int strip_h = 19;
-    strip_tag(sx, sy, strip_h);
     if (cue_playing && cue_loaded && cue_track_idx >= 0)
         snprintf(line, sizeof line, "C%02d/%02d", cue_track_idx + 1, active_cue.ntracks);
     else if (from_queue || pidx < 0)
         snprintf(line, sizeof line, "QUEUE");
     else
         snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
-    text_mid(&font_g9, sx + 9, sy + 1, strip_h, line, C_INK_DARK, 46);
+    strip_tag(sx, sy, strip_h, line);
 
     unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
     if (ab_b >= 0)
@@ -10008,7 +10846,7 @@ static void draw_now(void)
         snprintf(line, sizeof line, "%lluK", kbps);
     else
         line[0] = '\0';
-    text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
+    text_mid_right(&font_g7, sx + sw, sy + 1, strip_h, line, C_MUTED);
 
     if (opt_view == VIEW_WAVE) {
         draw_waves(sx, sy, sw, strip_h);
@@ -10016,9 +10854,10 @@ static void draw_now(void)
     int plot_y = sy + 24;
     int plot_h = 80;
     int plot_b = plot_y + plot_h;
-    int bx0 = sx + 7;
+    int bx0 = sx;
+    gfx_rect(sx, plot_b + 1, sw, 1, C_BORDER);
     for (int b = 0; b < SPEC_BANDS; b++) {
-        int bx = bx0 + b * 10;
+        int bx = bx0 + b * 11;
         int bh = (spec_cur[b] * (plot_h - 6)) / 100;
         if (bh < 3)
             bh = 3;
@@ -10027,12 +10866,13 @@ static void draw_now(void)
             ph = bh + 2;
         if (ph > plot_h - 2)
             ph = plot_h - 2;
-        gfx_rect(bx, plot_b - bh, 7, bh, b >= 13 ? C_CYAN : C_BLUE);
-        gfx_rect(bx, plot_b - ph, 7, 2, C_FG);
+        gfx_rect(bx, plot_b - bh, 7, bh, C_FG);
+        if (spec_peak[b] > 2)
+            gfx_rect(bx, plot_b - ph, 7, 2, C_ACCENT);
     }
     static const char *const axis[5] = {"63", "250", "1k", "4k", "16k"};
     for (int a = 0; a < 5; a++)
-        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 10 + 3 - 15, 30, plot_b + 3, 14, axis[a], C_DIM);
+        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 11 + 3 - 15, 30, plot_b + 4, 14, axis[a], C_DIM);
     }
     }
 
@@ -10040,51 +10880,59 @@ static void draw_now(void)
     char title[LIB_PATH];
     track_title(title, sizeof title);
     int is_fav = cur_path[0] && fav_index(cur_path) >= 0;
-    gfx_rect(10, 164, 196, 22, C_FG);
-    gfx_rect(10, 164, 4, 22, C_CYAN);
-    marquee_mid_bold(MQ_NOW, &font_g11, 18, 165, 20, title, C_INK_DARK, 176);
-    icon_star(220, 176, is_fav, is_fav ? C_GOLD : C_DIM);
+    split_title(title, 194);
+    int two = now_lines[1][0] != '\0';
+    int th = two ? 40 : 24, ty = 158 + (40 - th) / 2;
+    ty = 158;
+    th = 40;
+    ui_focus_bar(0, ty, SCREEN_W, th);
+    if (two) {
+        text_mid(&font_g11b, 12, ty + 2, 18, now_lines[0], C_ON, 0);
+        marquee_mid(MQ_NOW, &font_g11b, 12, ty + 20, 18, now_lines[1], C_ON, 194);
+    } else {
+        text_mid(&font_g11b, 12, ty, th, title, C_ON, 0);
+    }
+    icon_star(223, 178, is_fav, is_fav ? C_ON_ACC : C_DIM);
 
     const char *art_s = track_artist();
-    gfx_rect(14, 194, 3, 11, C_CYAN);
-    text_mid(&font_g9, 26, 192, 16, art_s, C_SOFT, 200);
+    text_mid(&font_g9, 12, 203, 16, art_s, C_FG, 216);
     if (cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0)
-        text_mid(&font_g7, 14, 210, 13, cur_tags.album, C_DIM, 212);
+        text_mid(&font_g7, 12, 219, 13, cur_tags.album, C_MUTED, 216);
 
-    /* Precision royal-blue scrubber + crisp stark-white playhead needle */
+    /* The progress bar and its needle */
     char e[32];
     mmss(e, sizeof e, disp_el);
-    gfx_rect(14, 233, 212, 2, C_TRACK);
+    gfx_rect(12, 239, 216, 2, C_TRACK);
     if (disp_len) {
-        int fw = (int)(disp_el * 212ULL / disp_len);
-        if (fw > 212)
-            fw = 212;
+        int fw = (int)(disp_el * 216ULL / disp_len);
+        if (fw > 216)
+            fw = 216;
         if (fw > 0)
-            gfx_rect(14, 232, fw, 4, C_CYAN);
+            gfx_rect(12, 238, fw, 4, C_ACCENT);
         if (ab_a >= 0 && len > 0) {
-            int ax = 14 + (int)((unsigned long long)ab_a * 212ULL / len);
-            if (ax > 224) ax = 224;
+            int ax = 12 + (int)((unsigned long long)ab_a * 216ULL / len);
+            if (ax > 226) ax = 226;
             if (ab_b > ab_a) {
-                int bx = 14 + (int)((unsigned long long)ab_b * 212ULL / len);
-                if (bx > 225) bx = 225;
+                int bx = 12 + (int)((unsigned long long)ab_b * 216ULL / len);
+                if (bx > 226) bx = 226;
                 if (bx > ax)
-                    gfx_rect(ax, 232, bx - ax, 5, C_GOLD_WELL);
-                gfx_rect(ax, 233, bx > ax ? bx - ax : 2, 3, C_GOLD);
-                gfx_rect(bx, 229, 2, 10, C_GOLD);
+                    gfx_rect(ax, 238, bx - ax, 5, C_GOLD_WELL);
+                gfx_rect(ax, 239, bx > ax ? bx - ax : 2, 3, C_GOLD);
+                gfx_rect(bx, 235, 2, 10, C_GOLD);
             }
-            gfx_rect(ax, 229, 2, 10, C_GOLD);
+            gfx_rect(ax, 235, 2, 10, C_GOLD);
         }
-        int nx = 14 + fw - 1;
-        if (nx > 223)
-            nx = 223;
-        gfx_rect(nx, 229, 2, 11, C_FG);
+        int nx = 12 + fw - 1;
+        if (nx > 226)
+            nx = 226;
+        gfx_rect(nx, 235, 2, 11, C_FG);
 
         char rem[24], r[32];
         mmss(rem, sizeof rem, disp_len > disp_el ? disp_len - disp_el : 0);
         snprintf(r, sizeof r, "-%s", rem);
-        text_mid_right(&font_g9, 226, 248, 16, r, C_MUTED);
+        text_mid_right(&font_g9, 228, 250, 16, r, C_MUTED);
     }
-    text_mid(&font_g9, 14, 248, 16, e, C_FG, 0);
+    text_mid(&font_g9, 12, 250, 16, e, C_FG, 0);
 
     /* Centered quiet button-only mode badges (replaces touch-only shuffle/repeat) */
     char flags[32] = "";
@@ -10095,23 +10943,23 @@ static void draw_now(void)
     else if (opt_repeat != REP_OFF)
         snprintf(flags, sizeof flags, "%s", opt_repeat == REP_ONE ? "REP1" : "REP");
     if (flags[0]) {
-        text_mid_center(&font_g7, 68, 104, 248, 16, flags, C_GOLD);
+        text_mid_center(&font_g7, 68, 104, 250, 16, flags, C_GOLD);
     } else if (disp_len) {
         char tot[24];
         mmss(tot, sizeof tot, disp_len);
-        text_mid_center(&font_g7, 68, 104, 248, 16, tot, C_DIM);
+        text_mid_center(&font_g7, 68, 104, 250, 16, tot, C_DIM);
     }
 
-    /* Grounded editorial footer: cyan NEXT kicker + upcoming title + VOL right */
-    gfx_rect(0, 280, SCREEN_W, SCREEN_H - 280, C_WELL);
-    gfx_rect(0, 280, SCREEN_W, 1, C_FG);
-    gfx_rect(10, 292, 44, 16, C_CYAN);
-    text_mid(&font_g7, 17, 292, 16, nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT", C_INK_DARK, 34);
-    volume_text(line, sizeof line);
-    int vx = text_mid_right(&font_g9, 226, 280, 40, line, vol_shown ? C_GOLD : C_FG);
+    /* What comes next, then the help bar with the volume */
+    const char *nl = nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT";
+    int nw = gfx_text_width(&font_g7, nl) + 9;
+    ui_outline(12, 272, nw, 15, C_FG);
+    text_mid(&font_g7, 17, 272, 15, nl, C_FG, 0);
     char nt[LIB_PATH];
     next_title(nt, sizeof nt);
-    text_mid(&font_g9, 60, 280, 40, nt, C_SOFT, vx - 68);
+    text_mid(&font_g9, 12 + nw + 8, 270, 20, nt, C_FG, 208 - nw);
+    volume_text(line, sizeof line);
+    draw_help2("HOLD PLAY: QUICK", C_MUTED, line, vol_shown ? C_GOLD : C_FG);
 }
 
 static void path_row(const char *path, row_t *r)
@@ -10164,7 +11012,7 @@ static void draw_recent(void)
 {
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · NEWEST FIRST", nrecent, nrecent == 1 ? "" : "S");
-    draw_list("RECENT", info, nrecent, rec_cursor, &rec_top, recent_row,
+    draw_list("RECENT", info, "PLAY: START · HOLD: OPTIONS", nrecent, rec_cursor, &rec_top, recent_row,
               "Tracks you play show here");
 }
 
@@ -10172,7 +11020,7 @@ static void draw_top(void)
 {
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · MOST PLAYS FIRST", ntop, ntop == 1 ? "" : "S");
-    draw_list("MOST PLAYED", info, ntop, top_cursor, &top_top, top_row,
+    draw_list("MOST PLAYED", info, "PLAY: START · HOLD: OPTIONS", ntop, top_cursor, &top_top, top_row,
               "A track counts after 30 s");
 }
 
@@ -10195,35 +11043,32 @@ static void draw_search(void)
         char title[SQ_MAX + 8], info[64];
         snprintf(title, sizeof title, "“%s”", sq);
         if (s_total > nsres)
-            snprintf(info, sizeof info, "FIRST %d OF %d · BACK TO TYPE", nsres, s_total);
+            snprintf(info, sizeof info, "FIRST %d OF %d", nsres, s_total);
         else
-            snprintf(info, sizeof info, "%d FOUND · BACK TO TYPE", nsres);
-        draw_list(title, info, nsres, s_cursor, &s_top, search_row, "No matches");
+            snprintf(info, sizeof info, "%d FOUND", nsres);
+        draw_list(title, info, "PLAY: START · HOLD: OPTIONS", nsres, s_cursor, &s_top, search_row, "No matches");
         return;
     }
     gfx_clear(C_BG);
     draw_header("SEARCH");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     char info[64];
     if (!sq_len)
-        snprintf(info, sizeof info, "%s", index_busy() ? "READING TAGS…" : "PLAY TYPES · HOLD PLAY: RESULTS");
+        snprintf(info, sizeof info, "%s", index_busy() ? "READING TAGS…" : "ARTISTS, TITLES AND ALBUMS");
     else if (s_total)
-        snprintf(info, sizeof info, "%d FOUND · HOLD PLAY: RESULTS", s_total);
+        snprintf(info, sizeof info, "%d FOUND", s_total);
     else
         snprintf(info, sizeof info, "%s", index_busy() ? "NO MATCH YET · READING TAGS" : "NO MATCHES");
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, info, C_DIM, 212);
+    draw_info(info, C_DIM, NULL, 0);
 
-    /* Sharp-cornered query input bar with crisp ice-cyan caret. */
+    /* The words typed so far, and the caret. */
     int qy = LIST_Y + 10;
-    gfx_rect(14, qy, 212, 30, C_SURF);
-    int cx = sq_len ? text_mid_bold(&font_g11, 20, qy, 30, sq, C_FG, 192) + 3 : 20;
+    gfx_rect(12, qy, 216, 30, C_SURF);
+    int cx = sq_len ? text_mid_bold(&font_g11, 12, qy, 30, sq, C_FG, 200) + 3 : 12;
     if (!sq_len)
-        text_mid(&font_g11, 25, qy, 30, "Artist, title, album…", C_DIM, 186);
+        text_mid(&font_g11, 18, qy, 30, "Artist, title, album…", C_DIM, 200);
     gfx_rect(cx, qy + 7, 2, 16, C_GOLD);
 
-    /* Button-driven 7-cell character reel: active center cell in P3R royal blue
-     * crowned with a surgical P4 yellow glow bar. */
+    /* The reel of 7 letters; the middle one is typed by Play. */
     int py = qy + 42, cw = 30;
     gfx_rect(0, py, SCREEN_W, 38, C_SURF);
     gfx_rect(0, py, SCREEN_W, 1, C_HAIR);
@@ -10235,9 +11080,8 @@ static void draw_search(void)
         int x = SCREEN_W / 2 - cw / 2 + d * cw;
         if (d == 0) {
             gfx_rect(x, py - 3, cw, 44, C_BLUE);
-            gfx_rect(x, py - 3, cw, 2, C_GOLD);
-            gfx_rect(x, py - 1, cw, 1, C_GOLD_GLOW);
-            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, cw, py - 1, 42, lab, C_FG);
+            gfx_rect(x, py - 3, cw, 3, C_GOLD);
+            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, cw, py - 1, 42, lab, C_ON_BLUE);
         } else {
             uint32_t c = d == -1 || d == 1 ? C_MUTED : C_DIM;
             text_mid_center(lab[1] ? &font_g7 : &font_g11, x, cw, py, 38, lab, c);
@@ -10245,23 +11089,23 @@ static void draw_search(void)
     }
 
     /* Preview results / quiet instructions. */
-    int y = py + 48, bottom = SCREEN_H - (mini_on() ? MINI_H : 0);
+    int y = py + 46, bottom = list_bottom();
     if (!sq_len) {
-        text_mid(&font_g9, 14, y + 4, 16, "Prev / Next: step letter reel", C_DIM, 212);
-        text_mid(&font_g9, 14, y + 22, 16, "Play: type · DEL, OK: left of A", C_DIM, 212);
-        text_mid(&font_g9, 14, y + 40, 16, "Hold Play: jump into results", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 4, 16, "Prev / Next: step letter reel", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 22, 16, "Play: type · DEL, OK: left of A", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 40, 16, "Hold Play: jump into results", C_DIM, 212);
     }
-    for (int i = 0; i < nsres && y + 36 <= bottom; i++, y += 36) {
+    for (int i = 0; i < nsres && y + ROW_H - 1 <= bottom; i++, y += ROW_H) {
         const idx_track_t *t = ix(sres[i]);
-        uint32_t c = is_current(t->path) ? C_CYAN : C_SOFT;
-        text_mid(&font_g11, 14, y + 2, 16, t->title, c, 212);
+        text_mid(&font_g11b, 12, y + 6, 17, t->title, C_FG, 216);
         char l2[LIB_PATH];
         snprintf(l2, sizeof l2, "%s · %s", t->artist, t->album);
-        text_mid(&font_g9, 14, y + 19, 14, l2, C_DIM, 212);
-        gfx_rect(14, y + 35, 212, 1, C_HAIR);
+        text_mid(&font_g9, 12, y + 25, 14, l2, C_MUTED, 216);
+        gfx_rect(12, y + ROW_H - 1, 216, 1, C_HAIR);
     }
     if (mini_on())
         draw_mini();
+    draw_help2("PLAY: TYPE · HOLD: RESULTS", C_MUTED, sq_len ? "DELETE" : "BACK", C_FG);
 }
 
 /* The big letter while a held key runs through a sorted list. */
@@ -10271,14 +11115,13 @@ static void draw_jump(int letter)
     if (letter == 1)
         snprintf(s, sizeof s, "…");
     int w = 76, x = (SCREEN_W - w) / 2, y = LIST_Y + 56;
-    gfx_rect(x + 4, y + 4, w, w, C_BG);
-    gfx_rect(x, y, w, w, C_SURF);
-    gfx_rect(x, y, w, 3, C_BLUE);
-    gfx_rect(x, y + 3, w, 1, C_CYAN);
+    gfx_rect(x - 2, y - 2, w + 4, w + 4, C_BG);
+    gfx_rect(x + 3, y + 3, w, w, C_ACCENT);
+    gfx_rect(x, y, w, w, C_FG);
     int nw = gfx_text_width(&font_g11b, s) * 4 - 4;
     int tx = x + (w - nw) / 2;
     int ty = y + (w + 44) / 2;
-    gfx_text_scaled(&font_g11b, tx, ty, s, C_FG, 4);
+    gfx_text_scaled(&font_g11b, tx, ty, s, C_INK_DARK, 4);
 }
 
 static void queue_row(int i, row_t *r)
@@ -10304,42 +11147,63 @@ static void queue_row(int i, row_t *r)
 static void draw_queue(void)
 {
     char info[64];
-    snprintf(info, sizeof info, "%d UP NEXT \u00b7 HOLD PLAY FOR OPTIONS", nq);
-    draw_list("QUEUE", info, nq, q_cursor, &q_top, queue_row,
+    snprintf(info, sizeof info, "%d UP NEXT", nq);
+    draw_list("QUEUE", info, "PLAY: START · HOLD: OPTIONS", nq, q_cursor, &q_top, queue_row,
               "Empty. Hold Play on a track");
 }
 
-/* The Play-hold menu: sharp 90-degree obsidian sheet with crisp royal-blue +
- * cyan top edge and refined midnight-azure active row focus bar. */
+/* The Play-hold menu: a sheet over the dimmed screen, titled with the song. */
 static void draw_menu(void)
 {
-    int w = 214, ih = 30, hdr = 32, h = hdr + menu_n * ih + 8;
-    int x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2;
-    gfx_rect(x + 4, y + 4, w, h, C_BG);
+    int w = 216, ih = ROW1_H, hdr = 32, h = hdr + menu_n * ih + 8;
+    int x = (SCREEN_W - w) / 2, y = (HELP_Y - h) / 2;
+    gfx_dim(0, 0, SCREEN_W, HELP_Y);
     gfx_rect(x, y, w, h, C_SURF);
-    gfx_rect(x, y, w, 3, menu_confirm ? C_GOLD : C_BLUE);
-    if (!menu_confirm)
-        gfx_rect(x, y + 3, w, 1, C_CYAN);
-    gfx_rect(x + 1, y + hdr - 1, w - 2, 1, C_HAIR);
+    ui_outline(x, y, w, h, C_FG);
+    gfx_rect(x, y, w, hdr - 4, menu_confirm ? C_GOLD : C_FG);
     char name[LIB_PATH], title[LIB_PATH + 16];
     if (menu_group)
         snprintf(name, sizeof name, "%s", menu_path);
     else
         strip_ext(name, sizeof name, base_name(menu_path));
     snprintf(title, sizeof title, menu_confirm ? "Delete %s?" : "%s", name);
-    text_mid(&font_g9, x + 12, y + 4, hdr - 5, title, menu_confirm ? C_GOLD : C_FG, w - 24);
+    text_mid(&font_g9, x + 12, y, hdr - 4, title, C_INK_DARK, w - 24);
     for (int i = 0; i < menu_n; i++) {
-        int ry = y + hdr + 3 + i * ih;
+        int ry = y + hdr + i * ih;
         int sel = i == menu_cursor;
         if (sel) {
-            ui_focus_bar(x + 4, ry + 1, w - 8, ih - 4);
-            text_mid_bold(&font_g11, x + 16, ry + 1, ih - 4, menu_label(menu_items[i]),
-                          C_FG, w - 34);
+            ui_focus_bar(x, ry, w, ih - 2);
+            text_mid(&font_g11b, x + 12, ry + 1, ih - 4, menu_label(menu_items[i]),
+                          C_ON, w - 34);
         } else {
-            text_mid(&font_g11, x + 16, ry + 1, ih - 4, menu_label(menu_items[i]),
+            text_mid(&font_g11b, x + 12, ry + 1, ih - 4, menu_label(menu_items[i]),
                      C_SOFT, w - 28);
         }
     }
+    draw_help("PLAY: CHOOSE");
+}
+
+/* The quick panel, over the lower part of Now Playing. */
+static void draw_quick(void)
+{
+    int y = SCREEN_H - QUICK_H + quick_offset();
+    gfx_dim(0, 0, SCREEN_W, y);
+    gfx_rect(0, y, SCREEN_W, SCREEN_H - y, C_SURF);
+    int qw = gfx_text_width(&font_g11b, "QUICK") + 24;
+    gfx_rect(0, y, SCREEN_W, 1, C_FG);
+    gfx_rect(0, y, qw, 28, C_FG);
+    gfx_rect(qw + 3, y, 3, 28, C_ACCENT);
+    gfx_rect(0, y + 28, SCREEN_W, 1, C_FG);
+    text_mid(&font_g11b, 12, y, 28, "QUICK", C_INK_DARK, 0);
+    for (int i = 0; i < N_QP; i++) {
+        char val[96], v[112];
+        int sel = i == quick_cur;
+        const char *l = quick_text(i, val, sizeof val);
+        snprintf(v, sizeof v, sel && i != QP_SONG ? "‹ %s ›" : "%s", val);
+        draw_row1(y + 29 + i * ROW1_H, sel, l, v, 1);
+    }
+    if (y + QUICK_H <= SCREEN_H)
+        draw_help(quick_cur == QP_SONG ? "VOL: MOVE · PLAY: OPEN" : "VOL: MOVE · PREV / NEXT: CHANGE");
 }
 
 /* Start screen: quiet, authentic 2000s pocket-MP3 / OLED Walkman power-on.
@@ -10347,6 +11211,7 @@ static void draw_menu(void)
  * a segmented LCD status bar — no poster graphics or fake percentages. */
 void ui_splash(const char *status)
 {
+    style_load();
     gfx_clear(C_BG);
 
     /* Minimal OLED audio-level mark centered above the device wordmark */
@@ -10354,7 +11219,7 @@ void ui_splash(const char *status)
     gfx_rect(132, 114, 24, 1, C_HAIR);
     gfx_rect(114, 111, 2, 6, C_BLUE);
     gfx_rect(119, 106, 2, 11, C_FG);
-    gfx_rect(124, 109, 2, 8, C_CYAN);
+    gfx_rect(124, 109, 2, 8, C_ACCENT);
 
     /* Crisp centered device wordmark in native Galmuri11 Bold */
     int nw = gfx_text_width(&font_g11b, opt_device_name);
@@ -10388,7 +11253,7 @@ void ui_splash(const char *status)
     int ready = (strstr(msg, "Ready") || strstr(msg, "ready")) ? 1 : 0;
     int lit = ready ? cells : 5;
     for (int i = 0; i < cells; i++) {
-        uint32_t col = RGB(0x16, 0x1E, 0x2E);
+        uint32_t col = C_TRACK;
         if (i < lit) {
             if (!ready && i == lit - 1)
                 col = C_FG;
@@ -10399,17 +11264,29 @@ void ui_splash(const char *status)
     }
 }
 
-/* A short message over the bottom of any screen. */
+/* A short message in a strip of its own at the very top, over the header:
+ * nothing from the rows down is ever covered. Two small lines when it is
+ * too long for one. */
 static void draw_toast(void)
 {
-    int w = gfx_text_width(&font_g9, toast) + 34;
-    if (w > 220)
-        w = 220;
-    int x = (SCREEN_W - w) / 2, y = 244;
-    gfx_rect(x + 3, y + 3, w, 28, C_BG);
-    gfx_rect(x, y, w, 28, C_SURF);
-    gfx_rect(x, y, 3, 28, C_GOLD);
-    text_mid_center(&font_g9, x + 8, w - 12, y, 28, toast, C_FG);
+    int bare = !usbi_on && !plug_on && (mode == MODE_HOME || mode == MODE_NOW);
+    int h = bare ? 28 : HDR_H - 1;            /* those two have a lower top row */
+    gfx_rect(0, 0, SCREEN_W, h, C_SURFHI);
+    gfx_rect(0, 0, 4, h, C_GOLD);
+    gfx_rect(0, h - 1, SCREEN_W, 1, C_GOLD);
+    if (gfx_text_width(&font_g9, toast) <= 212) {
+        text_mid(&font_g9, 12, 0, h - 1, toast, C_ON, 216);
+        return;
+    }
+    char l1[sizeof toast];
+    size_t n = gfx_text_fit(&font_g7, toast, 212);
+    snprintf(l1, sizeof l1, "%.*s", (int)n, toast);
+    const char *l2 = toast + n;
+    while (*l2 == ' ')
+        l2++;
+    int m = (h - 1) / 2;
+    text_mid(&font_g7, 12, 1, m, l1, C_ON, 216);
+    text_mid(&font_g7, 12, m, h - 1 - m, l2, C_ON, 216);
 }
 
 static void draw_dac(void)
@@ -10419,7 +11296,7 @@ static void draw_dac(void)
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int dac_live = uac2_active();
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1,
              uac2.simulated ? "CS43131 · SIMULATED UAC2" : "DUAL CS43131 · UAC2 ASYNC",
              dac_live ? C_SOFT : C_MUTED, 158);
     if (dac_live) {
@@ -10433,7 +11310,7 @@ static void draw_dac(void)
         ui_outline(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD);
         text_mid_center(&font_g7, bx, bw, HDR_H + 3, BAR_H - 7, badge, C_GOLD);
     } else {
-        text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1,
+        text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1,
                        uac2.simulated ? "DRY-RUN" : "STANDBY", C_MUTED);
     }
 
@@ -10499,30 +11376,11 @@ static void draw_dac(void)
 
     int ry0 = ty + th + 8;
     for (int i = 0; i < N_DAC_ROWS; i++) {
-        int ry = ry0 + i * 36;
-        int sel = (i == dac_cursor);
-        if (sel)
-            ui_focus_bar(8, ry + 2, 224, 32);
-        else
-            gfx_rect(14, ry + 35, 212, 1, C_HAIR);
-
-        uint32_t vc = (i == 0 && dac_live) ? C_GOLD
-                    : (i == 1 && dac_live) ? C_GOLD
-                    : sel ? C_GOLD : C_MUTED;
-        int vx = text_mid_right(&font_g9, sel ? 214 : 224, ry + 2, 32, vals[i], vc);
-        if (sel)
-            text_mid_bold(&font_g11, 18, ry + 2, 32, labels[i], C_FG, vx - 26);
-        else
-            text_mid(&font_g11, 18, ry + 2, 32, labels[i], C_SOFT, vx - 26);
+        draw_row1(ry0 + i * ROW1_H, i == dac_cursor, labels[i], vals[i], 1);
     }
 
     /* Grounded button-only hint strip. */
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26,
-             uac2.simulated ? "SIMULATED · NO UAC2 GADGET" : "VOL+/-: HW PASS · PLAY",
-             C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help(uac2.simulated ? "SIMULATED · NO UAC2 GADGET" : "VOL+/-: HW PASS · PLAY");
 }
 
 static void draw_modem(void)
@@ -10539,9 +11397,9 @@ static void draw_modem(void)
         snprintf(src_badge, sizeof src_badge, "%d /card", modem_n);
     else
         snprintf(src_badge, sizeof src_badge, "BUILTIN");
-    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, src_badge,
+    int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, src_badge,
                             modem_from_card ? C_GOLD : C_MUTED);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "FSK 1008/1500HZ · TX ONLY", C_DIM, rx - 18);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "FSK 1008/1500HZ · TX ONLY", C_DIM, rx - 18);
 
     /* Active payload telemetry & preview box (y = 62..126) */
     const modem_msg_t *cur = &modem_msgs[modem_idx];
@@ -10555,7 +11413,7 @@ static void draw_modem(void)
 
     char meta[32];
     snprintf(meta, sizeof meta, "%uB · %u.%us", plen, dur10 / 10u, dur10 % 10u);
-    int mx = text_mid_right(&font_g7, bx + bw - 8, by + 6, 13, meta, C_GOLD);
+    int mx = text_mid_right(&font_g7, bx + bw - 8, by + 6, 13, meta, C_MUTED);
     text_mid_bold(&font_g9, bx + 8, by + 5, 15, cur->label, C_FG, mx - (bx + 14));
 
     text_mid(&font_g9, bx + 8, by + 24, 15, cur->text, C_CYAN, bw - 16);
@@ -10573,29 +11431,17 @@ static void draw_modem(void)
     text_mid(&font_g7, bx + 8, by + 46, 13, tx_s,
              modem_tx_count > 0 ? C_GOLD : C_DIM, bw - 16);
 
-    /* Scrollable 4-row message picker (y = 132..284) */
-    int vis = 4;
+    /* The messages to pick from */
+    int vis = TOOL_ROWS;
     for (int k = 0; k < vis && modem_top + k < modem_n; k++) {
         int i = modem_top + k;
-        int y = 132 + k * 38;
-        int sel = (i == modem_idx);
         char bstr[16];
         snprintf(bstr, sizeof bstr, "%uB · TX", (unsigned)strlen(modem_msgs[i].text));
-        if (sel) {
-            ui_focus_bar(8, y + 2, 224, 34);
-            int vx = text_mid_right(&font_g9, 214, y + 2, 34, bstr, C_CYAN);
-            text_mid_bold(&font_g11, 18, y + 2, 34, modem_msgs[i].label, C_FG, vx - 26);
-        } else {
-            gfx_rect(14, y + 37, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 2, 34, bstr, C_DIM);
-            text_mid(&font_g11, 18, y + 2, 34, modem_msgs[i].label, C_SOFT, vx - 26);
-        }
+        draw_row1(TOOL_Y + k * ROW1_H, i == modem_idx, modem_msgs[i].label, bstr, 1);
     }
+    draw_scroll(TOOL_Y, vis * ROW1_H, modem_top, vis, modem_n);
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: send FSK · NO MIC RX", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help("PLAY: SEND FSK");
 }
 
 static void draw_ir(void)
@@ -10614,8 +11460,8 @@ static void draw_ir(void)
     else
         snprintf(subbar, sizeof subbar, "19KHZ STEREO -> 38KHZ IR");
     snprintf(rate_lbl, sizeof rate_lbl, "%ukHz · +%d.ir", ir_rate / 1000u, ir_custom_n);
-    int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, rate_lbl, C_GOLD);
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, subbar, C_DIM, rx - 18);
+    int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, rate_lbl, C_MUTED);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, subbar, C_DIM, rx - 18);
 
     /* Burst telemetry & 32-bar pulse envelope preview box (y = 62..126) */
     int bx = 12, by = 62, bw = 216, bh = 64;
@@ -10642,7 +11488,7 @@ static void draw_ir(void)
         for (int i = 0; i < 32; i++) {
             int h = (env[i] * wh) / 100;
             if (h < 2) h = 2;
-            uint32_t col = (i < 4) ? C_GOLD : (env[i] >= 70 ? C_CYAN : C_BLUE);
+            uint32_t col = env[i] >= 70 ? C_CYAN : C_BLUE;
             gfx_rect(wx + i * 6, wy + (wh - h), 4, h, col);
         }
 
@@ -10657,29 +11503,23 @@ static void draw_ir(void)
                  ir_tx_count > 0 ? C_GOLD : C_DIM, bw - 16);
     }
 
-    /* Scrollable 4-row library & command list (y = 132..284) */
+    /* The library, the carrier, the sweep, then the codes */
     int total = ir_total_rows();
-    int vis = 4;
+    int vis = TOOL_ROWS;
     for (int k = 0; k < vis && ir_top + k < total; k++) {
         int i = ir_top + k;
-        int y = 132 + k * 38;
-        int sel = (i == ir_cursor);
         char name[32], val[22];
-        uint32_t vc = C_CYAN;
         if (i == 0) {
             snprintf(name, sizeof name, "Library");
             snprintf(val, sizeof val, "%s (%d)",
                      v1_ir_cat_name(ir_cat), ir_count_in_cat_all(ir_cat));
-            vc = C_GOLD;
         } else if (i == 1) {
             snprintf(name, sizeof name, "Carrier PCM");
             snprintf(val, sizeof val, "%u kHz", ir_rate / 1000u);
-            vc = C_GOLD;
         } else if (i == 2) {
             int pw = v1_ir_sweep_power_indices(ir_cat, NULL, 0);
             snprintf(name, sizeof name, "Power Sweep");
             snprintf(val, sizeof val, "TV-B-Gone (%d)", pw);
-            vc = C_GOLD;
         } else {
             int g = ir_index_in_cat_all(ir_cat, i - 3);
             v1_ir_preset_t pr;
@@ -10694,21 +11534,11 @@ static void draw_ir(void)
                 val[0] = '\0';
             }
         }
-        if (sel) {
-            ui_focus_bar(8, y + 2, 224, 34);
-            int vx = text_mid_right(&font_g9, 214, y + 2, 34, val, vc);
-            text_mid_bold(&font_g11, 18, y + 2, 34, name, C_FG, vx - 26);
-        } else {
-            gfx_rect(14, y + 37, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 2, 34, val, C_DIM);
-            text_mid(&font_g11, 18, y + 2, 34, name, C_SOFT, vx - 26);
-        }
+        draw_row1(TOOL_Y + k * ROW1_H, i == ir_cursor, name, val, 1);
     }
+    draw_scroll(TOOL_Y, vis * ROW1_H, ir_top, vis, total);
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: blast / sweep", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help("PLAY: SEND / SWEEP");
 }
 
 static void draw_siggen(void)
@@ -10739,10 +11569,10 @@ static void draw_siggen(void)
         gfx_rect(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD_WELL);
         ui_outline(bx, HDR_H + 3, bw, BAR_H - 7, C_GOLD);
         text_mid_center(&font_g7, bx, bw, HDR_H + 3, BAR_H - 7, "LIVE", C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "CONTINUOUS 48KHZ · JACK", C_SOFT, bx - 18);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "CONTINUOUS 48KHZ · JACK", C_SOFT, bx - 18);
     } else {
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, ch_tag[inv & 3], C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "DUAL CS43131 LAB · 48KHZ", C_DIM, rx - 18);
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, ch_tag[inv & 3], C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "DUAL CS43131 LAB · 48KHZ", C_DIM, rx - 18);
     }
 
     /* Live waveform preview box (y = 62..126) */
@@ -10779,7 +11609,6 @@ static void draw_siggen(void)
         text_mid(&font_g7, bx + 8, by + 45, 13, st, (running || txc > 0) ? C_GOLD : C_DIM, bw - 16);
     }
 
-    /* 5 control rows (y = 130..285) */
     const char *labels[5] = { "Waveform", "Frequency", "L/R Route", "Output Level", "Tone Output" };
     char vals[5][24];
     snprintf(vals[0], sizeof vals[0], "%s", sig_wave_names[w]);
@@ -10793,25 +11622,10 @@ static void draw_siggen(void)
     snprintf(vals[3], sizeof vals[3], "%s", sig_level_names[lv_idx]);
     snprintf(vals[4], sizeof vals[4], running ? "ON · Stop" : "OFF · Start");
 
-    for (int i = 0; i < 5; i++) {
-        int y = 130 + i * 31;
-        int sel = (i == sig_cursor);
-        if (sel) {
-            ui_focus_bar(8, y + 1, 224, 28);
-            int vx = text_mid_right(&font_g9, 214, y + 1, 28, vals[i], i == 4 ? C_GOLD : C_CYAN);
-            text_mid_bold(&font_g9, 18, y + 1, 28, labels[i], C_FG, vx - 24);
-        } else {
-            gfx_rect(14, y + 30, 212, 1, C_HAIR);
-            uint32_t vc = (i == 4 && running) ? C_GOLD : C_DIM;
-            int vx = text_mid_right(&font_g9, 224, y + 1, 28, vals[i], vc);
-            text_mid(&font_g9, 18, y + 1, 28, labels[i], C_SOFT, vx - 24);
-        }
-    }
+    for (int i = 0; i < 5; i++)
+        draw_row1(TOOL_Y + i * ROW1_H, i == sig_cursor, labels[i], vals[i], 1);
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: edit / start-stop", C_MUTED, 170);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, running ? "BACK:STOP" : "BACK", C_GOLD);
+    draw_help2("PLAY: CHANGE", C_MUTED, running ? "BACK:STOP" : "BACK", C_FG);
 }
 
 static void draw_vault(void)
@@ -10827,16 +11641,16 @@ static void draw_vault(void)
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
 
     if (!synced && !vault_qr) {
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "CLOCK UNSYNC", C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "SYNC VIA WIFI OR ADB", C_GOLD, rx - 18);
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, "CLOCK UNSYNC", C_GOLD);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "SYNC VIA WIFI OR ADB", C_GOLD, rx - 18);
     } else if (vault_qr) {
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, "QR V3-L", C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, "QR V3-L", C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1,
                  vault_from_card ? "/card/vault.txt · QR" : "DEMO · SCANNABLE QR", C_DIM, rx - 18);
     } else {
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1,
-                                vault_from_card ? "vault.txt" : "DEMO", C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "RFC 6238 · 30S STEP", C_DIM, rx - 18);
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1,
+                                vault_from_card ? "vault.txt" : "DEMO", C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "RFC 6238 · 30S STEP", C_DIM, rx - 18);
     }
 
     const v1_vault_entry_t *e = &vault_entries[vault_idx];
@@ -10859,7 +11673,7 @@ static void draw_vault(void)
             }
         } else {
             text_mid_center(&font_g9, ox + 8, box - 16, oy + box / 2 - 8, 16,
-                            "QR >53B LIMIT", C_INK_DARK);
+                            "QR >53B LIMIT", 0x000000u);
         }
         text_mid_center(&font_g11b, 12, 216, 224, 18, e->qr_title, C_FG);
         text_mid_center(&font_g7, 10, 220, 244, 14, e->qr_payload, C_CYAN);
@@ -10910,7 +11724,7 @@ static void draw_vault(void)
             int fill_w = (bar_w * rem) / 30;
             gfx_rect(bar_x, bar_y, bar_w, 6, C_HAIR);
             gfx_rect(bar_x, bar_y, fill_w, 6, rem <= 5 ? C_GOLD : C_BLUE);
-            if (vault_n > 3) {
+            if (vault_n > 4) {
                 char pg[16];
                 snprintf(pg, sizeof pg, "%d/%d", vault_idx + 1, vault_n);
                 int px = text_mid_right(&font_g7, bx + bw - 12, by + 76, 10, pg, C_MUTED);
@@ -10920,15 +11734,13 @@ static void draw_vault(void)
             }
         }
 
-        /* Account selector rows (3-row sliding window, y = 162..276) */
-        int vis = vault_n < 3 ? vault_n : 3;
+        /* The accounts, a window of four */
+        int vis = vault_n < 4 ? vault_n : 4;
         int top = vault_idx - 1;
         if (top > vault_n - vis) top = vault_n - vis;
         if (top < 0) top = 0;
         for (int row = 0; row < vis; row++) {
             int i = top + row;
-            int y = 162 + row * 38;
-            int sel = (i == vault_idx);
             char ct[16];
             if (synced) {
                 int c_i = 0;
@@ -10937,22 +11749,11 @@ static void draw_vault(void)
             } else {
                 snprintf(ct, sizeof ct, "UNSYNC");
             }
-            if (sel) {
-                ui_focus_bar(8, y + 2, 224, 34);
-                int vx = text_mid_right(&font_g9, 214, y + 2, 34, ct, C_GOLD);
-                text_mid_bold(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_FG, vx - 26);
-            } else {
-                gfx_rect(14, y + 37, 212, 1, C_HAIR);
-                int vx = text_mid_right(&font_g9, 224, y + 2, 34, ct, synced ? C_DIM : C_GOLD_GLOW);
-                text_mid(&font_g11, 18, y + 2, 34, vault_entries[i].label, C_SOFT, vx - 26);
-            }
+            draw_row1(162 + row * ROW1_H, i == vault_idx, vault_entries[i].label, ct, 1);
         }
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, vault_qr ? "PLAY: TOTP view" : "PLAY: show QR", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help(vault_qr ? "PLAY: SHOW CODE" : "PLAY: SHOW QR");
 }
 
 static void draw_hex(void)
@@ -10964,13 +11765,13 @@ static void draw_hex(void)
     {
         char fc[20];
         snprintf(fc, sizeof fc, "%d/%d · %uB", hex_n ? (hex_idx + 1) : 0, hex_n, hex_file_size);
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, fc, C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, fc, C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1,
                  hex_n > 0 ? hex_labels[hex_idx] : "NO FILES", C_CYAN, rx - 18);
     }
 
     /* 6 rows x 8 bytes = 48 bytes hex/ASCII window (y = 62..196) */
-    int bx = 8, by = 62, bw = 224, bh = 132;
+    int bx = 12, by = 62, bw = 216, bh = 132;
     gfx_rect(bx, by, bw, bh, C_WELL);
     if (hex_n == 0) {
         text_mid_center(&font_g9, bx, bw, by + 54, 18, "No card files found", C_MUTED);
@@ -11005,10 +11806,10 @@ static void draw_hex(void)
     }
 
     /* FIPS 180-4 SHA-256 Digest Card (y = 202..282) */
-    int sx = 8, sy = 202, sw = 224, sh = 78;
+    int sx = 12, sy = 202, sw = 216, sh = 78;
     gfx_rect(sx, sy, sw, sh, C_WELL);
-    ui_outline(sx, sy, sw, sh, hex_sha256[0] ? C_GOLD : C_BORDER);
-    text_mid(&font_g7, sx + 8, sy + 6, 14, "SHA-256 DIGEST (FIPS 180-4)", C_GOLD, sw - 16);
+    ui_outline(sx, sy, sw, sh, C_BORDER);
+    text_mid(&font_g7, sx + 8, sy + 6, 14, "SHA-256 DIGEST (FIPS 180-4)", C_MUTED, sw - 16);
     if (hex_sha256[0]) {
         char h1[33], h2[33];
         memcpy(h1, hex_sha256, 32); h1[32] = '\0';
@@ -11022,10 +11823,7 @@ static void draw_hex(void)
         }
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26, "PLAY: page / verify", C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help("PLAY: PAGE / VERIFY");
 }
 
 static void draw_cue(void)
@@ -11037,8 +11835,8 @@ static void draw_cue(void)
     {
         char tc[20];
         snprintf(tc, sizeof tc, "%d TRACKS", active_cue.ntracks);
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, tc, C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, tc, C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1,
                  active_cue.title[0] ? active_cue.title : active_cue.file, C_CYAN, rx - 24);
     }
     int vis = rows();
@@ -11051,20 +11849,13 @@ static void draw_cue(void)
         snprintf(line1, sizeof line1, "%02d. %s", tr->number, tr->title);
         unsigned secs = (unsigned)(tr->start_ms / 1000ULL);
         snprintf(tstamp, sizeof tstamp, "%02u:%02u", secs / 60u, secs % 60u);
-        if (sel) {
-            ui_focus_bar(8, y + 3, 224, ROW_H - 6);
-            int vx = text_mid_right(&font_g9, 214, y + 6, 18, tstamp, C_GOLD);
-            text_mid_bold(&font_g11, 18, y + 6, 18, line1, C_FG, vx - 28);
-            text_mid(&font_g7, 18, y + 25, 14, tr->performer[0] ? tr->performer : active_cue.file, C_CYAN, 196);
-        } else {
-            gfx_rect(14, y + ROW_H - 1, 212, 1, C_HAIR);
-            int vx = text_mid_right(&font_g9, 224, y + 6, 18, tstamp, C_DIM);
-            text_mid(&font_g11, 18, y + 6, 18, line1, C_SOFT, vx - 28);
-            text_mid(&font_g7, 18, y + 25, 14, tr->performer[0] ? tr->performer : active_cue.file, C_DIM, 196);
-        }
+        draw_row2(y, sel, line1, tr->performer[0] ? tr->performer : active_cue.file,
+                  sel ? C_SOFT : C_DIM, tstamp, sel ? C_CYAN : C_DIM);
     }
+    draw_scroll(LIST_Y, vis * ROW_H, cue_top, vis, active_cue.ntracks);
     if (mini_on())
         draw_mini();
+    draw_help("PLAY: START");
 }
 
 static void fmt_iso_size(uint64_t bytes, char *out, size_t cap)
@@ -11085,27 +11876,26 @@ static void draw_netdiag(void)
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
 
     static const char *const tabs[3] = { "IF/RT", "ARP", "PROBE" };
-    int tx = 10;
+    int tx = 12;
     for (int i = 0; i < 3; i++) {
         int tw = (i == 1) ? 38 : 48;
         int sel = (net_view == i);
         if (sel) {
-            gfx_rect(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD_WELL);
-            ui_outline(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD);
+            gfx_rect(tx, HDR_H + 3, tw, BAR_H - 7, C_FG);
         }
-        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_GOLD : C_DIM);
+        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_INK_DARK : C_MUTED);
         tx += tw + 5;
     }
-    text_mid_right(&font_g7, 230, HDR_H, BAR_H - 1,
+    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1,
                    net_snap.primary_ip[0] ? net_snap.primary_ip : "NO LINK",
                    net_snap.primary_ip[0] ? C_CYAN : C_DIM);
 
     int y = LIST_Y + 6;
     if (net_view == 0) {
         /* Summary card: Primary Interface + Default Gateway */
-        gfx_rect(10, y, 220, 44, C_WELL);
-        ui_outline(10, y, 220, 44, C_BLUE);
-        gfx_rect(10, y, 4, 44, C_CYAN);
+        gfx_rect(12, y, 216, 44, C_WELL);
+        ui_outline(12, y, 216, 44, C_BLUE);
+        gfx_rect(12, y, 4, 44, C_CYAN);
         char line1[64], line2[64];
         snprintf(line1, sizeof line1, "%s  %s",
                  net_snap.primary_iface[0] ? net_snap.primary_iface : "none",
@@ -11114,7 +11904,7 @@ static void draw_netdiag(void)
                  net_snap.default_gw[0] ? net_snap.default_gw : "--",
                  net_snap.n_ifaces, net_snap.n_routes);
         text_mid_bold(&font_g11, 20, y + 4, 18, line1, C_FG, 204);
-        text_mid(&font_g7, 20, y + 24, 16, line2, C_GOLD, 204);
+        text_mid(&font_g7, 20, y + 24, 16, line2, C_MUTED, 204);
         y += 52;
 
         text_mid(&font_g7, 12, y, 14, "INTERFACES", C_DIM, 110);
@@ -11122,12 +11912,12 @@ static void draw_netdiag(void)
         int max_if = net_snap.n_ifaces < 3 ? net_snap.n_ifaces : 3;
         for (int i = 0; i < max_if; i++) {
             const v1_net_iface_t *inf = &net_snap.ifaces[i];
-            gfx_rect(10, y, 220, 22, C_WELL);
-            gfx_rect(10, y + 21, 220, 1, C_HAIR);
+            gfx_rect(12, y, 216, 22, C_WELL);
+            gfx_rect(12, y + 21, 216, 1, C_HAIR);
             text_mid_bold(&font_g9, 16, y, 21, inf->name, C_SOFT, 62);
             text_mid(&font_g9, 78, y, 21, inf->ip, C_CYAN, 110);
             text_mid_right(&font_g7, 224, y, 21, inf->up ? "UP" : "DN",
-                           inf->up ? C_GOLD : C_DIM);
+                           inf->up ? C_FG : C_DIM);
             y += 24;
         }
         y += 4;
@@ -11135,7 +11925,7 @@ static void draw_netdiag(void)
         y += 16;
         int max_rt = net_snap.n_routes < 3 ? net_snap.n_routes : 3;
         if (max_rt == 0) {
-            text_mid(&font_g9, 14, y, 20, "No active IPv4 routes", C_MUTED, 212);
+            text_mid(&font_g9, 12, y, 20, "No active IPv4 routes", C_MUTED, 212);
         } else {
             for (int i = 0; i < max_rt && y + 20 <= SCREEN_H - 30; i++) {
                 const v1_net_route_t *r = &net_snap.routes[i];
@@ -11144,8 +11934,8 @@ static void draw_netdiag(void)
                     snprintf(rbuf, sizeof rbuf, "DEF -> %s", r->gateway);
                 else
                     snprintf(rbuf, sizeof rbuf, "%s via %s", r->dest, r->iface);
-                text_mid(&font_g7, 14, y, 18, rbuf, r->is_default ? C_GOLD : C_SOFT, 168);
-                text_mid_right(&font_g7, 226, y, 18, r->iface, C_MUTED);
+                text_mid(&font_g7, 12, y, 18, rbuf, r->is_default ? C_FG : C_MUTED, 168);
+                text_mid_right(&font_g7, 228, y, 18, r->iface, C_MUTED);
                 y += 19;
             }
         }
@@ -11155,17 +11945,17 @@ static void draw_netdiag(void)
         text_mid(&font_g7, 12, y, 14, hdr, C_DIM, 216);
         y += 18;
         if (net_snap.n_arp == 0) {
-            gfx_rect(10, y + 18, 220, 56, C_WELL);
+            gfx_rect(12, y + 18, 216, 56, C_WELL);
             text_mid_center(&font_g9, 10, 220, y + 26, 20, "ARP table empty", C_SOFT);
             text_mid_center(&font_g7, 10, 220, y + 48, 16, "Run Ping or TCP probe first", C_DIM);
         } else {
             int max_arp = net_snap.n_arp < 5 ? net_snap.n_arp : 5;
             for (int i = 0; i < max_arp; i++) {
                 const v1_net_arp_t *a = &net_snap.arp[i];
-                gfx_rect(10, y, 220, 38, C_WELL);
+                gfx_rect(12, y, 216, 38, C_WELL);
                 text_mid_bold(&font_g9, 16, y + 3, 16, a->ip, C_FG, 144);
                 text_mid_right(&font_g7, 224, y + 3, 16, a->state,
-                               strcmp(a->state, "REACH") == 0 ? C_GOLD : C_MUTED);
+                               strcmp(a->state, "REACH") == 0 ? C_FG : C_MUTED);
                 char sub[48];
                 snprintf(sub, sizeof sub, "%s · %s", a->mac, a->iface);
                 text_mid(&font_g7, 16, y + 20, 15, sub, C_CYAN, 206);
@@ -11176,9 +11966,9 @@ static void draw_netdiag(void)
         /* Ping & TCP Port Check Screen */
         const char *tgt = net_active_target();
         uint16_t port = net_preset_ports[net_port_idx];
-        gfx_rect(10, y, 220, 54, C_WELL);
-        ui_outline(10, y, 220, 54, C_BLUE);
-        gfx_rect(10, y, 4, 54, C_GOLD);
+        gfx_rect(12, y, 216, 54, C_WELL);
+        ui_outline(12, y, 216, 54, C_BLUE);
+        gfx_rect(12, y, 4, 54, C_BLUE);
         text_mid(&font_g7, 20, y + 5, 14, "TARGET HOST (VOL+ CYCLES)", C_DIM, 200);
         char tp[48];
         snprintf(tp, sizeof tp, "%s : %u", tgt, (unsigned)port);
@@ -11186,8 +11976,8 @@ static void draw_netdiag(void)
         y += 62;
 
         const v1_net_probe_t *pr = &net_snap.last_probe;
-        gfx_rect(10, y, 220, 96, C_WELL);
-        ui_outline(10, y, 220, 96, pr->reachable ? C_GOLD : C_BORDER);
+        gfx_rect(12, y, 216, 96, C_WELL);
+        ui_outline(12, y, 216, 96, pr->reachable ? C_GOLD : C_BORDER);
         if (pr->status == V1_PROBE_IDLE) {
             text_mid_center(&font_g11, 10, 220, y + 22, 22, "READY TO PROBE", C_SOFT);
             text_mid_center(&font_g7, 10, 220, y + 50, 16, "PLAY: RUN TCP REACHABILITY", C_MUTED);
@@ -11197,7 +11987,7 @@ static void draw_netdiag(void)
             snprintf(st_lbl, sizeof st_lbl, "%s · %s",
                      pr->method[0] ? pr->method : "TCP",
                      v1_netdiag_probe_status_name(pr->status));
-            text_mid(&font_g7, 18, y + 8, 15, st_lbl, pr->reachable ? C_GOLD : 0xF87171u, 200);
+            text_mid(&font_g7, 18, y + 8, 15, st_lbl, pr->reachable ? C_GOLD : C_WARN, 200);
             char rtt_s[32];
             if (pr->rtt_us > 0)
                 snprintf(rtt_s, sizeof rtt_s, "%.1f ms", (double)pr->rtt_us / 1000.0);
@@ -11214,20 +12004,15 @@ static void draw_netdiag(void)
         }
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
-             net_view == 2 ? "PLAY: PROBE · VOL: TGT/PORT" : "NEXT: TAB · VOL: EXPORT",
-             C_MUTED, 180);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, net_exported ? "SAVED" : "BACK",
-                   net_exported ? C_GOLD : C_CYAN);
+    draw_help2(net_view == 2
+                  ? "PLAY: PROBE · VOL: TGT/PORT" : "NEXT: TAB · VOL: EXPORT", C_MUTED, net_exported ? "SAVED" : "BACK", net_exported ? C_GOLD : C_CYAN);
 }
 
 /* One memory-style card: label, value, and a fill bar when total > 0. */
 static void sys_row(int y, const char *label, const char *value,
                     unsigned long long used, unsigned long long total)
 {
-    gfx_rect(10, y, 220, 36, C_WELL);
+    gfx_rect(12, y, 216, 36, C_WELL);
     text_mid(&font_g7, 16, y + 3, 14, label, C_DIM, 80);
     text_mid_right(&font_g7, 224, y + 3, 14, value, C_SOFT);
     if (total > 0) {
@@ -11235,7 +12020,7 @@ static void sys_row(int y, const char *label, const char *value,
         if (w > 206ULL)
             w = 206ULL;
         gfx_rect(16, y + 25, 206, 5, C_HAIR);
-        gfx_rect(16, y + 25, (int)w, 5, C_GOLD);
+        gfx_rect(16, y + 25, (int)w, 5, C_BLUE);
     }
 }
 
@@ -11247,15 +12032,14 @@ static void draw_sysinfo(void)
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
 
     static const char *const tabs[SYS_VIEWS] = { "SYS", "MOUNTS", "PROCS", "POWER" };
-    int tx = 8;
+    int tx = 12;
     for (int i = 0; i < SYS_VIEWS; i++) {
         int tw = (i == 1 || i == 3) ? 54 : 46;
         int sel = (sys_view == i);
         if (sel) {
-            gfx_rect(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD_WELL);
-            ui_outline(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD);
+            gfx_rect(tx, HDR_H + 3, tw, BAR_H - 7, C_FG);
         }
-        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_GOLD : C_DIM);
+        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_INK_DARK : C_MUTED);
         tx += tw + 4;
     }
 
@@ -11267,12 +12051,12 @@ static void draw_sysinfo(void)
         char up[40];
         snprintf(up, sizeof up, "UP %llud %lluh %llum",
                  s / 86400ULL, (s % 86400ULL) / 3600ULL, (s % 3600ULL) / 60ULL);
-        gfx_rect(10, y, 220, 44, C_WELL);
-        ui_outline(10, y, 220, 44, C_BLUE);
-        gfx_rect(10, y, 4, 44, C_CYAN);
+        gfx_rect(12, y, 216, 44, C_WELL);
+        ui_outline(12, y, 216, 44, C_BLUE);
+        gfx_rect(12, y, 4, 44, C_CYAN);
         text_mid_bold(&font_g9, 20, y + 4, 18, sys_info.kernel[0] ? sys_info.kernel : "Kernel unknown",
                       C_FG, 204);
-        text_mid(&font_g7, 20, y + 24, 16, up, C_GOLD, 204);
+        text_mid(&font_g7, 20, y + 24, 16, up, C_MUTED, 204);
         y += 52;
 
         snprintf(v, sizeof v, "%d core%s", sys_info.ncpus, sys_info.ncpus == 1 ? "" : "s");
@@ -11314,10 +12098,10 @@ static void draw_sysinfo(void)
         }
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++) {
             const v1_sys_mount_t *m = &sys_info.mounts[i];
-            gfx_rect(10, y, 220, 26, C_WELL);
+            gfx_rect(12, y, 216, 26, C_WELL);
             text_mid_bold(&font_g9, 16, y + 1, 14, m->mount, C_FG, 150);
             text_mid_right(&font_g7, 224, y + 1, 12, m->readonly ? "RO" : m->fstype,
-                           m->readonly ? C_GOLD : C_MUTED);
+                           m->readonly ? C_FG : C_MUTED);
             unsigned long long used = m->total_kb > m->free_kb ? m->total_kb - m->free_kb : 0;
             v1_sys_format_kb(m->free_kb, a, sizeof a);
             v1_sys_format_kb(m->total_kb, b, sizeof b);
@@ -11325,7 +12109,7 @@ static void draw_sysinfo(void)
             text_mid(&font_g7, 16, y + 12, 12, v, C_CYAN, 206);
             if (m->total_kb > 0) {
                 unsigned long long w = used * 206ULL / m->total_kb;
-                gfx_rect(10, y + 24, (int)w, 2, C_GOLD);
+                gfx_rect(10, y + 24, (int)w, 2, C_BLUE);
             }
             y += 28;
         }
@@ -11342,11 +12126,11 @@ static void draw_sysinfo(void)
             const v1_sys_supply_t *sp = &sys_info.supplies[i];
             char st[48], ms[64];
             v1_sys_supply_lines(sp, st, sizeof st, ms, sizeof ms);
-            gfx_rect(10, y, 220, 56, C_WELL);
-            gfx_rect(10, y, 4, 56, C_CYAN);
+            gfx_rect(12, y, 216, 56, C_WELL);
+            gfx_rect(12, y, 4, 56, C_CYAN);
             text_mid_bold(&font_g9, 20, y + 2, 16, sp->name, C_FG, 130);
             text_mid_right(&font_g7, 224, y + 3, 12, sp->type[0] ? sp->type : "?", C_MUTED);
-            text_mid(&font_g7, 20, y + 20, 14, st, C_GOLD, 204);
+            text_mid(&font_g7, 20, y + 20, 14, st, C_MUTED, 204);
             text_mid(&font_g7, 20, y + 36, 14, ms, C_CYAN, 204);
             y += 60;
         }
@@ -11360,30 +12144,27 @@ static void draw_sysinfo(void)
         }
         for (int i = sys_top; i < sys_info.n_procs && i < sys_top + SYS_LIST_ROWS; i++) {
             const v1_sys_proc_t *pr = &sys_info.procs[i];
-            gfx_rect(10, y, 220, 26, C_WELL);
+            gfx_rect(12, y, 216, 26, C_WELL);
             text_mid_bold(&font_g9, 16, y + 1, 14, pr->name, C_FG, 150);
             v1_sys_format_kb(pr->rss_kb, a, sizeof a);
-            text_mid_right(&font_g7, 224, y + 1, 12, a, pr->rss_kb ? C_GOLD : C_DIM);
+            text_mid_right(&font_g7, 224, y + 1, 12, a, pr->rss_kb ? C_FG : C_DIM);
             snprintf(v, sizeof v, "PID %d · %c", pr->pid, pr->state ? pr->state : '?');
             text_mid(&font_g7, 16, y + 12, 12, v, C_MUTED, 206);
             y += 28;
         }
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
-             sys_view == 0 ? "PLAY: REFRESH · NEXT: TAB" : "VOL: SCROLL · PLAY: REFRESH",
-             C_MUTED, 180);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help(sys_view == 0 ? "PLAY: REFRESH · NEXT: TAB" : "VOL: SCROLL · PLAY: REFRESH");
 }
 
 static void draw_storage(void)
 {
     gfx_clear(C_BG);
     draw_header("STORAGE");
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    char cnt[24] = "";
+    if (stor_n)
+        snprintf(cnt, sizeof cnt, "%d / %d", stor_sel + 1, stor_n);
+    draw_info("FILES ON THE CARD", C_DIM, cnt, C_MUTED);
 
     int y = LIST_Y + 6;
     char a[24], b[24], v[64];
@@ -11399,6 +12180,7 @@ static void draw_storage(void)
     y += 40;
     text_mid(&font_g7, 12, y, 14, stor_path, C_DIM, 216);
     y += 18;
+    int y0 = y;
     if (stor_err) {
         text_mid_center(&font_g9, 10, 220, y + 20, 20, "Cannot read this folder", C_SOFT);
     } else if (stor_n == 0) {
@@ -11406,24 +12188,16 @@ static void draw_storage(void)
     }
     for (int i = stor_top; i < stor_n && i < stor_top + STOR_ROWS; i++) {
         const v1_sys_entry_t *e = &stor_ents[i];
-        int sel = (i == stor_sel);
-        gfx_rect(10, y, 220, 26, sel ? C_GOLD_WELL : C_WELL);
-        if (sel)
-            ui_outline(10, y, 220, 26, C_GOLD);
-        text_mid_bold(&font_g9, 16, y + 1, 14, e->name, sel ? C_GOLD : C_FG, 150);
-        if (e->is_dir) {
-            text_mid_right(&font_g7, 224, y + 1, 12, "FOLDER", C_CYAN);
-        } else {
+        if (e->is_dir)
+            snprintf(a, sizeof a, "Folder ›");
+        else
             v1_sys_format_kb(e->size_kb, a, sizeof a);
-            text_mid_right(&font_g7, 224, y + 1, 12, a, C_MUTED);
-        }
-        y += 28;
+        draw_row1(y, i == stor_sel, e->name, a, 1);
+        y += ROW1_H;
     }
+    draw_scroll(y0, STOR_ROWS * ROW1_H, stor_top, STOR_ROWS, stor_n);
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "VOL: MOVE · PLAY: OPEN", C_MUTED, 180);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help("VOL: MOVE · PLAY: OPEN");
 }
 
 static void draw_iso(void)
@@ -11441,9 +12215,9 @@ static void draw_iso(void)
 
     int y = LIST_Y + 6;
     /* Active LUN banner */
-    gfx_rect(10, y, 220, 44, mounted ? C_GOLD_WELL : C_WELL);
-    ui_outline(10, y, 220, 44, mounted ? C_GOLD : C_BORDER);
-    gfx_rect(10, y, 4, 44, mounted ? C_GOLD : C_BLUE);
+    gfx_rect(12, y, 216, 44, mounted ? C_GOLD_WELL : C_WELL);
+    ui_outline(12, y, 216, 44, mounted ? C_GOLD : C_BORDER);
+    gfx_rect(12, y, 4, 44, mounted ? C_GOLD : C_BLUE);
     if (mounted) {
         char msub[48];
         snprintf(msub, sizeof msub, "LUN.0 ACTIVE · %s · ro=1",
@@ -11457,45 +12231,28 @@ static void draw_iso(void)
     y += 52;
 
     if (iso_n == 0) {
-        gfx_rect(10, y + 10, 220, 68, C_WELL);
+        gfx_rect(12, y + 10, 216, 68, C_WELL);
         text_mid_center(&font_g9, 10, 220, y + 22, 20, "No .iso / .img found", C_SOFT);
         text_mid_center(&font_g7, 10, 220, y + 46, 16, "Copy images into /card/iso/", C_DIM);
     } else {
-        int vis = 4;
+        int vis = ISO_ROWS;
         for (int k = 0; k < vis && iso_top + k < iso_n; k++) {
             int i = iso_top + k;
             const v1_iso_entry_t *e = &iso_entries[i];
             int sel = (i == iso_idx);
             int is_live = (mounted && strcmp(e->name, usb_iso_name) == 0);
-            int ry = y + k * 42;
-            if (sel)
-                ui_focus_bar(8, ry, 224, 38);
-            else {
-                gfx_rect(10, ry, 220, 38, C_WELL);
-                gfx_rect(14, ry + 37, 212, 1, C_HAIR);
-            }
-            char sz[24];
+            char sz[24], sub[64];
             fmt_iso_size(e->size_bytes, sz, sizeof sz);
-            const char *badge = is_live ? "LIVE RO" : (e->is_iso ? "CDROM" : "IMG RO");
-            int bx = text_mid_right(&font_g7, sel ? 214 : 224, ry + 3, 17, badge,
-                                    is_live ? C_GOLD : (sel ? C_CYAN : C_DIM));
-            if (sel)
-                text_mid_bold(&font_g9, 16, ry + 3, 17, e->name, C_FG, bx - 22);
-            else
-                text_mid(&font_g9, 16, ry + 3, 17, e->name, C_SOFT, bx - 22);
-            char sub[48];
-            snprintf(sub, sizeof sub, "%s · lun.0/ro=1 · %s",
-                     sz, e->is_iso ? "cdrom=1" : "cdrom=0");
-            text_mid(&font_g7, 16, ry + 21, 14, sub, C_MUTED, 204);
+            snprintf(sub, sizeof sub, "%s · read-only · %s", sz, e->is_iso ? "CD-ROM" : "disk");
+            draw_row2(y + k * ROW_H, sel, e->name, sub, sel ? C_SOFT : C_DIM,
+                      is_live ? "LIVE RO" : (e->is_iso ? "CDROM" : "IMG RO"),
+                      is_live ? C_GOLD : sel ? C_CYAN : C_DIM);
         }
+        draw_scroll(y, vis * ROW_H, iso_top, vis, iso_n);
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
-             mounted ? "PLAY: EJECT RESCUE ISO" : "PLAY: MOUNT RO · VOL+: SCAN",
-             mounted ? C_GOLD : C_MUTED, 186);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help2(mounted
+                  ? "PLAY: EJECT RESCUE ISO" : "PLAY: MOUNT RO · VOL+: SCAN", mounted ? C_GOLD : C_MUTED, "BACK", C_FG);
 }
 
 static void draw_serial(void)
@@ -11535,16 +12292,13 @@ static void draw_serial(void)
             if (!ln) continue;
             uint32_t col = C_SOFT;
             if (strncmp(ln, "[TX]", 4) == 0) col = C_GOLD;
-            else if (strstr(ln, "WARN") || strstr(ln, "ERR")) col = 0xFF4D5Eu;
+            else if (strstr(ln, "WARN") || strstr(ln, "ERR")) col = C_WARN;
             else if (strstr(ln, "V1:") || strstr(ln, "eth0") || strstr(ln, "tty")) col = C_CYAN;
             text_mid(&font_g7, tx + 7, ty + 8 + row * 17, 16, ln, col, tw - 14);
         }
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "PLAY: BEACON · VOL+: BAUD", C_MUTED, 184);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help("PLAY: BEACON · VOL+: BAUD");
 }
 
 static void draw_btdac(void)
@@ -11556,7 +12310,7 @@ static void draw_btdac(void)
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int live = b->state == BTD_READY;
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "A2DP SINK · CS43131", live ? C_SOFT : C_MUTED, 150);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "A2DP SINK · CS43131", live ? C_SOFT : C_MUTED, 150);
     text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, btdac_state_text(b),
                    b->connected ? C_GOLD : C_MUTED);
 
@@ -11584,7 +12338,7 @@ static void draw_btdac(void)
             text_mid_center(&font_g7, x, w, y + 104, 14, pc, C_GOLD);
         }
     } else if (b->state == BTD_FAILED) {
-        text_mid_center(&font_g9, x, w, y + 24, 20, "Could not start", 0xFF4D5Eu);
+        text_mid_center(&font_g9, x, w, y + 24, 20, "Could not start", C_WARN);
         text_mid(&font_g7, x + 8, y + 56, 14, b->msg, C_SOFT, w - 16);
     } else if (b->state == BTD_OFF) {
         text_mid_center(&font_g9, x, w, y + 30, 20, "Phone → V1 DAC", C_FG);
@@ -11594,12 +12348,140 @@ static void draw_btdac(void)
         text_mid_center(&font_g9, x, w, y + 50, 20, btdac_state_text(b), C_SOFT);
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
-             b->state == BTD_OFF || b->state == BTD_FAILED ? "PLAY: START" : "PLAY: STOP",
-             C_MUTED, 184);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help(b->state == BTD_OFF || b->state == BTD_FAILED ? "PLAY: START" : "PLAY: STOP");
+}
+
+static void draw_battery(void)
+{
+    const battlog_t *b = &batt_log;
+    char v[48], t[24];
+    gfx_clear(C_BG);
+    draw_header("BATTERY");
+
+    /* How much, and how long that lasts */
+    if (batt_pct >= 0)
+        snprintf(v, sizeof v, "%d%%", batt_pct);
+    else
+        snprintf(v, sizeof v, "--");
+    gfx_text_scaled(&font_g11b, 12, 68, v, batt_pct <= 15 ? C_GOLD : C_FG, 2);
+    int left = battlog_left_min(b);
+    if (batt_charging) {
+        snprintf(v, sizeof v, batt_pct >= 100 ? "Full" : "Charging");
+    } else if (left >= 0) {
+        battlog_time(left >= 120 ? (left + 30) / 60 * 60 : left / 10 * 10, t, sizeof t);
+        snprintf(v, sizeof v, "About %s left", t);
+    } else {
+        snprintf(v, sizeof v, batt_pct < 0 ? "No reading" : "Learning your use");
+    }
+    text_mid_right(&font_g11, 228, 42, 18, v, left >= 0 ? C_CYAN : C_SOFT);
+    if (b->seen) {
+        battlog_time(b->use_s / 60, t, sizeof t);
+        snprintf(v, sizeof v, b->live ? "%s on battery" : "Last run %s", t);
+        text_mid_right(&font_g7, 228, 60, 14, v, C_MUTED);
+    }
+
+    /* The fall since the cable came out */
+    int gx = 12, gy = 80, gw = 216, gh = 62;
+    gfx_rect(gx, gy, gw, gh, C_WELL);
+    for (int q = 1; q < 4; q++)
+        gfx_rect(gx, gy + gh * q / 4, gw, 1, C_GRID);
+    ui_outline(gx, gy, gw, gh, C_BORDER);
+    if (b->n && b->use_s >= 60) {
+        int iw = gw - 4, ih = gh - 4, i = 0;
+        for (int x = 0; x < iw; x++) {
+            long at = (long)((long long)b->use_s * x / (iw - 1));
+            while (i + 1 < b->n && b->t[i + 1] <= at)
+                i++;
+            int h = ih * b->pct[i] / 100;
+            gfx_rect(gx + 2 + x, gy + 2 + ih - h, 1, h, C_BLUE_DARK);
+            gfx_rect(gx + 2 + x, gy + 2 + ih - h, 1, 2, b->live ? C_CYAN : C_MUTED);
+        }
+    } else {
+        text_mid_center(&font_g7, gx, gw, gy, gh, "Draws itself on battery", C_MUTED);
+    }
+
+    /* What was on meanwhile */
+    static const char *const what[] = {"PLAYING", "SCREEN", "WI-FI"};
+    const long sec[] = {b->play_s, b->screen_s, b->wifi_s};
+    for (int i = 0; i < 3; i++) {
+        int x = gx + i * 74;
+        text_mid(&font_g7, x, 147, 12, what[i], C_DIM, 68);
+        battlog_time(sec[i] / 60, t, sizeof t);
+        text_mid(&font_g7, x, 160, 12, b->seen ? t : "-", C_SOFT, 70);
+    }
+    gfx_rect(0, 177, SCREEN_W, 1, C_HAIR);
+
+    static const char *const rows[N_BAT_ROWS] = {"Unused Wi-Fi", "Auto power off"};
+    for (int i = 0; i < N_BAT_ROWS; i++) {
+        if (i == BAT_WIFI)
+            snprintf(v, sizeof v, opt_wifisave ? "Sleeps" : "Stays on");
+        else
+            snprintf(v, sizeof v, "%s", autooff_names[opt_autooff]);
+        draw_row1(180 + i * ROW1_H, i == bat_cursor, rows[i], v, 1);
+    }
+
+    draw_help("PLAY: CHANGE");
+}
+
+static void draw_bthp(void)
+{
+    int idx[BTHP_MAX], n = hp_rows(idx), total = n + 2, vis = 6;
+    if (hp_cursor >= total)
+        hp_cursor = total - 1;
+    if (hp_cursor < hp_top)
+        hp_top = hp_cursor;
+    if (hp_cursor >= hp_top + vis)
+        hp_top = hp_cursor - vis + 1;
+    if (hp_top > total - vis)
+        hp_top = total > vis ? total - vis : 0;
+
+    gfx_clear(C_BG);
+    draw_header("BT HEADPHONES");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, bthp_state_text(&hp),
+                            hp.state == HP_ON ? C_GOLD : C_MUTED);
+    char cnt[24];
+    snprintf(cnt, sizeof cnt, "%d FOUND", n);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, cnt, C_SOFT, rx - 20);
+
+    for (int k = 0; k < vis && hp_top + k < total; k++) {
+        int i = hp_top + k, sel = i == hp_cursor, y = LIST_Y + k * ROW1_H;
+        const bthp_dev_t *d = i < n ? &hp.dev[idx[i]] : NULL;
+        if (!d) {
+            const char *t = i > n ? "Turn Bluetooth off" : hp.searching ? "Searching…" : "Search";
+            draw_row1(y, sel, t, "", 1);
+            continue;
+        }
+        draw_row1(y, sel, d->name[0] ? d->name : d->mac,
+                  strcmp(d->mac, hp.mac) == 0 ? bthp_state_text(&hp) : d->paired ? "Paired" : "New", 1);
+    }
+    draw_scroll(LIST_Y, vis * ROW1_H, hp_top, vis, total);
+
+    int x = 12, w = 216, y = 228;
+    gfx_rect(x, y, w, 60, C_WELL);
+    ui_outline(x, y, w, 60, hp.state == HP_ON ? C_GOLD : C_BORDER);
+    if (hp.state == HP_ON) {
+        char line[48];
+        snprintf(line, sizeof line, "%s%s%u.%u kHz · %u bit", hp.codec, hp.codec[0] ? " · " : "",
+                 hp.rate / 1000, hp.rate % 1000 / 100, hp.bits);
+        text_mid_center(&font_g9, x + 8, w - 16, y + 8, 20, hp_name(hp.mac), C_FG);
+        text_mid_center(&font_g7, x, w, y + 34, 14, line, C_CYAN);
+    } else if (hp.msg[0]) {
+        text_mid_center(&font_g9, x, w, y + 8, 20, hp.msg, C_GOLD);
+        text_mid_center(&font_g7, x, w, y + 34, 14,
+                        hp.state == HP_OFF ? "Search tries again" : "Turn them on, then PLAY", C_SOFT);
+    } else {
+        text_mid_center(&font_g9, x, w, y + 8, 20, n ? "Pick your headphones" : "New headphones?", C_FG);
+        text_mid_center(&font_g7, x, w, y + 34, 14,
+                        n ? "The music stops if they go" : "Put them in pairing mode", C_SOFT);
+    }
+
+    const char *hint = "PLAY: SELECT";
+    if (hp_cursor < n)
+        hint = strcmp(hp.dev[idx[hp_cursor]].mac, hp.mac) == 0 ? "PLAY: DISCONNECT · HOLD: FORGET"
+             : hp.dev[idx[hp_cursor]].paired ? "PLAY: CONNECT · HOLD: FORGET" : "PLAY: PAIR";
+    draw_help(hint);
 }
 
 static void draw_duck(void)
@@ -11617,8 +12499,8 @@ static void draw_duck(void)
     {
         char fc[20];
         snprintf(fc, sizeof fc, "%d/%d", duck_n ? (duck_idx + 1) : 0, duck_n);
-        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, fc, C_GOLD);
-        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+        int rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, fc, C_MUTED);
+        text_mid(&font_g7, 12, HDR_H, BAR_H - 1,
                  duck_n > 0 ? duck_labels[duck_idx] : "NO SCRIPTS", C_CYAN, rx - 18);
     }
 
@@ -11639,7 +12521,7 @@ static void draw_duck(void)
         } else {
             char le[48];
             snprintf(le, sizeof le, "Line %d: %s", duck_sum.status.line, duck_sum.status.msg);
-            text_mid_center(&font_g9, x, w, y + 16, 20, "Script error", 0xFF4D5Eu);
+            text_mid_center(&font_g9, x, w, y + 16, 20, "Script error", C_WARN);
             text_mid(&font_g7, x + 8, y + 44, 14, le, C_SOFT, w - 16);
         }
         if (running_now) {
@@ -11647,32 +12529,29 @@ static void draw_duck(void)
         } else if (rc == 0) {
             text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: done", C_SOFT);
         } else if (rc == -1) {
-            text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: error", 0xFF4D5Eu);
+            text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: error", C_WARN);
         } else if (rc > 0) {
             text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: stopped", C_SOFT);
         }
-        text_mid_center(&font_g7, x, w, y + 128, 14, "Only types into the", C_MUTED);
-        text_mid_center(&font_g7, x, w, y + 142, 14, "window already focused", C_MUTED);
+        text_mid_center(&font_g7, x, w, y + 122, 14, "Only types into the", C_MUTED);
+        text_mid_center(&font_g7, x, w, y + 134, 14, "window already focused", C_MUTED);
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
-             running_now ? "PLAY: STOP" : "PREV/NEXT: PICK · PLAY: RUN", C_MUTED, 184);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, running_now ? "BACK: STOP" : "BACK", C_CYAN);
+    draw_help2(running_now
+                  ? "PLAY: STOP" : "PREV/NEXT: PICK · PLAY: RUN", C_MUTED, running_now ? "BACK: STOP" : "BACK", C_FG);
 }
 
 static void draw_smart(void)
 {
     gfx_clear(C_BG);
-    draw_header(smart_pl_name(smart_kind));
-    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
-    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-
-    char cnt[32];
-    snprintf(cnt, sizeof cnt, "%d track%s", smart_n, smart_n == 1 ? "" : "s");
-    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "AUTO INDEX · NO .M3U", C_CYAN, 156);
-    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, cnt, C_GOLD);
+    draw_header(smart_kind == SMART_RECENT_ADDED ? "RECENTLY ADDED"
+                : smart_kind == SMART_UNPLAYED   ? "UNPLAYED"
+                                                 : "TOP 25");
+    char inf[32], cnt[32] = "";
+    snprintf(inf, sizeof inf, "%d TRACK%s", smart_n, smart_n == 1 ? "" : "S");
+    if (smart_n)
+        snprintf(cnt, sizeof cnt, "%d / %d", smart_cursor + 1, smart_n);
+    draw_info(inf, C_DIM, cnt, C_MUTED);
 
     const idx_t *idx = index_get();
     if (smart_n == 0 || !idx) {
@@ -11687,11 +12566,7 @@ static void draw_smart(void)
             if (tid < 0 || tid >= idx->n) continue;
             const idx_track_t *t = &idx->t[tid];
             int sel = (i == smart_cursor);
-            int y = LIST_Y + 4 + k * 44;
-            if (sel)
-                ui_focus_bar(8, y + 2, 224, 40);
-            else
-                gfx_rect(14, y + 43, 212, 1, C_HAIR);
+            int y = LIST_Y + k * ROW_H;
 
             int pc = t->path ? ui_plays_of(t->path) : 0;
             char badge[20];
@@ -11702,20 +12577,13 @@ static void draw_smart(void)
             else
                 snprintf(badge, sizeof badge, "#%d", i + 1);
 
-            int bx = text_mid_right(&font_g7, sel ? 216 : 224, y + 5, 16, badge,
-                                    sel ? C_GOLD : C_CYAN);
-            if (sel)
-                text_mid_bold(&font_g11, 16, y + 5, 16, t->title ? t->title : "Track", C_FG, bx - 22);
-            else
-                text_mid(&font_g11, 16, y + 5, 16, t->title ? t->title : "Track", C_SOFT, bx - 22);
-            text_mid(&font_g7, 16, y + 24, 14, t->artist ? t->artist : "", C_MUTED, 198);
+            draw_row2(y, sel, t->title ? t->title : "Track", t->artist ? t->artist : "",
+                      sel ? C_SOFT : C_DIM, badge, sel ? C_CYAN : C_DIM);
         }
+        draw_scroll(LIST_Y, vis * ROW_H, smart_top, vis, smart_n);
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "PLAY: START · VOL+: SWITCH", C_MUTED, 184);
-    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+    draw_help("PLAY: START · VOL+: SWITCH");
 }
 
 static void draw_usb(void)
@@ -11755,6 +12623,7 @@ static void draw_usb(void)
         snprintf(line, sizeof line, "CARD WRITES  %s", io);
         text_mid_center(&font_g9, 0, SCREEN_W, y + 116, 16, line, io_kbs ? C_CYAN : C_MUTED);
     }
+    draw_help("");
 }
 
 /* The plug screen: what is on the other end of the cable, ADB, the card,
@@ -11766,7 +12635,7 @@ static void draw_plug(void)
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int pc = io_s.host == UP_HOST_CONFIGURED || io_s.adb_shells > 0;
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, usbplug_host_text(&io_s), pc ? C_CYAN : C_MUTED, 212);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, usbplug_host_text(&io_s), pc ? C_CYAN : C_MUTED, 212);
 
     int tx = 12, ty = LIST_Y + 6, tw = 216, th = 92;
     gfx_rect(tx, ty, tw, th, C_WELL);
@@ -11805,27 +12674,220 @@ static void draw_plug(void)
     vals[PLUG_HOME][0] = '\0';
     int ry0 = ty + th + 6;
     for (int i = 0; i < N_PLUG_ROWS; i++) {
-        int ry = ry0 + i * 32;
-        int sel = i == plug_cursor;
-        if (sel)
-            ui_focus_bar(8, ry + 1, 224, 30);
-        else
-            gfx_rect(14, ry + 31, 212, 1, C_HAIR);
-        uint32_t vc = (i == PLUG_STORAGE && plug_confirm) ? C_GOLD : sel ? C_GOLD : C_MUTED;
-        int vx = vals[i][0] ? text_mid_right(&font_g9, sel ? 214 : 224, ry + 1, 30, vals[i], vc)
-                            : 224;
-        if (sel)
-            text_mid_bold(&font_g11, 18, ry + 1, 30, plug_labels[i], C_FG, vx - 26);
-        else
-            text_mid(&font_g11, 18, ry + 1, 30, plug_labels[i], C_SOFT, vx - 26);
+        draw_row1(ry0 + i * ROW1_H, i == plug_cursor, plug_labels[i], vals[i], 1);
     }
 
-    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
-    text_mid(&font_g7, 14, SCREEN_H - 26, 26,
-             plug_confirm ? "PLAY AGAIN: STOP + EXPORT" : "MUSIC KEEPS PLAYING",
-             plug_confirm ? C_GOLD : C_MUTED, 174);
-    text_mid_right(&font_g7, 226, SCREEN_H - 26, 26, "BACK", C_GOLD);
+    draw_help2(plug_confirm
+                  ? "PLAY AGAIN: STOP + EXPORT" : "MUSIC KEEPS PLAYING", plug_confirm ? C_GOLD : C_MUTED, "BACK", C_FG);
+}
+
+static void draw_usb_inspect(void)
+{
+    static const char *const tab_names[N_USBI_TABS] = {"ID", "CAPS", "IFACE", "NOTES"};
+    static const char *const diag_tabs[N_USBI_TABS] = {"HOST", "SUM", "DATA", "NOTES"};
+    static const char *const gadget_tabs[N_USBI_TABS] = {"LINK", "SUM", "UDC", "NOTES"};
+    const usbi_profile_t *p = &usbi_mon.profile;
+    const int is_diag = p->is_host_diag;
+    const int is_gadget = p->is_gadget;
+    const int is_text_iface = is_diag || is_gadget;
+    const int has_diag_rows = is_diag && p->n_diag_rows > 0;
+    gfx_clear(C_BG);
+    draw_header(is_diag ? "LAPTOP DIAG" : (is_gadget ? "USB GADGET" : "USB INSPECTOR"));
+
+    /* Subtitle bar with VID:PID, speed, USB version (or ADB/gadget summary) */
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    char sub[64];
+    if (is_diag) {
+        const char *lvl = "LEGACY";
+        if (strcmp(p->diag_level, "passive") == 0)
+            lvl = "PASS";
+        else if (strcmp(p->diag_level, "standard") == 0)
+            lvl = "STD";
+        else if (strcmp(p->diag_level, "deep") == 0)
+            lvl = "DEEP";
+        snprintf(sub, sizeof sub, "ADB · %s%s · %s",
+                 lvl,
+                 p->diag_redacted ? " · RED" : "",
+                 p->serial[0] ? p->serial : "?");
+    } else if (is_gadget) {
+        snprintf(sub, sizeof sub, "GADGET · %s · %s",
+                 p->product[0] ? p->product : "?",
+                 p->speed[0] ? p->speed : "?");
+    } else {
+        snprintf(sub, sizeof sub, "%04X:%04X · %s%s · USB %s",
+                 (unsigned)p->vid, (unsigned)p->pid,
+                 p->speed[0] ? p->speed : "?",
+                 p->speed[0] ? "M" : "",
+                 p->usb_version[0] ? p->usb_version : "?");
+    }
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, sub, C_CYAN, 212);
+
+    /* Tab strip */
+    int tab_y = LIST_Y + 4, tab_w = 52, tab_h = 22;
+    for (int i = 0; i < N_USBI_TABS; i++) {
+        int tx = 12 + i * 55 - i / 3;
+        int sel = (i == usbi_tab);
+        gfx_rect(tx, tab_y, tab_w, tab_h, sel ? C_BLUE : C_WELL);
+        ui_outline(tx, tab_y, tab_w, tab_h, sel ? C_CYAN : C_BORDER);
+        text_mid_center(&font_g7, tx, tab_w, tab_y, tab_h,
+                        is_diag ? diag_tabs[i] : (is_gadget ? gadget_tabs[i] : tab_names[i]),
+                        sel ? C_ON_BLUE : C_MUTED);
+    }
+
+    int cx = 12, cy = tab_y + tab_h + 6, cw = 216, ch = 198;
+    int warn_cnt = 0;
+    for (int i = 0; i < p->n_notes; i++) {
+        if (p->notes[i].severity == USBI_NOTE_WARN)
+            warn_cnt++;
+    }
+    gfx_rect(cx, cy, cw, ch, C_WELL);
+    ui_outline(cx, cy, cw, ch, warn_cnt ? C_GOLD : C_BORDER);
+    gfx_rect(cx, cy, 4, ch, warn_cnt ? C_GOLD : C_CYAN);
+
+    if (usbi_tab == USBI_TAB_ID) {
+        static const char *const k_usb[6] = {"MFG", "PROD", "SER", "CLASS", "CFG", "POWER"};
+        static const char *const k_diag[6] = {"HOST", "OS", "ARCH", "CPU", "BATT", "KERN"};
+        static const char *const k_gadget[6] = {"UDC", "STATE", "FUNC", "SPEED", "BATT", "MAX"};
+        const char *const *k = is_diag ? k_diag : (is_gadget ? k_gadget : k_usb);
+        char v[6][48];
+        if (is_text_iface) {
+            snprintf(v[0], sizeof v[0], "%s", p->manufacturer[0] ? p->manufacturer : "?");
+            snprintf(v[1], sizeof v[1], "%s", p->product[0] ? p->product : "?");
+            snprintf(v[2], sizeof v[2], "%s", p->serial[0] ? p->serial : "?");
+            snprintf(v[3], sizeof v[3], "%s", p->speed[0] ? p->speed : "?");
+            snprintf(v[4], sizeof v[4], "%s", p->max_power[0] ? p->max_power : "?");
+            snprintf(v[5], sizeof v[5], "%s", p->usb_version[0] ? p->usb_version : "?");
+        } else {
+            snprintf(v[0], sizeof v[0], "%s", p->manufacturer[0] ? p->manufacturer : "(missing)");
+            snprintf(v[1], sizeof v[1], "%s", p->product[0] ? p->product : "(missing)");
+            snprintf(v[2], sizeof v[2], "%s", p->serial[0] ? p->serial : "(none)");
+            snprintf(v[3], sizeof v[3], "%02X/%02X/%02X %s",
+                     p->dev_class, p->dev_subclass, p->dev_protocol,
+                     usbi_class_short(p->dev_class));
+            snprintf(v[4], sizeof v[4], "%u cfg · %d/%u ifc",
+                     (unsigned)p->num_configs, p->n_ifaces, (unsigned)p->declared_ifaces);
+            snprintf(v[5], sizeof v[5], "%s · rev %04X",
+                     p->max_power[0] ? p->max_power : "?", (unsigned)p->bcd_device);
+        }
+        for (int i = 0; i < 6; i++) {
+            int y = cy + 10 + i * 30;
+            text_mid(&font_g7, cx + 10, y, 24, k[i], C_DIM, 44);
+            text_mid(&font_g9, cx + 56, y, 24, v[i], C_SOFT, cw - 64);
+            if (i < 5)
+                gfx_rect(cx + 10, y + 27, cw - 20, 1, C_HAIR);
+        }
+    } else if (usbi_tab == USBI_TAB_CAPS) {
+        text_mid(&font_g7, cx + 10, cy + 10, 18, "CAPABILITIES", C_DIM, cw - 20);
+        text_mid_bold(&font_g11, cx + 10, cy + 30, 26,
+                      p->caps_text[0] ? p->caps_text : "Unknown", C_CYAN, cw - 20);
+        gfx_rect(cx + 10, cy + 62, cw - 20, 1, C_HAIR);
+
+        char line[64];
+        if (has_diag_rows) {
+            snprintf(line, sizeof line, "Level: %s%s",
+                     p->diag_level[0] ? p->diag_level : "legacy",
+                     p->diag_redacted ? " (redacted)" : "");
+            text_mid(&font_g9, cx + 10, cy + 70, 22, line, C_SOFT, cw - 20);
+            snprintf(line, sizeof line, "%d rows · %s",
+                     p->n_diag_rows,
+                     p->diag_cats[0] ? p->diag_cats : "all");
+            text_mid(&font_g9, cx + 10, cy + 96, 22, line, C_SOFT, cw - 20);
+        } else {
+            snprintf(line, sizeof line, "Bus %03d Dev %03d (%s)", p->busnum, p->devnum, p->sys_id);
+            text_mid(&font_g9, cx + 10, cy + 70, 22, line, C_SOFT, cw - 20);
+
+            snprintf(line, sizeof line, "%d interface%s · %u config%s",
+                     p->n_ifaces, p->n_ifaces == 1 ? "" : "s",
+                     (unsigned)p->num_configs, p->num_configs == 1 ? "" : "s");
+            text_mid(&font_g9, cx + 10, cy + 96, 22, line, C_SOFT, cw - 20);
+        }
+
+        gfx_rect(cx + 10, cy + 126, cw - 20, 1, C_HAIR);
+        text_mid(&font_g7, cx + 10, cy + 134, 18, "OBSERVATIONS", C_DIM, cw - 20);
+        if (p->n_notes == 0) {
+            text_mid(&font_g9, cx + 10, cy + 156, 24, "No unusual observations", C_CYAN, cw - 20);
+        } else {
+            snprintf(line, sizeof line, "%d noted (%d to review)", p->n_notes, warn_cnt);
+            text_mid(&font_g9, cx + 10, cy + 156, 24, line, warn_cnt ? C_GOLD : C_SOFT, cw - 20);
+        }
+    } else if (usbi_tab == USBI_TAB_IFACE) {
+        if (has_diag_rows) {
+            for (int row = 0; row < 4 && usbi_scroll + row < p->n_diag_rows; row++) {
+                const usbi_diag_row_t *dr = &p->diag_rows[usbi_scroll + row];
+                int y = cy + 8 + row * 47;
+                char hdr[40];
+                snprintf(hdr, sizeof hdr, "%s · %s", dr->cat, dr->label);
+                uint32_t hc = C_CYAN;
+                if (strcmp(dr->cat, "SEC") == 0 || strcmp(dr->cat, "PWR") == 0)
+                    hc = C_GOLD;
+                else if (strcmp(dr->cat, "PROC") == 0)
+                    hc = C_MUTED;
+                text_mid(&font_g7, cx + 10, y, 18, hdr, hc, cw - 20);
+                text_mid(&font_g9, cx + 10, y + 19, 22, dr->value, C_FG, cw - 20);
+                if (row < 3)
+                    gfx_rect(cx + 10, y + 43, cw - 20, 1, C_HAIR);
+            }
+        } else if (p->n_ifaces == 0) {
+            text_mid(&font_g9, cx + 12, cy + 20, 24, "No interfaces readable", C_MUTED, cw - 24);
+        } else {
+            for (int row = 0; row < 4 && usbi_scroll + row < p->n_ifaces; row++) {
+                const usbi_iface_t *ifc = &p->ifaces[usbi_scroll + row];
+                int y = cy + 8 + row * 47;
+                if (is_text_iface) {
+                    text_mid(&font_g9, cx + 10, y + 10, 24, ifc->name, C_FG, cw - 20);
+                } else {
+                    char l1[64], l2[64];
+                    snprintf(l1, sizeof l1, "#%u.%u %s (%02X/%02X/%02X)",
+                             (unsigned)ifc->number, (unsigned)ifc->alt_setting,
+                             usbi_class_short(ifc->iface_class),
+                             ifc->iface_class, ifc->subclass, ifc->protocol);
+                    if (ifc->n_eps > 0) {
+                        const usbi_endpoint_t *ep = &ifc->eps[0];
+                        snprintf(l2, sizeof l2, "%d EP · 0x%02X %s %s %uB",
+                                 ifc->n_eps, ep->address,
+                                 ep->is_in ? "IN" : "OUT",
+                                 usbi_transfer_name(ep->transfer_type),
+                                 (unsigned)ep->max_packet_size);
+                    } else {
+                        snprintf(l2, sizeof l2, "%d EP (%u decl)",
+                                 ifc->n_eps, (unsigned)ifc->declared_eps);
+                    }
+                    text_mid(&font_g9, cx + 10, y, 20, l1, C_FG, cw - 20);
+                    text_mid(&font_g7, cx + 10, y + 20, 18, l2, C_MUTED, cw - 20);
+                }
+                if (row < 3)
+                    gfx_rect(cx + 10, y + 43, cw - 20, 1, C_HAIR);
+            }
+        }
+    } else {
+        if (p->n_notes == 0) {
+            text_mid(&font_g9, cx + 12, cy + 20, 24, "No unusual observations", C_CYAN, cw - 24);
+        } else {
+            for (int row = 0; row < 4 && usbi_scroll + row < p->n_notes; row++) {
+                const usbi_note_t *n = &p->notes[usbi_scroll + row];
+                int y = cy + 8 + row * 47;
+                char hdr[36];
+                snprintf(hdr, sizeof hdr, "%s · %s",
+                         n->severity == USBI_NOTE_WARN ? "WARN" : "INFO", n->code);
+                text_mid(&font_g7, cx + 10, y, 18, hdr,
+                         n->severity == USBI_NOTE_WARN ? C_GOLD : C_CYAN, cw - 20);
+                text_mid(&font_g7, cx + 10, y + 18, 22, n->text, C_SOFT, cw - 20);
+                if (row < 3)
+                    gfx_rect(cx + 10, y + 43, cw - 20, 1, C_HAIR);
+            }
+        }
+    }
+
+    if (usbi_tab == USBI_TAB_IFACE && has_diag_rows && p->n_diag_rows > 4) {
+        char nav[32];
+        int last = usbi_scroll + 4;
+        if (last > p->n_diag_rows) last = p->n_diag_rows;
+        snprintf(nav, sizeof nav, "%d-%d/%d NEXT:PG", usbi_scroll + 1, last, p->n_diag_rows);
+        draw_help2(nav, C_MUTED, "BACK: CLOSE", C_CYAN);
+    } else {
+        draw_help2("PREV / NEXT: TAB", C_MUTED, "BACK: CLOSE", C_CYAN);
+    }
 }
 
 static void draw_poweroff(void)
@@ -11843,7 +12905,9 @@ void ui_draw(void)
         return;
     marq_moving = 0;
     marq_wake = 0;
-    if (plug_on)
+    if (usbi_on)
+        draw_usb_inspect();
+    else if (plug_on)
         draw_plug();
     else switch (mode) {
     case MODE_HOME: draw_home(); break;
@@ -11873,9 +12937,12 @@ void ui_draw(void)
     case MODE_NETDIAG: draw_netdiag(); break;
     case MODE_SYSINFO: draw_sysinfo(); break;
     case MODE_STORAGE: draw_storage(); break;
+    case MODE_BLE: bleui_draw(); break;
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
     case MODE_BTDAC: draw_btdac(); break;
+    case MODE_BTHP: draw_bthp(); break;
+    case MODE_BATTERY: draw_battery(); break;
     case MODE_DUCKY: draw_duck(); break;
     case MODE_SMART: draw_smart(); break;
     default: draw_settings(); break;
@@ -11883,6 +12950,8 @@ void ui_draw(void)
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
     if (letter && !menu_on && !plug_on)
         draw_jump(letter);
+    if (quick_on && mode == MODE_NOW && !plug_on && !usbi_on)
+        draw_quick();
     if (menu_on)
         draw_menu();
     if (toast[0])

@@ -1,5 +1,7 @@
 #include "eq.h"
 
+#include "pcm.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -433,7 +435,7 @@ static void biquad(int32_t *x, unsigned n, const int32_t *c, int32_t *s)
 
 #define EQ_BLOCK 256   /* frames per pass: 2 KB of stack */
 
-void eq_process(eq_t *e, int16_t *buf, unsigned frames)
+void eq_process(eq_t *e, int32_t *buf, unsigned frames)
 {
     if (!e->active)
         return;
@@ -442,8 +444,8 @@ void eq_process(eq_t *e, int16_t *buf, unsigned frames)
     while (frames) {
         unsigned n = frames < EQ_BLOCK ? frames : EQ_BLOCK;
         for (unsigned i = 0; i < n; i++) {
-            w[0][i] = (int32_t)(buf[i * 2] * pre >> 8);       /* S16 << 8, x preamp */
-            w[1][i] = (int32_t)(buf[i * 2 + 1] * pre >> 8);
+            w[0][i] = (int32_t)((buf[i * 2] >> 8) * pre >> 16);   /* 24-bit, x preamp */
+            w[1][i] = (int32_t)((buf[i * 2 + 1] >> 8) * pre >> 16);
         }
         for (int b = 0; b < e->nact; b++) {
             biquad(w[0], n, e->c[b], e->s[b][0]);
@@ -451,8 +453,7 @@ void eq_process(eq_t *e, int16_t *buf, unsigned frames)
         }
         for (unsigned i = 0; i < n; i++) {
             for (int ch = 0; ch < 2; ch++) {
-                int32_t v = (w[ch][i] + 128) >> 8;
-                buf[i * 2 + ch] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+                buf[i * 2 + ch] = pcm_clip32((int64_t)w[ch][i] * 256);
             }
         }
         buf += n * 2;

@@ -1,8 +1,8 @@
 /* Parametric EQ: up to EQ_BANDS biquads (peak, low shelf, high shelf) and a
- * preamp, on interleaved stereo S16 at the track's own rate.
+ * preamp, on interleaved stereo 32-bit samples (pcm.h) at the track's own rate.
  *
  * Fixed point, so the cost does not depend on an FPU. Samples are carried
- * at 24 bits (S16 << 8) between the bands. Each band scales its input by b0
+ * at 24 bits (8 bits of headroom) between the bands. Each band scales its input by b0
  * (Q28), then runs Direct Form I with the numerator divided by b0, so all
  * four other coefficients are under 2 and kept Q30. The rounding error of
  * each output is fed back, shaped by (1 - z^-1)^2 (second-order error
@@ -114,7 +114,7 @@ void eq_setup(eq_t *e, const eq_params_t *p, unsigned rate);
 void eq_reset(eq_t *e);
 int eq_active(const eq_t *e);
 /* In place, interleaved stereo. Does nothing when bypassed. */
-void eq_process(eq_t *e, int16_t *buf, unsigned frames);
+void eq_process(eq_t *e, int32_t *buf, unsigned frames);
 
 /* The series eq_design uses, exposed for the tests. */
 double eq_exp(double x);

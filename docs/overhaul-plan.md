@@ -3,7 +3,7 @@
 ## Rule (owner 2026-12-11)
 - **Build upon existing systems first — no bloated or speculative features.**
 - Every change must extend existing player primitives (`ui.c` list/header/mini/toast, `wifi_ui.c` tick/action pattern, `v1-usbdisk` configfs gadget hook, `audio_open`/`audio_write`) inside hard V1 constraints.
-- Hard constraints: Ingenic X1600E (MIPS32r2 soft-float), 240×320 RGB565, 64 MB RAM (~27 MB free, ~2.4 MB RSS baseline), glibc 2.22 (no `powf`), 5 physical keys only, single-thread tick loop, ≤17% scrolling CPU, read-only CS43131 I2C while kernel codec is active.
+- Hard constraints: Ingenic X1600E (MIPS32r2, hard-float), 240×320 RGB565, 64 MB RAM (~27 MB free, ~2.4 MB RSS baseline), glibc 2.22 (no `powf`), 5 physical keys only, single-thread tick loop, ≤17% scrolling CPU, read-only CS43131 I2C while kernel codec is active.
 
 ## Context
 - Owner asked for an overhaul (2026-12-11); small features were rejected.

@@ -1,12 +1,6 @@
-/* Shared Reload x Revival balanced palette, optical font-centering helpers,
- * and pure-integer RGB565 graphic primitives for the 240x320 TempoTec V1
- * physical button-only interface.
- *
- * Marries the iconic Persona 3 Reload electric royal blue + single ice-cyan
- * slash and live audio instrumentation with true jet-black negative space,
- * surgical Persona 4 gold jewel accents, and zero corny sci-fi clutter.
- * Every primitive uses pure integer scanline spans (gfx_rect) with zero
- * floating-point arithmetic for feather-light performance on Ingenic X1600E. */
+/* The colours of the four styles, helpers that centre text on its cap height,
+ * and the shapes every screen shares, for the 240x320 screen of the V1.
+ * Everything is drawn with plain rectangles (gfx_rect) and integers. */
 #ifndef PLAYER_UI_THEME_H
 #define PLAYER_UI_THEME_H
 
@@ -15,50 +9,79 @@
 #include "font_data.h"
 #include "gfx.h"
 
-/* Runtime OLED hardware colorway:
- *   0 = Ice Blue     (classic P3 cobalt + ice cyan + P4 gold active rail)
- *   1 = Amber Pager  (2000s pocket pager warm amber + gold OLED)
- *   2 = Monochrome   (pure stark white + graphite Walkman OLED)
- * Defined in ui.c (weak fallback 0 when standalone tests include ui_theme.h). */
+/* The style, Settings > This V1 > Style:
+ *   0 = Paper        ink on warm paper, one red (the default)
+ *   1 = Ice Blue     cobalt, ice cyan and gold on black
+ *   2 = Amber Pager  amber on black
+ *   3 = Monochrome   white and graphite on black
+ * All four draw the same shapes; only these colours differ. Defined in gfx.c. */
 extern int ui_theme_accent;
 
 enum {
-    UI_ACCENT_BLUE = 0,
-    UI_ACCENT_AMBER = 1,
-    UI_ACCENT_MONO = 2,
-    UI_ACCENT_COUNT = 3
+    UI_ACCENT_PAPER = 0,
+    UI_ACCENT_BLUE = 1,
+    UI_ACCENT_AMBER = 2,
+    UI_ACCENT_MONO = 3,
+    UI_ACCENT_COUNT = 4
 };
 
-static inline uint32_t ui_col_pick(uint32_t blue_c, uint32_t amber_c, uint32_t mono_c)
+static inline uint32_t ui_col_pick(uint32_t paper, uint32_t blue, uint32_t amber, uint32_t mono)
 {
-    if (ui_theme_accent == UI_ACCENT_AMBER)
-        return amber_c;
-    if (ui_theme_accent == UI_ACCENT_MONO)
-        return mono_c;
-    return blue_c;
+    switch (ui_theme_accent) {
+    case UI_ACCENT_BLUE: return blue;
+    case UI_ACCENT_AMBER: return amber;
+    case UI_ACCENT_MONO: return mono;
+    default: return paper;
+    }
 }
 
-/* Balanced 4-role dark audiophile palette (RGB565-safe) on true jet black */
-#define C_BG        RGB(0x00, 0x00, 0x00) /* True jet-black overall canvas */
-#define C_WELL      ui_col_pick(RGB(0x05, 0x09, 0x12), RGB(0x0D, 0x08, 0x03), RGB(0x0A, 0x0A, 0x0A))
-#define C_CARD      ui_col_pick(RGB(0x06, 0x0B, 0x15), RGB(0x11, 0x0B, 0x04), RGB(0x0D, 0x0D, 0x0D))
-#define C_SURF      ui_col_pick(RGB(0x0B, 0x11, 0x1E), RGB(0x18, 0x10, 0x05), RGB(0x14, 0x14, 0x14))
-#define C_SURFHI    ui_col_pick(RGB(0x0F, 0x20, 0x44), RGB(0x2B, 0x1A, 0x04), RGB(0x22, 0x22, 0x22))
-#define C_HAIR      ui_col_pick(RGB(0x1A, 0x26, 0x3D), RGB(0x33, 0x23, 0x0C), RGB(0x26, 0x26, 0x26))
-#define C_GRID      ui_col_pick(RGB(0x10, 0x1A, 0x2C), RGB(0x22, 0x16, 0x07), RGB(0x1A, 0x1A, 0x1A))
-#define C_BORDER    ui_col_pick(RGB(0x23, 0x38, 0x62), RGB(0x4D, 0x32, 0x0E), RGB(0x3D, 0x3D, 0x3D))
-#define C_TRACK     ui_col_pick(RGB(0x1A, 0x27, 0x40), RGB(0x2E, 0x1F, 0x0B), RGB(0x26, 0x26, 0x26))
-#define C_BLUE      ui_col_pick(RGB(0x16, 0x52, 0xFF), RGB(0xD9, 0x77, 0x06), RGB(0xB8, 0xBE, 0xC8))
-#define C_BLUE_DARK ui_col_pick(RGB(0x0C, 0x1C, 0x42), RGB(0x3A, 0x22, 0x06), RGB(0x2E, 0x30, 0x36))
-#define C_CYAN      ui_col_pick(RGB(0x38, 0xBD, 0xF8), RGB(0xFB, 0xBF, 0x24), RGB(0xE2, 0xE8, 0xF0))
-#define C_GOLD      ui_col_pick(RGB(0xFF, 0xD4, 0x00), RGB(0xFF, 0xB8, 0x00), RGB(0xFF, 0xFF, 0xFF))
-#define C_GOLD_GLOW ui_col_pick(RGB(0x94, 0x79, 0x00), RGB(0x9A, 0x5B, 0x00), RGB(0x88, 0x8E, 0x99))
-#define C_GOLD_WELL ui_col_pick(RGB(0x1E, 0x18, 0x03), RGB(0x26, 0x15, 0x02), RGB(0x1C, 0x1C, 0x1C))
-#define C_FG        RGB(0xFF, 0xFF, 0xFF) /* Stark pure-white primary ink */
-#define C_SOFT      ui_col_pick(RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
-#define C_MUTED     ui_col_pick(RGB(0x9C, 0xAF, 0xCC), RGB(0xC7, 0xA6, 0x76), RGB(0xA3, 0xA3, 0xA3))
-#define C_DIM       ui_col_pick(RGB(0x64, 0x77, 0x96), RGB(0x8A, 0x6C, 0x43), RGB(0x6E, 0x6E, 0x6E))
-#define C_INK_DARK  RGB(0x00, 0x00, 0x00) /* Jet-black ink on bright accents */
+/* Colours by their job. The paper ones are exact RGB565 values, so the panel
+ * shows them flat, without the dither. Text on a filled block takes the colour
+ * named for that block: C_FG text on one would vanish in some style. */
+/* the ground */
+#define C_BG        ui_col_pick(RGB(240, 240, 232), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00))
+/* a sunken box */
+#define C_WELL      ui_col_pick(RGB(232, 228, 216), RGB(0x05, 0x09, 0x12), RGB(0x0D, 0x08, 0x03), RGB(0x0A, 0x0A, 0x0A))
+#define C_CARD      ui_col_pick(RGB(240, 240, 232), RGB(0x06, 0x0B, 0x15), RGB(0x11, 0x0B, 0x04), RGB(0x0D, 0x0D, 0x0D))
+/* a sheet over the screen */
+#define C_SURF      ui_col_pick(RGB(240, 240, 232), RGB(0x0B, 0x11, 0x1E), RGB(0x18, 0x10, 0x05), RGB(0x14, 0x14, 0x14))
+/* the block of the chosen row */
+#define C_SURFHI    ui_col_pick(RGB(24, 20, 16), RGB(0x0F, 0x20, 0x44), RGB(0x2B, 0x1A, 0x04), RGB(0x22, 0x22, 0x22))
+#define C_HAIR      ui_col_pick(RGB(200, 196, 184), RGB(0x1A, 0x26, 0x3D), RGB(0x33, 0x23, 0x0C), RGB(0x26, 0x26, 0x26))
+#define C_GRID      ui_col_pick(RGB(216, 212, 200), RGB(0x10, 0x1A, 0x2C), RGB(0x22, 0x16, 0x07), RGB(0x1A, 0x1A, 0x1A))
+#define C_BORDER    ui_col_pick(RGB(120, 112, 96), RGB(0x23, 0x38, 0x62), RGB(0x4D, 0x32, 0x0E), RGB(0x3D, 0x3D, 0x3D))
+/* the empty part of a bar */
+#define C_TRACK     ui_col_pick(RGB(200, 196, 184), RGB(0x1A, 0x27, 0x40), RGB(0x2E, 0x1F, 0x0B), RGB(0x26, 0x26, 0x26))
+/* the full part of a bar, a chosen tab */
+#define C_BLUE      ui_col_pick(RGB(24, 20, 16), RGB(0x16, 0x52, 0xFF), RGB(0xD9, 0x77, 0x06), RGB(0xB8, 0xBE, 0xC8))
+#define C_BLUE_DARK ui_col_pick(RGB(104, 96, 80), RGB(0x0C, 0x1C, 0x42), RGB(0x3A, 0x22, 0x06), RGB(0x2E, 0x30, 0x36))
+/* live figures */
+#define C_CYAN      ui_col_pick(RGB(24, 20, 16), RGB(0x38, 0xBD, 0xF8), RGB(0xFB, 0xBF, 0x24), RGB(0xE2, 0xE8, 0xF0))
+/* where you are: the bar at a chosen row, progress */
+#define C_ACCENT    ui_col_pick(RGB(208, 56, 24), RGB(0x38, 0xBD, 0xF8), RGB(0xFB, 0xBF, 0x24), RGB(0xFF, 0xFF, 0xFF))
+/* on, playing, look here */
+#define C_GOLD      ui_col_pick(RGB(208, 56, 24), RGB(0xFF, 0xD4, 0x00), RGB(0xFF, 0xB8, 0x00), RGB(0xFF, 0xFF, 0xFF))
+#define C_GOLD_GLOW ui_col_pick(RGB(200, 120, 88), RGB(0x94, 0x79, 0x00), RGB(0x9A, 0x5B, 0x00), RGB(0x88, 0x8E, 0x99))
+#define C_GOLD_WELL ui_col_pick(RGB(240, 240, 232), RGB(0x1E, 0x18, 0x03), RGB(0x26, 0x15, 0x02), RGB(0x1C, 0x1C, 0x1C))
+/* wrong */
+#define C_WARN      ui_col_pick(RGB(208, 56, 24), RGB(0xFF, 0x4D, 0x5E), RGB(0xFF, 0x4D, 0x5E), RGB(0xFF, 0x4D, 0x5E))
+/* text; the fill of tags and title bands */
+#define C_FG        ui_col_pick(RGB(24, 20, 16), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF))
+#define C_SOFT      ui_col_pick(RGB(24, 20, 16), RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
+/* second lines */
+#define C_MUTED     ui_col_pick(RGB(72, 68, 56), RGB(0x9C, 0xAF, 0xCC), RGB(0xC7, 0xA6, 0x76), RGB(0xA3, 0xA3, 0xA3))
+/* quiet labels */
+#define C_DIM       ui_col_pick(RGB(104, 96, 80), RGB(0x64, 0x77, 0x96), RGB(0x8A, 0x6C, 0x43), RGB(0x6E, 0x6E, 0x6E))
+/* text on C_FG and C_GOLD */
+#define C_INK_DARK  ui_col_pick(RGB(240, 240, 232), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00))
+/* text on C_SURFHI */
+#define C_ON        ui_col_pick(RGB(240, 240, 232), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF))
+/* its second line */
+#define C_ON_SOFT   ui_col_pick(RGB(208, 204, 192), RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
+/* its mark */
+#define C_ON_ACC    ui_col_pick(RGB(248, 160, 128), RGB(0xFF, 0xD4, 0x00), RGB(0xFF, 0xB8, 0x00), RGB(0xFF, 0xFF, 0xFF))
+/* text on C_BLUE */
+#define C_ON_BLUE   ui_col_pick(RGB(240, 240, 232), RGB(0xFF, 0xFF, 0xFF), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00))
 
 /* Exact uppercase / numeral cap height of each bitmap face in font_data.c.
  * Eliminates the 2-5px downward drift caused by using full font->ascent. */
@@ -117,9 +140,7 @@ static inline void ui_slant_bar(int x, int y, int w, int h, uint32_t c)
         gfx_rect(x, y, w, h, c);
 }
 
-/* Iconic P3R Reload section header on pure jet black:
- * sleek royal-blue slanted title ribbon chased by ONE razor-clean ice-cyan
- * diagonal slash, grounded by a crisp 1px structural hairline. */
+/* A straight stroke w wide between two points. */
 static inline void ui_stroke(float x0, float y0, float x1, float y1, float w, uint32_t c)
 {
     float dx = x1 - x0, dy = y1 - y0;
@@ -134,45 +155,49 @@ static inline void ui_stroke(float x0, float y0, float x1, float y1, float w, ui
     gfx_quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
 }
 
-/* Section header on jet black: a straight white tag (dark title text goes on
- * it), a thin accent rule after it, and a plain hairline along the bottom. */
+/* Section header: a C_FG block for the title (its text is C_INK_DARK), the
+ * accent bar after it, and a line along the bottom. */
 static inline void ui_header_reload(int w, int h, int ribbon_w)
 {
     gfx_rect(0, 0, w, h, C_BG);
-    gfx_rect(0, 0, ribbon_w, h - 2, C_FG);
-    gfx_rect(ribbon_w + 4, 0, 3, h - 2, C_CYAN);
-    gfx_rect(0, h - 1, w, 1, C_HAIR);
+    gfx_rect(0, 0, ribbon_w, h - 1, C_FG);
+    gfx_rect(ribbon_w + 3, 0, 3, h - 1, C_ACCENT);
+    gfx_rect(0, h - 1, w, 1, C_FG);
 }
 
-/* Refined physical-button focus bar:
- * rich midnight-azure elevated bar with a single clean 1:4 slanted trailing
- * cut, crisp royal-blue top/bottom razor edge, and a luminous Persona 4 yellow
- * (#FFD400) leading anchor with warm gold glow lips on pure black. */
+/* The chosen row: a C_SURFHI block with the accent bar at its left edge. Its
+ * text is C_ON, C_ON_SOFT and C_ON_ACC. */
 static inline void ui_focus_bar(int x, int y, int w, int h)
 {
     if (w <= 16 || h <= 2)
         return;
     gfx_rect(x, y, w, h, C_SURFHI);
-    gfx_rect(x, y, w, 1, C_FG);
-    gfx_rect(x, y, 4, h, C_FG);
+    gfx_rect(x, y, 4, h, C_ACCENT);
 }
 
-/* Sharp 90-degree obsidian hardware instrument card for the Main Menu deck:
- * Calm jet-obsidian frame when idle; elevated midnight-azure interior with
- * royal-blue perimeter and luminous Persona 4 yellow glow rails when active. */
+/* A tag: a short label in an ink block as wide as the label, and after it the
+ * accent bar. Gives the x after it. */
+static inline int ui_tag(const font_t *f, int x, int y, int h, const char *s, int bar)
+{
+    int w = gfx_text_width(f, s) + 11;
+    gfx_rect(x, y, w, h, C_FG);
+    if (bar)
+        gfx_rect(x + w + 3, y, 3, h, C_ACCENT);
+    gfx_text(f, x + 6, ui_center_base(f, y, h), s, C_INK_DARK, 0);
+    return x + w + (bar ? 6 : 0);
+}
+
+/* A card on Home: an outline, or the chosen block over an accent shadow. */
 static inline void ui_tile_card(int x, int y, int w, int h, int sel)
 {
     if (w <= 12 || h <= 8)
         return;
     if (sel) {
-        gfx_rect(x + 3, y + 3, w, h, C_CYAN);       /* offset accent layer */
+        gfx_rect(x + 3, y + 3, w, h, C_ACCENT);       /* offset accent layer */
         gfx_rect(x, y, w, h, C_SURFHI);
-        gfx_rect(x, y, w, 2, C_FG);
-        gfx_rect(x, y, 4, h, C_FG);
     } else {
         gfx_rect(x, y, w, h, C_CARD);
-        ui_outline(x, y, w, h, C_HAIR);
-        gfx_rect(x, y, 14, 1, C_BORDER);
+        ui_outline(x, y, w, h, C_BORDER);
     }
 }
 
@@ -184,7 +209,7 @@ static inline void ui_signal_bars(int x, int y, int rssi, int sel)
     static const int heights[4] = { 3, 5, 7, 10 };
     for (int b = 0; b < 4; b++) {
         int bh = heights[b];
-        uint32_t on_c = level == 1 ? C_GOLD : (b >= 3 ? C_CYAN : (sel ? C_FG : C_BLUE));
+        uint32_t on_c = sel ? C_ON : C_FG;
         gfx_rect(x + b * 4, y + (10 - bh), 2, bh, b < level ? on_c : off_c);
     }
 }
@@ -198,7 +223,7 @@ static inline void ui_level_meter(int x, int y, int val, int max_val, int sel)
     for (int i = 0; i < max_val; i++) {
         uint32_t c;
         if (i < val)
-            c = (i == val - 1) ? C_GOLD : (sel ? C_CYAN : C_BLUE);
+            c = sel ? C_ON : C_FG;
         else
             c = off_c;
         gfx_rect(x + i * 6, y, 4, 7, c);

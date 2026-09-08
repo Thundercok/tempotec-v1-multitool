@@ -300,27 +300,27 @@ static int open_aiff(dec_t *d, const char *path)
     }
 }
 
-/* Converts n frames of file bytes to int16: 8-bit is unsigned in WAV and
- * signed in AIFF; 24 and 32-bit integer keep their top 16 bits; float is
- * clipped. */
-static void raw_convert(const dec_t *d, const unsigned char *src, int16_t *dst, size_t samples)
+/* Converts file bytes to 32-bit full scale: 8-bit is unsigned in WAV and
+ * signed in AIFF; float is clipped. */
+static void raw_convert(const dec_t *d, const unsigned char *src, int32_t *dst, size_t samples)
 {
     unsigned bps = d->raw_bps;
     for (size_t i = 0; i < samples; i++, src += bps) {
-        int v;
-        if (bps == 1) {
-            v = d->raw_u8 && !d->raw_be ? ((int)src[0] - 128) << 8 : (int)(int8_t)src[0] * 256;
-        } else if (d->raw_float) {
+        uint32_t v = 0;
+        if (d->raw_float) {
             union { uint32_t u; float f; } x;
-            x.u = (uint32_t)le32(src);
-            float f = x.f * 32768.0f;
-            v = f >= 32767.0f ? 32767 : f <= -32768.0f ? -32768 : (int)f;
-        } else if (d->raw_be) {
-            v = (int16_t)(src[0] << 8 | src[1]);
-        } else {
-            v = (int16_t)(src[bps - 2] | src[bps - 1] << 8);
+            x.u = (uint32_t)(d->raw_be ? be32(src) : le32(src));
+            float f = x.f * 2147483648.0f;
+            dst[i] = f >= 2147483648.0f ? INT32_MAX : f > -2147483648.0f ? (int32_t)f : INT32_MIN;
+            if (x.f != x.f)
+                dst[i] = 0;                      /* not a number */
+            continue;
         }
-        dst[i] = (int16_t)v;
+        for (unsigned b = 0; b < bps; b++)       /* b 0: the top byte */
+            v |= (uint32_t)src[d->raw_be ? b : bps - 1 - b] << (24 - 8 * b);
+        if (bps == 1 && d->raw_u8 && !d->raw_be)
+            v ^= 0x80000000u;
+        dst[i] = (int32_t)v;
     }
 }
 
@@ -414,7 +414,7 @@ unsigned long long dec_seek(dec_t *d, unsigned long long frame)
     return frame;
 }
 
-long dec_read(dec_t *d, int16_t *buf, unsigned frames)
+long dec_read(dec_t *d, int32_t *buf, unsigned frames)
 {
     if (d->raw) {
         unsigned fb = d->channels * d->raw_bps;
@@ -435,7 +435,7 @@ long dec_read(dec_t *d, int16_t *buf, unsigned frames)
         return (long)done;
     }
     if (d->is_flac) {
-        drflac_uint64 got = drflac_read_pcm_frames_s16(d->flac, frames, buf);
+        drflac_uint64 got = drflac_read_pcm_frames_s32(d->flac, frames, buf);
         return (long)got;
     }
 
@@ -451,7 +451,8 @@ long dec_read(dec_t *d, int16_t *buf, unsigned frames)
         }
         size_t avail_frames = (d->pcm_len - d->pcm_pos) / ch;
         size_t take = avail_frames < (frames - done) ? avail_frames : (frames - done);
-        memcpy(buf + (size_t)done * ch, d->pcm + d->pcm_pos, take * ch * sizeof(int16_t));
+        for (size_t i = 0; i < take * ch; i++)
+            buf[(size_t)done * ch + i] = (int32_t)d->pcm[d->pcm_pos + i] * 65536;
         d->pcm_pos += take * ch;
         done += (unsigned)take;
     }

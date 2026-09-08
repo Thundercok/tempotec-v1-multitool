@@ -15,8 +15,59 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
   physical keys work (2026-12-10).
 - **Not yet confirmed:** sound over a long session heard by the owner,
   card hot swap, CPU and RAM against HiBy.
+- **Bluetooth headphones** (2026-12-25): Audio Lab > BT Headphones, see
+  `docs/bt-headphones.md`. Not tried with real headphones yet.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
+
+## 2026-12-25: Bluetooth Radar
+
+- Tools > Bluetooth Radar lists the Bluetooth LE devices around the V1,
+  strongest first, with a guess at what each is (`src/blescan.c`,
+  `src/ble_ui.c`). It only listens; it never connects, and nothing it hears
+  is saved.
+- Play on a device hunts it: near / far, warmer / colder, the last 50 s as a
+  graph, and clicks in the headphones that speed up as you come closer. Play
+  again turns the clicks off, Back returns to the list.
+- The music stops while it is open. Bluetooth headphones are switched off;
+  Bluetooth DAC and USB DAC must be stopped first.
+- On our own OS Bluetooth is off after start-up, so opening the radar starts it
+  first (`/usr/bin/v1-radio bt-wait`, about 8 s, in the background). Tried on the
+  V1 on 2026-12-25: Bluetooth was ready after 12.6 s, 18 devices heard. The
+  clicks have not been listened to yet.
+- Phones and tags change their address every so often, so one device can come
+  back under a new name.
+- Seen on the V1 (2026-12-25, a test program run from `/tmp`, silent): opens in
+  0.14 s, 11 to 20 devices heard, 2 ms to draw, the radio left as it was found.
+  Not yet confirmed: the clicks by ear, and the screen inside the installed
+  player.
+
+## 2026-12-25: Paper, the default style
+
+- Settings > This V1 > Style: Paper (default), Ice Blue, Amber Pager,
+  Monochrome. It replaces "OLED accent". Saved in `style`; the old `accent`
+  file is not read, so every player starts on Paper once.
+- All four draw the same shapes. Colours are named by job in `src/ui_theme.h`.
+  Text on a filled block must use the colour named for that block (`C_ON`,
+  `C_INK_DARK`, `C_ON_BLUE`), or it vanishes in some style.
+- Red on Paper means: where you are, what is on, or what is wrong.
+- Titles use the real bold face. `tools/gen_font.py` puts together the
+  Vietnamese letters it lacks; kana and Han are struck twice by `gfx_text`.
+- Host-tested only; not tried on the V1. A white ground is brighter in a dark
+  room than the black styles.
+
+## 2026-12-25: quick panel, settings by topic, one look
+
+- Now Playing: hold Play opens the quick panel (Sound, Crossfeed, Speed,
+  Order, Sleep timer, Song options). Vol keys move, Prev / Next change, Back
+  closes. "Song options" is the old hold-Play menu; "Now Playing > Play
+  hold > ..." in the older sections below is now under it.
+- Settings has seven topics: Playing, Volume, Screen, Battery, Buttons,
+  Wi-Fi, This V1. "Playback > ..." below is now Playing, or Volume for Max
+  volume, Volume at start, Balance, ReplayGain, Equalizer and Crossfeed;
+  Auto power off is in Battery; Key lock in Buttons; USB storage and Artists
+  list in This V1. The files the settings are saved in did not change.
+- Now Playing shows a long title on two lines.
 
 ## 2026-12-14 (2): `--ctl` for the Mac player window
 
@@ -158,10 +209,10 @@ visualiser in place of the drawn one. Host-tested only; not tried on the V1.
   ASan and UBSan. Screens `58-autoeq-empty` to `63-spectrum-live`.
 - **Not tried on the V1 yet** (same sysroot blocker). To check there:
   CPU of crossfeed (2 one-pole filters and 4 multiplies per frame) and of the
-  spectrum (about 11k integer butterflies plus 20 soft-float logs per frame,
+  spectrum (about 11k integer butterflies plus 20 float logs per frame,
   9 frames a second while Now Playing or Home is on screen and playing;
   host 30-160 us per frame says nothing about MIPS); the AutoEQ fit time,
-  which is double math on a CPU without FPU and blocks the UI while it runs
+  which is double math and blocks the UI while it runs
   (host 0.2-0.4 ms for 10 filters; it could take far longer on the V1);
   clicks when crossfeed changes during playback; whether the bars and meters
   keep up with the sound (ALSA buffering adds a delay the host does not have).
@@ -230,8 +281,8 @@ pictures (FLAC PICTURE, MP3 APIC, `tags_cover()`), so the
   tried. Embedded pictures (FLAC PICTURE, MP3 APIC) and PNG are not read.
 - No file: "No cover / Put cover.jpg in the folder". A file the decoder
   refuses: "Can't show this cover / Save it as a baseline JPEG".
-- Decoder: `src/jpeg.c`, written for this repo (no download). Integer only,
-  for the V1's MIPS without FPU: baseline and extended sequential Huffman,
+- Decoder: `src/jpeg.c`, written for this repo (no download). Integer only:
+  baseline and extended sequential Huffman,
   8-bit, grey or YCbCr, sampling 4:4:4, 4:2:2, 4:4:0, 4:2:0, restart
   markers, Adobe RGB. Refused: progressive, arithmetic, lossless, 12-bit,
   CMYK, files over 8 MB, sides over 4096. It decodes one MCU row at a time
@@ -687,7 +738,9 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 ## Layout
 
 - `src/decode.c`, `src/vendor_impl.c`: FLAC, MP3, WAV and AIFF (`third_party/`, see its README)
-- `src/engine.c`: playback thread; `src/audio.c`: ALSA (device) or paced stub (host)
+- `src/feed.c`: reader thread and its 1.5 MB buffer; `src/engine.c`: playback thread
+- `src/audio.c`: ALSA (device) or paced stub (host); `src/pcm.c`: 32-bit samples to 24 or 16 bits
+- `src/faults.c`: writes sound breaks and crashes to `/usr/data/player/faults.log`
 - `src/gfx.c`, `src/font_data.c`: framebuffer (`/dev/fb0`, RGB565) and bitmap fonts
 - `src/input.c`: evdev keys on `event0`, `event2`, `event3` (`docs/hardware.md`)
 - `src/ui.c`: all screens; `src/library.c`: folder listing

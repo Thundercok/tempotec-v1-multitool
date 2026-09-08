@@ -1,0 +1,26 @@
+/* The parts of ui.c that screens in files of their own draw with. */
+#ifndef PLAYER_UI_PARTS_H
+#define PLAYER_UI_PARTS_H
+
+#include <stdint.h>
+
+#include "font_data.h"
+
+/* Text centred by its capitals between y and y + h, cut at max_w. */
+int text_mid(const font_t *f, int x, int y, int h, const char *s, uint32_t c, int max_w);
+int text_mid_bold(const font_t *f, int x, int y, int h, const char *s, uint32_t c, int max_w);
+int text_mid_right(const font_t *f, int x1, int y, int h, const char *s, uint32_t c);
+
+void draw_header(const char *title);
+/* Under the header: what the screen holds, and where the cursor is. */
+void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc);
+void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
+               const char *right, uint32_t rc);
+void draw_scroll(int y, int h, int top_row, int vis, int n);
+void draw_help(const char *hint);
+
+#define PART_TOP 56                /* first row, under the info bar */
+#define PART_ROW2 46               /* a two-line row */
+#define PART_END 294               /* the help bar begins */
+
+#endif

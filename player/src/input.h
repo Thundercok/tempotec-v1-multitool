@@ -11,7 +11,12 @@ typedef enum {
     ACT_POWER,      /* browser: as ACT_BACK; player: screen off, or on again */
     ACT_VOL_UP,
     ACT_VOL_DOWN,
-    ACT_PLAY_HOLD   /* Play held PLAY_HOLD_MS: add or remove a favourite */
+    ACT_PLAY_HOLD,  /* Play held PLAY_HOLD_MS: add or remove a favourite */
+    /* Buttons on Bluetooth headphones: the music, on any screen. */
+    ACT_BT_PLAY,
+    ACT_BT_NEXT,
+    ACT_BT_PREV,
+    ACT_BT_STOP
 } action_t;
 
 /* Play acts on release; held this long it is ACT_PLAY_HOLD instead, sent
@@ -30,6 +35,9 @@ int input_fds(int *out, int max);
 /* Reads pending key events. Returns 1 and sets *act if one is an action. */
 int input_read(action_t *act);
 void input_close(void);
+/* Call every tick. on: Bluetooth headphones are connected; their buttons
+ * (a device bluetoothd makes, "<name> (AVRCP)") are looked for and read. */
+void input_bt(int on);
 /* Holding Next, Prev or a volume key repeats it (software repeat, so it does
  * not depend on the drivers). input_repeats() is 0 for the action that came
  * from a press, and counts up for each repeat of a held key. */

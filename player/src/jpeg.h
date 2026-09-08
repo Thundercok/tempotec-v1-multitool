@@ -1,5 +1,5 @@
-/* Baseline and progressive JPEG decoder for album covers. Integer only (the
- * V1 has no FPU). Reads baseline, extended sequential and progressive Huffman
+/* Baseline and progressive JPEG decoder for album covers. Integer only.
+ * Reads baseline, extended sequential and progressive Huffman
  * JPEGs, 8-bit, grey or YCbCr/RGB with sampling 1x1 or 2x1/1x2/2x2 luma,
  * restart markers. Arithmetic, lossless, 12-bit and CMYK files are refused. */
 #ifndef PLAYER_JPEG_H

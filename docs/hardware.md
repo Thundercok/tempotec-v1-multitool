@@ -153,6 +153,17 @@ If the new card also fails in the V1, the cause is the V1.
 - `Android/`, `LOST.DIR/`: left over from an Android phone that used the
   card earlier, so they don't tell us anything about the V1.
 
+### 24-bit sound (tried on the V1, 2026-12-25)
+
+| Item | Value |
+|---|---|
+| Format | `hw:0,0` takes **`S24_LE`** and `S16_LE`, not `S32_LE` (format mask `0x44` in `soc_aic.ko`) |
+| Rates played in 24-bit | 44.1, 48, 96 and 192 kHz, each at the file's own rate (`hbc3000_set_samplerate` in `dmesg`) |
+| Speed | 22.06 s of music in 22.07 s, so the samples are read at the right width |
+| Load, screen on | 6% CPU at 44.1 kHz, 9% at 96, 14% at 192. Screen off at 48 kHz: 4% |
+
+Played with the volume at 0: how it sounds was not checked.
+
 ## Unconfirmed
 
 | Claim | Source | How to confirm |
