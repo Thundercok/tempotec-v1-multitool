@@ -18,11 +18,12 @@
 #define SEND_MS 150                /* a level goes out no oftener */
 #define ANSWER_MS 3000
 #define SHOW_S 90
+#define THINK_MS 300000L
 
 enum { AT_FILE, AT_LEVEL, AT_PUZZLE, AT_CONTROL, AT_PICK, AT_SHOW };
 
 static int at, page, level, row, top, pick, pick_top, adjusting;
-static long now;
+static long now, key_at;
 static const char *note;           /* in the info bar until the next key */
 
 static uint8_t cpu[N_CPU], mem[N_CPU];     /* newest last */
@@ -237,7 +238,7 @@ static void report(breach_state_t before)
 
 int macui_action(action_t a, long now_ms)
 {
-    now = now_ms;
+    now = key_at = now_ms;
     note = NULL;
     switch (at) {
     case AT_FILE:
@@ -295,6 +296,11 @@ int macui_action(action_t a, long now_ms)
 int macui_takes_volume(void)
 {
     return at == AT_PUZZLE || (at == AT_CONTROL && adjusting);
+}
+
+int macui_keeps_light(void)
+{
+    return at == AT_SHOW || (at == AT_PUZZLE && now - key_at < THINK_MS);
 }
 
 /* ---- time ---- */

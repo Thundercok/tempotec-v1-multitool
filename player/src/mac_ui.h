@@ -18,6 +18,7 @@ int macui_mine(void);                    /* its gate is open */
 void macui_enter(long now_ms);
 int macui_action(action_t a, long now_ms);   /* 1: back to the map */
 int macui_takes_volume(void);            /* the volume keys belong to the screen now */
+int macui_keeps_light(void);             /* thinking (5 min at most), or the takeover is on */
 int macui_tick(long now_ms);             /* 1: something changed. Also when not entered */
 int macui_wait_ms(void);
 void macui_draw(void);
