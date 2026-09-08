@@ -38,7 +38,10 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   whole link. The key is new each time the link is switched on or the player
   starts, so an old bookmark stops working.
 - Tests: `tests/test_musicsync.c`, `test_cast.c`, `test_remote.c`, and the
-  `rescan` and `sync` blocks in `render_ui.c`. Not tried on the V1.
+  `rescan` and `sync` blocks in `render_ui.c`.
+- On the V1 since 2026-12-25: `rescan` found four new songs while one played
+  (`docs/music-sync.md`). USB storage during a sync and the listen link's key
+  were not tried there.
 
 ## 2026-12-25: Bluetooth Radar
 
