@@ -15,8 +15,18 @@ ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=1:sample_rate=44100" \
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=1:sample_rate=44100" \
     -ac 2 -f wav "$tmp/s.wav"
 lame -s 44.1 -b 128 -q 2 --id3v2-only --tt "Test Title" --ta "Test Artist" --tn 5/9 --tv TPOS=1 "$tmp/s.wav" "$tmp/v2.mp3" 2>/dev/null
-lame -s 44.1 -b 128 -q 2 --id3v1-only --tt "Test Title" --ta "Test Artist" --tn 7 "$tmp/s.wav" "$tmp/v1.mp3" 2>/dev/null
 lame -s 44.1 -b 128 -q 2 "$tmp/s.wav" "$tmp/none.mp3" 2>/dev/null
+# ID3v1.1 block appended by hand, so the case tests our reader and not lame:
+# made with `lame --id3v1-only`, it failed in CI (lame 3.101, Ubuntu 26.04
+# runner) and passed with lame 3.100.
+python3 - "$tmp/none.mp3" "$tmp/v1.mp3" <<'PY'
+import sys
+pad = lambda s, n: s.encode("latin-1").ljust(n, b"\0")
+tag = b"TAG" + pad("Test Title", 30) + pad("Test Artist", 30) + pad("", 30) + pad("", 4) \
+    + pad("", 28) + b"\0" + bytes([7]) + bytes([255])
+assert len(tag) == 128
+open(sys.argv[2], "wb").write(open(sys.argv[1], "rb").read() + tag)
+PY
 # Vietnamese text: FLAC (UTF-8) and ID3v2.3 (UTF-16, ffmpeg's default for non-Latin-1).
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=1:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Nơi này có anh" -metadata artist="Sơn Tùng M-TP" "$tmp/vi.flac"
