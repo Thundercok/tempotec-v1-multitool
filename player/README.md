@@ -15,15 +15,43 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
   physical keys work (2026-12-10).
 - **Not yet confirmed:** sound over a long session heard by the owner,
   card hot swap, CPU and RAM against HiBy.
-- **Bluetooth headphones** (2026-12-25): Connect > BT Headphones, see
+- **Bluetooth headphones** (2026-12-25): Connect > Headphones, see
   `docs/bt-headphones.md`. Not tried with real headphones yet.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
-## 2026-12-25: five lists, one place for each thing
+## 2026-12-26: cards behind Home, values both ways, Home on Power
 
 Not on the V1 yet. Checked on the computer only. Menu paths in the older
 sections below are the old ones.
+
+- Music, Sound, Connect, Settings and Tools are pages of cards, two in a row,
+  in sections (`hgroups[]`, `grp_place` in `ui.c`). Each card has a picture
+  (`icons.c`), what it holds now, and its name; the bar under the header says
+  what the marked one is for. Prev / Next go card by card and the page moves
+  by a whole section. Buttons and Equalizer stay rows.
+- A setting with more than two values is changed in place: Play, then Prev /
+  Next both ways, saved at once; Play or Back keeps it. Two values swap on
+  Play. The same on Buttons and on the Equalizer's Preset.
+- Power held for 1 s goes to Home from any screen, sent while it is still held
+  (`ACT_HOME`). Each screen ends as Back ends it. In Now Playing it is the list
+  behind the song, on Home the song.
+- The quick panel (hold Play in Now Playing) holds everything about the song:
+  Favourite, Queue, Order, Equalizer, Speed, Sleep timer, View, A-B repeat,
+  Delete. The menu behind it, "Song options", is gone. A-B is one row: Play
+  sets A, then B, then turns it off.
+- "Off if idle" (auto power off) and "Wi-Fi sleep" moved from the Battery page
+  to Settings and Connect; the page only shows, with a taller chart.
+- Shorter names, the same on the card and on the screen: New songs (was
+  Recently Added), History (Recently Played), Folders (Library), Headphones,
+  BT DAC, BT Radar, Hex / SHA, Screen off (timeout), Resume, After sleep, Off
+  if no key, Start volume, Card access (Computer access).
+- The saved settings keep their files and values.
+
+## 2026-12-25: five lists, one place for each thing
+
+Not on the V1 yet. Checked on the computer only. The section above changes
+parts of this.
 
 - Home's cards are Music, Sound, Connect, Settings and Tools. Each opens one
   list with small headings (`hgroups[]` in `ui.c`), and a setting can stand in

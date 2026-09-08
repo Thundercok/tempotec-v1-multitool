@@ -152,7 +152,7 @@ int ui_smart_kind(void);
 int ui_smart_track_count(void);
 int ui_smart_get_track(int idx, ui_smart_entry_t *out);
 
-/* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) */
+/* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA) */
 void ui_hex_open(void);
 int ui_hex_select(int idx);
 int ui_hex_set_offset(unsigned offset);
@@ -203,6 +203,7 @@ void ui_cue_status(int *active, int *ntracks, int *cursor_idx,
                    char *album, size_t acap, char *track_title, size_t tcap);
 
 const char *ui_dir(void);            /* folder on screen (for tests) */
+int ui_card_ok(void);                /* the marked card of a group has a picture and a line about it (tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 const char *ui_song_names(const char *path, int pos);   /* "title | artist" as lists show them (tests) */
 const char *ui_cursor_title(void);   /* what a list of tracks calls it on screen (tests) */
