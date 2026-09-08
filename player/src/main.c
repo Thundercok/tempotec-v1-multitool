@@ -211,9 +211,12 @@ int main(int argc, char **argv)
     ui_splash("Reading the card\u2026");
     gfx_present();
 #ifdef PLAYER_DEVICE
-    card_mount(root);
+    int card_ok = card_mount(root);
 #endif
     ui_init(root);
+#ifdef PLAYER_DEVICE
+    ui_set_card_missing(!card_ok);
+#endif
     fprintf(stderr, "player: card read in %ld ms\n", now_ms() - t0);
     long left = SPLASH_MS - (now_ms() - t0);
     if (left > 0) {

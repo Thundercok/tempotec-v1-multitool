@@ -8755,6 +8755,25 @@ static void draw_list(const char *title, const char *info, int n, int cur, int *
         draw_mini();
 }
 
+static int card_missing;   /* the card did not mount at start (main.c) */
+
+void ui_set_card_missing(int missing)
+{
+    card_missing = missing != 0;
+    dirty = 1;
+}
+
+/* An empty library list: blame a missing card before an empty one. */
+static const char *lib_empty(const char *usual)
+{
+    return card_missing ? "No card found" : index_busy() ? "Reading the tags…" : usual;
+}
+
+const char *ui_library_empty_text(void)
+{
+    return lib_empty("No music on the card");
+}
+
 static void draw_browse(void)
 {
     int nd = 0;
@@ -8768,7 +8787,8 @@ static void draw_browse(void)
     else
         snprintf(info, sizeof info, "%d TRACKS", nents);
     draw_list(strcmp(dir, root) == 0 ? "LIBRARY" : base_name(dir), info, nents, cursor, &top,
-              browse_row, "No music in this folder");
+              browse_row, strcmp(dir, root) == 0 && card_missing ? "No card found"
+                                                                 : "No music in this folder");
 }
 
 static void artist_row(int i, row_t *r)
@@ -8869,7 +8889,7 @@ static void draw_artists(void)
     char info[64];
     index_info(info, sizeof info, nart, nart == 1 ? "ARTIST" : "ARTISTS");
     draw_list("ARTISTS", info, nart, art_cursor, &art_top, artist_row,
-              index_busy() ? "Reading the tags…" : "No music on the card");
+              lib_empty("No music on the card"));
 }
 
 static void draw_albums(void)
@@ -8878,7 +8898,7 @@ static void draw_albums(void)
     int n = nalb - (f_artist[0] && nalb ? 1 : 0);
     index_info(info, sizeof info, n, n == 1 ? "ALBUM" : "ALBUMS");
     draw_list(f_artist[0] ? f_artist : "ALBUMS", info, nalb, alb_cursor, &alb_top, album_row,
-              index_busy() ? "Reading the tags…" : "No albums");
+              lib_empty("No albums"));
 }
 
 static void draw_tracks(void)
@@ -8894,7 +8914,7 @@ static void draw_genres(void)
     char info[64];
     index_info(info, sizeof info, ngen, ngen == 1 ? "GENRE" : "GENRES");
     draw_list("GENRES", info, ngen, gen_cursor, &gen_top, genre_row,
-              index_busy() ? "Reading the tags…" : "No music on the card");
+              lib_empty("No music on the card"));
 }
 
 static void draw_playlists(void)
@@ -8902,7 +8922,7 @@ static void draw_playlists(void)
     char info[64];
     snprintf(info, sizeof info, "%d PLAYLIST%s · .M3U ON THE CARD", nm3u, nm3u == 1 ? "" : "S");
     draw_list("PLAYLISTS", info, nm3u, m3u_cursor, &m3u_top, playlist_row,
-              "No .m3u files on the card");
+              card_missing ? "No card found" : "No .m3u files on the card");
 }
 
 static void draw_pltracks(void)

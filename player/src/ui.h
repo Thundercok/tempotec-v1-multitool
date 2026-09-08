@@ -202,6 +202,8 @@ const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
 const char *ui_toast_text(void);     /* the toast shown now, "" if none (tests) */
+void ui_set_card_missing(int missing); /* 1: no card mounted at start; empty lists say so */
+const char *ui_library_empty_text(void); /* what an empty Artists list says now (tests) */
 const char *ui_now_title(void);      /* active Now Playing title (includes CUE chapter) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */
 void ui_browse(const char *folder);  /* opens a folder in the library (tests) */
