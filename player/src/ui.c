@@ -6701,10 +6701,43 @@ static const char *env_or(const char *name, const char *def)
 
 /* Runs `<prog> <arg>`, output to the log. Returns its exit code (-1: could
  * not run). */
+#define TOOLS_LOG "/tmp/player-tools.log"
+
+/* Size of the tools log now, so a failure can quote only what came after. */
+static long tools_log_size(void)
+{
+    struct stat st;
+    return stat(TOOLS_LOG, &st) == 0 ? (long)st.st_size : 0;
+}
+
+/* The last non-empty line a tool wrote to the log since `from`, or "". */
+static void tools_log_reason(long from, char *out, size_t cap)
+{
+    out[0] = '\0';
+    FILE *f = fopen(TOOLS_LOG, "r");
+    if (!f)
+        return;
+    long size = tools_log_size();
+    if (size - from > 1024)
+        from = size - 1024;
+    if (from < 0 || fseek(f, from, SEEK_SET) != 0) {
+        fclose(f);
+        return;
+    }
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strcspn(line, "\r\n");
+        line[n] = '\0';
+        if (n)
+            snprintf(out, cap, "%s", line);
+    }
+    fclose(f);
+}
+
 static int run_tool(const char *prog, const char *arg)
 {
     char cmd[LIB_PATH + 96];
-    snprintf(cmd, sizeof cmd, "'%s' %s >>/tmp/player-tools.log 2>&1 </dev/null", prog, arg);
+    snprintf(cmd, sizeof cmd, "'%s' %s >>" TOOLS_LOG " 2>&1 </dev/null", prog, arg);
     int rc = system(cmd);
     return rc == -1 || !WIFEXITED(rc) ? -1 : WEXITSTATUS(rc);
 }
@@ -6749,7 +6782,7 @@ static int run_tool_argv(const char *prog, char *const argv[])
             dup2(devnull, STDIN_FILENO);
             close(devnull);
         }
-        int logfd = open("/tmp/player-tools.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        int logfd = open(TOOLS_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (logfd >= 0) {
             dup2(logfd, STDOUT_FILENO);
             dup2(logfd, STDERR_FILENO);
@@ -6892,6 +6925,7 @@ static void usb_tick(long now_ms)
         index_wait();
         {
             int rc;
+            long log_from = tools_log_size();
             if (usb_iso_active && usb_iso_path[0]) {
                 char *argv[] = { (char *)tool, "on", "--detached", "--ro", "--iso", usb_iso_path, NULL };
                 rc = run_tool_argv(tool, argv);
@@ -6908,7 +6942,14 @@ static void usb_tick(long now_ms)
                 /* The tool gives the card back itself when it fails. */
                 usb_state = USB_ENDING;
                 usb_poll_at = now_ms;
-                show_toast(usb_iso_active ? "Rescue ISO mount failed" : "USB storage failed");
+                char why[96], msg[128];
+                tools_log_reason(log_from, why, sizeof why);
+                if (why[0]) {
+                    snprintf(msg, sizeof msg, "%s: %s", usb_iso_active ? "ISO" : "USB", why);
+                    show_toast(msg);
+                } else {
+                    show_toast(usb_iso_active ? "Rescue ISO mount failed" : "USB storage failed");
+                }
             }
         }
         break;

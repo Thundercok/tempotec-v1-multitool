@@ -768,6 +768,29 @@ int main(int argc, char **argv)
           "USB Read/write restores cleanly after eject");
     check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
 
+    /* A v1-usbdisk that refuses says why on the toast (its last line), not
+     * just "USB storage failed". */
+    {
+        char bad[1100];
+        snprintf(bad, sizeof bad, "%s/fake-usbdisk-busy", out);
+        FILE *bf = fopen(bad, "w");
+        fprintf(bf, "#!/bin/sh\n[ \"$1\" = on ] || exit 0\n"
+                    "echo 'mounting card'\necho 'card still busy on the V1, not exporting'\nexit 1\n");
+        fclose(bf);
+        chmod(bad, 0755);
+        setenv("PLAYER_USBDISK", bad, 1);
+        ui_home(12);
+        ui_mark(t += 1000);
+        ui_action(ACT_PLAYPAUSE);
+        ui_tick(t += 1000);
+        check(strstr(ui_toast_text(), "card still busy on the V1") != NULL,
+              "a refused USB storage start says why");
+        ui_tick(t += 1500);
+        ui_tick(t += 1500);
+        setenv("PLAYER_USBDISK", tool, 1);
+        ui_home(0);
+    }
+
     /* Plug screen: a cable going in (discharging -> Charging) opens it over
      * Now Playing; Back closes it with the music still playing. A fake
      * sysfs/configfs//proc tree stands in for the V1's. */
