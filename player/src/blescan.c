@@ -71,9 +71,31 @@ static int by_service(unsigned u)
     case 0xfd59: case 0xfd5a: return BLE_SMARTTAG;
     case 0xfeed: case 0xfeec: return BLE_TILE;
     case 0xfe2c: return BLE_FASTPAIR;
+    case 0xfe33: return BLE_CHIPOLO;
+    case 0xfcb2: return BLE_TRACKER;
     case 0x180d: return BLE_HEALTH;
     case 0x1812: return BLE_INPUT;
     default: return BLE_UNKNOWN;
+    }
+}
+
+/* The data a tag sends with its service, after the two bytes of the service:
+ * is its owner away? 1, 0, or -1 when this is no such message.
+ *   fd5a SmartTag: the low 3 bits are its state, 3 = away for over a day. In the
+ *        states before that it has a new address every 15 min.
+ *   feaa Find Hub: 40 normal, 41 away. Other first bytes are beacons.
+ *   fcb2 IETF DULT draft: the network, then bit 0 set while the owner is near.
+ *   fe33 Chipolo: bit 0 of the second byte (from AirGuard's source).
+ *   feed Tile: does not say, so it counts as away. */
+static int owner_away(unsigned u, const uint8_t *v, int n)
+{
+    switch (u) {
+    case 0xfd5a: return n < 1 ? -1 : (v[0] & 7) == 3;
+    case 0xfeaa: return n < 1 || (v[0] & 0xfe) != 0x40 ? -1 : v[0] & 1;
+    case 0xfcb2: return n < 2 ? -1 : !(v[1] & 1);
+    case 0xfe33: return n < 2 ? -1 : v[1] & 1;
+    case 0xfeed: return 1;
+    default: return -1;
     }
 }
 
@@ -116,13 +138,20 @@ static void read_adv(ble_dev_t *d, const uint8_t *v, int n)
             set_name(d->name, p, k);
         } else if (type == 0xff && k >= 2) {
             maker = by_company(p, k);
+            if (maker == BLE_TAG || maker == BLE_FINDMY)
+                d->away = maker == BLE_TAG;
         } else if (type == 0x19 && k >= 2) {
             looks = by_appearance(p[0] | (unsigned)p[1] << 8);
         } else if (type == 0x02 || type == 0x03) {
             for (int j = 0; j + 1 < k && !service; j += 2)
                 service = by_service(p[j] | (unsigned)p[j + 1] << 8);
-        } else if (type == 0x16 && k >= 2 && !service) {
-            service = by_service(p[0] | (unsigned)p[1] << 8);
+        } else if (type == 0x16 && k >= 2) {
+            unsigned u = p[0] | (unsigned)p[1] << 8;
+            int a = owner_away(u, p + 2, k - 2);
+            if (a >= 0)
+                d->away = (uint8_t)a;
+            if (!service)
+                service = u != 0xfeaa ? by_service(u) : a >= 0 ? BLE_GOOGLE : BLE_BEACON;
         }
         i += 1 + len;
     }
@@ -241,9 +270,15 @@ const char *ble_kind_text(int kind)
     static const char *const t[BLE_N_KINDS] = {
         "Unknown", "Find My tag", "Find My", "AirPods", "Apple device", "Apple TV", "Beacon",
         "SmartTag", "Tile", "Earbuds", "Windows PC", "Audio", "Watch", "Phone", "Computer",
-        "Keyboard or mouse", "Health sensor", "TV",
+        "Keyboard or mouse", "Health sensor", "TV", "Find Hub tag", "Chipolo", "Tracker tag",
     };
     return kind >= 0 && kind < BLE_N_KINDS ? t[kind] : t[0];
+}
+
+int ble_is_tag(int kind)
+{
+    return kind == BLE_TAG || kind == BLE_SMARTTAG || kind == BLE_TILE || kind == BLE_GOOGLE ||
+           kind == BLE_CHIPOLO || kind == BLE_TRACKER;
 }
 
 void ble_label(const ble_dev_t *d, char *out, size_t cap)

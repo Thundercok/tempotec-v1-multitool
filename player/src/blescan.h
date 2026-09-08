@@ -28,6 +28,9 @@ typedef enum {
     BLE_FASTPAIR,                  /* Google Fast Pair: earbuds mostly */
     BLE_WINDOWS,
     BLE_AUDIO, BLE_WATCH, BLE_PHONE, BLE_COMPUTER, BLE_INPUT, BLE_HEALTH, BLE_TV,
+    BLE_GOOGLE,                    /* a tag in Google's Find Hub network */
+    BLE_CHIPOLO,
+    BLE_TRACKER,                   /* any maker, in the common "unwanted tracker" format */
     BLE_N_KINDS
 } ble_kind_t;
 
@@ -35,6 +38,7 @@ typedef struct {
     uint8_t addr[6];               /* as in the packet: last byte first */
     uint8_t random;
     uint8_t kind;
+    uint8_t away;                  /* a tag that says its owner is not near (a Tile never says) */
     int8_t rssi;                   /* the last one, dBm */
     int16_t level;                 /* smoothed, 1/16 dBm */
     unsigned seen;                 /* messages */
@@ -66,6 +70,7 @@ int ble_percent(int dbm);                        /* -100..-35 dBm: 0..100 */
  * the strength more than distance does. */
 const char *ble_near_text(int dbm);
 const char *ble_kind_text(int kind);
+int ble_is_tag(int kind);                        /* something made to be found */
 /* Its name, or what kind it is, with the end of its address: "AirPods 4F2A". */
 void ble_label(const ble_dev_t *d, char *out, size_t cap);
 
