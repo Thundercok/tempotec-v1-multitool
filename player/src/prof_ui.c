@@ -6,6 +6,7 @@
 
 #include "chime.h"
 #include "gfx.h"
+#include "mac_ui.h"
 #include "ui_parts.h"
 #include "ui_theme.h"
 #include "wifi_ui.h"
@@ -17,6 +18,7 @@
 #define CX 120
 #define CY 143
 #define N_LOG 3
+#define N_SPOT (BLE_MAX + N_AP + 1)
 #define N_AP 8                     /* networks on the map, the strongest */
 #define AP_SCAN_MS 30000           /* a scan costs Bluetooth messages: every 8 s, one in seven */
 #define AP_SCAN_OPEN_MS 10000      /* with the file of a network open */
@@ -35,16 +37,17 @@
 #define DRIFT 9                    /* pixels nearer or farther before it moves */
 #define SING_MS 300                /* a device sings no faster */
 
-enum { ON_PLACE, ON_BLE, ON_AP };  /* what the cursor, or the open file, is */
+enum { ON_PLACE, ON_BLE, ON_AP, ON_MAC };  /* what the cursor, or the open file, is */
 
 static blescan_t scan;
-static int on, target, file, cursor, sound, waking;    /* cursor: 0 this place, then devices, networks */
-static int sel_kind;
+static int on, target, file, cursor, sound, waking;    /* cursor: 0 this place, then the Mac, devices, networks */
+static int sel_kind, mac;          /* mac: 1 while the owner's Mac is on the cable */
+static const uint8_t mac_id[6] = { 0, 0, 0, 0, 0, 1 };    /* its place on the map */
 static uint8_t sel[6];
 static ble_dev_t prey;
 static long now, sort_at, keep_until;
 static char lost[64];
-static struct { uint8_t addr[6], slot, used; float x, y, r; } spot[BLE_MAX + N_AP];
+static struct { uint8_t addr[6], slot, used; float x, y, r; } spot[N_SPOT];
 static struct { uint8_t act; long at; } hist[N_LOG];      /* newest first */
 static int n_hist;
 
@@ -91,6 +94,8 @@ int profui_open(long now_ms)
     lost[0] = '\0';
     waking = blehw_starting();
     now = now_ms;
+    mac = 0;
+    macui_open(now);
     sort_at = keep_until = 0;
     return 0;
 }
@@ -99,6 +104,8 @@ void profui_close(void)
 {
     if (!on)
         return;
+    macui_close();
+    mac = 0;
     blegeiger_stop();
     chime_stop();
     blehw_stop();
@@ -122,13 +129,16 @@ int profui_on(void)
 
 static int total(void)
 {
-    return 1 + scan.n + n_ap;
+    return 1 + mac + scan.n + n_ap;
 }
 
 static int kind_at(int c)
 {
-    return c <= 0 ? ON_PLACE : c <= scan.n ? ON_BLE : ON_AP;
+    return c <= 0 ? ON_PLACE : c <= mac ? ON_MAC : c <= mac + scan.n ? ON_BLE : ON_AP;
 }
+
+static const ble_dev_t *ble_at(int c) { return &scan.d[c - 1 - mac]; }
+static const ap_t *ap_at_row(int c) { return &ap[c - 1 - mac - scan.n]; }
 
 static int ap_find(const uint8_t *id)
 {
@@ -142,17 +152,19 @@ static void keep_sel(void)
 {
     sel_kind = kind_at(cursor);
     if (sel_kind == ON_BLE)
-        memcpy(sel, scan.d[cursor - 1].addr, 6);
+        memcpy(sel, ble_at(cursor)->addr, 6);
     else if (sel_kind == ON_AP)
-        memcpy(sel, ap[cursor - 1 - scan.n].id, 6);
+        memcpy(sel, ap_at_row(cursor)->id, 6);
 }
 
 static void place_cursor(void)
 {
-    if (sel_kind != ON_PLACE) {
+    if (sel_kind == ON_MAC) {
+        cursor = mac;
+    } else if (sel_kind != ON_PLACE) {
         int i = sel_kind == ON_BLE ? blescan_find(&scan, sel) : ap_find(sel);
         if (i >= 0)
-            cursor = 1 + i + (sel_kind == ON_AP ? scan.n : 0);
+            cursor = 1 + mac + i + (sel_kind == ON_AP ? scan.n : 0);
         else
             cursor = 0;                          /* it left: back to this place */
     }
@@ -198,7 +210,7 @@ static unsigned hash(const uint8_t *addr)
 
 static float side(const uint8_t *addr)           /* as on the map */
 {
-    for (int i = 0; i < BLE_MAX + N_AP; i++)
+    for (int i = 0; i < N_SPOT; i++)
         if (spot[i].used && memcmp(spot[i].addr, addr, 6) == 0)
             return cosf((float)spot[i].slot * 6.2831853f / SLOTS) * 0.8f;
     return 0;
@@ -371,6 +383,13 @@ static int networks(void)
 int profui_action(action_t a, long now_ms)
 {
     now = key_at = now_ms;
+    if (target && file == ON_MAC) {
+        if (macui_action(a, now)) {
+            target = 0;
+            place_cursor();
+        }
+        return 0;
+    }
     if (target) {
         if (a == ACT_PLAYPAUSE && file == ON_BLE) {
             sound = !sound;
@@ -404,16 +423,18 @@ int profui_action(action_t a, long now_ms)
         cursor = (cursor + (a == ACT_NEXT ? 1 : total() - 1)) % total();
         keep_sel();
         keep_until = now + HOLD_MS;
-    } else if (a == ACT_PLAYPAUSE && (scan.n || n_ap)) {
+    } else if (a == ACT_PLAYPAUSE && (mac || scan.n || n_ap)) {
         file = kind_at(cursor);
         target = 1;
         n_hist = 0;
         if (file == ON_BLE) {
-            prey = scan.d[cursor - 1];
+            prey = *ble_at(cursor);
             log_state();
         } else if (file == ON_AP) {
-            ap_open = ap[cursor - 1 - scan.n];
+            ap_open = *ap_at_row(cursor);
             ap_missed = 0;
+        } else if (file == ON_MAC) {
+            macui_enter(now);
         }
     }
     return 0;
@@ -429,6 +450,14 @@ int profui_tick(long now_ms)
     if (!on)
         return 0;
     now = now_ms;
+    int told = macui_tick(now) && ((target && file == ON_MAC) || (!target && sel_kind == ON_MAC));
+    if (mac != macui_here()) {
+        mac = !mac;
+        tell(mac ? "On the cable" : "Unplugged", mac ? macui_name() : "Your Mac");
+        jingle(mac_id, mac ? 0 : 2, mac ? 2 : 0, 0);
+        place_cursor();
+        told = 1;
+    }
     if (!lost[0] && blehw_poll(&scan, now) < 0) {
         snprintf(lost, sizeof lost, "%s", blehw_error());
         clicks();
@@ -436,7 +465,7 @@ int profui_tick(long now_ms)
     }
     messages();
     int up = hop_at && now - hop_at < HOP_UP_MS;
-    int changed = moving() || up;                /* else the picture stands still */
+    int changed = moving() || up || told;                /* else the picture stands still */
     was_up = up;
     if (waking != blehw_starting()) {
         waking = blehw_starting();
@@ -474,7 +503,13 @@ int profui_tick(long now_ms)
 
 int profui_wait_ms(void)
 {
-    return moving() || sing ? FRAME_MS : 150;
+    int w = target && file == ON_MAC ? macui_wait_ms() : 150;
+    return (moving() || sing) && w > FRAME_MS ? FRAME_MS : w;
+}
+
+int profui_takes_volume(void)
+{
+    return on && target && file == ON_MAC && macui_takes_volume();
 }
 
 int profui_singing(void)
@@ -575,7 +610,7 @@ static int spot_of(const uint8_t *addr)
 {
     unsigned taken = 0;
     int room = 0;
-    for (int i = BLE_MAX + N_AP - 1; i >= 0; i--) {
+    for (int i = N_SPOT - 1; i >= 0; i--) {
         if (spot[i].used && memcmp(spot[i].addr, addr, 6) == 0)
             return i;
         if (spot[i].used)
@@ -603,6 +638,12 @@ static int spot_of(const uint8_t *addr)
     return room;
 }
 
+static const uint8_t *id_at(int c)
+{
+    int k = kind_at(c);
+    return k == ON_MAC ? mac_id : k == ON_BLE ? ble_at(c)->addr : ap_at_row(c)->id;
+}
+
 /* Once a frame: everything goes part of the way to where it belongs. */
 static void glide(void)
 {
@@ -612,13 +653,13 @@ static void glide(void)
     float fx = CX, fy = CY;
     glide_at = now;
     gliding = 0;
-    for (int i = 0; i < BLE_MAX + N_AP; i++)
-        if (spot[i].used && blescan_find(&scan, spot[i].addr) < 0 && ap_find(spot[i].addr) < 0)
+    for (int i = 0; i < N_SPOT; i++)
+        if (spot[i].used && !(mac && memcmp(spot[i].addr, mac_id, 6) == 0) && blescan_find(&scan, spot[i].addr) < 0 && ap_find(spot[i].addr) < 0)
             spot[i].used = 0;
     for (int i = 1; i < total(); i++) {
-        int b = i <= scan.n;
-        int dbm = b ? ble_dbm(&scan.d[i - 1]) : ap[i - 1 - scan.n].i.rssi;
-        int at = spot_of(b ? scan.d[i - 1].addr : ap[i - 1 - scan.n].id);
+        int kind = kind_at(i);
+        int dbm = kind == ON_MAC ? -45 : kind == ON_BLE ? ble_dbm(ble_at(i)) : ap_at_row(i)->i.rssi;
+        int at = spot_of(id_at(i));
         float a = (float)spot[at].slot * 6.2831853f / SLOTS, r = 26.0f + (float)(100 - ble_percent(dbm)) * 0.52f;
         if (spot[at].r < 0 || fabsf(r - spot[at].r) >= DRIFT)
             spot[at].r = r;                      /* the signal always shakes a little */
@@ -752,8 +793,15 @@ static void draw_panel(void)
         snprintf(l2, sizeof l2, "%s", n_event ? event[0].text : "Nothing has changed yet");
         hot = n_event && now - event[0].at < 10000;
         snprintf(near, sizeof near, "%d signal%s, %d in use", scan.n, scan.n == 1 ? "" : "s", in_use());
+    } else if (kind == ON_MAC) {
+        snprintf(name, sizeof name, "%s", macui_name());
+        snprintf(right, sizeof right, "YOURS");
+        snprintf(l2, sizeof l2, "%s", macui_brief());
+        hot = macui_mine();
+        snprintf(near, sizeof near, "On the cable");
+        wide = 168;
     } else if (kind == ON_BLE) {
-        const ble_dev_t *d = &scan.d[cursor - 1];
+        const ble_dev_t *d = ble_at(cursor);
         ble_label(d, name, sizeof name);
         snprintf(right, sizeof right, "%d dBm", ble_dbm(d));
         snprintf(l2, sizeof l2, "%s", brief(d) ? brief(d) : "Says nothing about itself");
@@ -763,7 +811,7 @@ static void draw_panel(void)
         snprintf(near, sizeof near, "%s, for %s", ble_near_text(ble_dbm(d)), t);
         wide = 168;
     } else {
-        const ap_t *a = &ap[cursor - 1 - scan.n];
+        const ap_t *a = ap_at_row(cursor);
         snprintf(name, sizeof name, "%s", ap_name(a));
         snprintf(right, sizeof right, "%d dBm", a->i.rssi);
         snprintf(l2, sizeof l2, "Wi-Fi, %s", ap_open_net(a) ? "no password" : a->i.sec);
@@ -772,7 +820,9 @@ static void draw_panel(void)
     }
     ui_focus_bar(0, 231, 240, PART_END - 231);
     if (kind == ON_BLE)
-        creature(208, 275, &scan.d[cursor - 1], 4, hot ? C_ON_ACC : C_ON, 0);
+        creature(208, 275, ble_at(cursor), 4, hot ? C_ON_ACC : C_ON, 0);
+    else if (kind == ON_MAC)
+        macui_icon(208, 274, 2, hot ? C_ON_ACC : C_ON, C_SURFHI);
     text_mid_right(&font_g9, 228, 234, 20, right, C_ON);
     text_mid_bold(&font_g11, 12, 234, 20, name, C_ON, 208 - gfx_text_width(&font_g9, right));
     text_mid(&font_g9, 12, 254, 18, l2, hot ? C_ON_ACC : C_ON_SOFT, wide);
@@ -784,7 +834,7 @@ static void draw_map(void)
     char s[64];
     int used = in_use();
     draw_header("PROFILER");
-    if (lost[0] || (!scan.n && !n_ap)) {
+    if (lost[0] || (!mac && !scan.n && !n_ap)) {
         draw_info(lost[0] ? lost : "NOTHING HEARD YET", lost[0] ? C_GOLD : C_MUTED, "", C_DIM);
         draw_none(PART_TOP, lost[0] ? "The radio stopped" : blehw_starting() ? "Starting Bluetooth…" : "Listening…",
                   lost[0] ? "Go back and open it again" : blehw_starting() ? "The first time takes 10 seconds" :
@@ -802,18 +852,23 @@ static void draw_map(void)
             gfx_rect(CX + (int)lroundf(cosf(a) * (float)k * 32.5f), CY + (int)lroundf(sinf(a) * (float)k * 26.0f), 1, 1, C_BORDER);
         }
     if (cursor) {
-        where(cursor <= scan.n ? scan.d[cursor - 1].addr : ap[cursor - 1 - scan.n].id, &px, &py);
+        where(id_at(cursor), &px, &py);
         wire(px, py, CX, CY, C_FG, 1, 0);
     }
     for (int i = total() - 1; i > 0; i--) {
         int x, y, r = 3;
-        if (i <= scan.n) {
-            const ble_dev_t *d = &scan.d[i - 1];
+        if (kind_at(i) == ON_MAC) {
+            where(mac_id, &x, &y);
+            wire(x, y, CX, CY, C_FG, 1, 0);      /* the cable */
+            gfx_rect(x - 9, y - 7, 19, 14, C_BG);
+            macui_icon(x, y, 1, macui_mine() ? C_GOLD : C_FG, C_BG);
+        } else if (kind_at(i) == ON_BLE) {
+            const ble_dev_t *d = ble_at(i);
             where(d->addr, &x, &y);
             creature(x, y, d, 1, brief(d) ? colour(d) : C_DIM, C_BG);
             flash(d->addr, x, y);
         } else {                                 /* a network: a ring */
-            const ap_t *a = &ap[i - 1 - scan.n];
+            const ap_t *a = ap_at_row(i);
             where(a->id, &x, &y);
             gfx_circle(x, y, r + 3, C_BG);
             gfx_circle(x, y, r + 2, ap_open_net(a) ? C_GOLD : C_FG);
@@ -825,7 +880,7 @@ static void draw_map(void)
     text_mid(&font_g9, CX - 6, CY - 8, 17, "V1", C_INK_DARK, 0);
     corners((int)(frame_x + 0.5f), (int)(frame_y + 0.5f), cursor ? 9 : 15, C_ACCENT);
     draw_panel();
-    draw_help(cursor ? "PLAY: OPEN ITS FILE" : "PLAY: WHAT HAPPENED, SOUND");
+    draw_help(kind_at(cursor) == ON_MAC ? macui_mine() ? "PLAY: CONTROL IT" : "PLAY: PROFILE IT" : cursor ? "PLAY: OPEN ITS FILE" : "PLAY: WHAT HAPPENED, SOUND");
 }
 
 /* How busy it has been, and what changed. */
@@ -933,6 +988,8 @@ void profui_draw(void)
     gfx_clear(C_BG);
     if (!target)
         draw_map();
+    else if (file == ON_MAC)
+        macui_draw();
     else if (file == ON_BLE)
         draw_target();
     else if (file == ON_AP)
@@ -943,7 +1000,7 @@ void profui_draw(void)
 
 const char *profui_screen_name(void)
 {
-    return !target ? "profiler" : file == ON_BLE ? "profiler:target" : file == ON_AP ? "profiler:network" : "profiler:place";
+    return !target ? "profiler" : file == ON_MAC ? macui_screen_name() : file == ON_BLE ? "profiler:target" : file == ON_AP ? "profiler:network" : "profiler:place";
 }
 
 const char *profui_cursor_name(void)
@@ -952,10 +1009,12 @@ const char *profui_cursor_name(void)
     int k = target ? file : kind_at(cursor);
     if (k == ON_PLACE)
         snprintf(s, sizeof s, "This place");
+    else if (k == ON_MAC)
+        snprintf(s, sizeof s, "%s", target ? macui_cursor_name() : macui_name());
     else if (k == ON_AP)
-        snprintf(s, sizeof s, "%s", ap_name(target ? &ap_open : &ap[cursor - 1 - scan.n]));
+        snprintf(s, sizeof s, "%s", ap_name(target ? &ap_open : ap_at_row(cursor)));
     else
-        ble_label(target ? &prey : &scan.d[cursor - 1], s, sizeof s);
+        ble_label(target ? &prey : ble_at(cursor), s, sizeof s);
     return s;
 }
 

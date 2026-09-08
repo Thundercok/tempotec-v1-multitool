@@ -25,6 +25,7 @@ tests/test_resample
 tests/test_battlog
 tests/test_blescan
 tests/test_breach
+tests/test_maclink
 tests/render_breach
 tests/test_tagwatch
 tests/test_bookmark

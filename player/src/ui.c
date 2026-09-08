@@ -8547,7 +8547,7 @@ static void ui_action_(action_t a)
     }
     /* Volume works on every screen; in USB DAC mode routes directly to dual
      * CS43131 lockstep hardware passthrough attenuation (2.0 dB / 4-step detent). */
-    if (a == ACT_VOL_UP || a == ACT_VOL_DOWN) {
+    if ((a == ACT_VOL_UP || a == ACT_VOL_DOWN) && !(mode == MODE_PROF && !menu_on && profui_takes_volume())) {
         if (mode == MODE_DAC || uac2_active()) {
             int delta = (a == ACT_VOL_UP) ? -4 : 4;
             (void)ui_dac_set_hw_vol((int)uac2.hw_vol_steps + delta);

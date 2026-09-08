@@ -1,6 +1,7 @@
 /* Host check of the UI: drives the screens with the same actions the keys
  * send, and writes each screen as raw RGB565 for tests/raw_to_png.py.
  * Usage: render_ui CARD_ROOT OUT_DIR */
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -26,6 +27,8 @@
 #include "ui_theme.h"
 #include "ble_ui.h"
 #include "prof_ui.h"
+#include "breach_ui.h"
+#include "maclink.h"
 #include "chime.h"
 #include "tag_ui.h"
 #include "library.h"
@@ -554,6 +557,250 @@ static void test_profiler(const char *out, long *clock)
     ui_home(0);
     step(&t, 100);
     check(!profui_on() && !blehw_on(), "Profiler: leaving another way stops it too");
+    wifi_off();
+    *clock = t;
+}
+
+/* The owner's Mac on the cable: this test is the Mac (docs/breach.md). */
+static int mac_in = -1, mac_out = -1;
+
+static void mac_says(const char *s)
+{
+    if (write(mac_in, s, strlen(s)) != (ssize_t)strlen(s))
+        check(0, "Mac: the line takes it");
+}
+
+static const char *mac_hears(void)
+{
+    static char b[16384];
+    ssize_t n = read(mac_out, b, sizeof b - 1);
+    b[n > 0 ? n : 0] = '\0';
+    return b;
+}
+
+static void with_mac(long *t, int n, long ms)        /* the Mac stays there */
+{
+    for (int i = 0; i < n; i++) {
+        mac_says("alive\n");
+        step(t, ms);
+    }
+}
+
+static int volume_now(void)
+{
+    static rc_state_t st;
+    ui_remote_state(&st);
+    return st.vol;
+}
+
+static void mac_row(const char *title)
+{
+    for (int i = 0; i < 60 && strcmp(profui_cursor_name(), title) != 0; i++)
+        ui_action(ACT_NEXT);
+    check(strcmp(profui_cursor_name(), title) == 0, title);
+}
+
+static void test_mac(const char *out, long *clock)
+{
+    const char *heard;
+    static const char used[] = "\x0a\xff\x4c\x00\x10\x05\x3b\x1c\x02\x03\x04";
+    long t = *clock;
+    char p[1024];
+    const prof_event_t *e;
+    blescan_t *b = profui_scan();
+    void (*old)(int) = signal(SIGPIPE, SIG_IGN);
+    maclink_dir(out);
+    ui_home(0);
+    ui_action(ACT_BACK);
+    ui_home(38);
+    ui_action(ACT_PLAYPAUSE);
+    check(profui_on(), "Mac: the Profiler opens");
+    snprintf(p, sizeof p, "%s/v1mac.out", out);
+    mac_out = open(p, O_RDONLY | O_NONBLOCK);
+    snprintf(p, sizeof p, "%s/v1mac.in", out);
+    mac_in = open(p, O_WRONLY | O_NONBLOCK);
+    check(mac_out >= 0 && mac_in >= 0, "Mac: finds the player's FIFOs");
+    step(&t, 600);
+    check(strcmp(mac_hears(), "hi 1\n") == 0, "Mac: the V1 says hi");
+    ui_action(ACT_NEXT);
+    check(strcmp(profui_cursor_name(), "This place") == 0, "Mac: not on the map before it said hello");
+    mac_says("hello 1 20261226 MacBook Air\nfact os macOS 26.5\nfact chip Apple M3\nfact up 187200\nfact app Safari\n"
+             "fact battery 83\nfact power cable\nfact cpu 34\nfact mem 62\nfact disk 71\nfact vol 45\nfact mute 0\n"
+             "fact out MacBook Air Speakers\nfact net wifi\nfact procs 512\ngate shut\n");
+    for (int k = 0; k < 4; k++) {
+        for (int i = 60; i < 68; i++)
+            hear_in(b, i, -40 - 5 * (i - 60), i % 3 ? used : "", i % 3 ? (int)sizeof used - 1 : 0, t);
+        with_mac(&t, 1, 1500);
+    }
+    check(profui_events(&e) && strcmp(e[0].text, "On the cable: MacBook Air") == 0, "Mac: it is news");
+    ui_action(ACT_NEXT);
+    check(strcmp(profui_cursor_name(), "MacBook Air") == 0, "Mac: the first on the map after this place");
+    with_mac(&t, 3, 300);
+    ui_draw();
+    shot(out, "100-mac-map");
+    ui_action(ACT_NEXT);
+    check(strstr(profui_cursor_name(), "4F3C") != NULL, "Mac: then the nearest device");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "profiler:target") == 0 && strstr(profui_cursor_name(), "4F3C"),
+          "Mac: a device's file is still that device's");
+    ui_action(ACT_BACK);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: Play opens its file");
+    ui_draw();
+    shot(out, "101-mac-file");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:level") == 0, "Mac: before its doors are known no break-in starts");
+    ui_action(ACT_BACK);
+    mac_says("nodes 7\nnode port 5000 ControlCenter\nnode port 49152 rapportd\nnode port 631 cupsd\nnode port 8080 node\n"
+             "node app 0 Safari\nnode app 0 Visual Studio Code\nnode app 0 Ứng dụng ghi chú\n");
+    for (int i = 0; i < 60; i++) {
+        snprintf(p, sizeof p, "fact cpu %d\nfact mem %d\n%s", 20 + i * 7 % 60, 55 + i % 9,
+                 i == 20 ? "fact app Xcode\n" : i == 40 ? "fact app Notes\n" : i == 50 ? "fact app Safari\n" : "");
+        mac_says(p);
+        step(&t, 2000);
+    }
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "102-mac-watch");
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "103-mac-doors");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "104-mac-level");
+    mac_hears();
+    int vol = volume_now();
+    ui_action(ACT_PLAYPAUSE);
+    check(breach_state() == BREACH_PLAYING && strstr(mac_hears(), "breach start\n"), "Mac: Play goes in, and tells it");
+    ui_draw();
+    shot(out, "105-mac-puzzle");
+    ui_action(ACT_VOL_UP);
+    check(volume_now() == vol, "Mac: the volume keys belong to the puzzle");
+    for (int i = 0; i < 9 && breach_state() != BREACH_OFF; i++)
+        ui_action(i % 3 == 2 ? ACT_PLAYPAUSE : ACT_BACK);
+    check(strcmp(profui_screen_name(), "mac:file") == 0 && strstr(mac_hears(), "breach quit\n"), "Mac: giving up is told too");
+    ui_action(ACT_VOL_UP);
+    check(volume_now() == vol + 1, "Mac: then they are the volume again");
+    ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    mac_hears();
+    for (int i = 0; i < 3000 && breach_state() == BREACH_PLAYING; i++)
+        with_mac(&t, 1, 2000);                       /* too slow: it finds the V1 */
+    check(breach_state() == BREACH_LOST && strstr(mac_hears(), "breach lost\n"), "Mac: too long in there is a loss");
+    mac_says("gate wait 30\n");
+    step(&t, 100);
+    for (int i = 0; i < 3 && breach_state() != BREACH_OFF; i++)
+        ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: a loss leads back to its file");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: locked out: no new try yet");
+    ui_draw();
+    shot(out, "106-mac-locked-out");
+    with_mac(&t, 16, 2000);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:level") == 0, "Mac: then it may");
+    ui_action(ACT_BACK);
+
+    /* The Mac decides that the gate is open. */
+    mac_says("gate open\nacts 7\nact vol level Volume\nact mute flip Mute\nact out pick Sound output\nact front pick Bring to the front\n"
+             "act play tap Play or pause\nact say pick Say something\nact lock tap Lock the screen\nval vol 45\nval mute 0\n"
+             "opts out 2\nopt out 0 MacBook Air Speakers\nopt out 1 Headphones\nval out 0\n"
+             "opts front 7\nopt front 0 Safari\nopt front 1 Xcode\nopt front 2 Notes\nopt front 3 Mail\nopt front 4 Music\n"
+             "opt front 5 Terminal\nopt front 6 Finder\n");
+    with_mac(&t, 2, 300);
+    ui_draw();
+    shot(out, "107-mac-yours");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "mac:control") == 0 && !strcmp(profui_cursor_name(), "Take over its screen"),
+          "Mac: with the gate open Play controls it");
+    mac_row("Volume");
+    mac_hears();
+    ui_action(ACT_PLAYPAUSE);
+    vol = volume_now();
+    ui_action(ACT_VOL_UP);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    with_mac(&t, 1, 200);
+    check((heard = mac_hears()) && strstr(heard, "do vol 60\n") && !strstr(heard, "vol 50") && volume_now() == vol, "Mac: its volume, and only the last value goes out");
+    ui_draw();
+    shot(out, "108-mac-control");
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "do vol 55\n") == 0, "Mac: Play ends it, with the value sent");
+    ui_action(ACT_VOL_UP);
+    check(volume_now() == vol + 1, "Mac: and the keys are the V1's volume again");
+    ui_action(ACT_VOL_DOWN);
+    mac_row("Mute");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "do mute 1\n") == 0, "Mac: on");
+    mac_says("val mute 1\ndid mute ok\n");
+    step(&t, 100);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "do mute 0\n") == 0, "Mac: off");
+    mac_row("Bring to the front");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);
+    check(strcmp(profui_screen_name(), "mac:pick") == 0 && !strcmp(profui_cursor_name(), "Finder"), "Mac: a list to choose from");
+    ui_draw();
+    shot(out, "109-mac-pick");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "do front 6\n") == 0 && !strcmp(profui_screen_name(), "mac:control"), "Mac: the choice goes out");
+    mac_row("Lock the screen");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "do lock\n") == 0, "Mac: an action");
+    mac_says("did lock no It is locked already\n");
+    step(&t, 100);
+    ui_draw();
+    shot(out, "110-mac-refused");
+    mac_says("acts 2\nact vol level Volume\nact mute flip Mute\n");
+    step(&t, 100);
+    check(strcmp(profui_cursor_name(), "Mute") == 0, "Mac: a shorter list keeps the cursor inside");
+    mac_row("Take over its screen");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(mac_hears(), "show start\n") == 0 && !strcmp(profui_screen_name(), "mac:show"), "Mac: the takeover");
+    ui_action(ACT_PLAYPAUSE);
+    check(!*mac_hears(), "Mac: no next act before the first is there");
+    mac_says("show on\n");
+    with_mac(&t, 1, 1000);
+    ui_action(ACT_PLAYPAUSE);
+    check(strstr(mac_hears(), "show next\n") != NULL, "Mac: next act");
+    ui_draw();
+    shot(out, "111-mac-show");
+    ui_action(ACT_BACK);
+    check(strcmp(mac_hears(), "show end\n") == 0 && !strcmp(profui_screen_name(), "mac:control"), "Mac: Back ends it");
+    mac_says("show off\n");
+    step(&t, 100);
+    ui_action(ACT_PLAYPAUSE);
+    mac_says("show on\n");
+    with_mac(&t, 1, 1000);
+    mac_says("show off\n");
+    with_mac(&t, 3, 1200);
+    check(strcmp(profui_screen_name(), "mac:control") == 0, "Mac: Esc over there ends it here too");
+    for (int i = 0; i < 4; i++)
+        step(&t, 2000);
+    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: the cable out: its file stays, control is gone");
+    ui_draw();
+    shot(out, "112-mac-unplugged");
+    ui_action(ACT_BACK);
+    check(strcmp(profui_cursor_name(), "This place") == 0 && profui_events(&e) && !strcmp(e[0].text, "Unplugged: Your Mac"),
+          "Mac: and it is off the map");
+    mac_says("hello 1 7 MacBook Air\ngate open\n");
+    step(&t, 100);
+    mac_hears();
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(strstr(mac_hears(), "show start\n") != NULL, "Mac: back on the line");
+    ui_home(0);
+    step(&t, 100);
+    check(!profui_on() && strstr(mac_hears(), "show end\n") && !maclink()->up, "Mac: leaving in any way ends the takeover");
+    close(mac_in);
+    close(mac_out);
+    signal(SIGPIPE, old);
     wifi_off();
     *clock = t;
 }
@@ -1456,6 +1703,12 @@ int main(int argc, char **argv)
         check(n[0] > 30 && n[1] > n[0] * 5 / 4, "bold: kanji and kana are bold too");
     }
     ui_init(root);
+    if (getenv("UI_ONLY") && !strcmp(getenv("UI_ONLY"), "mac")) {      /* while working on it; run_ui.sh does all */
+        long mt = 1000;
+        test_profiler(out, &mt);
+        test_mac(out, &mt);
+        return fails != 0;
+    }
 
     /* No card mounted at start (missing, or a filesystem the player cannot
      * mount): empty lists say so instead of "No music on the card". */
@@ -3696,6 +3949,7 @@ int main(int argc, char **argv)
     test_battery(out, &t);
     test_radar(out, &t);
     test_profiler(out, &t);
+    test_mac(out, &t);
     test_tags(out, &t);
 
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");

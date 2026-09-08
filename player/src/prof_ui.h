@@ -5,7 +5,8 @@
  *
  * Everything on the screen was heard, nothing is made up, except the direction
  * on the map: the radio only knows how strong a device is. It only listens
- * (blescan.h), and forgets everything when it closes. */
+ * (blescan.h), and forgets everything when it closes. The one exception is the
+ * owner's own Mac on the cable, which can be broken into and controlled (mac_ui.h). */
 #ifndef PLAYER_PROF_UI_H
 #define PLAYER_PROF_UI_H
 
@@ -21,6 +22,7 @@ int profui_action(action_t a, long now_ms);
 /* Call often, screen on or off. 1 when the picture changed. */
 int profui_tick(long now_ms);
 int profui_wait_ms(void);
+int profui_takes_volume(void);                 /* the volume keys are the screen's now */
 int profui_singing(void);                       /* each message is a note */
 void profui_draw(void);
 
