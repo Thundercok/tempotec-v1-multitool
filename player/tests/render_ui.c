@@ -817,7 +817,7 @@ static void test_map(const char *out)
         snprintf(name, sizeof name, "75-group-%d-end", card);
         shot(out, name);
     }
-    check(n == 32 && !twice, "Home's groups: 32 screens, none in two places");
+    check(n == 31 && !twice, "Home's groups: 31 screens, none in two places");
     ui_home(7);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "queue") == 0, "the Queue tile opens the queue");
@@ -1303,6 +1303,9 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     ui_draw();
     shot(out, "7-vi-folder");
+    ui_action(ACT_NEXT);
+    check(strncmp(ui_cursor_title(), "02", 2) != 0, "a file without tags: no track number in its title");
+    ui_action(ACT_PREV);
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(1200);
     ui_draw();
@@ -1428,6 +1431,30 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_NEXT);                      /* 02 Tone.mp3 */
     check(strcmp(ui_cursor_name(), "02 Tone.mp3") == 0, "in Album One on 02");
+    check(strcmp(ui_cursor_title(), "Tone E660") == 0, "a folder calls a track by its tag, not its file name");
+    {
+        /* Files the index does not know: the name has to tell. */
+        static const struct { const char *file; int pos; const char *want; } names[] = {
+            {"/c/01 Sine.flac", 0, "Sine | "},
+            {"/c/01. Sine.flac", 0, "Sine | "},
+            {"/c/21 - Yorushika - Hole in the Heart.flac", 0, "Hole in the Heart | Yorushika"},
+            {"/c/Judy Garland - Over the Rainbow.mp3", 0, "Over the Rainbow | Judy Garland"},
+            {"/c/99 Luftballons.flac", 0, "99 Luftballons | "},
+            {"/c/99 Luftballons.flac", 4, "99 Luftballons | "},
+            {"/c/12 Tone.flac", 12, "Tone | "},
+            {"/c/1-800-273-8255.mp3", 0, "1-800-273-8255 | "},
+            {"/c/1999.flac", 0, "1999 | "},
+            {"/c/22.flac", 22, "22 | "},
+            {"/c/ - flower dance 1.flac", 0, "flower dance 1 | "},
+            {"/c/Vol. 2.flac", 0, "Vol. 2 | "},
+        };
+        for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
+            const char *got = ui_song_names(names[i].file, names[i].pos);
+            char line[200];
+            snprintf(line, sizeof line, "%s reads as \"%s\" (got \"%s\")", names[i].file + 3, names[i].want, got);
+            check(strcmp(got, names[i].want) == 0, line);
+        }
+    }
     menu_pick(1);
     check(ui_queue_len() == 1, "Add to queue");
     ui_action(ACT_PREV);                      /* 01 */
@@ -1645,6 +1672,18 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "group") == 0,
           "the Audio Lab card opens the Audio Lab group");
+
+    check(strcmp(ui_cursor_name(), "Equalizer") == 0, "Audio Lab starts with the Equalizer its card names");
+    ui_action(ACT_PLAYPAUSE);
+    check(strncmp(ui_setting_row(), "Equalizer", 9) == 0, "it opens the Equalizer page");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* the AutoEQ files */
+    ui_action(ACT_BACK);
+    check(strncmp(ui_setting_row(), "AutoEQ", 6) == 0, "Back from the AutoEQ files: the Equalizer page");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0 && strcmp(ui_cursor_name(), "Equalizer") == 0,
+          "Back again: Audio Lab");
 
     ui_home(28);                              /* Lists > Shuffle all */
     ui_action(ACT_PLAYPAUSE);

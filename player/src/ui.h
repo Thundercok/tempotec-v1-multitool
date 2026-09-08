@@ -191,7 +191,6 @@ int ui_bookmark_get(int idx, v1_bookmark_t *out);
 int ui_bookmark_save_current(void);  /* saves current track & elapsed pos for its folder */
 int ui_bookmark_jump(int idx);       /* resumes bookmarked track at saved position */
 int ui_bookmark_clear(int idx);      /* removes folder bookmark at idx */
-void ui_autoeq_open(void);
 int ui_autoeq_count(void);
 int ui_autoeq_apply(int idx);        /* -1 disables EQ, 0..N-1 loads profile */
 const char *ui_autoeq_active_name(void);
@@ -205,6 +204,8 @@ void ui_cue_status(int *active, int *ntracks, int *cursor_idx,
 
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
+const char *ui_song_names(const char *path, int pos);   /* "title | artist" as lists show them (tests) */
+const char *ui_cursor_title(void);   /* what a list of tracks calls it on screen (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */
 const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */

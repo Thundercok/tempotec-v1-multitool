@@ -47,6 +47,16 @@ int lib_join(char *out, unsigned size, const char *dir, const char *name)
     return (n < 0 || (unsigned)n >= size) ? -1 : 0;
 }
 
+/* Folders a computer or a phone leaves on a card. */
+static int is_system_dir(const char *name)
+{
+    static const char *const sys[] = {"System Volume Information", "$RECYCLE.BIN", "RECYCLER", "LOST.DIR"};
+    for (unsigned i = 0; i < sizeof sys / sizeof sys[0]; i++)
+        if (strcasecmp(name, sys[i]) == 0)
+            return 1;
+    return strncasecmp(name, "FOUND.", 6) == 0 && strlen(name) == 9;
+}
+
 int lib_scan(const char *dir, lib_entry_t *out, int max)
 {
     DIR *d = opendir(dir);
@@ -70,7 +80,7 @@ int lib_scan(const char *dir, lib_entry_t *out, int max)
                 continue;
             is_dir = S_ISDIR(st.st_mode);
         }
-        if (!is_dir && !lib_is_audio(name) && !lib_is_cue(name))
+        if (is_dir ? is_system_dir(name) : !lib_is_audio(name) && !lib_is_cue(name))
             continue;
         if (count >= max)
             break;

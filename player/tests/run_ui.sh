@@ -17,6 +17,8 @@ trap '[ -n "$keep" ] || rm -rf "$tmp"' EXIT
 card=$tmp/card
 out=$tmp/out
 mkdir -p "$card/Album One" "$card/Album Two" "$out"
+# What a computer leaves on a card: never listed, so the folder counts stay.
+mkdir -p "$card/System Volume Information" "$card/FOUND.000"
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=5:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="A Sine Tone" -metadata artist="Test Band" \
     -metadata genre="Ambient" "$card/Album One/01 Sine.flac"
