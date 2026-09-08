@@ -201,7 +201,7 @@ static void draw_list_(void)
 {
     int tags = 0;
     for (int i = 0; i < scan.n; i++)
-        tags += scan.d[i].kind == BLE_TAG || scan.d[i].kind == BLE_SMARTTAG || scan.d[i].kind == BLE_TILE;
+        tags += ble_is_tag(scan.d[i].kind);
     char l[48], r[24] = "";
     snprintf(l, sizeof l, tags ? "%d AROUND YOU, %d %s" : "%d AROUND YOU", scan.n, tags,
              tags == 1 ? "TAG" : "TAGS");
@@ -230,7 +230,7 @@ static void draw_list_(void)
             snprintf(l2, sizeof l2, "%s, heard for %s", ble_near_text(dbm), t);
         snprintf(right, sizeof right, "%d", dbm);
         draw_row2(PART_TOP + k * PART_ROW2, top + k == cursor, name, l2,
-                  d->kind == BLE_TAG ? C_GOLD : C_MUTED, right, heat(ble_percent(dbm)));
+                  d->away ? C_GOLD : C_MUTED, right, heat(ble_percent(dbm)));
     }
     draw_scroll(PART_TOP, VIS * PART_ROW2, top, VIS, scan.n);
     draw_help("PLAY: HUNT IT DOWN");

@@ -58,6 +58,28 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   (`docs/music-sync.md`). USB storage during a sync and the listen link's key
   were not tried there.
 
+## 2026-12-25: Tag Watch
+
+- Tools > Tag Watch warns when a tracker tag travels with you. Off until it is
+  turned on (`tagwatch` in the settings folder). It then listens for 10 s every
+  2 min, also behind the music and with the screen off (`src/tag_ui.c`).
+- The rule (`src/tagwatch.c`): a tag whose owner is away, heard for 10 min or
+  more in at least 4 checks, that came along when the place changed. A place is
+  known by the devices in it that keep their address; when two thirds or more of
+  them are gone in two checks in a row, it is another place.
+- Knows Find My tags (AirTag and others), SmartTag, Google Find Hub, Chipolo,
+  Tile, and the common format of the IETF DULT draft.
+- An alert lights the screen. Play on a tag asks if it is yours; a second Play
+  says yes, and it stays quiet until its address changes (about a day) or the
+  V1 restarts.
+- It waits while Bluetooth Radar, headphones or Bluetooth DAC use the radio.
+- It misses: a SmartTag in its first day away from its owner (new address every
+  15 min), and a journey from a place with fewer than 3 steady devices. A Tile
+  never says whether its owner is near, so a friend's Tile can alert.
+- Tests: `tests/test_tagwatch.c`, `test_blescan.c`, and `test_tags` in
+  `render_ui.c`. Not tried yet on the V1: with a real tag, while music plays,
+  and what it costs in battery.
+
 ## 2026-12-25: Bluetooth Radar
 
 - Tools > Bluetooth Radar lists the Bluetooth LE devices around the V1,

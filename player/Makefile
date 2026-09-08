@@ -20,7 +20,7 @@ OUT     ?= build/player
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
-       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/ui.c
+       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/tagwatch.c src/tag_ui.c src/ui.c
 
 .PHONY: test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
 
@@ -43,6 +43,8 @@ tests/test_crossfeed: tests/test_crossfeed.c src/crossfeed.c src/eq.c src/crossf
 tests/test_feed: tests/test_feed.c src/feed.c src/pcm.c src/decode.c src/vendor_impl.c src/tags.c src/feed.h src/pcm.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_feed.c src/feed.c src/pcm.c src/decode.c src/vendor_impl.c src/tags.c -lm -lpthread
 
+tests/test_tagwatch: tests/test_tagwatch.c src/tagwatch.c src/tagwatch.h src/blescan.c src/blescan.h src/audio.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tagwatch.c src/tagwatch.c src/blescan.c -lpthread
 tests/test_blescan: tests/test_blescan.c src/blescan.c src/blescan.h src/audio.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_blescan.c src/blescan.c -lpthread
 
@@ -131,7 +133,7 @@ tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src
 # Every host unit test that runs on its own (exit status = result). Add a new
 # test_*.c here once; check, test and clean all use this list, and
 # check-lists fails if a tests/test_*.c is missing from it or from .gitignore.
-UNIT_TESTS = test_battlog test_blescan test_eq test_feed test_resample test_autoeq test_crossfeed test_tempo test_bookmark \
+UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resample test_autoeq test_crossfeed test_tempo test_bookmark \
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
