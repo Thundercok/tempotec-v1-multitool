@@ -31,15 +31,19 @@ The V1 runs our own music player written in C. It replaced the stock HiBy player
 
 Current implementation includes:
 
-- FLAC, MP3, WAV and AIFF playback through ALSA.
+- FLAC, MP3, WAV and AIFF playback through ALSA; CUE sheets for single-file albums.
 - Gapless playback and support for files larger than 2 GiB.
 - exFAT and FAT microSD cards.
-- Artist and album libraries built from tags, with a cached index.
-- Queue, favourites, resume, Recent and Top plays.
+- Artist, album, album-artist and genre libraries built from tags, with a cached index; `.m3u`/`.m3u8` playlists.
+- Queue, favourites, resume, Recent, Top plays, folder bookmarks and smart lists.
 - Search, shuffle, scrolling titles and delete-to-trash.
-- ReplayGain Track / Album / Off modes.
-- DAC volume control and device-specific CS43131 setup.
+- Lyrics (`.lrc` or embedded) and cover art on Now Playing.
+- ReplayGain Track / Album / Off; 5-band parametric EQ with AutoEQ import; crossfeed; fade; balance; A-B repeat; sleep timer.
+- DAC volume control and device-specific CS43131 setup; USB DAC and Bluetooth DAC modes.
+- Control from a Mac over ADB (`player --ctl`, host/quickpick).
 - A custom Reload interface designed for the V1's 240×320 display.
+
+Everything added after 2026-12-10 is host-tested only until a dated V1 run is recorded in player/README.md.
 
 The player is already running on the device, but **feature presence is not the same as proven audio quality**. The remaining work includes long-session listening, playback across representative sample rates and formats, checking for glitches or unintended resampling, verifying gain behaviour, and documenting what has actually been heard and measured.
 
@@ -56,18 +60,25 @@ See player/README.md for implementation notes and the dated device-test record.
 
 ## Pocket Linux research toolbox
 
-The next development focus is a set of small, useful tools that run on the V1 itself. They should expose the system rather than hide it behind a generic dashboard.
+Small tools that run on the V1 itself and expose the system rather than hide it behind a generic dashboard.
 
-Planned areas:
+In the player now (Home > Tools; host-tested, no V1 run recorded unless player/README.md says so):
+
+- **Wi-Fi:** scan, join and saved passwords (Tools > Wi-Fi or Settings > Wi-Fi); Wi-Fi Radar lists SSID, BSSID, channel and signal, with CSV export to the card.
+- **Net Diag:** interface, route and ARP readout, saved to `netdiag.txt` on the card.
+- **Hex / SHA-256:** file hex view and hash check.
+- **2FA Vault:** offline TOTP codes.
+- **Signal Gen** and **IR Blaster:** test tones and IR codes through the headphone output.
+- **USB storage**, **Rescue ISO**, **USB Serial** and **Modem** (short text between two devices over audio).
+
+Still planned:
 
 - **System inspector:** kernel and build details, CPU, memory, uptime, processes, loaded modules and mounted filesystems.
-- **Hardware inspector:** battery and charging state, display, input, audio devices, storage and available radio interfaces.
-- **Wi-Fi tools:** scan nearby access points and show SSID, BSSID, channel, signal level and advertised security; inspect the V1's own connection state and basic network configuration.
 - **Log viewer:** browse and filter kernel and system logs, with safe export to microSD.
-- **Storage explorer:** inspect card usage, mounts, filesystem information and large files without making destructive changes by default.
-- **Research utilities:** capture diagnostic snapshots, compare runs and export timestamped reports for later analysis.
+- **Storage explorer:** card usage, mounts, filesystem information and large files, without destructive changes by default.
+- **Research utilities:** diagnostic snapshots, run comparisons and timestamped reports.
 
-These are planned capabilities, not claims that every screen or feature already exists. Each tool should have a clear purpose, a low resource cost and a way to verify its output against the underlying Linux system.
+Each tool should have a clear purpose, a low resource cost and a way to verify its output against the underlying Linux system.
 
 ## Reverse-engineering work already completed
 
@@ -103,6 +114,8 @@ The earlier V1-to-ESP32 line protocol and client are retained as an independent 
 |---|---|
 | player/ | Native C music player, tests and implementation notes |
 | fetch/ | Computer-side tool: lyrics (.lrc) and covers for the card; see fetch/README.md |
+| host/quickpick/ | Mac app: control the player over ADB (hotkey ⌃⌥⌘V); see host/quickpick/README.md |
+| src/, server.ts, tools/ | Web toolkit: player simulator, C99 compile check and reference pages (`bun install && bun run dev`, then http://localhost:3000) |
 | firmware/ | Firmware tools, NAND backup, launchers, card utilities and tests |
 | docs/ | Hardware, firmware, recovery, roadmap and protocol notes |
 | link/ | Deferred V1-to-coprocessor protocol experiment |

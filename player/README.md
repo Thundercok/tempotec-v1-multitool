@@ -1,7 +1,10 @@
 # V1 standalone player
 
-Written in C for the V1, no Rockbox code. Plays FLAC and MP3 from the card,
-read-only. Settings go to internal flash (`/usr/data/player`), never the card.
+Written in C for the V1, no Rockbox code. Plays FLAC, MP3, WAV and AIFF
+(and CUE sheets) from the card. Settings go to internal flash
+(`/usr/data/player`). The card is only written when you ask: Delete moves
+a file to `.trash` on the card, and the Net Diag and Wi-Fi Radar exports
+write `netdiag.txt` and `wifi_bssids.csv` there.
 
 ## Status (2026-12-10)
 
@@ -13,7 +16,7 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not yet confirmed:** sound over a long session heard by the owner,
   card hot swap, CPU and RAM against HiBy.
 - **Not in this version:** headphone-unplug pause (see
-  `docs/hardware.md`), filters.
+  `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
 ## 2026-12-14 (2): `--ctl` for the Mac player window
 
