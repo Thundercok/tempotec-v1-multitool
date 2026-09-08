@@ -86,6 +86,14 @@ int main(int argc, char **argv)
 
     if (gfx_open_memory(240, 320) != 0)
         return 1;
+    {   /* a byte cut inside a letter leaves no half letter to draw as U+FFFD */
+        char a[] = "Ch\xe1\xba", b[] = "Ch\xe1\xba\xa1y", c[] = "S\xc6", d[] = "abc", e[] = "\xf0\x9f\x8e";
+        gfx_utf8_trim_tail(a); gfx_utf8_trim_tail(b); gfx_utf8_trim_tail(c);
+        gfx_utf8_trim_tail(d); gfx_utf8_trim_tail(e);
+        check(!strcmp(a, "Ch") && !strcmp(b, "Ch\xe1\xba\xa1y") && !strcmp(c, "S") &&
+                  !strcmp(d, "abc") && !e[0],
+              "a cut UTF-8 letter is dropped from the end, whole letters stay");
+    }
     settings_set_dir(out);
     /* Pin the old defaults (Max volume Off, Volume at start Last used) that
      * these checks were written against; the new defaults are -12 / -24 dB. */
