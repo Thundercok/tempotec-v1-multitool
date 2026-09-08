@@ -215,6 +215,7 @@ const char *ui_toast_text(void);     /* the toast shown now, "" if none (tests) 
 void ui_say(const char *msg);         /* shows msg as a toast; "" clears it (tests) */
 const char *ui_quick_row(void);      /* quick panel: "Label: value" of the row under the cursor, "" when closed (tests) */
 const char *ui_now_title_line(int i); /* Now Playing's title as last drawn: line 0 or 1, "" if none (tests) */
+int ui_now_title_scale(void);                /* 2: drawn at twice the size */
 void ui_set_card_missing(int missing); /* 1: no card mounted at start; empty lists say so */
 const char *ui_library_empty_text(void); /* what an empty Artists list says now (tests) */
 const char *ui_now_title(void);      /* active Now Playing title (includes CUE chapter) */

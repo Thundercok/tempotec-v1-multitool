@@ -25,17 +25,17 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 Not on the V1 yet. Checked on the computer only. Menu paths in the older
 sections below are the old ones.
 
-- Music, Sound, Connect, Settings and Tools are pages of up to six pictures
-  (`hgroups[]` in `ui.c`, `NEXT_PAGE` ends one), in a form of their own, not
-  Home's: the marked one is written large on top with what it holds now, and
-  the tiles under it are only a picture (`icons.c`, 11 x 11 drawn three times
-  as large) and a name. The bar under the header says what the marked one is
-  for and which page this is. Prev / Next go tile by tile and on to the next
-  page. No picture stands for two different things. Buttons and Equalizer stay
-  rows. There is no mini bar on these pages; the song is on Home.
+- Music, Sound, Connect, Settings and Tools are one column each (`hgroups[]`
+  in `ui.c`, `GRP_LINE` is a line between two kinds), the way Prev / Next go:
+  no grid, no pages. A row is a small picture (`icons.c`, 11 x 11), the name
+  and what it holds now. The marked row grows (`draw_grow`): the picture twice
+  as large and what the thing is for. No picture stands for two different
+  things. There is no mini bar on these pages; the song is on Home.
+- Twice as large means smoothed (`gfx_mask2x`, Scale2x), for pictures and for
+  large text, so nothing is drawn in blocks next to the fine text.
 - Now Playing is an ink panel over the song. The panel holds the state, the
-  place in the list and the clock, and the view: bars that stand on its edge,
-  lyrics, cover (108 x 108) or waves. Under it the title is twice as large when
+  place in the list and the clock, and the view: bars, lyrics, cover
+  (104 x 104) or waves. Under it the title in thin letters, twice as large when
   it fits on one line or two broken between words (`fit_title`), then who, the
   time, the file or the play order, and what comes next. While the volume
   changes, the help bar shows it as a bar.
@@ -47,7 +47,9 @@ sections below are the old ones.
   behind the song, on Home the song.
 - The quick panel (hold Play in Now Playing) holds everything about the song:
   Favourite, Queue, Order, Equalizer, Speed, Sleep timer, View, A-B repeat,
-  Delete. The menu behind it, "Song options", is gone. A-B is one row: Play
+  Delete. Its keys are those of every other screen: Prev / Next move, Play
+  changes or opens, the volume keys are the volume (they moved here before).
+  The menu behind it, "Song options", is gone. A-B is one row: Play
   sets A, then B, then turns it off.
 - "If paused" (auto power off) and "Wi-Fi sleep" moved from the Battery page to
   cards beside it in Settings; the page only shows, with a taller chart. Start

@@ -101,7 +101,9 @@ static void quick_to(const char *want)
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 9 && strncmp(ui_quick_row(), want, n) != 0; i++)
-        ui_action(ACT_VOL_DOWN);
+        ui_action(ACT_NEXT);
+    if (strcmp(ui_quick_row(), want) != 0)
+        ui_action(ACT_PLAYPAUSE);
     for (int i = 0; i < 10 && strcmp(ui_quick_row(), want) != 0; i++)
         ui_action(ACT_NEXT);
     if (strcmp(ui_quick_row(), want) != 0) {
@@ -117,7 +119,7 @@ static void quick_row_to(const char *label)
     size_t n = strlen(label);
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 9 && strncmp(ui_quick_row(), label, n) != 0; i++)
-        ui_action(ACT_VOL_DOWN);
+        ui_action(ACT_NEXT);
     if (strncmp(ui_quick_row(), label, n) != 0) {
         printf("FAIL quick panel: no row \"%s\"\n", label);
         fails++;
@@ -131,6 +133,15 @@ static void quick_play(const char *label)
     ui_action(ACT_PLAYPAUSE);
     if (ui_quick_row()[0])
         ui_action(ACT_PLAY_HOLD);
+}
+
+/* The next value of a row of the quick panel, kept, and the panel closed. */
+static void quick_next(const char *label)
+{
+    quick_row_to(label);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAY_HOLD);
 }
 
 /* A setting with more than two values, the cursor on it: n steps to the next
@@ -804,11 +815,12 @@ static void test_quick(const char *out, const char *song_dir)
     int nf = ui_favorites();
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_quick_row(), "Favourite: Yes") == 0 && ui_favorites() == nf + 1, "quick: Play marks the song");
-    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_quick_row(), "Favourite: No") == 0 && ui_favorites() == nf, "quick: and unmarks it");
     ui_action(ACT_PLAY_HOLD);
     quick_row_to("Equalizer: Off");
-
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Play on Equalizer changes nothing yet");
     ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0 && eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1,
           "quick: Next on Equalizer is Bass, heard and saved at once");
@@ -826,20 +838,28 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Next from there wraps to Off");
 
+    ui_action(ACT_BACK);
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Back keeps the value, the panel stays");
     int v = engine_volume();
     ui_action(ACT_VOL_DOWN);
-    check(strcmp(ui_quick_row(), "Speed: 1x") == 0 && engine_volume() == v,
-          "quick: Vol- is the row below, the volume stays");
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0 && engine_volume() == v - 1,
+          "quick: Vol- is the volume, as everywhere");
+    ui_action(ACT_VOL_UP);
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_quick_row(), "Speed: 1x") == 0 && engine_volume() == v, "quick: Next is the row below");
+    ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Speed: 1.25x") == 0 && settings_load_int("speed_pct", 0) == 125 && ui_speed_get() == 125,
           "quick: speed 1.25x saved");
     ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Speed: 0.75x") == 0, "quick: speed wraps to 0.75x");
     ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
 
-    ui_action(ACT_VOL_UP);
-    ui_action(ACT_VOL_UP);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PREV);
     check(strcmp(ui_quick_row(), "Order: In order") == 0, "quick: Order");
+    ui_action(ACT_PLAYPAUSE);
     static const struct { const char *row; int shuffle, repeat; } ord[] = {
         {"Order: Shuffle", 1, 0}, {"Order: Repeat all", 0, 1}, {"Order: Shuffle + repeat", 1, 1},
         {"Order: Repeat one", 1, 2}, {"Order: In order", 0, 0}};
@@ -857,6 +877,7 @@ static void test_quick(const char *out, const char *song_dir)
 
     ui_action(ACT_PLAY_HOLD);
     quick_row_to("Sleep timer: Off");
+    ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_NEXT);
     int m, rem;
     ui_sleep_status(&m, &rem, NULL);
@@ -875,8 +896,6 @@ static void test_quick(const char *out, const char *song_dir)
     quick_row_to("Queue: ");
     ui_draw();
     shot(out, "72-quick-queue");
-    ui_action(ACT_PREV);
-    check(strncmp(ui_quick_row(), "Queue: ", 7) == 0, "quick: Prev does nothing on a row that opens");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "queue") == 0 && ui_quick_row()[0] == '\0', "quick: Play on Queue opens the queue");
     ui_action(ACT_BACK);
@@ -889,7 +908,7 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Queue: 1 up next ›") == 0, "quick: Queue says how many wait");
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* plays the song in it */
@@ -900,20 +919,19 @@ static void test_quick(const char *out, const char *song_dir)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_VOL_UP);
-    check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is the last row");
+    ui_action(ACT_PREV);
+    check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is the last row, one Prev away");
     ui_tick(965000);
     ui_draw();
     shot(out, "73-quick-end");
     ui_action(ACT_NEXT);
-    check(ui_quick_row()[0] && !ui_menu_open(), "quick: Next does nothing on Delete");
-    ui_action(ACT_VOL_DOWN);
-    check(strncmp(ui_quick_row(), "Favourite", 9) == 0, "quick: Vol- on the last row wraps to the first");
+    check(strncmp(ui_quick_row(), "Favourite", 9) == 0 && !ui_menu_open(), "quick: Next on the last row wraps to the first");
     ui_action(ACT_POWER);                     /* a short Power press is Back */
     check(ui_quick_row()[0] == '\0' && strcmp(ui_screen(), "now") == 0 && ui_wants_draw(),
           "quick: Back closes it, the screen stays on in Now Playing");
 
     quick_row_to("View: Spectrum");
+    ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PREV);
     check(strcmp(ui_quick_row(), "View: Waves") == 0 && settings_load_int("np_view", 0) == 3, "quick: View, Prev is Waves");
     ui_action(ACT_NEXT);
@@ -927,8 +945,9 @@ static void test_quick(const char *out, const char *song_dir)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
+    v = engine_volume();
     ui_action(ACT_VOL_DOWN);
-    check(strncmp(ui_quick_row(), "Queue", 5) == 0 && engine_state() == ENG_PLAYING,
+    check(engine_volume() == v - 1 && engine_state() == ENG_PLAYING,
           "quick: a remapped key keeps its printed job here");
     ui_action(ACT_PLAY_HOLD);
     check(ui_quick_row()[0] == '\0' && !ui_menu_open(), "quick: hold Play again closes it");
@@ -1264,11 +1283,13 @@ static void test_titles(const char *out, const char *root)
     title_case(out, dir, 0, 0, "77-title-short");
     check(strcmp(ui_now_title_line(0), "A Sine Tone") == 0 && ui_now_title_line(1)[0] == '\0',
           "a short title keeps one line");
+    check(ui_now_title_scale() == 2, "and is twice as large");
     snprintf(dir, sizeof dir, "%s/S\xc6\xa1n T\xc3\xb9ng M-TP", root);
     title_case(out, dir, 0, 0, "77-title-two");
     check(strcmp(ui_now_title_line(0), "Nơi này có anh") == 0 &&
               strcmp(ui_now_title_line(1), "(Acoustic Version)") == 0,
           "a long Vietnamese title takes two lines, broken between words");
+    check(ui_now_title_scale() == 1, "too wide for the large size, it takes the normal one");
     title_case(out, dir, 0, 1, "77-title-two-lyrics");
     title_case(out, dir, 0, 3, "77-title-two-waves");
     snprintf(dir, sizeof dir, "%s/Album One", root);
@@ -2562,8 +2583,6 @@ int main(int argc, char **argv)
     check(strcmp(ui_screen(), "now") == 0 && strstr(ui_now_path(), "01 Sine") != NULL,
           "Now Playing for A-B");
     quick_row_to("A-B repeat: Off");
-    ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "A-B repeat: Off") == 0, "A-B: Next does nothing, only Play sets a point");
     ui_action(ACT_PLAYPAUSE);                 /* A */
     check(strcmp(ui_quick_row(), "A-B repeat: 0:00 - ?") == 0, "A-B: Play sets A, the panel stays open for B");
     unsigned long long a_ms = engine_elapsed_ms();
@@ -3139,7 +3158,7 @@ int main(int argc, char **argv)
     ui_browse(one);
     ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
     sleep_ms(200);
-    quick_play("View");                       /* Show lyrics */
+    quick_next("View");                       /* Show lyrics */
     check(settings_load_int("np_view", 0) == 1, "Show lyrics saved");
     engine_seek(200);
     sleep_ms(150);
@@ -3164,7 +3183,7 @@ int main(int argc, char **argv)
 
     /* Cover: Album One has cover.jpg (made by run_ui.sh), Album Two none,
      * Sơn Tùng M-TP a corrupt folder.jpg the decoder refuses. */
-    quick_play("View");                       /* Show cover */
+    quick_next("View");                       /* Show cover */
     check(settings_load_int("np_view", 0) == 2, "Show cover saved");
     check(ui_cover_wait() == COVER_OK, "Album One's cover.jpg decodes");
     ui_draw();
@@ -3187,7 +3206,7 @@ int main(int argc, char **argv)
     }
     /* Waves (from the meters), then the spectrum, on Sơn Tùng's 01 (a 550 Hz sine at 1/8 of
      * full scale, turned down by the test's volume). */
-    quick_play("View");                       /* Show waves */
+    quick_next("View");                       /* Show waves */
     check(settings_load_int("np_view", 0) == 3, "Show waves saved");
     {
         long vt = 3000000;
@@ -3205,7 +3224,7 @@ int main(int argc, char **argv)
                   !ui_meter_over(0) && !ui_meter_over(1),
               what);
         shot(out, "62-waves");
-        quick_play("View");                       /* Show spectrum */
+        quick_next("View");                       /* Show spectrum */
         check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
         for (int i = 0; i < 4; i++) {
             sleep_ms(150);
