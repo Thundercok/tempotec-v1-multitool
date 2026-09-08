@@ -3657,10 +3657,12 @@ static char hex_sha256[65] = "";
 static void hex_add_dir(const char *sub)
 {
     char dpath[LIB_PATH];
-    if (sub && *sub)
-        snprintf(dpath, sizeof dpath, "%s/%s", root, sub);
-    else
+    if (sub && *sub) {
+        if (lib_join(dpath, sizeof dpath, root, sub) != 0)
+            return;                       /* too long: not some cut-off folder */
+    } else {
         snprintf(dpath, sizeof dpath, "%s", root);
+    }
     DIR *d = opendir(dpath);
     if (!d)
         return;
@@ -3675,10 +3677,15 @@ static void hex_add_dir(const char *sub)
         if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
             continue;
         snprintf(hex_paths[hex_n], sizeof hex_paths[hex_n], "%s", full);
-        if (sub && *sub)
-            snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%.16s/%.28s", sub, de->d_name);
-        else
-            snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%.46s", de->d_name);
+        {
+            char a[17], b[47];
+            gfx_utf8_prefix(b, sizeof b, de->d_name, sub && *sub ? 28 : 46);
+            if (sub && *sub)
+                snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%s/%s",
+                         gfx_utf8_prefix(a, sizeof a, sub, 16), b);
+            else
+                snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%s", b);
+        }
         hex_n++;
     }
     closedir(d);
@@ -5268,10 +5275,12 @@ static int duck_was_running = 0;  /* edge-detect for the ui_tick poller */
 static void duck_add_dir(const char *sub)
 {
     char dpath[LIB_PATH];
-    if (sub && *sub)
-        snprintf(dpath, sizeof dpath, "%s/%s", root, sub);
-    else
+    if (sub && *sub) {
+        if (lib_join(dpath, sizeof dpath, root, sub) != 0)
+            return;                       /* too long: not some cut-off folder */
+    } else {
         snprintf(dpath, sizeof dpath, "%s", root);
+    }
     DIR *d = opendir(dpath);
     if (!d)
         return;
@@ -5289,7 +5298,11 @@ static void duck_add_dir(const char *sub)
         if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
             continue;
         snprintf(duck_paths[duck_n], sizeof duck_paths[duck_n], "%s", full);
-        snprintf(duck_labels[duck_n], sizeof duck_labels[duck_n], "%.46s", de->d_name);
+        {
+            char b[47];
+            snprintf(duck_labels[duck_n], sizeof duck_labels[duck_n], "%s",
+                     gfx_utf8_prefix(b, sizeof b, de->d_name, 46));
+        }
         duck_n++;
     }
     closedir(d);

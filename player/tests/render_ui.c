@@ -93,6 +93,12 @@ int main(int argc, char **argv)
         check(!strcmp(a, "Ch") && !strcmp(b, "Ch\xe1\xba\xa1y") && !strcmp(c, "S") &&
                   !strcmp(d, "abc") && !e[0],
               "a cut UTF-8 letter is dropped from the end, whole letters stay");
+        char p[8];
+        check(!strcmp(gfx_utf8_prefix(p, sizeof p, "Ch\xe1\xba\xa1y ngay", 4), "Ch") &&
+                  !strcmp(gfx_utf8_prefix(p, sizeof p, "Ch\xe1\xba\xa1y ngay", 5), "Ch\xe1\xba\xa1") &&
+                  !strcmp(gfx_utf8_prefix(p, sizeof p, "abcdefghij", 99), "abcdefg") &&
+                  !strcmp(gfx_utf8_prefix(p, sizeof p, "ab", 99), "ab"),
+              "a label cut to N bytes ends on a whole letter");
     }
     settings_set_dir(out);
     /* Pin the old defaults (Max volume Off, Volume at start Last used) that

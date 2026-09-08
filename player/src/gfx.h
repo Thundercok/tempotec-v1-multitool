@@ -58,6 +58,10 @@ int gfx_text_fit(const font_t *f, const char *s, int max_w);
  * such as snprintf into a short buffer), so it does not draw as U+FFFD. */
 void gfx_utf8_trim_tail(char *s);
 
+/* Copies at most max_bytes of src (and less than cap) into dst, never ending
+ * inside a UTF-8 letter. Returns dst. */
+char *gfx_utf8_prefix(char *dst, size_t cap, const char *src, size_t max_bytes);
+
 /* Writes the buffer as raw RGB565 little-endian (host tests only). */
 int gfx_dump_raw(const char *path);
 
