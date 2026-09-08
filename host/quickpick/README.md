@@ -17,7 +17,11 @@ V1:  player --ctl  →  /tmp/v1ctl (FIFO)  →  running player  →  /tmp/v1ctl.
 ```
 
 The device side is `player/src/remote.c` (protocol in `remote.h`). The V1
-needs a player built from this tree; older players have no `--ctl`.
+needs a player built from this tree. A player older than `--ctl` does not
+know it and starts a second player instead (seen 2026-12-14), and the
+player window asks for `status` every second: push a current build
+(player/README.md, "Run on the V1") before you open the app. Builds from
+2026-12-16 on refuse to start beside a running player.
 
 ## Build and run
 
