@@ -459,13 +459,30 @@ static void state_value(const char *text, const char *key, char *out, size_t cap
     }
 }
 
+static const char rc_help[] =
+    "commands (player --ctl COMMAND):\n"
+    "  toggle | play | pause | next | prev\n"
+    "  vol + | - | N           DAC volume\n"
+    "  eq off | N              N: index in the status eq list\n"
+    "  xf off|low|medium|high  crossfeed\n"
+    "  rg off|track|album      ReplayGain\n"
+    "  screen on|off|toggle\n"
+    "  cast on|off|toggle      Wi-Fi listen link\n"
+    "  seek S                  S seconds into the track\n"
+    "  now | art | status\n";
+
 int rc_client(const char *fifo_path, const char *state_path, const char *command,
               int timeout_ms, FILE *out)
 {
     rc_cmd_t cmd;
     char err[RC_NAME_MAX];
+    if (strcmp(command, "help") == 0) {   /* answered here; no player needed */
+        fputs(rc_help, out);
+        return RC_EXIT_OK;
+    }
     if (rc_parse(command, &cmd, err, sizeof err) != 0) {
-        fprintf(out, "err %s\n", err);
+        fprintf(out, "err %s%s\n", err,
+                strcmp(err, "unknown command") == 0 ? " (player --ctl help)" : "");
         return RC_EXIT_USAGE;
     }
     if (cmd.token[0]) {
