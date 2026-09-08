@@ -1,6 +1,6 @@
 # Canonical entry point. `make test` runs every deterministic host-side suite:
 # player (unit, decoder, tags, UI render, ELF tool, bt-dac script), link, fetch,
-# firmware tools. Needs: cc, make, python3, ffmpeg, lame, readelf (Docker
+# firmware tools. Needs: cc, make, python3 (+ Pillow), ffmpeg, lame, readelf (Docker
 # instead on macOS); unsquashfs/mksquashfs optional (that case is skipped).
 # Nothing here touches a V1 or cross-compiles; see docs/build.md.
 .PHONY: test check check-san test-player test-link test-fetch test-firmware clean

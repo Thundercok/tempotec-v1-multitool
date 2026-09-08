@@ -6,6 +6,8 @@ set -eu
 cd "$(dirname "$0")/.."
 . tests/need_tools.sh
 need_tools ffmpeg lame python3
+python3 -c 'import PIL' 2>/dev/null || {
+    echo "run_ui.sh: python3 module PIL missing (apt install python3-pil, or pip install pillow)" >&2; exit 2; }
 make -s tests/render_ui
 
 tmp=$(mktemp -d)

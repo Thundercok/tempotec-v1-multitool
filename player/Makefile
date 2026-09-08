@@ -142,6 +142,7 @@ check-deps:
 	@for c in ffmpeg lame python3; do \
 	  command -v $$c >/dev/null 2>&1 || { echo "make test: '$$c' not found (needed for the decoder/tag/UI fixtures; see docs/build.md)" >&2; exit 1; }; \
 	done
+	@python3 -c 'import PIL' 2>/dev/null || { echo "make test: python3 module PIL not found (Pillow, needed by tests/raw_to_png.py; apt install python3-pil or pip install pillow)" >&2; exit 1; }
 
 # A test source without a list entry or a .gitignore line is silently
 # skipped or leaves a stray binary in git status.
