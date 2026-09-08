@@ -16,6 +16,8 @@
  *   cast on|off|toggle             Wi-Fi listen link (cast.h); the state file carries cast=URL
  *   now                            open Now Playing (and wake the screen)
  *   seek S                         jump to S seconds into the loaded file
+ *   rescan                         read the card again (new songs show up);
+ *                                  answers at once, the reading goes on
  *   art                            write the track's cover to RC_ART_PATH
  *   status                         change nothing, just answer
  *
@@ -64,6 +66,7 @@ typedef enum {
     RC_STATUS,
     RC_SEEK,         /* arg: seconds into the file */
     RC_ART,
+    RC_RESCAN,
     RC_CAST_ON,      /* Wi-Fi listen link */
     RC_CAST_OFF,
     RC_CAST_TOGGLE
@@ -113,7 +116,7 @@ typedef struct {
     char codec[8];               /* "FLAC" | "MP3" | "" */
     int cue;                     /* 1: a CUE track; pos/len still count the file */
     int qn;                      /* tracks waiting in the play queue */
-    char cast[64];               /* listen link while on ("http://IP:8080/"), "on" without an address, "" off */
+    char cast[64];               /* listen link while on ("http://IP:8080/?k=KEY"), "on" without an address, "" off */
     int eq_count;                /* profiles on the card (may exceed the list) */
     int eq_listed;
     char eq_list[RC_EQ_LIST_MAX][RC_NAME_MAX];

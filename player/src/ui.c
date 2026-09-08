@@ -54,6 +54,7 @@
 #include "smartpl.h"
 #include "toolbox.h"
 #include "usbplug.h"
+#include "musicsync.h"
 #include <fcntl.h>
 
 #define SCREEN_W 240
@@ -404,6 +405,8 @@ static int usb_ro;                  /* 0=RW (lun.0/ro=0), 1=RO (lun.0/ro=1) */
 static char usb_msg[64];
 static long usb_force_until;        /* a second Back before then ends it anyway */
 static long usb_poll_at;
+static int sync_lock = -1;          /* held while the card is away: no music sync then */
+#define SYNC_STOP_MS 3000
 
 /* Card writes (and reads) over a window, from /sys/block/mmcblk0/stat: the
  * USB storage screen and the plug screen show the rate and the total. The
@@ -2503,6 +2506,7 @@ int ui_dac_set_streaming(int on)
     if (on && usb_state != USB_OFF) {
         (void)run_tool(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), "off --detached");
         usb_state = USB_OFF;
+        musicsync_release(&sync_lock);
     }
     int rc = v1_uac2_set_mode(&uac2, on ? 1 : 0, 0);
     if (rc == 0) {
@@ -7455,6 +7459,39 @@ static void usb_back(void)
     usb_end();
 }
 
+/* The files on the card changed (USB storage, the music sync): reads the
+ * open folder now and the tags in the background. What plays is left alone. */
+static void card_reread(void)
+{
+    /* Stay in the folder the Library was in, or the nearest one left of it
+     * (it may have been moved or deleted). */
+    char keep[256] = "";
+    int row = cursor - top;
+    if (nents > 0)
+        snprintf(keep, sizeof keep, "%s", ents[cursor].name);
+    struct stat st;
+    while (strcmp(dir, root) != 0 && (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))) {
+        char *slash = strrchr(dir, '/');
+        if (!slash || (size_t)(slash - dir) < strlen(root))
+            snprintf(dir, sizeof dir, "%s", root);
+        else
+            *slash = '\0';
+        keep[0] = '\0';
+    }
+    reload(keep[0] ? keep : NULL);
+    if (cursor > row)
+        top = cursor - row;    /* the line stays where it was on the screen */
+    /* The next folder may be another one now. The engine may have been told
+     * the old one already, so it is told again. */
+    chain_from[0] = '\0';
+    if (cur_path[0] && engine_state() != ENG_STOPPED &&
+        (next_kind == NX_FOLDER || next_kind == NX_NONE))
+        queue_next();
+    index_start(root);         /* reads only what changed */
+}
+
+static const char *sys_root(void);
+
 static void usb_tick(long now_ms)
 {
     if (usb_state == USB_OFF || now_ms < usb_poll_at)
@@ -7462,6 +7499,9 @@ static void usb_tick(long now_ms)
     const char *tool = env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk");
     switch (usb_state) {
     case USB_STARTING:
+        /* An open file of the music sync would block the unmount. If it does
+         * not end, v1-usbdisk says that the card is busy. */
+        (void)musicsync_stop(sys_root(), SYNC_STOP_MS, &sync_lock);
         index_wait();
         {
             int rc;
@@ -7505,6 +7545,7 @@ static void usb_tick(long now_ms)
             int was_iso = usb_iso_active;
             run_tool(tool, "off --detached");
             usb_state = USB_OFF;
+            musicsync_release(&sync_lock);
             usb_iso_active = 0;
             usb_iso_cdrom = 0;
             usb_iso_name[0] = '\0';
@@ -7517,26 +7558,7 @@ static void usb_tick(long now_ms)
             mode = MODE_HOME;
             home_group = -1;
         }
-        {
-            /* Stay in the folder the Library was in, or the nearest one
-             * left of it (the computer may have moved or deleted it). */
-            char keep[256] = "";
-            if (nents > 0)
-                snprintf(keep, sizeof keep, "%s", ents[cursor].name);
-            struct stat st;
-            while (strcmp(dir, root) != 0 &&
-                   (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))) {
-                char *slash = strrchr(dir, '/');
-                if (!slash || (size_t)(slash - dir) < strlen(root))
-                    snprintf(dir, sizeof dir, "%s", root);
-                else
-                    *slash = '\0';
-                keep[0] = '\0';
-            }
-            reload(keep[0] ? keep : NULL);
-        }
-        chain_from[0] = '\0';  /* the computer may have changed the folders */
-        index_start(root);     /* read what changed */
+        card_reread();
         home_cursor = resume_path[0] ? 0 : 1;
         dirty = 1;
         break;
@@ -12774,6 +12796,11 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
             RC_FAIL("nothing loaded");
         if (remote_write_art(cur_path) != 0)
             RC_FAIL("no cover");
+        break;
+    case RC_RESCAN:
+        if (usb_state != USB_OFF)
+            RC_FAIL("card is on USB");
+        card_reread();
         break;
     case RC_CAST_ON:
     case RC_CAST_OFF:
