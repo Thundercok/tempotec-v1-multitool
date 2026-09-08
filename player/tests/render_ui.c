@@ -399,12 +399,18 @@ static void test_profiler(const char *out, long *clock)
     static const char idle[] = "\x0a\xff\x4c\x00\x10\x05\x33\x1c\x02\x03\x04";
     static const char call[] = "\x0a\xff\x4c\x00\x10\x05\x3e\x1c\x02\x03\x04";
     blescan_t *b = profui_scan();
+    const prof_event_t *e;
     long t = *clock;
     ui_mark(t);
     ui_tick(t);
     ui_home(0);
     ui_action(ACT_BACK);
     ui_home(38);
+    wifi_off();
+    wifi_test_clear_aps();
+    wifi_test_add_ap_ex("Nha Tro Xanh", "a4:11:22:33:44:01", 2437, "WPA2", -49, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("Cafe Free", "b8:11:22:33:44:02", 2437, "OPEN", -68, "[ESS]");
+    wifi_test_add_ap_ex("", "c0:11:22:33:44:03", 5180, "WPA3", -80, "[SAE]");
     check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has the Profiler");
     ui_action(ACT_PLAYPAUSE);
     check(profui_on() && !bleui_on() && strcmp(ui_screen(), "profiler") == 0, "Profiler opens and listens");
@@ -420,7 +426,12 @@ static void test_profiler(const char *out, long *clock)
             hear_in(b, i, -60 - 2 * i, i % 3 ? "" : idle, i % 3 ? 0 : (int)sizeof idle - 1, t);
         step(&t, 1500);
     }
-    check(b->n == 19 && strstr(profui_cursor_name(), "4F01"), "Profiler: the nearest is chosen first");
+    check(b->n == 19 && strcmp(profui_cursor_name(), "This place") == 0, "Profiler: starts on this place");
+    check(wifi_radio_on() && !profui_events(&e), "Profiler: turns Wi-Fi on; who was here already is not news");
+    ui_draw();
+    shot(out, "93-profiler-here");
+    ui_action(ACT_NEXT);
+    check(strstr(profui_cursor_name(), "4F01") != NULL, "Profiler: then the nearest");
     ui_draw();
     shot(out, "88-profiler-map");
     ui_action(ACT_NEXT);
@@ -444,6 +455,10 @@ static void test_profiler(const char *out, long *clock)
     hear_in(b, 1, -47, call, sizeof call - 1, t);
     step(&t, 2000);
     check(profui_changes() == 3, "Profiler: the file keeps what it changed to");
+    step(&t, 1000);
+    step(&t, 1000);
+    check(profui_events(&e) == 1 && strncmp(e[0].text, "On a call: ", 11) == 0 && strstr(e[0].text, "4F01"),
+          "Profiler: a state that lasts is news, a short one is not");
     ui_draw();
     shot(out, "90-profiler-target");
     ui_action(ACT_PLAYPAUSE);
@@ -457,6 +472,8 @@ static void test_profiler(const char *out, long *clock)
         step(&t, 1500);
     }
     check(b->n == 1, "Profiler: who falls silent leaves the map");
+    check(strcmp(profui_cursor_name(), "This place") == 0, "Profiler: the chosen one left, back to this place");
+    ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     step(&t, 2000);
     ui_draw();
@@ -467,13 +484,55 @@ static void test_profiler(const char *out, long *clock)
     ui_draw();
     shot(out, "92-profiler-quiet");
     ui_action(ACT_BACK);
+    int gone = 0;
+    for (int i = profui_events(&e) - 1; i >= 0; i--)
+        gone += strncmp(e[i].text, "Gone: ", 6) == 0;
+    check(gone >= 5, "Profiler: who leaves is news");
+    for (int k = 0; k < 40; k++) {
+        hear_in(b, 41, -50, used, sizeof used - 1, t);
+        for (int i = 42; i < 46 + k % 9; i++)
+            hear_in(b, i, -90, i % 3 ? idle : used, sizeof idle - 1, t);
+        step(&t, 5000);
+    }
+    int come = 0, weak = 0;
+    for (int i = profui_events(&e) - 1; i >= 0; i--) {
+        come += strncmp(e[i].text, "New: ", 5) == 0 && strstr(e[i].text, "4F29");
+        weak += strstr(e[i].text, "4F2A") != NULL;
+    }
+    check(come == 1 && !weak, "Profiler: who comes is news once, a weak signal is not");
+    while (strcmp(profui_cursor_name(), "This place") != 0)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "profiler:place") == 0, "Profiler: Play on this place tells what happened");
+    ui_draw();
+    shot(out, "94-profiler-place");
+    ui_action(ACT_BACK);
+    ui_action(ACT_PREV);
+    check(strcmp(profui_cursor_name(), "Hidden network") == 0, "Profiler: the networks come after the devices");
+    ui_action(ACT_PREV);
+    check(strcmp(profui_cursor_name(), "Cafe Free") == 0, "Profiler: a network by its name");
+    ui_draw();
+    shot(out, "95-profiler-wifi");
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 1000);
+    check(strcmp(profui_screen_name(), "profiler:network") == 0, "Profiler: a network has a file too");
+    ui_draw();
+    shot(out, "96-profiler-network");
+    wifi_test_clear_aps();
+    for (int i = 0; i < 30; i++)
+        step(&t, 1000);
+    check(strcmp(profui_cursor_name(), "Cafe Free") == 0, "Profiler: its file stays when the network is gone");
+    ui_action(ACT_BACK);
+    check(strcmp(profui_cursor_name(), "This place") == 0, "Profiler: and the map has no such network");
     ui_action(ACT_BACK);
     check(!profui_on() && !blehw_on() && b->n == 0 && strcmp(ui_cursor_name(), "Profiler") == 0,
           "Profiler: Back turns the radio off and forgets everybody");
+    check(profui_events(&e) == 0, "Profiler: the news is forgotten too");
     ui_action(ACT_PLAYPAUSE);
     ui_home(0);
     step(&t, 100);
     check(!profui_on() && !blehw_on(), "Profiler: leaving another way stops it too");
+    wifi_off();
     *clock = t;
 }
 

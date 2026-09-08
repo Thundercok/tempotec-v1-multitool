@@ -1,5 +1,7 @@
-/* Profiler (Tools): the Bluetooth devices around the V1 as a map, and for each
- * a file of what it tells everybody: in use or idle, Wi-Fi, batteries.
+/* Profiler (Tools): the Bluetooth devices and Wi-Fi networks around the V1 as a
+ * map, and for each a file of what it tells everybody: in use or idle, Wi-Fi,
+ * batteries. The V1 in the middle has one too: how busy this place has been, and
+ * what changed (a state, a new device, one that left).
  *
  * Everything on the screen was heard, nothing is made up, except the direction
  * on the map: the radio only knows how strong a device is. It only listens
@@ -29,9 +31,14 @@ typedef struct {
 int prof_rows(const ble_dev_t *d, long now_ms, prof_row_t *r);
 
 /* status and tests */
-const char *profui_screen_name(void);            /* "profiler", "profiler:target" */
+const char *profui_screen_name(void);            /* "profiler", "profiler:target", ":network", ":place" */
 const char *profui_cursor_name(void);
 blescan_t *profui_scan(void);
+typedef struct {
+    long at;
+    char text[64];                 /* "In use: Apple device 4A31" */
+} prof_event_t;
+int profui_events(const prof_event_t **e);       /* newest first */
 int profui_changes(void);                        /* states of the target so far */
 
 #endif
