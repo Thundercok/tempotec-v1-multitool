@@ -65,6 +65,55 @@ static int by_company(const uint8_t *v, int n)
     return kind;
 }
 
+/* An Apple message is not encrypted where it tells the owner's other devices
+ * how it is. Only that is read, never the hashes and keys next to it. */
+static void apple_state(ble_dev_t *d, const uint8_t *v, int n)
+{
+    for (int i = 2; i + 1 < n && i + 2 + v[i + 1] <= n; i += 2 + v[i + 1]) {
+        const uint8_t *p = v + i + 2;
+        int len = v[i + 1];
+        if (v[i] == 0x10 && len >= 2) {
+            d->act = (uint8_t)((p[0] & 15) + 1);
+            d->wifi = (p[1] & 4) != 0;
+        } else if (v[i] == 0x07 && len >= 6 && p[0] == 0x01) {
+            int b[3] = { p[4] >> 4, p[4] & 15, p[5] & 15 };        /* tens of percent; 15: not there */
+            for (int k = 0; k < 3; k++)
+                d->bat[k] = (uint8_t)(b[k] <= 10 ? b[k] * 10 + 1 : 0);
+        } else if (v[i] == 0x09) {
+            d->says |= BLE_SAYS_AIRPLAY;
+        } else if (v[i] == 0x0c) {
+            d->says |= BLE_SAYS_HANDOFF;
+        } else if (v[i] == 0x0e) {
+            d->says |= BLE_SAYS_HOTSPOT;
+        }
+    }
+}
+
+const char *ble_act_text(int act)
+{
+    static char other[24];
+    switch (act - 1) {
+    case -1: case 0x0: return "Does not say";
+    case 0x1: return "Keeps it private";
+    case 0x3: return "Idle";
+    case 0x5: return "Audio, screen off";
+    case 0x7: return "Screen on";
+    case 0x9: return "Playing a video";
+    case 0xa: return "On a wrist";
+    case 0xb: return "In use";
+    case 0xd: return "Driving";
+    case 0xe: return "On a call";
+    }
+    snprintf(other, sizeof other, "Unknown state %d", act - 1);
+    return other;
+}
+
+int ble_in_use(int act)
+{
+    int a = act - 1;
+    return a == 0x7 || a == 0x9 || a == 0xb || a == 0xd || a == 0xe;
+}
+
 static int by_service(unsigned u)
 {
     switch (u) {
@@ -138,6 +187,8 @@ static void read_adv(ble_dev_t *d, const uint8_t *v, int n)
             set_name(d->name, p, k);
         } else if (type == 0xff && k >= 2) {
             maker = by_company(p, k);
+            if (p[0] == 0x4c && p[1] == 0)
+                apple_state(d, p, k);
             if (maker == BLE_TAG || maker == BLE_FINDMY)
                 d->away = maker == BLE_TAG;
         } else if (type == 0x19 && k >= 2) {
@@ -268,7 +319,7 @@ const char *ble_near_text(int dbm)
 const char *ble_kind_text(int kind)
 {
     static const char *const t[BLE_N_KINDS] = {
-        "Unknown", "Find My tag", "Find My", "AirPods", "Apple device", "Apple TV", "Beacon",
+        "Unknown", "Find My tag", "Find My", "AirPods", "Apple device", "Apple TV or Mac", "Beacon",
         "SmartTag", "Tile", "Earbuds", "Windows PC", "Audio", "Watch", "Phone", "Computer",
         "Keyboard or mouse", "Health sensor", "TV", "Find Hub tag", "Chipolo", "Tracker tag",
     };
