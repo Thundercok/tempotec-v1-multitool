@@ -439,7 +439,7 @@ static void test_profiler(const char *out, long *clock)
     check(strstr(profui_cursor_name(), "4F02") != NULL, "Profiler: Next goes to the next one");
     step(&t, 100);
     ui_draw();
-    shot(out, "89-profiler-glitch");
+    shot(out, "89-profiler-next");
     prof_row_t r[PROF_ROWS];
     int n = prof_rows(&b->d[1], t, r), bat = 0, box = 0;
     for (int i = 0; i < n; i++) {
@@ -473,12 +473,13 @@ static void test_profiler(const char *out, long *clock)
         step(&t, 1500);
     }
     check(b->n == 1, "Profiler: who falls silent leaves the map");
-    for (int i = 0; i < 6 && !strstr(profui_cursor_name(), "4F03"); i++)
-        step(&t, 1500);
-    check(strstr(profui_cursor_name(), "4F03") != NULL, "Profiler: with no key pressed it looks around by itself");
+    step(&t, 9000);
+    check(strcmp(profui_cursor_name(), "This place") == 0, "Profiler: with no key pressed the frame stays where it is");
+    ui_action(ACT_NEXT);
+    check(strstr(profui_cursor_name(), "4F03") != NULL, "Profiler: Next goes to the tag");
     step(&t, 700);
     ui_draw();
-    shot(out, "97-profiler-alone");
+    shot(out, "97-profiler-still");
     ui_action(ACT_PLAYPAUSE);
     step(&t, 2000);
     ui_draw();
