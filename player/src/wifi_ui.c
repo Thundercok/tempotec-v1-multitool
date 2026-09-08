@@ -80,6 +80,7 @@ static int s_scanning = 0;
 static int s_scan_pending = 0;      /* set on scan start; due time comes from the next tick */
 static long s_scan_due = 0;
 static int s_scans = 0;
+static unsigned s_scans_done = 0;
 static long s_last_tick = 0;
 static char s_msg[64] = "";
 static char s_link[WIFI_SSID_MAX] = "";   /* joined network, "" if none */
@@ -273,6 +274,8 @@ static void wifi_read_results(void)
     s_cur = 0;
     if (wpa_cli_run("scan_results", res, sizeof res) != 0)
         return;
+    if (strncmp(res, "bssid", 5) == 0)      /* its header; an empty reply is no scan */
+        s_scans_done++;
     char *line = res;
     int first = 1;
     while (*line) {
@@ -456,6 +459,7 @@ static void wifi_start_scan(void)
 static void wifi_read_results(void)
 {
     s_cur = 0;
+    s_scans_done++;
 }
 static int wifi_link_up(void) { return s_test_join_ok; }
 static void wifi_read_link(void) { s_link[0] = '\0'; }
@@ -516,6 +520,11 @@ int wifi_csv_exports(void)
 int wifi_ap_count(void)
 {
     return s_nap;
+}
+
+unsigned wifi_scans_done(void)
+{
+    return s_scans_done;
 }
 
 int wifi_get_ap(int idx, wifi_ap_info_t *out)
@@ -1306,6 +1315,11 @@ int wifi_wait_ms(void)
     if (s_scr == WS_JOIN || s_bg_joining)
         return 300;
     return s_scanning ? 90 : 250;
+}
+
+void wifi_refresh_link(void)
+{
+    wifi_read_link();
 }
 
 void wifi_link_label(char *out, unsigned size)

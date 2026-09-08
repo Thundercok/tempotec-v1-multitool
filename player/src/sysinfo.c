@@ -345,6 +345,51 @@ static void sort_procs(v1_sysinfo_t *s)
     }
 }
 
+int v1_sys_parse_cpu(const char *text, unsigned long long *busy, unsigned long long *total)
+{
+    /* user nice system idle iowait irq softirq steal */
+    unsigned long long v[8] = {0}, sum = 0;
+    int n = text ? sscanf(text, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2],
+                          &v[3], &v[4], &v[5], &v[6], &v[7]) : 0;
+    if (n < 4)
+        return -1;
+    for (int i = 0; i < 8; i++)
+        sum += v[i];
+    *total = sum;
+    *busy = sum - v[3] - v[4];
+    return 0;
+}
+
+void v1_sysinfo_quick(v1_sysinfo_t *s)
+{
+    char buf[SYS_READ_CAP];
+    if (read_file("/proc/uptime", buf, sizeof buf) > 0)
+        (void)v1_sys_parse_uptime(buf, &s->uptime_s);
+    if (read_file("/proc/loadavg", buf, sizeof buf) > 0)
+        (void)v1_sys_parse_loadavg(buf, s->load_x100);
+    if (read_file("/proc/meminfo", buf, sizeof buf) > 0)
+        (void)v1_sys_parse_meminfo(buf, s);
+
+    s->n_supplies = 0;
+    DIR *d = opendir("/sys/class/power_supply");
+    if (d) {
+        struct dirent *de;
+        while (s->n_supplies < V1_SYS_MAX_SUPPLIES && (de = readdir(d)) != NULL) {
+            if (de->d_name[0] == '.')
+                continue;
+            char path[96];
+            snprintf(path, sizeof path, "/sys/class/power_supply/%s/uevent", de->d_name);
+            v1_sys_supply_t *sp = &s->supplies[s->n_supplies];
+            if (read_file(path, buf, sizeof buf) > 0 && v1_sys_parse_supply(buf, sp) > 0) {
+                if (!sp->name[0])
+                    snprintf(sp->name, sizeof sp->name, "%s", de->d_name);
+                s->n_supplies++;
+            }
+        }
+        closedir(d);
+    }
+}
+
 void v1_sysinfo_refresh(v1_sysinfo_t *s)
 {
     char buf[SYS_READ_CAP];
@@ -359,12 +404,7 @@ void v1_sysinfo_refresh(v1_sysinfo_t *s)
     if (uname(&u) == 0)
         snprintf(s->kernel, sizeof s->kernel, "%s %s %s", u.sysname, u.release, u.machine);
 
-    if (read_file("/proc/uptime", buf, sizeof buf) > 0)
-        (void)v1_sys_parse_uptime(buf, &s->uptime_s);
-    if (read_file("/proc/loadavg", buf, sizeof buf) > 0)
-        (void)v1_sys_parse_loadavg(buf, s->load_x100);
-    if (read_file("/proc/meminfo", buf, sizeof buf) > 0)
-        (void)v1_sys_parse_meminfo(buf, s);
+    v1_sysinfo_quick(s);
     if (read_file("/proc/cpuinfo", buf, sizeof buf) > 0)
         (void)v1_sys_parse_cpuinfo(buf, s->cpu, &s->ncpus);
 
@@ -399,25 +439,6 @@ void v1_sysinfo_refresh(v1_sysinfo_t *s)
         closedir(d);
     }
     sort_procs(s);
-
-    s->n_supplies = 0;
-    d = opendir("/sys/class/power_supply");
-    if (d) {
-        struct dirent *de;
-        while (s->n_supplies < V1_SYS_MAX_SUPPLIES && (de = readdir(d)) != NULL) {
-            if (de->d_name[0] == '.')
-                continue;
-            char path[96];
-            snprintf(path, sizeof path, "/sys/class/power_supply/%s/uevent", de->d_name);
-            v1_sys_supply_t *sp = &s->supplies[s->n_supplies];
-            if (read_file(path, buf, sizeof buf) > 0 && v1_sys_parse_supply(buf, sp) > 0) {
-                if (!sp->name[0])
-                    snprintf(sp->name, sizeof sp->name, "%s", de->d_name);
-                s->n_supplies++;
-            }
-        }
-        closedir(d);
-    }
 }
 
 void v1_sys_format_kb(unsigned long long kb, char *out, size_t cap)

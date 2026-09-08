@@ -71,6 +71,8 @@ typedef struct {
 int v1_sys_parse_meminfo(const char *text, v1_sysinfo_t *out);
 int v1_sys_parse_uptime(const char *text, unsigned long long *secs_out);
 int v1_sys_parse_loadavg(const char *text, unsigned out_x100[3]);
+/* First line of /proc/stat: ticks spent working and all ticks, since boot. 0 on success. */
+int v1_sys_parse_cpu(const char *text, unsigned long long *busy, unsigned long long *total);
 int v1_sys_parse_cpuinfo(const char *text, char model[64], int *ncpus_out);
 int v1_sys_parse_mounts(const char *text, v1_sys_mount_t *out, int max_out);
 int v1_sys_parse_stat(const char *text, unsigned long page_kb, v1_sys_proc_t *out);
@@ -87,6 +89,8 @@ void v1_sys_supply_lines(const v1_sys_supply_t *p, char *state, size_t scap,
 /* Reads every source on the device and fills s. Missing files leave their
  * fields at zero; nothing here fails hard. */
 void v1_sysinfo_refresh(v1_sysinfo_t *s);
+/* Only uptime, load, memory and battery: cheap enough to call often. */
+void v1_sysinfo_quick(v1_sysinfo_t *s);
 
 /* Human-readable size: "512 KB", "12.3 MB", "1.2 GB". */
 void v1_sys_format_kb(unsigned long long kb, char *out, size_t cap);
