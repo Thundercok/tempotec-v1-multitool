@@ -35,7 +35,7 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
 | Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
 | Home | Now Playing card and five cards: Music, Sound, Connect, Settings, Tools; each opens one column, its screens and settings (`hgroups[]` in `ui.c`, pictures in `icons.c`); hold Power goes Home from anywhere |
-| Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
+| Queue | Controls > Queue shows all that plays next: added songs first (max 512, saved across restarts), then the rest of the list. Hold Play (0.7 s) on any song adds it |
 | Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
 | Search | Letter strip, live results over title, artist, album, file name |
 | Lists | Held Next/Prev jumps a letter at a time (Library, Artists, Albums) |
@@ -49,13 +49,13 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | If playing | Settings: Stay on/1-4 h (default 2 h) of playing with no key, then power off; not while charging (2026-12-13, not tried on the V1) |
 | Sleep timer end | Settings > After sleep: Power off (default) or Pause; 30 s warning, any key cancels (2026-12-13, not tried on the V1) |
 | Next folder | Playback: Off/On; at a folder's end (repeat off) the next folder with music, gapless (2026-12-13, not tried on the V1) |
-| A-B repeat | Quick panel (hold Play in Now Playing); cleared on a new track (2026-12-13, not tried on the V1) |
+| A-B repeat | Controls (hold Play in Now Playing); cleared on a new track (2026-12-13, not tried on the V1) |
 | Max volume | Playback: Off/-6 to -24 dB (2026-12-13, not tried on the V1) |
 | Fade | Playback: Off/0.3 to 2 s on play, pause, resume, skip (2026-12-13, not tried on the V1) |
 | Balance | Playback: ±10 dB in 0.5 dB steps via DAC Left/Right volume (2026-12-13, not tried on the V1) |
 | Start volume | Settings: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
 | Buttons | Settings: remap the 5 keys in Now Playing (2026-12-13, not tried on the V1) |
-| Lyrics | Quick panel > View > Lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
+| Lyrics | Controls > View > Lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
 | Playlists | Music > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
 | Genres, album artist | Music > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
 | Equalizer | Playback > Equalizer: 5-band PEQ (shelves, peaks), preamp, 6 presets + Custom; integer biquads, bit-exact when off (2026-12-13, not tried on the V1) |
@@ -63,7 +63,7 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | Crossfeed | Playback > Crossfeed: Off/Low/Medium/High, integer, bit-exact when off or mono (2026-12-13, host tests only, not tried on the V1) |
 | Spectrum, meters | Now Playing: real 20-band spectrum (integer FFT of what is played) and an L/R peak/RMS meters view (2026-12-13, host tests only, not tried on the V1) |
 | Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
-| Album covers | Quick panel > View > Cover: `cover.jpg`/`cover.png` from the album folder or embedded FLAC PICTURE / MP3 ID3v2 APIC, own baseline/progressive JPEG and PNG decoders (host tests only, not tried on the V1) |
+| Album covers | Controls > View > Cover: `cover.jpg`/`cover.png` from the album folder or embedded FLAC PICTURE / MP3 ID3v2 APIC, own baseline/progressive JPEG and PNG decoders (host tests only, not tried on the V1) |
 | Lyrics and covers fetcher | `fetch/v1fetch.py` on the computer: `.lrc` from LRCLIB, `cover.jpg` from the Cover Art Archive (2026-12-13, offline tests only, not run against the real services) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,

@@ -233,7 +233,9 @@ int ui_plays_of(const char *path);      /* times played, from the history */
 void ui_home(int tile);                 /* opens Home on a tile, 0 = the card (tests) */
 int ui_menu_open(void);              /* 1 while the Play-hold menu shows (tests) */
 int ui_favorites(void);              /* number of favourites (for tests) */
-int ui_queue_len(void);              /* tracks in the play queue (for tests) */
+int ui_queue_len(void);              /* tracks added to the play queue (for tests) */
+int ui_up_next(void);                /* rows of the Queue screen: all that follows (for tests) */
+int ui_up_next_path(int i, char *out, unsigned size);
 const char *ui_lyric_now(void);     /* lyric line now shown, "" if none (tests) */
 int ui_spec_level(int band);         /* spectrum bar 0..100 as drawn (tests) */
 int ui_meter_db10(int ch, int peak);  /* meters: peak hold (1) or RMS (0), tenths of dBFS (tests) */
