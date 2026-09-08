@@ -31,12 +31,13 @@ static const char PAGE[] =
     "<button onclick=\"g('next')\">&#9197;</button></p>"
     "<p><button onclick=\"g('vol -')\">vol -</button> <span id=v></span> "
     "<button onclick=\"g('vol +')\">vol +</button></p></div>"
-    "<audio id=a src=/live controls autoplay></audio><p id=s>connecting...</p>"
+    "<audio id=a controls autoplay></audio><p id=s>connecting...</p>"
     "<script>var $=function(i){return document.getElementById(i)},a=$('a'),s=$('s'),"
     "k=new URLSearchParams(location.search).get('k'),st={},at=0,dr=0;"
+    "function o(){a.src='/live?k='+encodeURIComponent(k)+'&t='+Date.now()}"
     "function r(){s.textContent='reconnecting...';"
-    "setTimeout(function(){a.src='/live?'+Date.now();a.play()},700)}"
-    "a.onerror=r;a.onended=r;a.onplaying=function(){s.textContent='playing'};"
+    "setTimeout(function(){o();a.play()},700)}"
+    "a.onerror=r;a.onended=r;a.onplaying=function(){s.textContent='playing'};o();"
     "function f(x){return Math.floor(x/60)+':'+('0'+x%60).slice(-2)}"
     "function u(){var d=st,n=+d.pos_ms||0;if(d.state=='playing')n+=Date.now()-at;"
     "var l=+d.len_ms||0;if(l&&n>l)n=l;$('e').textContent=f(n/1000|0)+(l?' / '+f(l/1000|0):'');"
@@ -229,13 +230,18 @@ int cast_url_iface(const char *iface, char *out, size_t cap)
     return rc;
 }
 
-int cast_url(char *out, size_t cap)
+int cast_link_iface(const char *iface, char *out, size_t cap)
 {
-    if (cast_url_iface(CAST_IFACE, out, cap) != 0)
+    if (cast_url_iface(iface, out, cap) != 0)
         return -1;
     size_t n = strlen(out);
     int w = snprintf(out + n, cap - n, "?k=%s", ctl_key);
     return w > 0 && (size_t)w < cap - n ? 0 : -1;
+}
+
+int cast_url(char *out, size_t cap)
+{
+    return cast_link_iface(CAST_IFACE, out, cap);
 }
 
 /* ---- engine side ---- */
@@ -323,17 +329,19 @@ static void reply(int fd, const char *status, const char *type, const char *body
     send_all_small(fd, body, strlen(body));
 }
 
-/* Browser command: checks the key and the command, hands the line to the
+/* 1 when the request line carries the key of the link (?k=KEY). */
+static int key_ok(const char *line)
+{
+    char key[32];
+    return ctl_key[0] && query_value(line, "k", key, sizeof key) == 0 && strcmp(key, ctl_key) == 0;
+}
+
+/* Browser command (the key was right): checks the command, hands the line to the
  * player like `player --ctl` does, and answers with the state text. */
 static void handle_api(int fd, const char *line)
 {
     char key[32], cmd[RC_LINE_MAX];
-    if (cast_parse_api(line, key, sizeof key, cmd, sizeof cmd) != 0 || !ctl_key[0] ||
-        strcmp(key, ctl_key) != 0) {
-        reply(fd, "403 Forbidden", "text/plain", "bad key\n");
-        return;
-    }
-    if (!cast_cmd_allowed(cmd)) {
+    if (cast_parse_api(line, key, sizeof key, cmd, sizeof cmd) != 0 || !cast_cmd_allowed(cmd)) {
         reply(fd, "400 Bad Request", "text/plain", "command not allowed\n");
         return;
     }
@@ -406,7 +414,10 @@ static void *serve(void *arg)
                 char line[512];
                 cast_req_t req = read_request(fd, line, sizeof line) == 0 ? cast_parse_request(line)
                                                                           : CAST_REQ_BAD;
-                if (req == CAST_REQ_PAGE) {
+                if (req != CAST_REQ_BAD && !key_ok(line)) {
+                    reply(fd, "403 Forbidden", "text/plain", "bad key: open the whole link, with ?k=\n");
+                    close(fd);
+                } else if (req == CAST_REQ_PAGE) {
                     reply(fd, "200 OK", "text/html", PAGE);
                     close(fd);
                 } else if (req == CAST_REQ_API) {

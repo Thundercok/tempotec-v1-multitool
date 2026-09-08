@@ -14,6 +14,12 @@
 #include <pthread.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#define LOOP "lo0"
+#else
+#define LOOP "lo"
+#endif
+
 static int fails;
 #define CHECK(c, msg) do { if (c) printf("PASS %s\n", msg); else { printf("FAIL %s\n", msg); fails++; } } while (0)
 
@@ -110,7 +116,7 @@ int main(void)
     CHECK(cast_cmd_allowed("next") && cast_cmd_allowed("vol +") && cast_cmd_allowed("seek 30") &&
           cast_cmd_allowed("status"), "playback commands allowed");
     CHECK(!cast_cmd_allowed("screen off") && !cast_cmd_allowed("cast off") && !cast_cmd_allowed("eq 3") &&
-          !cast_cmd_allowed("next #123") && !cast_cmd_allowed("bogus"), "other commands refused");
+          !cast_cmd_allowed("rescan") && !cast_cmd_allowed("next #123") && !cast_cmd_allowed("bogus"), "other commands refused");
 
     CHECK(cast_parse_request("GET / HTTP/1.1") == CAST_REQ_PAGE, "GET / is the page");
     CHECK(cast_parse_request("GET /live HTTP/1.1") == CAST_REQ_LIVE, "GET /live is the stream");
@@ -132,15 +138,28 @@ int main(void)
     CHECK(cast_set_enabled(1) == 0 && cast_enabled(), "enable binds a port");
     unsigned short port = cast_port();
 
-    /* The page. */
-    int fd = dial(port);
-    const char *rq = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
-    send(fd, rq, strlen(rq), 0);
-    unsigned char big[4096];
-    size_t n = slurp(fd, big, sizeof big - 1, 400);
-    big[n] = 0;
-    CHECK(n > 0 && strstr((char *)big, "200 OK") && strstr((char *)big, "<audio"), "page served");
-    close(fd);
+    /* The page and the stream want the key from the link. */
+    int fd;
+    const char *rq;
+    char req[256], live[256];
+    unsigned char big[8192];
+    size_t n = get(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", big, sizeof big);
+    CHECK(strstr((char *)big, "403") && !strstr((char *)big, "<audio"), "page without a key gets 403");
+    get(port, "GET /?k=0123456789abcdef HTTP/1.1\r\n\r\n", big, sizeof big);
+    CHECK(strstr((char *)big, "403") != NULL, "page with a wrong key gets 403");
+    get(port, "GET /?k= HTTP/1.1\r\n\r\n", big, sizeof big);
+    CHECK(strstr((char *)big, "403") != NULL, "page with an empty key gets 403");
+    get(port, "GET /live HTTP/1.1\r\n\r\n", big, sizeof big);
+    CHECK(strstr((char *)big, "403") && !strstr((char *)big, "RIFF") && !cast_listening(),
+          "/live without a key gets 403, no sound");
+    snprintf(req, sizeof req, "GET /live?k=%.15s HTTP/1.1\r\n\r\n", cast_key());
+    get(port, req, big, sizeof big);
+    CHECK(strstr((char *)big, "403") && !cast_listening(), "/live with a cut key gets 403");
+    snprintf(req, sizeof req, "GET /?k=%s HTTP/1.1\r\nHost: x\r\n\r\n", cast_key());
+    n = get(port, req, big, sizeof big);
+    CHECK(n > 0 && strstr((char *)big, "200 OK") && strstr((char *)big, "<audio"), "page served with the key");
+    CHECK(strstr((char *)big, "/live?k=") && !strstr((char *)big, "src=/live"), "the page passes its key on to /live");
+    snprintf(live, sizeof live, "GET /live?k=%s&t=1 HTTP/1.1\r\n\r\n", cast_key());
 
     /* Control: key, allow-list, and a stand-in player on a FIFO. */
     int ffd = rc_server_open(fifo_p);
@@ -150,7 +169,6 @@ int main(void)
     pthread_create(&pt, NULL, fake_player, &ffd);
     const char *key = cast_key();
     CHECK(strlen(key) == 16, "key is 16 hex digits");
-    char req[256];
     n = get(port, "GET /api?k=wrong&c=next HTTP/1.1\r\n\r\n", big, sizeof big);
     CHECK(strstr((char *)big, "403") != NULL, "wrong key gets 403");
     snprintf(req, sizeof req, "GET /api?k=%s&c=screen%%20off HTTP/1.1\r\n\r\n", key);
@@ -181,7 +199,7 @@ int main(void)
 
     /* The stream: header, then silence, then our ramp. */
     int s = dial(port);
-    rq = "GET /live HTTP/1.1\r\n\r\n";
+    rq = live;
     send(s, rq, strlen(rq), 0);
     unsigned char hd[512];
     size_t got = 0;
@@ -233,6 +251,11 @@ int main(void)
 
     char url[96];
     CHECK(cast_url_iface("no-such-iface", url, sizeof url) == -1, "no address: url fails");
+    char ip[64];
+    CHECK(cast_link_iface(LOOP, url, sizeof url) == 0 && cast_url_iface(LOOP, ip, sizeof ip) == 0 &&
+              strncmp(url, ip, strlen(ip)) == 0 && strncmp(url + strlen(ip), "?k=", 3) == 0 &&
+              strcmp(url + strlen(ip) + 3, cast_key()) == 0,
+          "the link shown to the owner has the key");
 
     printf(fails ? "FAILED (%d)\n" : "cast: all checks OK\n", fails);
     return fails ? 1 : 0;

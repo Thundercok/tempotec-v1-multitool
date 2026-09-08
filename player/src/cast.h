@@ -1,14 +1,17 @@
 /* Wi-Fi listen link: while on, the V1 serves what it plays as an HTTP stream
- * on port CAST_PORT. Open http://<V1 address>:8080/ in a phone or computer
+ * on port CAST_PORT. Open the link in the state file (cast=URL, which ends in
+ * ?k=KEY; http://<V1 address>:8080/?k=KEY) in a phone or computer
  * browser: a page with a player, which reads /live (16-bit stereo WAV, no
  * length, so it plays until the browser stops).
  *
  * The same page has play/pause, next, prev, volume and seek buttons. They call
- * /api, which needs the key printed in the link (cast=URL?k=KEY in the state
- * file) and forwards the line to the player's control FIFO (remote.h).
+ * /api, which forwards the line to the player's control FIFO (remote.h).
  *
- * Off by default (nothing is listening); anyone on the same Wi-Fi can listen
- * while it is on. One listener at a time; a second gets 503.
+ * The page, /live and /api all want the key in the link and answer 403
+ * without it, so others on the same Wi-Fi cannot listen in. The page passes
+ * its key on. The sound itself is not encrypted.
+ *
+ * Off by default (nothing is listening). One listener at a time; a second gets 503.
  *
  * The engine calls cast_feed with the samples the DAC gets. It never waits:
  * with no listener it returns at once, with one it copies into a ring and
@@ -65,6 +68,8 @@ void cast_feed(const int16_t *buf, unsigned frames, unsigned rate);
 /* "http://192.168.1.5:8080/?k=KEY" for the address of CAST_IFACE; returns 0, or -1
  * when the interface has no IPv4 address. */
 int cast_url(char *out, size_t cap);
+int cast_link_iface(const char *iface, char *out, size_t cap);
+/* The same without the key. */
 int cast_url_iface(const char *iface, char *out, size_t cap);
 
 /* Tests: choose the port before cast_set_enabled (0: any free one), and read
