@@ -219,18 +219,15 @@ No purchase is needed to complete the core roadmap.
 
 ## Backlog (owner, 2026-12-25)
 
-In order. Not started; each is a round of its own.
+In order. Each is a round of its own.
 
 - [ ] **Music copies itself to the V1.** New albums in a Mac folder go over
   Wi-Fi while the V1 charges. Resumes, only adds, paired devices only. First:
   give the V1 an IP address and measure the speed.
-- [ ] **Our own OS image.** Keep the vendor kernel, u-boot and recovery slot;
-  replace the rootfs start-up and `sys_server`. Measured 2026-12-25, seconds
-  since the kernel started: kernel done 0.62, `sys_server` 3.60, player
-  started 4.40, last Bluetooth daemon 13.99. What `sys_server` does is
-  unknown. First phase flashes nothing.
-- [ ] **`tool-lm` on the V1.** A C engine that runs the owner's small
-  Transformer offline. First: match the PyTorch output, then measure speed.
+- [x] **Our own OS image.** Running on the V1 since 2026-12-25, see
+  [own-os.md](own-os.md).
+- [ ] **`tool-lm` on the V1.** The C engine matches PyTorch and is measured on
+  the V1 (2026-12-25, `lm/README.md`). Still open: a screen in the player.
 - [ ] **Deep sleep.** `/sys/power/state` lists `mem`; suspend never tried.
 
 ## Constraints and working rules
