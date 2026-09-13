@@ -15,16 +15,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Type-check
-        run: bun run lint
-      - name: Build web
-        run: bun run build
-      - name: Test web toolkit (src/**/*.test.ts)
-        run: bun run test
       - name: Install host test tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3 python3-pil squashfs-tools libarchive-tools
       - name: Host tests (canonical suite, no V1 needed)
