@@ -97,15 +97,19 @@ void v1_sys_format_kb(unsigned long long kb, char *out, size_t cap);
 
 /* Storage explorer: one directory level, read-only. Dot entries are skipped;
  * folders sort first, then names case-insensitively. Returns the number of
- * entries stored (at most max_out), or -1 when the folder cannot be opened. */
-#define V1_SYS_MAX_ENTRIES 64
+ * entries stored (at most max_out), or -1 when the folder cannot be opened.
+ * The size is V1_SYS_LATER until v1_sys_entry_size() asks for it: on FAT each
+ * stat searches the whole folder. */
+#define V1_SYS_LATER (~0ULL)
 typedef struct {
-    char               name[48];
+    char               name[256];
     int                is_dir;
     unsigned long long size_kb;   /* files only; 0 for folders */
 } v1_sys_entry_t;
 
 int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out);
+/* The size of an entry of the folder `path`, kept in it. */
+unsigned long long v1_sys_entry_size(const char *path, v1_sys_entry_t *e);
 
 /* Free and total space of the filesystem holding path. 0 on success. */
 int v1_sys_space(const char *path, unsigned long long *total_kb, unsigned long long *free_kb);

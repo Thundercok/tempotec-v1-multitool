@@ -153,12 +153,9 @@ int ui_smart_track_count(void);
 int ui_smart_get_track(int idx, ui_smart_entry_t *out);
 
 /* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA) */
-void ui_hex_open(void);
-int ui_hex_select(int idx);
-int ui_hex_set_offset(unsigned offset);
-int ui_hex_hash(void);
-void ui_hex_status(int *idx, int *count, unsigned *offset, unsigned *file_size,
-                   char *name, size_t ncap, char *sha256, size_t scap);
+void ui_file_open(const char *path); /* a file of the card: its bytes and checksum */
+const char *ui_file_sha(void);       /* "" until it is known */
+int ui_file_busy(void);              /* 1 while it is added up */
 
 /* Pocket Net Diagnostics (Tools > Net Diag) */
 void ui_netdiag_open(void);

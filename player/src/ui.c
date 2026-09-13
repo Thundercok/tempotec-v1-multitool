@@ -124,18 +124,19 @@ static const hgroup_t hgroups[N_GRP] = {
     {"MUSIC", 13,
      {1, 2, 3, 14, 15, 4, GRP_LINE,                       /* Folders, Artists, Albums, Genres, Playlists, Search */
       28, 8, 25, 5, 6, 26}},                               /* Shuffle all, Favourites, New songs, History, Most played, Unplayed */
-    {"SOUND", 6,
-     {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_FADE)}},     /* 36: Equalizer */
-    {"CONNECT", 6,
-     {38, 34, 30, 11, 12, SET(R_USBRO)}},                  /* Wi-Fi, Headphones, BT DAC, USB DAC, USB storage */
-    {"SETTINGS", 16,
+    {"SOUND", 7,
+     {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
+    /* Not here: 11, USB DAC. It is a simulation until something reads /dev/uac_sa. */
+    {"CONNECT", 5,
+     {38, 34, 30, 12, SET(R_USBRO)}},                      /* Wi-Fi, Headphones, BT DAC, USB storage */
+    {"SETTINGS", 15,
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
-      39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), SET(R_BOOTVOL), GRP_LINE,  /* 39: Battery */
+      39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), GRP_LINE,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"TOOLS", 14,
+    {"TOOLS", 13,
      {41, 37, 21, GRP_LINE,                               /* Profiler, Tag Watch, Net Diag */
       17, 18, 16, 24, 31, 22, GRP_LINE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
-      32, 19, 20}},                                        /* This V1, 2FA Vault, Hex / SHA */
+      32, 19}},                                            /* This V1, 2FA Vault */
 };
 /* Each item's picture (icons.c); what it is or does, under its name when it is
  * marked. */
@@ -188,15 +189,14 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {31, "keyboard", "Types a script on a computer"},
     {22, "cdrom", "Starts a computer from an ISO"},
     {19, "key", "Login codes"},
-    {20, "hash", "Bytes and checksum of a file"},
-    {32, "info", "Battery, card, programs, past"},
+    {32, "info", "What happened, the card, programs"},
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
     [1] = "Folders", [2] = "Artists", [3] = "Albums", [4] = "Search", [5] = "History",
     [6] = "Most played", [7] = "Queue", [8] = "Favourites", [11] = "USB DAC", [12] = "USB storage",
     [14] = "Genres", [15] = "Playlists", [16] = "Modem", [17] = "IR Blaster", [18] = "Signal Gen",
-    [19] = "2FA Vault", [20] = "Hex / SHA", [21] = "Net Diag", [22] = "Rescue ISO",
+    [19] = "2FA Vault", [21] = "Net Diag", [22] = "Rescue ISO",
     [24] = "USB Serial", [25] = "New songs", [26] = "Unplayed",
     [28] = "Shuffle all", [30] = "BT DAC",
     [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
@@ -263,7 +263,6 @@ static int nfav, fav_cursor, fav_top;
 static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static mode_t_ trk_back = MODE_ALBUMS;   /* and a list of tracks */
-static mode_t_ dac_back = MODE_HOME;     /* and the USB DAC */
 static mode_t_ song_list = MODE_BROWSE;  /* the list a song was last started from; MODE_BROWSE: its folder */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
@@ -512,8 +511,8 @@ static unsigned io_kbs;
  * Charging/Full; then the link says whether a computer is on the other end. A
  * charger gets one line, no question. Back, Charge only, or no key for a while
  * closes the panel and leaves the screen and the music as they were. */
-#define N_PLUG_ROWS 4
-enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DAC, PLUG_DETAILS };
+#define N_PLUG_ROWS 3
+enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DETAILS };
 #define PLUG_POLL_MS 2000           /* the charging status, to see the cable go in */
 #define PLUG_SAMPLE_MS 1000         /* the panel's figures */
 #define PLUG_LOOK_MS 300            /* the link, while it is not known who is there */
@@ -1992,6 +1991,8 @@ static void open_albums(const char *artist, mode_t_ back)
 
 /* ---- jump by letter: lists sorted by name ---- */
 
+static const char *stor_name(int i);  /* i < 0: the marked one */
+
 /* The name a list is sorted by, or NULL for lists in another order. */
 static const char *key_at(int i)
 {
@@ -2004,6 +2005,8 @@ static const char *key_at(int i)
         return !f_artist[0] && nalb ? ix(alb[i].rep)->album : NULL;
     case MODE_GENRES:
         return ngen ? genre_of(ix(gen[i].rep)) : NULL;
+    case MODE_STORAGE:
+        return stor_name(i);
     default:
         return NULL;
     }
@@ -2047,7 +2050,7 @@ static int jump_letter(void)
 {
     int c = mode == MODE_BROWSE ? cursor : mode == MODE_ARTISTS ? art_cursor
           : mode == MODE_ALBUMS ? alb_cursor : -1;
-    const char *k = c >= 0 ? key_at(c) : NULL;
+    const char *k = c >= 0 ? key_at(c) : mode == MODE_STORAGE ? stor_name(-1) : NULL;
     return k ? letter_of(k) : 0;
 }
 
@@ -2873,7 +2876,6 @@ static void open_dac(void)
         dac_probed = 1;
     }
     dac_cursor = 0;
-    dac_back = MODE_HOME;
     mode = MODE_DAC;
     dirty = 1;
 }
@@ -3089,7 +3091,7 @@ static void dac_action(action_t a)
         dirty = 1;
         break;
     case ACT_BACK:
-        mode = dac_back == MODE_NOW && !cur_path[0] ? MODE_HOME : dac_back;
+        mode = MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -4144,203 +4146,115 @@ void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
     if (qr_text && qcap) snprintf(qr_text, qcap, "%s", vault_entries[vault_idx].qr_payload);
 }
 
-/* ---- MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA) ---- */
-#define HEX_FILES_MAX 32
+/* ---- A file of the card (This V1 > Card, Play on it): its bytes, and its SHA-256
+ * when asked for ---- */
 #define HEX_PAGE_BYTES 48u
-static char hex_paths[HEX_FILES_MAX][LIB_PATH];
-static char hex_labels[HEX_FILES_MAX][48];
-static int hex_n = 0;
-static int hex_idx = 0;
-static unsigned hex_offset = 0;
-static unsigned hex_file_size = 0;
+#define HEX_AUTO_BYTES (1u << 20)     /* so small that it is added up at once */
+#define HEX_CHUNK (128u * 1024)       /* read per round, so that keys and music go on */
+static char hex_path[LIB_PATH];
+static unsigned long long hex_offset, hex_size, hex_done;
 static uint8_t hex_buf[HEX_PAGE_BYTES];
-static size_t hex_buf_len = 0;
-static char hex_sha256[65] = "";
-
-static void hex_add_dir(const char *sub)
-{
-    char dpath[LIB_PATH];
-    if (sub && *sub) {
-        if (lib_join(dpath, sizeof dpath, root, sub) != 0)
-            return;                       /* too long: not some cut-off folder */
-    } else {
-        snprintf(dpath, sizeof dpath, "%s", root);
-    }
-    DIR *d = opendir(dpath);
-    if (!d)
-        return;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL && hex_n < HEX_FILES_MAX) {
-        if (de->d_name[0] == '.')
-            continue;
-        char full[LIB_PATH];
-        if (lib_join(full, sizeof full, dpath, de->d_name) != 0)
-            continue;
-        struct stat st;
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
-            continue;
-        snprintf(hex_paths[hex_n], sizeof hex_paths[hex_n], "%s", full);
-        {
-            char a[17], b[47];
-            gfx_utf8_prefix(b, sizeof b, de->d_name, sub && *sub ? 28 : 46);
-            if (sub && *sub)
-                snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%s/%s",
-                         gfx_utf8_prefix(a, sizeof a, sub, 16), b);
-            else
-                snprintf(hex_labels[hex_n], sizeof hex_labels[hex_n], "%s", b);
-        }
-        hex_n++;
-    }
-    closedir(d);
-}
-
-static void hex_scan_card(void)
-{
-    hex_n = 0;
-    hex_add_dir("");
-    hex_add_dir("ir");
-    hex_add_dir("AutoEQ");
-    /* Also include first-level music album folders */
-    DIR *d = opendir(root);
-    if (d) {
-        struct dirent *de;
-        while ((de = readdir(d)) != NULL && hex_n < HEX_FILES_MAX) {
-            if (de->d_name[0] == '.') continue;
-            if (strcmp(de->d_name, "ir") == 0 || strcmp(de->d_name, "AutoEQ") == 0)
-                continue;
-            char sub[LIB_PATH];
-            if (lib_join(sub, sizeof sub, root, de->d_name) != 0)
-                continue;
-            struct stat st;
-            if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode))
-                hex_add_dir(de->d_name);
-        }
-        closedir(d);
-    }
-    if (hex_idx >= hex_n)
-        hex_idx = 0;
-}
+static size_t hex_buf_len;
+static char hex_sha256[65];
+static v1_sha256_ctx_t hex_ctx;
+static FILE *hex_f;                   /* open while it is added up */
+static int hex_bad;
 
 static void hex_load_page(void)
 {
     hex_buf_len = 0;
-    hex_file_size = 0;
-    if (hex_n == 0 || hex_idx < 0 || hex_idx >= hex_n)
-        return;
-    struct stat st;
-    if (stat(hex_paths[hex_idx], &st) == 0)
-        hex_file_size = (unsigned)st.st_size;
-    if (hex_offset >= hex_file_size && hex_file_size > 0)
-        hex_offset = 0;
-    FILE *f = fopen(hex_paths[hex_idx], "rb");
+    FILE *f = fopen(hex_path, "rb");
+    hex_bad = !f;
     if (!f)
         return;
-    if (hex_offset > 0)
-        (void)fseek(f, (long)hex_offset, SEEK_SET);
-    hex_buf_len = fread(hex_buf, 1, sizeof hex_buf, f);
+    if (fseeko(f, (off_t)hex_offset, SEEK_SET) == 0)
+        hex_buf_len = fread(hex_buf, 1, sizeof hex_buf, f);
     fclose(f);
 }
 
-int ui_hex_hash(void)
+static void hex_stop(void)
 {
-    hex_sha256[0] = '\0';
-    if (hex_n == 0 || hex_idx < 0 || hex_idx >= hex_n)
-        return -1;
-    if (v1_sha256_file_hex(hex_paths[hex_idx], hex_sha256) != 0)
-        return -1;
-    dirty = 1;
-    return 0;
+    if (hex_f)
+        fclose(hex_f);
+    hex_f = NULL;
 }
 
-static void open_hex(void)
+static void hex_start(void)
 {
-    hex_scan_card();
+    hex_stop();
+    hex_sha256[0] = '\0';
+    hex_done = 0;
+    v1_sha256_init(&hex_ctx);
+    hex_f = fopen(hex_path, "rb");
+}
+
+/* One more piece. 1 when the picture changed. */
+static int hex_tick(void)
+{
+    static uint8_t b[HEX_CHUNK];
+    if (!hex_f)
+        return 0;
+    size_t n = fread(b, 1, sizeof b, hex_f);
+    if (n) {
+        v1_sha256_update(&hex_ctx, b, n);
+        hex_done += n;
+        return 1;
+    }
+    if (ferror(hex_f))
+        show_toast("Could not read all of it");
+    else
+        v1_sha256_final_hex(&hex_ctx, hex_sha256);
+    hex_stop();
+    return 1;
+}
+
+void ui_file_open(const char *path)
+{
+    struct stat st;
+    snprintf(hex_path, sizeof hex_path, "%s", path);
+    hex_size = stat(path, &st) == 0 ? (unsigned long long)st.st_size : 0;
     hex_offset = 0;
+    hex_sha256[0] = '\0';
+    hex_stop();
     hex_load_page();
-    (void)ui_hex_hash();
+    if (hex_size <= HEX_AUTO_BYTES) {
+        hex_start();
+        while (hex_f)
+            (void)hex_tick();
+    }
     mode = MODE_HEX;
     dirty = 1;
 }
+
+const char *ui_file_sha(void) { return hex_sha256; }
+int ui_file_busy(void) { return hex_f != NULL; }
 
 static void hex_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        if (hex_n > 0) {
-            hex_idx = (hex_idx + 1) % hex_n;
-            hex_offset = 0;
-            hex_load_page();
-            (void)ui_hex_hash();
-            dirty = 1;
-        }
+        if (hex_offset + HEX_PAGE_BYTES < hex_size)
+            hex_offset += HEX_PAGE_BYTES;
+        hex_load_page();
         break;
     case ACT_PREV:
-        if (hex_n > 0) {
-            hex_idx = (hex_idx + hex_n - 1) % hex_n;
-            hex_offset = 0;
-            hex_load_page();
-            (void)ui_hex_hash();
-            dirty = 1;
-        }
+        hex_offset -= hex_offset < HEX_PAGE_BYTES ? hex_offset : HEX_PAGE_BYTES;
+        hex_load_page();
         break;
     case ACT_PLAYPAUSE:
-        if (hex_file_size > HEX_PAGE_BYTES) {
-            hex_offset += HEX_PAGE_BYTES;
-            if (hex_offset >= hex_file_size)
-                hex_offset = 0;
-            hex_load_page();
-        } else {
-            (void)ui_hex_hash();
-            show_toast("Checksum read again");
-        }
-        dirty = 1;
+        if (hex_f)
+            hex_stop();
+        else if (!hex_sha256[0])
+            hex_start();
         break;
     case ACT_BACK:
-        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
-        dirty = 1;
+        hex_stop();
+        mode = MODE_STORAGE;
         break;
     default:
         break;
     }
-}
-
-void ui_hex_open(void) { home_group = -1; open_hex(); }
-
-int ui_hex_select(int idx)
-{
-    if (hex_n == 0)
-        hex_scan_card();
-    if (idx < 0 || idx >= hex_n)
-        return -1;
-    hex_idx = idx;
-    hex_offset = 0;
-    hex_load_page();
-    (void)ui_hex_hash();
     dirty = 1;
-    return 0;
-}
-
-int ui_hex_set_offset(unsigned offset)
-{
-    hex_offset = offset;
-    hex_load_page();
-    dirty = 1;
-    return 0;
-}
-
-void ui_hex_status(int *idx, int *count, unsigned *offset, unsigned *file_size,
-                   char *name, size_t ncap, char *sha256, size_t scap)
-{
-    if (hex_n == 0)
-        hex_scan_card();
-    if (idx) *idx = hex_idx;
-    if (count) *count = hex_n;
-    if (offset) *offset = hex_offset;
-    if (file_size) *file_size = hex_file_size;
-    if (name && ncap)
-        snprintf(name, ncap, "%s", (hex_n > 0 && hex_idx < hex_n) ? hex_labels[hex_idx] : "");
-    if (sha256 && scap)
-        snprintf(sha256, scap, "%s", hex_sha256);
 }
 
 /* ---- Pocket Net Diagnostics (Tools > Net Diag) ---- */
@@ -4462,15 +4376,18 @@ static void netdiag_action(action_t a)
     }
 }
 
-/* ---- This V1 (Tools): how it is now, and behind the rows its battery, card,
- * programs, disks, power and what happened to it (the black box, diag.h) ---- */
+/* ---- This V1 (Tools): how it is now and was in the last two hours, and behind
+ * the rows what happened to it (the black box, diag.h), its card, its programs and
+ * the machine. The battery has its own screen in Settings. ---- */
 #define SYS_LIST_ROWS 7
 #define SYS_ROW_H 32
 #define SYS_POWER_ROWS 3
+#define SYS_PAST_ROWS 10
 #define SYS_LIVE_MS 2000
-enum { SYS_NOW, SYS_PAST, SYS_BATTERY, SYS_CARD, SYS_PROGRAMS, SYS_DISKS, SYS_POWER, SYS_MACHINE, N_SYS };
-static const char *const sys_names[N_SYS] = {"This V1", "What happened", "Battery", "Card", "Programs", "Disks", "Power",
-                                             "Machine"};
+/* SYS_DISKS and SYS_POWER are the second and third page of Machine. */
+enum { SYS_NOW, SYS_PAST, SYS_CARD, SYS_PROGRAMS, SYS_MACHINE, N_SYS, SYS_DISKS = N_SYS, SYS_POWER, N_SYS_PAGES };
+static const char *const sys_names[N_SYS_PAGES] = {"This V1", "What happened", "Card", "Programs", "Machine",
+                                                   "Machine", "Machine"};
 static v1_sysinfo_t sys_info;
 static int sys_view;               /* the open page; SYS_NOW: the rows */
 static int sys_row = SYS_PAST;     /* the marked row, by its page */
@@ -4481,7 +4398,6 @@ static long sys_live_ms;
 static unsigned long long stor_total_kb, stor_free_kb;   /* the card */
 static bb_event_t sys_ev[BB_MAX_EVENTS];
 static int sys_nev;
-static int battery_from_v1;        /* Back from Battery leads here */
 
 /* How busy the processor was since the last call. */
 static void sysinfo_cpu(void)
@@ -4545,7 +4461,7 @@ static int sysinfo_rows(void)
 
 static int sysinfo_page(void)
 {
-    return sys_view == SYS_POWER ? SYS_POWER_ROWS : SYS_LIST_ROWS;
+    return sys_view == SYS_POWER ? SYS_POWER_ROWS : sys_view == SYS_PAST ? SYS_PAST_ROWS : SYS_LIST_ROWS;
 }
 
 static void open_storage(void);
@@ -4559,9 +4475,6 @@ static void sysinfo_action(action_t a)
             sys_row = 1 + (sys_row - 1 + d + N_SYS - 1) % (N_SYS - 1);
         } else if (a == ACT_BACK) {
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
-        } else if (a == ACT_PLAYPAUSE && sys_row == SYS_BATTERY) {
-            battery_from_v1 = 1;
-            mode = MODE_BATTERY;
         } else if (a == ACT_PLAYPAUSE && sys_row == SYS_CARD) {
             open_storage();
         } else if (a == ACT_PLAYPAUSE) {
@@ -4572,8 +4485,12 @@ static void sysinfo_action(action_t a)
         return;
     }
     if (d) {
-        if (sys_top + d >= 0 && sys_top + d + sysinfo_page() <= sysinfo_rows())
+        if (sys_top + d >= 0 && sys_top + d + sysinfo_page() <= sysinfo_rows()) {
             sys_top += d;
+        } else if (sys_view >= SYS_MACHINE) {     /* its three pages, one after the other */
+            sys_view = SYS_MACHINE + (sys_view - SYS_MACHINE + d + 3) % 3;
+            sys_top = 0;
+        }
     } else if (a == ACT_PLAYPAUSE) {
         sysinfo_refresh();
         sys_top = 0;
@@ -4586,11 +4503,17 @@ static void sysinfo_action(action_t a)
 #define STOR_ROWS 7
 static char stor_root[LIB_PATH];   /* where the explorer opened; BACK stops here */
 static char stor_path[LIB_PATH];   /* folder being listed */
-static v1_sys_entry_t stor_ents[V1_SYS_MAX_ENTRIES];
+#define STOR_MAX 4096
+static v1_sys_entry_t stor_ents[STOR_MAX];
 static int stor_n;
 static int stor_sel;
 static int stor_top;
 static int stor_err;               /* folder could not be read */
+
+static const char *stor_name(int i)
+{
+    return stor_n ? stor_ents[i < 0 ? stor_sel : i].name : NULL;
+}
 
 static void stor_fix_top(void)
 {
@@ -4602,7 +4525,7 @@ static void stor_fix_top(void)
 
 static void stor_reload(void)
 {
-    int n = v1_sys_list_dir(stor_path, stor_ents, V1_SYS_MAX_ENTRIES);
+    int n = v1_sys_list_dir(stor_path, stor_ents, STOR_MAX);
     stor_err = n < 0;
     stor_n = n < 0 ? 0 : n;
     if (stor_sel >= stor_n)
@@ -4664,30 +4587,18 @@ static void storage_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        if (stor_sel + 1 < stor_n) {
-            stor_sel++;
-            stor_fix_top();
-            dirty = 1;
-        }
-        break;
     case ACT_PREV:
-        if (stor_sel > 0) {
-            stor_sel--;
-            stor_fix_top();
-            dirty = 1;
-        }
+        list_move(&stor_sel, &stor_top, stor_n, STOR_ROWS, a);
+        dirty = 1;
         break;
     case ACT_PLAYPAUSE:
         if (stor_n > 0) {
             const v1_sys_entry_t *e = &stor_ents[stor_sel];
-            if (e->is_dir) {
+            char full[LIB_PATH];
+            if (e->is_dir)
                 stor_enter(e->name);
-            } else {
-                char sz[24], msg[80];
-                v1_sys_format_kb(e->size_kb, sz, sizeof sz);
-                snprintf(msg, sizeof msg, "%s · %s", e->name, sz);
-                show_toast(msg);
-            }
+            else if (lib_join(full, sizeof full, stor_path, e->name) == 0)
+                ui_file_open(full);
             dirty = 1;
         }
         break;
@@ -5908,7 +5819,7 @@ static void battery_text(char *out, unsigned size)
 static void battery_action(action_t a)
 {
     if (a == ACT_BACK) {
-        mode = battery_from_v1 ? MODE_SYSINFO : MODE_HOME;   /* HOME, ui_action: Settings, on Battery */
+        mode = MODE_HOME;       /* ui_action: Settings, on Battery */
         dirty = 1;
     }
 }
@@ -6416,7 +6327,6 @@ static void open_tile(int t)
     case 17: open_ir(); return;
     case 18: open_siggen(); return;
     case 19: open_vault(); return;
-    case 20: open_hex(); return;
     case 21: open_netdiag(); return;
     case 22: open_iso(); return;
     case 12: usb_begin(); return;
@@ -6448,7 +6358,6 @@ static void open_tile(int t)
         mode = MODE_WIFI;
         break;
     case 39:
-        battery_from_v1 = 0;
         mode = MODE_BATTERY;
         break;
     case 40:
@@ -8093,7 +8002,7 @@ static void io_text(char *out, size_t cap)
 }
 
 static const char *const plug_labels[N_PLUG_ROWS] = {
-    "Charge only", "USB storage", "USB DAC", "Cable details"
+    "Charge only", "USB storage", "Cable details"
 };
 
 /* A screen that is itself about the cable: whoever plugs in there has already
@@ -8220,13 +8129,6 @@ static void plug_action(action_t a)
             plug_close();
             usb_begin();
             return;
-        case PLUG_DAC: {
-            mode_t_ from = mode;
-            plug_close();
-            open_dac();
-            dac_back = from;
-            return;
-        }
         default:                              /* over the panel: Back is the panel */
             (void)ui_usb_inspect_poll();
             if (!usbi_has_active(&usbi_mon)) {
@@ -8725,6 +8627,8 @@ const char *ui_cursor_name(void)
         return profui_cursor_name();
     case MODE_TAGS:
         return tagui_cursor_name();
+    case MODE_STORAGE:
+        return stor_n ? stor_name(-1) : "";
     case MODE_SYSINFO:
         return sys_names[sys_view == SYS_NOW ? sys_row : sys_view];
     case MODE_SIGGEN: {
@@ -8734,7 +8638,7 @@ const char *ui_cursor_name(void)
     case MODE_VAULT:
         return (vault_n > 0 && vault_idx < vault_n) ? vault_entries[vault_idx].label : "";
     case MODE_HEX:
-        return (hex_n > 0 && hex_idx < hex_n) ? hex_labels[hex_idx] : "";
+        return base_name(hex_path);
     case MODE_CUE:
         return (cue_loaded && cue_cursor >= 0 && cue_cursor < active_cue.ntracks)
                    ? active_cue.tracks[cue_cursor].title : "";
@@ -9469,6 +9373,8 @@ int ui_wait_ms(long now_ms)
         w = 250;                             /* the radio, with the screen off */
     if (screen_on && mode == MODE_SYSINFO && w > 1000)
         w = 1000;
+    if (hex_f && w > 2)
+        w = 2;
     if (tagui_on() && w > tagui_wait_ms())
         w = tagui_wait_ms();
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
@@ -9548,6 +9454,10 @@ void ui_tick(long now_ms)
     }
     if (screen_on && mode == MODE_SYSINFO)
         sysinfo_tick(now_ms);
+    if (hex_f && mode != MODE_HEX)
+        hex_stop();
+    if (hex_tick() && screen_on)
+        dirty = 1;
     tags_tick(now_ms);
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_HOME))
@@ -12651,27 +12561,26 @@ static void draw_vault(void)
 
 static void draw_hex(void)
 {
+    char v[64], sz[24];
     gfx_clear(C_BG);
-    draw_header("HEX / SHA");
-    char v[48];
-    snprintf(v, sizeof v, "%d / %d", hex_n ? hex_idx + 1 : 0, hex_n);
-    draw_info(hex_n ? hex_labels[hex_idx] : "THE BYTES OF A FILE", hex_n ? C_FG : C_DIM, v, C_MUTED);
-    if (hex_n == 0) {
-        draw_none(LIST_Y, "No files on the card", "Any file at the top of the card shows");
-        draw_help("");
-        return;
-    }
+    draw_header("FILE");
+    if (hex_size < 1024)
+        snprintf(sz, sizeof sz, "%u B", (unsigned)hex_size);
+    else
+        v1_sys_format_kb(hex_size / 1024, sz, sizeof sz);
+    draw_info(base_name(hex_path), C_FG, sz, C_MUTED);
 
     /* 6 rows of 8 bytes: where, the bytes, the letters. Each in its column. */
-    int rows6 = hex_buf_len ? ((int)hex_buf_len + 7) / 8 : 1;
-    int foot = 66 + rows6 * 18 + 2;
+    const int foot = 66 + 6 * 18 + 2;
     draw_card(62, foot + 20 - 62);
+    if (!hex_buf_len)
+        text_mid_center(&font_g9, 18, 204, 66, 6 * 18, hex_bad ? "Cannot read it" : "It is empty", C_MUTED);
     for (int row = 0; row < 6; row++) {
         size_t pos = (size_t)row * 8u;
         int y = 66 + row * 18;
         if (pos >= hex_buf_len)
             break;
-        snprintf(v, sizeof v, "%04X", (unsigned)((hex_offset + (uint32_t)pos) & 0xFFFFu));
+        snprintf(v, sizeof v, "%04X", (unsigned)((hex_offset + pos) & 0xFFFFu));
         text_mid(&font_g7, 18, y, 18, v, C_DIM, 0);
         for (size_t k = 0; k < 8u && pos + k < hex_buf_len; k++) {
             uint8_t b = hex_buf[pos + k];
@@ -12682,8 +12591,8 @@ static void draw_hex(void)
         }
     }
     gfx_rect(18, foot, 204, 1, C_HAIR);
-    snprintf(v, sizeof v, "Bytes %u to %u of %u", hex_file_size ? hex_offset + 1 : 0,
-             hex_offset + (unsigned)hex_buf_len, hex_file_size);
+    snprintf(v, sizeof v, "Bytes %llu to %llu of %llu", hex_size ? hex_offset + 1 : 0,
+             hex_offset + hex_buf_len, hex_size);
     text_mid(&font_g7, 18, foot + 2, 18, v, C_MUTED, 204);
 
     draw_head(foot + 28, "SHA-256");
@@ -12692,8 +12601,14 @@ static void draw_hex(void)
             snprintf(v, sizeof v, "%.8s", hex_sha256 + k * 8);
             text_mid(&font_g9, 12 + k % 4 * 56, foot + 46 + k / 4 * 17, 16, v, C_FG, 0);
         }
+    } else if (hex_f) {
+        snprintf(v, sizeof v, "%d%%", hex_size ? (int)(hex_done * 100 / hex_size) : 0);
+        fact_at(12, 228, foot + 46, 18, "Reading all of it", v, C_FG);
+        draw_share(12, foot + 68, 216, hex_done, hex_size);
+    } else {
+        text_mid(&font_g9, 12, foot + 46, 16, "Tells one copy from another", C_MUTED, 216);
     }
-    draw_help(hex_file_size > HEX_PAGE_BYTES ? "PREV / NEXT: FILE · PLAY: MORE" : "PREV / NEXT: FILE · PLAY: CHECK");
+    draw_help(hex_f ? "PLAY: STOP" : hex_sha256[0] ? "PREV / NEXT: MOVE" : "PREV / NEXT: MOVE · PLAY: CHECK");
 }
 
 static void cue_row(int i, row_t *r)
@@ -12865,6 +12780,31 @@ static void sys_gauge(int x, const char *label, int pct)
     draw_share(x, 82, 102, (unsigned long long)(pct > 0 ? pct : 0), 100);
 }
 
+/* The processor and the memory over the last two hours, 72 high. */
+static void draw_sys_hours(int gy)
+{
+    static bb_sample_t h[BB_HIST_LEN];
+    int n = bb_get_samples(diag_blackbox(), h, BB_HIST_LEN), gh = 56;
+    gfx_rect(12, gy, 216, gh, C_WELL);
+    for (int i = 1; i < 4; i++)
+        gfx_rect(12, gy + gh * i / 4, 216, 1, C_GRID);
+    if (n > 108) {
+        memmove(h, h + n - 108, 108 * sizeof h[0]);
+        n = 108;
+    }
+    for (int i = 0; i < n; i++) {
+        int x = 228 - (n - i) * 2, c = h[i].cpu_pct * (gh - 2) / 100, m = h[i].mem_pct * (gh - 2) / 100;
+        gfx_rect(x, gy + gh - c, 2, c, C_TRACK);
+        gfx_rect(x, gy + gh - c - 1, 2, 2, C_FG);
+        gfx_rect(x, gy + gh - m - 1, 2, 2, C_GOLD);
+    }
+    if (!n)
+        text_mid_center(&font_g9, 12, 216, gy, gh, "One reading a minute", C_MUTED);
+    text_mid(&font_g7, 12, gy + gh + 3, 14, "CPU", C_FG, 60);
+    text_mid(&font_g7, 40, gy + gh + 3, 14, "MEMORY", C_GOLD, 60);
+    text_mid_right(&font_g7, 228, gy + gh + 3, 14, "LAST 2 HOURS", C_DIM);
+}
+
 static void draw_sys_now(void)
 {
     char v[64], t[32];
@@ -12882,73 +12822,48 @@ static void draw_sys_now(void)
     sys_gauge(12, "CPU", sys_cpu);
     sys_gauge(126, "Memory", sys_mem_pct());
 
+    draw_sys_hours(98);
     for (int i = SYS_PAST; i < N_SYS; i++) {
         v[0] = '\0';
-        switch (i) {
-        case SYS_PAST:
-            if (sys_nev)
-                snprintf(v, sizeof v, "%.40s", sys_ev[0].text);
-            break;
-        case SYS_BATTERY: battery_text(v, sizeof v); break;
-        case SYS_CARD:
-            if (stor_total_kb) {
-                v1_sys_format_kb(stor_free_kb, t, sizeof t);
-                snprintf(v, sizeof v, "%s free", t);
-            }
-            break;
-        case SYS_PROGRAMS: snprintf(v, sizeof v, "%d", sys_info.n_procs_total); break;
-        case SYS_DISKS: snprintf(v, sizeof v, "%d", sys_info.n_mounts); break;
-        case SYS_POWER:
-            if (cell)
-                snprintf(v, sizeof v, "%d.%02d V", cell->voltage_uv / 1000000, cell->voltage_uv / 10000 % 100);
-            break;
-        default: snprintf(v, sizeof v, "%d core%s", sys_info.ncpus, sys_info.ncpus == 1 ? "" : "s"); break;
+        if (i == SYS_PAST && sys_nev) {
+            snprintf(v, sizeof v, "%.40s", sys_ev[0].text);
+        } else if (i == SYS_CARD && stor_total_kb) {
+            v1_sys_format_kb(stor_free_kb, t, sizeof t);
+            snprintf(v, sizeof v, "%s free", t);
+        } else if (i == SYS_PROGRAMS) {
+            snprintf(v, sizeof v, "%d", sys_info.n_procs_total);
+        } else if (i == SYS_MACHINE && cell) {
+            snprintf(v, sizeof v, "%d.%02d V", cell->voltage_uv / 1000000, cell->voltage_uv / 10000 % 100);
         }
         snprintf(v + strlen(v), sizeof v - strlen(v), "%s›", v[0] ? " " : "");
-        draw_row1(98 + (i - 1) * ROW1_H, i == sys_row, sys_names[i], v, 1);
+        draw_row1(180 + (i - 1) * ROW1_H, i == sys_row, sys_names[i], v, 1);
     }
     draw_help("PLAY: OPEN");
 }
 
-/* The processor and the memory over the last two hours, then the events. */
+/* The events, crashes and sound breaks in red. */
 static void draw_sys_past(void)
 {
-    static bb_sample_t h[BB_HIST_LEN];
-    int n = bb_get_samples(diag_blackbox(), h, BB_HIST_LEN), gy = 60, gh = 52, y = 134;
-    int vis = SYS_LIST_ROWS;
     char v[48];
+    int y = LIST_Y;
     snprintf(v, sizeof v, "%d THING%s", sys_nev, sys_nev == 1 ? "" : "S");
-    draw_info("LAST 2 HOURS, NEWEST RIGHT", C_MUTED, v, C_DIM);
-    gfx_rect(12, gy, 216, gh, C_WELL);
-    for (int i = 1; i < 4; i++)
-        gfx_rect(12, gy + gh * i / 4, 216, 1, C_GRID);
-    if (n > 108)
-        memmove(h, h + n - 108, 108 * sizeof h[0]), n = 108;
-    for (int i = 0; i < n; i++) {
-        int x = 228 - (n - i) * 2, c = h[i].cpu_pct * (gh - 2) / 100, m = h[i].mem_pct * (gh - 2) / 100;
-        gfx_rect(x, gy + gh - c, 2, c, C_TRACK);
-        gfx_rect(x, gy + gh - c - 1, 2, 2, C_FG);
-        gfx_rect(x, gy + gh - m - 1, 2, 2, C_GOLD);
-    }
-    if (!n)
-        text_mid_center(&font_g9, 12, 216, gy, gh, "One reading a minute", C_MUTED);
-    text_mid(&font_g7, 12, gy + gh + 4, 14, "CPU", C_FG, 60);
-    text_mid(&font_g7, 40, gy + gh + 4, 14, "MEMORY", C_GOLD, 60);
+    draw_info("NEWEST FIRST", C_MUTED, v, C_DIM);
     if (!sys_nev)
-        draw_none(y, "Nothing yet", NULL);
+        draw_none(y, "Nothing yet", "Wi-Fi, Bluetooth, cables, crashes come here");
     long t0 = (long)time(NULL);
-    for (int i = sys_top; i < sys_nev && i < sys_top + vis; i++, y += FACT_H) {
+    for (int i = sys_top; i < sys_nev && i < sys_top + SYS_PAST_ROWS; i++, y += FACT_H) {
         const bb_event_t *e = &sys_ev[i];
         long ago = t0 - e->unix_ts;
         v[0] = '\0';
-        if (e->unix_ts > 0 && ago >= 0)
-            ago < 60 ? (void)snprintf(v, sizeof v, "now") : span_text(ago, v, sizeof v);
+        if (e->unix_ts > 0 && ago >= 0 && ago < 60)
+            snprintf(v, sizeof v, "now");
+        else if (e->unix_ts > 0 && ago >= 0)
+            span_text(ago, v, sizeof v);
         text_mid_right(&font_g9, 226, y, FACT_H - 1, v, C_MUTED);
         text_mid(&font_g9, 12, y, FACT_H - 1, e->text, e->kind == BB_EV_CRASH || e->kind == BB_EV_AUDIO ? C_GOLD : C_FG,
                  206 - gfx_text_width(&font_g9, v));
         gfx_rect(12, y + FACT_H - 1, 214, 1, C_HAIR);
     }
-    draw_scroll(134, vis * FACT_H, sys_top, vis, sys_nev);
 }
 
 static void draw_sys_machine(void)
@@ -12956,7 +12871,7 @@ static void draw_sys_machine(void)
     const blackbox_t *bb = diag_blackbox();
     char a[24], b[24], v[64];
     int y = LIST_Y + 4;
-    draw_info("WHAT IT IS, AND ITS RECORDS", C_MUTED, "", C_DIM);
+    draw_info("WHAT IT IS, AND ITS RECORDS", C_MUTED, "1 / 3", C_DIM);
     draw_fact(y, "Kernel", sys_info.kernel[0] ? sys_info.kernel : "Unknown", C_FG);
     snprintf(v, sizeof v, "%d", sys_info.ncpus);
     draw_fact(y += FACT_H, "Processor cores", sys_info.ncpus > 0 ? v : "Unknown", C_FG);
@@ -13003,8 +12918,8 @@ static void draw_sysinfo(void)
     } else if (sys_view == SYS_MACHINE) {
         draw_sys_machine();
     } else if (sys_view == SYS_DISKS) {
-        snprintf(v, sizeof v, "%d MOUNTED", n);
-        draw_info(v, C_MUTED, "", C_DIM);
+        snprintf(v, sizeof v, "DISKS: %d MOUNTED", n);
+        draw_info(v, C_MUTED, "2 / 3", C_DIM);
         if (n == 0)
             draw_none(LIST_Y, "No disks to show", NULL);
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++, y += SYS_ROW_H) {
@@ -13022,7 +12937,7 @@ static void draw_sysinfo(void)
             }
         }
     } else if (sys_view == SYS_POWER) {
-        draw_info("AS THE CHIP REPORTS IT", C_MUTED, "", C_DIM);
+        draw_info("POWER, AS THE CHIP REPORTS IT", C_MUTED, "3 / 3", C_DIM);
         if (n == 0)
             draw_none(LIST_Y, "No power figures", "This machine does not report them");
         for (int i = sys_top; i < n && i < sys_top + SYS_POWER_ROWS; i++, y += 70) {
@@ -13052,9 +12967,9 @@ static void draw_sysinfo(void)
             gfx_rect(12, y + SYS_ROW_H - 4, 214, 1, C_HAIR);
         }
     }
-    if (sys_view != SYS_PAST && n)
+    if (n)
         draw_scroll(LIST_Y, HELP_Y - LIST_Y, sys_top, page_n, n);
-    draw_help(n > page_n ? "PREV / NEXT: MOVE · PLAY: REFRESH" : "PLAY: REFRESH");
+    draw_help(sys_view >= SYS_MACHINE ? "PREV / NEXT: PAGE · PLAY: REFRESH" : n > page_n ? "PREV / NEXT: MOVE · PLAY: REFRESH" : "PLAY: REFRESH");
 }
 
 static void draw_storage(void)
@@ -13084,10 +12999,10 @@ static void draw_storage(void)
         draw_none(y, "This folder is empty", NULL);
     int y0 = y;
     for (int i = stor_top; i < stor_n && i < stor_top + STOR_ROWS; i++, y += ROW1_H) {
-        const v1_sys_entry_t *e = &stor_ents[i];
+        v1_sys_entry_t *e = &stor_ents[i];
         if (e->is_dir)
             snprintf(a, sizeof a, "›");
-        else if (!e->size_kb)
+        else if (!v1_sys_entry_size(stor_path, e))
             snprintf(a, sizeof a, "< 1 KB");
         else
             v1_sys_format_kb(e->size_kb, a, sizeof a);
@@ -13458,7 +13373,6 @@ static void draw_plug(void)
         [PLUG_CHARGE] = "",
         [PLUG_STORAGE] = plug_confirm ? "Stop the music?" : engine_state() == ENG_PLAYING ? "Stops the music"
                          : usb_ro ? "Read-only" : "Read and write",
-        [PLUG_DAC] = uac2.simulated ? "Test only" : "Sound from it",
         [PLUG_DETAILS] = "›"};
     for (int i = 0; i < N_PLUG_ROWS; i++)
         draw_row1(hy + PLUG_HEAD_H + i * ROW1_H, i == plug_cursor, plug_labels[i], vals[i], 1);

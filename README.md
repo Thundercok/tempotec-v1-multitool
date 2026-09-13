@@ -61,7 +61,7 @@ These are in the code and pass tests on a computer. No run on the V1 is recorded
 
 - **ReplayGain:** the setting is in the player, but it has not been tried on the V1 with tagged files.
 - **Bluetooth DAC** (a phone plays through the V1): the script connected a phone and ran on the V1. Nobody has confirmed the sound by ear, and the player's screen for it has not run there. See [bt-dac.md](docs/bt-dac.md).
-- **USB DAC:** a simulation. The screen exists, but the V1 does not act as a USB sound card yet.
+- **USB DAC:** a simulation, so it is not in the menus. The V1 does not act as a USB sound card yet.
 
 ## Build and install
 

@@ -49,11 +49,18 @@ sections below are the old ones.
 - A setting with more than two values is changed in place: Play, then Prev /
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.
-- Tools > This V1 (was System Info and Storage): the processor and memory now,
-  read every 2 s, and rows for what happened (the black box of `diag.h`: two
-  hours of processor and memory, and its events), Battery, Card, Programs, Disks,
-  Power and Machine. Battery is also still in Settings; Back goes where it was
-  opened. The lists scroll with Prev / Next.
+- Tools > This V1 (was System Info, Storage and Hex / SHA): the processor and
+  memory now, read every 2 s, and over the last two hours (the black box of
+  `diag.h`), and rows for What happened (its events), Card, Programs and Machine,
+  which has the disks and the power figures as its second and third page. The
+  battery is in Settings only.
+- Card lists a whole folder (up to 4096 entries, before 64, with names cut at 47
+  bytes) and asks for the size of a file only when it shows. Play on a file shows
+  its bytes; its SHA-256 is added up piece by piece when Play is pressed, at once
+  under 1 MB. Hex / SHA did that for every file it passed, and saw only 32.
+- USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until
+  something reads `/dev/uac_sa`. The code is still there (`ui_dac_open`).
+- Start volume is in Sound, next to Max volume.
 - The volume keys are the volume on every screen (the Mac's controls are the one
   exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
   never got them; what they did is in the menu of a held Play now.

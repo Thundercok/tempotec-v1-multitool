@@ -895,10 +895,6 @@ static void test_this_v1(const char *out, long *clock)
     ui_draw();
     shot(out, "36-v1-past-end");
     ui_action(ACT_BACK);
-    sys_open("Battery");
-    check(strcmp(ui_screen(), "battery") == 0, "This V1: Battery");
-    ui_action(ACT_BACK);
-    check(strcmp(ui_screen(), "sysinfo") == 0, "This V1: Back from Battery is This V1");
     sys_open("Card");
     check(strcmp(ui_screen(), "storage") == 0, "This V1: Card");
     ui_draw();
@@ -908,11 +904,16 @@ static void test_this_v1(const char *out, long *clock)
     sys_open("Programs");
     ui_draw();
     ui_action(ACT_BACK);
-    sys_open("Disks");
+    sys_open("Machine");
+    ui_action(ACT_NEXT);                      /* disks */
     ui_draw();
-    ui_action(ACT_BACK);
-    sys_open("Power");
-    ui_draw();
+    shot(out, "35-v1-disks");
+    for (int i = 0; i < 30; i++) {            /* through its lists and round again */
+        ui_action(ACT_NEXT);
+        ui_draw();
+    }
+    ui_action(ACT_PREV);
+    check(strcmp(ui_cursor_name(), "Machine") == 0, "This V1: Machine has its disks and power as pages");
     ui_action(ACT_HOME);
     check(strcmp(ui_screen(), "home") == 0, "This V1: hold Power is Home, from a page too");
     set_open("Settings", "Battery");
@@ -1939,12 +1940,12 @@ static void test_map(const char *out)
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,"
                   "New songs,History,Most played,Unplayed"},
-        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Fade"},
-        {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
+        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
+        {"Connect", "Wi-Fi,Headphones,BT DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
-                     "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
+                     "After sleep,Resume,Next folder,Artists list,Device name"},
         {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
-                  "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault,Hex / SHA"},
+                  "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
     static char seen[64][48];
@@ -3395,9 +3396,8 @@ int main(int argc, char **argv)
     ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);
-    ui_action(ACT_NEXT);
     check(strcmp(ui_plug_row(), "Charge only") == 0 && strcmp(ui_screen(), "now") == 0,
-          "plug: Next wraps the four rows; Now Playing's key map is not used");
+          "plug: Next wraps the three rows; Now Playing's key map is not used");
     ui_action(ACT_BACK);
     check(!ui_plug_shown() && strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING,
           "plug: Back closes it, Now Playing and the music as they were");
@@ -3443,13 +3443,10 @@ int main(int argc, char **argv)
     check(ui_plug_shown(), "plug: a slow computer still gets it");
     ui_sim_plug(0);
     ui_action(ACT_HOME);
-    ui_home(11);
-    ui_action(ACT_PLAYPAUSE);
+    ui_dac_open();
     ui_sim_plug(1);
     check(!ui_plug_shown() && strcmp(ui_screen(), "dac") == 0, "plug: USB DAC already says what the cable is for");
     ui_sim_plug(0);
-    ui_action(ACT_BACK);
-    check(strcmp(ui_screen(), "group") == 0, "USB DAC: Back is Connect");
     ui_action(ACT_HOME);
     ui_action(ACT_HOME);
     check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING, "plug: the song was left alone");
@@ -3505,23 +3502,8 @@ int main(int argc, char **argv)
     ui_tick(t += 1500);
     ui_tick(t += 1500);
     check(strcmp(ui_screen(), "home") == 0, "plug: eject after USB storage gives the card back");
-    ui_mark(t);
-    ui_sim_plug(0);
-    ui_sim_plug(1);
-    ui_action(ACT_NEXT);
-    ui_action(ACT_NEXT);                      /* USB DAC */
-    check(strcmp(ui_plug_row(), "USB DAC") == 0, "plug: third row is USB DAC");
-    ui_action(ACT_PLAYPAUSE);
-    check(!ui_plug_shown() && strcmp(ui_screen(), "dac") == 0, "plug: USB DAC opens the DAC screen");
-    ui_action(ACT_BACK);
     ui_browse(root);
-    ui_sim_plug(0);
-    ui_sim_plug(1);
-    ui_action(ACT_NEXT);
-    ui_action(ACT_NEXT);
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_BACK);
-    check(strcmp(ui_screen(), "browse") == 0, "plug: Back from USB DAC is where the cable went in");
+    ui_mark(t);
     ui_draw();
     ui_sim_plug(0);
     ui_sim_plug(1);
@@ -3903,7 +3885,7 @@ int main(int argc, char **argv)
     check(engine_balance() == 0 && settings_load_int("balance", 1) == 0, "balance back to centre");
 
     /* Volume at start: -24 dB is used at the next start, whatever was saved. */
-    set_open("Settings", "Start volume");
+    set_open("Sound", "Start volume");
     turn(3);                                  /* -12, -18, -24 dB */
     check(settings_load_int("bootvol", 0) == 3, "volume at start -24 dB saved");
     ui_action(ACT_BACK);
@@ -4628,14 +4610,15 @@ int main(int argc, char **argv)
         ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "home") == 0, "Back leaves 2FA Vault to Home");
 
-        ui_hex_open();
-        check(strcmp(ui_screen(), "hex") == 0, "Hex Viewer screen opens");
-        char hsha[68] = "";
-        check(ui_hex_hash() == 0, "Hex Viewer computes SHA-256 on active card file");
-        ui_hex_status(NULL, NULL, NULL, NULL, NULL, 0, hsha, sizeof hsha);
-        check(strlen(hsha) == 64, "Hex Viewer SHA-256 digest is 64 hex characters");
+        char small[1024];
+        snprintf(small, sizeof small, "%s/readme.txt", root);
+        ui_file_open(small);
+        check(strcmp(ui_screen(), "hex") == 0 && strlen(ui_file_sha()) == 64 && !ui_file_busy(),
+              "File: a small one is added up at once");
         ui_draw();
         shot(out, "70-hex-sha");
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "storage") == 0, "File: Back is Card");
 
         /* Verify Hex Viewer streams full >4 MiB file without 4 MiB truncation */
         {
@@ -4663,20 +4646,39 @@ int main(int argc, char **argv)
                     v1_sha256_update(&c4, blk_a, sizeof blk_a);
                 v1_sha256_final_hex(&c4, exp_4m);
             }
-            ui_hex_open();
-            int hcount = 0, found_big = -1;
-            ui_hex_status(NULL, &hcount, NULL, NULL, NULL, 0, NULL, 0);
-            for (int i = 0; i < hcount; i++) {
-                char hname[64] = "";
-                ui_hex_select(i);
-                ui_hex_status(NULL, NULL, NULL, NULL, hname, sizeof hname, hsha, sizeof hsha);
-                if (strcmp(hname, "big_5mib.bin") == 0) {
-                    found_big = i;
-                    break;
+            char where[1024] = "";
+            ui_home(32);
+            ui_action(ACT_PLAYPAUSE);
+            sys_open("Card");
+            for (int i = 0; i < 40 && strcmp(ui_cursor_name(), "big_5mib.bin") != 0; i++)
+                ui_action(ACT_NEXT);
+            snprintf(where, sizeof where, "%s", ui_cursor_name());
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(where, "big_5mib.bin") == 0 && strcmp(ui_screen(), "hex") == 0 && !ui_file_sha()[0] && !ui_file_busy(),
+                  "File: Play in Card opens it; a big one waits to be asked");
+            ui_action(ACT_NEXT);
+            ui_draw();
+            shot(out, "70-file-big");
+            ui_action(ACT_PLAYPAUSE);
+            int rounds = 0;
+            long ft = 1;
+            while (ui_file_busy() && rounds < 200) {
+                ui_tick(ft++);
+                if (++rounds == 20) {
+                    ui_draw();
+                    shot(out, "70-file-adding");
                 }
             }
-            check(found_big >= 0 && strcmp(hsha, exp_big) == 0 && strcmp(hsha, exp_4m) != 0,
-                  "Hex Viewer hashes full 5 MiB card file without 4 MiB truncation");
+            check(rounds > 20 && strcmp(ui_file_sha(), exp_big) == 0 && strcmp(ui_file_sha(), exp_4m) != 0,
+                  "File: added up piece by piece, all 5 MiB of it");
+            ui_action(ACT_BACK);
+            ui_action(ACT_PLAYPAUSE);
+            ui_action(ACT_PLAYPAUSE);
+            ui_tick(ft++);
+            check(ui_file_busy(), "File: and again");
+            ui_action(ACT_HOME);
+            ui_tick(ft++);
+            check(!ui_file_busy() && strcmp(ui_screen(), "home") == 0, "File: hold Power stops it");
             unlink(big_path);
         }
 

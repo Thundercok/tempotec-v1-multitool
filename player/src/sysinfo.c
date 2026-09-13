@@ -452,11 +452,13 @@ void v1_sys_format_kb(unsigned long long kb, char *out, size_t cap)
 }
 
 /* Folders first, then names; case-insensitive within each group. */
-static int entry_before(const v1_sys_entry_t *a, const v1_sys_entry_t *b)
+static int entry_cmp(const void *pa, const void *pb)
 {
+    const v1_sys_entry_t *a = pa, *b = pb;
     if (a->is_dir != b->is_dir)
-        return a->is_dir > b->is_dir;
-    return strcasecmp(a->name, b->name) < 0;
+        return b->is_dir - a->is_dir;
+    int c = strcasecmp(a->name, b->name);
+    return c ? c : strcmp(a->name, b->name);
 }
 
 int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
@@ -466,32 +468,37 @@ int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
         return -1;
     int n = 0;
     struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
+    while (n < max_out && (de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.')
             continue;
-        if (n >= max_out || n >= V1_SYS_MAX_ENTRIES)
-            break;
-        char full[512];
-        snprintf(full, sizeof full, "%s/%s", path, de->d_name);
-        struct stat st;
-        if (stat(full, &st) != 0)
-            continue;
-        v1_sys_entry_t e;
-        memset(&e, 0, sizeof e);
-        snprintf(e.name, sizeof e.name, "%s", de->d_name);
-        e.is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
-        e.size_kb = e.is_dir ? 0ULL : (unsigned long long)st.st_size / 1024ULL;
-        /* insertion sort keeps the array ordered as it fills */
-        int i = n;
-        while (i > 0 && entry_before(&e, &out[i - 1])) {
-            out[i] = out[i - 1];
-            i--;
+        v1_sys_entry_t *e = &out[n];
+        snprintf(e->name, sizeof e->name, "%s", de->d_name);
+        e->is_dir = de->d_type == DT_DIR;
+        if (de->d_type == DT_UNKNOWN || de->d_type == DT_LNK) {
+            char full[1024];
+            struct stat st;
+            snprintf(full, sizeof full, "%s/%s", path, de->d_name);
+            if (stat(full, &st) != 0)
+                continue;
+            e->is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
         }
-        out[i] = e;
+        e->size_kb = e->is_dir ? 0 : V1_SYS_LATER;
         n++;
     }
     closedir(d);
+    qsort(out, (size_t)n, sizeof *out, entry_cmp);
     return n;
+}
+
+unsigned long long v1_sys_entry_size(const char *path, v1_sys_entry_t *e)
+{
+    if (e->size_kb == V1_SYS_LATER) {
+        char full[1024];
+        struct stat st;
+        snprintf(full, sizeof full, "%s/%s", path, e->name);
+        e->size_kb = stat(full, &st) == 0 ? (unsigned long long)st.st_size / 1024ULL : 0;
+    }
+    return e->size_kb;
 }
 
 int v1_sys_space(const char *path, unsigned long long *total_kb, unsigned long long *free_kb)
