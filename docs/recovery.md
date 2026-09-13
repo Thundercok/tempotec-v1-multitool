@@ -273,7 +273,8 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 | `v1.3/mod-rockbox-blankfix/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0006), ran from 2026-12-08 21:59 | `1efe5afba85500abe6ee276c3cfc8f4b` (2026-12-08) |
 | `v1.3/mod-player/v1.upt` (`enable-adb` + `fast-boot`, `firmware/tools/device/v1-player-launcher` as `/usr/bin/hiby_player.sh`: standalone player, card as FAT only), ran 2026-12-09 00:21 to 18:12 | `6c290d536ecdfb61dedb422911f05dc4` (2026-12-09) |
 | `v1.3/mod-player-exfat/v1.upt` (same, launcher also mounts exFAT), ran 2026-12-09 18:13 to 2026-12-25 04:18, flashed over ADB from a 256 GB exFAT card. A copy is on the card as `mod-player-exfat-v1.upt.bak`. Rootfs checked against `mod-player`: of 3316 files only `hiby_player.sh` differs; kernel identical | `656524e965ba295ee5c2d79c664fbb6c` (2026-12-09) |
-| `v1.3/own-os-2/v1.upt` (our own start-up, [own-os.md](own-os.md)), **running since 2026-12-25 04:18**, flashed over ADB from the exFAT card | `723eaa4a1061c34dd80c52566ee65421` (2026-12-25) |
+| 0.1.0-alpha.1, made with `firmware/make-image.sh`, **running since 2026-12-26 19:31**, flashed over ADB with `firmware/flash.sh` | `51288d7f0f74bf48ae95c86b404342d6` (2026-12-26) |
+| `v1.3/own-os-2/v1.upt` (our own start-up, [own-os.md](own-os.md)), ran 2026-12-25 04:18 to 2026-12-26 19:30, flashed over ADB from the exFAT card | `723eaa4a1061c34dd80c52566ee65421` (2026-12-25) |
 
 **exFAT cards and the recovery OS (2026-12-09, confirmed on the V1 18:12):**
 the update from the exFAT card was accepted: about 40 s from reboot to ADB,

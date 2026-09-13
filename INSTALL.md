@@ -43,7 +43,8 @@ the end it must say `Ready: image/v1.upt`. If it does not, stop.
    top of the card, not into a folder. Eject the card properly.
 2. Card back into the V1. In the stock player's settings, choose the firmware
    update from the card.
-3. Leave it alone until it has restarted. In our tries this took under a minute.
+3. Leave it alone until it has restarted. On the author's V1 the alpha was back after
+   33 s (flashed over USB from an earlier version of this system, not from the stock one).
 
 The first start reads your card. That took about 25 s for 2,171 songs; you can
 listen meanwhile.

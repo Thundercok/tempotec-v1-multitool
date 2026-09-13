@@ -71,7 +71,7 @@ Measured on the author's V1 in December 2026.
 
 | | |
 |---|---|
-| Player starts after power-on | 2.9 s (4.4 s with the stock start-up scripts) |
+| Player starts, after the kernel | 2.6 s (4.4 s with the stock start-up scripts) |
 | Processor while a FLAC plays, screen off | about 4 % ¹ |
 | Memory of the player | about 6 MB of 64 |
 | Battery | 460 s for each percent, nearly all of it playing: about 13 hours ² |

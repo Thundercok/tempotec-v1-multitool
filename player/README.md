@@ -6,10 +6,10 @@ Written in C for the V1, no Rockbox code. Plays FLAC, MP3, WAV and AIFF
 a file to `.trash` on the card, and the Net Diag and Wi-Fi Radar exports
 write `netdiag.txt` and `wifi_bssids.csv` there.
 
-## Status (2026-12-10)
+## Status (2026-12-26)
 
-- **Runs on the V1** from `/usr/data/player/bin/player`, started by the
-  launcher in the flashed image `mod-player-exfat` (`docs/recovery.md`).
+- **0.1.0-alpha.1 runs on the V1** from `/usr/data/player/bin/player`, started by our
+  own system (`docs/own-os.md`), which carries a spare copy.
 - **Confirmed:** playback of FLAC and MP3 from the 256 GB exFAT card;
   the dated sections below say what was seen and how. The owner says the
   physical keys work (2026-12-10).

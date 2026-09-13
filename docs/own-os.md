@@ -1,7 +1,7 @@
 # Our own OS image for the V1
 
 Written 2026-12-25. **Status: running on the V1 since 2026-12-25
-04:18 (`own-os-2`).** Each section says what was measured on the V1, what was read
+04:18 (`own-os-2`), as 0.1.0-alpha.1 since 2026-12-26 19:31.** Each section says what was measured on the V1, what was read
 from code, and what is only calculated.
 
 Goal: switch on and go straight to our player, with the vendor's userland
@@ -94,7 +94,8 @@ lower). Most of the remaining time is the drivers.
 
 ## What the screen shows
 
-Written 2026-12-26, **not on the V1 yet**. Before: a black screen with "V1", then
+On the V1 since 2026-12-26 19:31 (nobody has looked at the first seconds yet; the
+starts were read over ADB). Before: a black screen with "V1", then
 the player's own start screen.
 
 - When the player ends it draws Home as the next start will find it, with the
@@ -161,6 +162,19 @@ over ADB; nobody has listened yet.
 | Clean unmount | yes: `UBIFS recovery needed`, seen at every start before, is gone after a reboot |
 | `poweroff` | ADB gone after 1 s and it stayed away. Screen not seen |
 | Kernel log against the old image | no new kind of error |
+
+## The alpha on the V1 (flashed 2026-12-26 19:30)
+
+Made with `firmware/make-image.sh` out of the release zip, flashed with
+`firmware/flash.sh`, md5 `51288d7f0f74bf48ae95c86b404342d6`.
+
+| Check | Result |
+|---|---|
+| Reboot command to ADB in the new system | 33 s |
+| Player start, seconds after the kernel | 2.63 |
+| `v1-guard` | `ota:kernel proven` within 44 s |
+| Settings, play counts, card, Wi-Fi | there, joined by itself |
+| A second restart | comes up the same |
 
 ## What is unproven
 
