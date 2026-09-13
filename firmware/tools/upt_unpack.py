@@ -71,7 +71,8 @@ def unpack(upt: Path, out: Path) -> list[Path]:
         if subprocess.run(["bsdtar", "-xf", str(upt), "-C", str(iso)]).returncode != 0:
             raise SystemExit(f"{upt}: not a HiBy .upt (bsdtar could not read it)")
         # ISO entries extract read-only (r-x dirs); make them removable for cleanup.
-        subprocess.run(["chmod", "-R", "u+w", str(iso)], check=True)
+        for p in [iso, *iso.rglob("*")]:         # the package's files are read-only
+            p.chmod(p.stat().st_mode | 0o200)
         config = iso / "ota_config.in"
         if not config.is_file() or "=" not in config.read_text():
             raise SystemExit(f"{upt}: not a HiBy .upt (no ota_config.in)")
