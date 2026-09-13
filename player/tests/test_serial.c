@@ -35,7 +35,7 @@ int main(void)
           "strips ANSI CSI escapes and control bytes safely");
 
     /* Beacon emission */
-    check(v1_serial_send_beacon(&c, "THUNDERCOCK", 42) == 0 && c.beacons_sent == 1,
+    check(v1_serial_send_beacon(&c, "V1 MULTITOOL", 42) == 0 && c.beacons_sent == 1,
           "emits fixed-format diagnostic beacon");
     check(strstr(v1_serial_get_line(&c, c.count - 1), "BEACON #1 115200 8N1 up=42s") != NULL,
           "beacon line includes counter, baud, and uptime");

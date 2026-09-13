@@ -17,7 +17,7 @@ void ui_action(action_t a);
 void ui_set_repeat(int n);
 void ui_set_lock(int on);            /* key lock with the screen off (tests) */
 void ui_set_battery(int pct, int charging); /* simulated battery & charging state (host sim/tests) */
-const char *ui_device_name(void);    /* active device name (default: "THUNDERCOCK") */
+const char *ui_device_name(void);    /* active device name (default: "V1 MULTITOOL") */
 int ui_set_device_name(const char *name); /* updates & persists device name */
 int ui_accent(void);                 /* 0=Paper, 1=Ice Blue, 2=Amber Pager, 3=Monochrome */
 int ui_set_accent(int accent);       /* updates & persists the style */

@@ -3,7 +3,7 @@
  *            and UAC2 asynchronous USB DAC streaming state machine for TempoTec V1
  *            (/dev/i2c-3, addresses 0x30 Left & 0x33 Right).
  *
- * Safety contract (HANDOFF.md):
+ * Safety contract (CONTRIBUTING.md):
  *   Raw I2C writes can conflict with the running kernel codec driver (codec_cs43198_dual).
  *   Probing/reading is always safe; raw I2C writes require explicit allow_raw_write=1.
  */

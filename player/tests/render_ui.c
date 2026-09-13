@@ -507,7 +507,7 @@ static void test_profiler(const char *out, long *clock)
     ui_home(41);
     wifi_off();
     wifi_test_clear_aps();
-    wifi_test_add_ap_ex("Nha Tro Xanh", "a4:11:22:33:44:01", 2437, "WPA2", -49, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("Quan Ca Phe", "a4:11:22:33:44:01", 2437, "WPA2", -49, "[WPA2-PSK-CCMP]");
     wifi_test_add_ap_ex("Cafe Free", "b8:11:22:33:44:02", 2437, "OPEN", -68, "[ESS]");
     wifi_test_add_ap_ex("", "c0:11:22:33:44:03", 5180, "WPA3", -80, "[SAE]");
     check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has the Profiler");
@@ -882,7 +882,7 @@ static void test_this_v1(const char *out, long *clock)
     ui_home(0);
     ui_action(ACT_BACK);
     blackbox_t *bb = (blackbox_t *)(uintptr_t)diag_blackbox();
-    static const char *const what[] = {"Wi-Fi on", "Joined Nha Tro Xanh", "Bluetooth on", "USB connected"};
+    static const char *const what[] = {"Wi-Fi on", "Joined Quan Ca Phe", "Bluetooth on", "USB connected"};
     long wall = (long)time(NULL);
     bb_init(bb);
     bb_record_boot(bb, 4120, wall - 9000);
@@ -3449,7 +3449,7 @@ int main(int argc, char **argv)
     shot(out, "35-connect-wifi-row");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "wifi") == 0, "Wi-Fi row opens the Wi-Fi list");
-    wifi_test_add_ap("Nha Tro Xanh C-L2", "WPA2", -50);
+    wifi_test_add_ap("Quan Ca Phe C-L2", "WPA2", -50);
     wifi_test_add_ap("Cafe", "OPEN", -70);
     ui_draw();
     shot(out, "35-wifi-list");

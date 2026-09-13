@@ -112,7 +112,7 @@ adb shell sync
 # does not reboot the V1 under a playing track. The player reads wifi.txt
 # each time it joins: picking the network in Wi-Fi uses the new password now,
 # and the next boot joins on its own. V1_WIFI_SYNC_REBOOT=1 reboots at once
-# (a reboot is the only safe restart, HANDOFF.md).
+# (a reboot is the only safe restart, CONTRIBUTING.md).
 if [ "${V1_WIFI_SYNC_REBOOT:-0}" = 1 ]; then
     adb reboot
     echo "Synced $LOCAL_FILE to $REMOTE_FILE; the V1 reboots to join."

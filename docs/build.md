@@ -254,7 +254,7 @@ The exact stop/restart sequence must be checked against the running process
 before use. The device's vendor launcher and audio DMA allocation have
 constraints: restarting the vendor player without a reboot has previously
 caused static audio. Follow the warnings in [recovery.md](recovery.md) and
-[HANDOFF.md](../HANDOFF.md); do not improvise a process restart.
+[CONTRIBUTING.md](../CONTRIBUTING.md); do not improvise a process restart.
 
 For firmware or launcher changes, use the separate recovery and flashing
 procedure in [recovery.md](recovery.md). Never substitute a player binary

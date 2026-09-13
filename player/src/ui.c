@@ -469,7 +469,7 @@ static const char *const accent_names[UI_ACCENT_COUNT] = {
     "Paper", "Ice Blue", "Amber Pager", "Monochrome"
 };
 static const char *const preset_device_names[] = {
-    "THUNDERCOCK", "WALKMAN V1", "SEES-03", "MIDNIGHT"
+    "V1 MULTITOOL", "POCKET LAB", "SEES-03", "MIDNIGHT"
 };
 #define N_PRESET_NAMES 4
 
@@ -551,8 +551,8 @@ static int usbi_inited, usbi_on, usbi_tab, usbi_scroll;
 static long usbi_poll_ms;
 static long usbi_quiet_until;   /* what is plugged in at start does not open the screen */
 
-/* Configurable device name (default: THUNDERCOCK; on-device rename UI in backlog). */
-#define V1_DEFAULT_DEVICE_NAME "THUNDERCOCK"
+/* The name on Home: one of the presets, or any line in the settings file device_name. */
+#define V1_DEFAULT_DEVICE_NAME "V1 MULTITOOL"
 static char opt_device_name[32] = V1_DEFAULT_DEVICE_NAME;
 
 /* USB DAC (UAC2 Async + Dual CS43131 hardware passthrough volume) state. */
@@ -4368,7 +4368,7 @@ static const v1_vault_entry_t vault_demo_entries[] = {
     { "GitHub Ops",   "A sample account", "JBSWY3DPEHPK3PXP",
       "Lab Wi-Fi QR", "WIFI:T:WPA;S:V1-AudioLab;P:CS43131-V1;;" },
     { "Lab SSH Root", "A sample account", "GEZDGNBVGY3TQOJQ",
-      "V1 SSH Key QR", "ssh-ed25519 V1-THUNDERCOCK@10.66.0.1" },
+      "V1 SSH Key QR", "ssh-ed25519 v1@10.66.0.1" },
     { "HomeLab VPN",  "A sample account", "MFRGGZDFMZTWQ2LK",
       "To add it to a phone", "otpauth://totp/V1:Ops?secret=JBSWY3DPEHPK3PXP" },
 };
