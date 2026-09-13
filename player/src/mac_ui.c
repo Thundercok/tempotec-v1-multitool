@@ -106,26 +106,22 @@ void macui_enter(long now_ms)
 
 /* ---- keys ---- */
 
-static int export_posture(void)
+static const char *(*card)(void);
+
+void macui_card(const char *(*root)(void)) { card = root; }
+
+/* Onto the card. NULL when it is there, else why not. */
+static const char *export_posture(void)
 {
     const maclink_t *m = maclink();
-    const char *roots[] = { "/mnt/sd_0", "/card", "/tmp" };
-    char path[128];
-    FILE *fp = NULL;
-    for (int i = 0; i < 3; i++) {
-        if (i < 2) {
-            FILE *t = fopen(roots[i], "r");
-            if (!t)
-                continue;
-            fclose(t);
-        }
-        snprintf(path, sizeof path, "%s/host_posture.txt", roots[i]);
-        fp = fopen(path, "w");
-        if (fp)
-            break;
-    }
+    const char *root = card ? card() : NULL;
+    char path[300];
+    if (!root)
+        return "NO CARD";
+    snprintf(path, sizeof path, "%s/host_posture.txt", root);
+    FILE *fp = fopen(path, "w");
     if (!fp)
-        return -1;
+        return "SAVE FAILED";
     fprintf(fp, "Host: %s\n", macui_name());
     fprintf(fp, "OS: %s\n", m->fact[ML_OS][0] ? m->fact[ML_OS] : "unknown");
     fprintf(fp, "Chip: %s\n", m->fact[ML_CHIP][0] ? m->fact[ML_CHIP] : "unknown");
@@ -152,8 +148,8 @@ static int export_posture(void)
                 fprintf(fp, "app  %s\n", m->node[i].name);
         }
     }
-    fclose(fp);
-    return 0;
+    int bad = ferror(fp);
+    return fclose(fp) != 0 || bad ? "SAVE FAILED" : NULL;        /* a full card shows only here */
 }
 
 static int n_rows(void) { return 1 + maclink()->nact; }        /* export posture first */
@@ -212,7 +208,9 @@ static void control_key(action_t a)
     } else if (a == ACT_BACK) {
         at = AT_FILE;
     } else if (a == ACT_PLAYPAUSE && !act) {
-        note = export_posture() == 0 ? "SAVED host_posture.txt" : "SAVE FAILED";
+        note = export_posture();
+        if (!note)
+            note = "SAVED host_posture.txt";
     } else if (a == ACT_PLAYPAUSE) {
         if (act->kind == ML_LEVEL) {
             adjusting = 1;

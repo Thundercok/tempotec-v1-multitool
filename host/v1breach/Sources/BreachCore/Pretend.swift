@@ -5,6 +5,7 @@ public final class PretendMac: MacSystem {
     public private(set) var did: [String] = []
     public var onDid: (String) -> Void = { _ in }
     public var volume: Int? = 40, muted: Bool? = false, output: Int? = 71, brightness: Int? = 80, awake = false
+    public var wifiOn: Bool? = true
     public var outputs = [Choice(token: 71, title: "Built-in Speakers"), Choice(token: 88, title: "Headphones")]
     public var dockApps = [Choice(token: 501, title: "Safari"), Choice(token: 502, title: "Notes"), Choice(token: 503, title: "Music")]
     public var frontApp: Int? = 502
@@ -33,6 +34,7 @@ public final class PretendMac: MacSystem {
     public func setAwake(_ on: Bool) -> Refusal? { note("awake \(on)") { awake = on } }
     public func screenToSleep() -> Refusal? { note("dark") }
     public func lock() -> Refusal? { note("lock") }
+    public func setWifi(_ on: Bool) -> Refusal? { note("wifi \(on)") { wifiOn = on } }
     public func letGo() { _ = note("let go") }
 }
 

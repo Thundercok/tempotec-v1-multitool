@@ -47,7 +47,8 @@ final class ProfileTests: XCTestCase {
         let first = feed.news(f, now: 0).flatMap(\.lines)
         XCTAssertEqual(first, ["fact os macOS 26.0", "fact chip Apple M9", "fact up 273840", "fact app Notes", "fact battery 82", "fact power battery",
                                "fact cpu 17", "fact mem 64", "fact disk 71", "fact vol 40", "fact mute 0", "fact out MacBook Air Speakers",
-                               "fact net wifi", "fact procs 486"])
+                               "fact net wifi", "fact procs 486", "fact firewall on", "fact encrypt on", "fact integrity on",
+                               "fact ssh off", "fact screen off", "fact mic off", "fact cam off", "fact exposed 3", "fact local 4"])
         XCTAssertEqual(feed.news(f, now: 10), [])
         (f.vol, f.up, f.cpu) = (41, 273_850, 18)
         XCTAssertEqual(feed.news(f, now: 10), [.fact(.vol, "41")], "the clock and one per cent of load are no news")
@@ -58,13 +59,33 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(feed.news(f, now: 13), [])
     }
 
+    func testThePortsOfTheSystemCount() {
+        let o = OpenPorts(netstat: """
+            Active Internet connections (including servers)
+            Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+            tcp4       0      0  *.5900                 *.*                    LISTEN
+            tcp4       0      0  127.0.0.1.5900         *.*                    LISTEN
+            tcp4       0      0  10.0.0.2.3000          *.*                    LISTEN
+            tcp4       0      0  127.0.0.1.631          *.*                    LISTEN
+            tcp6       0      0  ::1.631                *.*                    LISTEN
+            tcp6       0      0  fe80::1%lo0.88         *.*                    LISTEN
+            tcp4       0      0  10.0.0.2.22            10.0.0.9.50000         ESTABLISHED
+            """)
+        XCTAssertEqual(o?.exposed, [5900, 3000])
+        XCTAssertEqual(o?.local, [631, 88])
+        XCTAssertEqual(o?.has(22), false)
+        XCTAssertEqual(o?.system(besides: []), [Listener(program: "Screen Sharing", port: 5900)])
+        XCTAssertEqual(o?.system(besides: [Listener(program: "Other", port: 5900)]), [])
+        XCTAssertNil(OpenPorts(netstat: ""), "not known is not the same as closed")
+    }
+
     /// Only reads this Mac, and checks shapes: no value of it is written down here.
     func testThisMacCanBeRead() {
         let p = LiveProfile()
         _ = p.facts()
         usleep(300_000)
         let f = p.facts(), n = p.nodes()
-        for k in [FactKey.os, .chip, .up, .cpu, .mem, .disk, .net, .procs] { XCTAssertNotNil(f.text(k), k.rawValue) }
+        for k in [FactKey.os, .chip, .up, .cpu, .mem, .disk, .net, .procs, .ssh, .screen, .exposed, .local] { XCTAssertNotNil(f.text(k), k.rawValue) }
         for v in [f.cpu, f.mem, f.disk].compactMap({ $0 }) { XCTAssertTrue((0...100).contains(v)) }
         XCTAssertTrue(["wifi", "cable", "none"].contains(f.net ?? ""))
         XCTAssertTrue((NodePicker.least...NodePicker.most).contains(n.count))

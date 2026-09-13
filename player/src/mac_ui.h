@@ -15,6 +15,9 @@ const char *macui_name(void);            /* "MacBook Air" */
 const char *macui_brief(void);           /* one line about it, for the map */
 int macui_mine(void);                    /* its gate is open */
 
+/* Where reports go: gives the card's folder, or NULL when no card is in. */
+void macui_card(const char *(*root)(void));
+
 void macui_enter(long now_ms);
 int macui_action(action_t a, long now_ms);   /* 1: back to the map */
 int macui_takes_volume(void);            /* the volume keys belong to the screen now */

@@ -7,6 +7,8 @@ public enum Sample {
         (f.os, f.chip, f.up, f.app) = ("macOS 26.0", "Apple M9", 273_840, "Notes")
         (f.battery, f.onCable, f.cpu, f.mem, f.disk) = (82, false, 17, 64, 71)
         (f.vol, f.mute, f.out, f.net, f.procs) = (40, false, "MacBook Air Speakers", "wifi", 486)
+        (f.firewall, f.encrypt, f.integrity, f.ssh, f.screen) = ("on", "on", "on", "off", "off")
+        (f.mic, f.cam, f.exposed, f.local) = ("off", "off", 3, 4)
         return f
     }
 

@@ -58,6 +58,9 @@ tests/test_diag_engines: tests/test_diag_engines.c $(DIAG_SRC) $(DIAG_SRC:.c=.h)
 tests/test_diag: tests/test_diag.c $(CORE)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_diag.c $(CORE) -lm -lpthread
 
+tests/test_mac_report: tests/test_mac_report.c $(CORE)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_mac_report.c $(CORE) -lm -lpthread
+
 tests/test_breach: tests/test_breach.c src/breach.c src/breach.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_breach.c src/breach.c -lm
 
@@ -157,7 +160,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_cast test_breach test_maclink test_diag_engines test_diag
+       test_hidkbd test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags
