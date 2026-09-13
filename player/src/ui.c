@@ -31,6 +31,7 @@
 #include "library.h"
 #include "lyrics.h"
 #include "playlist.h"
+#include "plays.h"
 #include "settings.h"
 #include "tags.h"
 #include "ui_theme.h"
@@ -85,7 +86,9 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define HDR_H 36     /* the title block and its line */
 #define BAR_H 20     /* count bar under header */
 #define LIST_Y (HDR_H + BAR_H)
-#define ROW_H 46     /* two-line rows */
+#define ROW_H PART_ROW2   /* two-line rows: six on a page, five over the mini bar */
+#define ROW_1 PART_LINE1  /* where its name begins, 17 high */
+#define ROW_2 PART_LINE2  /* and its second line, 14 high */
 #define MINI_H 36    /* mini Now Playing bar at the bottom of lists */
 #define ROW1_H 28    /* one-line rows, the same on every screen */
 #define HELP_H 26    /* the help bar at the bottom of every screen */
@@ -851,18 +854,12 @@ static void fav_toggle(const char *path)
  * A track counts once it has played PLAY_COUNT_MS, or half of it if it is
  * shorter, so skipping through a list does not fill the history. */
 #define RECENT_MAX 100
-#define PLAYS_MAX 500
 #define TOP_MAX 100
 #define PLAY_COUNT_MS 30000
 
 static char recent[RECENT_MAX][LIB_PATH];   /* newest first */
 static int nrecent, rec_cursor, rec_top;
-static struct {
-    char path[LIB_PATH];
-    int n;
-} plays[PLAYS_MAX];
-static int nplays;
-static int top_ids[TOP_MAX], ntop, top_cursor, top_top;   /* plays[], most first */
+static int top_ids[TOP_MAX], ntop, top_cursor, top_top;   /* plays_at(), most first */
 static int counted;                  /* the loaded track has been counted */
 
 static int under_root(const char *p)
@@ -900,61 +897,44 @@ static void recent_save(void)
 static int cmp_top(const void *a, const void *b)
 {
     int x = *(const int *)a, y = *(const int *)b;
-    if (plays[x].n != plays[y].n)
-        return plays[x].n > plays[y].n ? -1 : 1;
-    return strcasecmp(base_name(plays[x].path), base_name(plays[y].path));
+    if (plays_at(x)->n != plays_at(y)->n)
+        return plays_at(x)->n > plays_at(y)->n ? -1 : 1;
+    return strcasecmp(base_name(plays_at(x)->path), base_name(plays_at(y)->path));
 }
 
-static unsigned plays_gen;   /* bumped on every change of plays[] */
+static unsigned plays_gen;   /* bumped on every change of the counts */
 
 static void build_top(void)
 {
-    static int ids[PLAYS_MAX];
+    int n = plays_n(), *ids = malloc((size_t)(n + 1) * sizeof *ids);
     plays_gen++;
-    for (int i = 0; i < nplays; i++)
-        ids[i] = i;
-    qsort(ids, (size_t)nplays, sizeof ids[0], cmp_top);
-    ntop = nplays < TOP_MAX ? nplays : TOP_MAX;
-    memcpy(top_ids, ids, (size_t)ntop * sizeof ids[0]);
+    ntop = 0;
+    if (ids) {
+        for (int i = 0; i < n; i++)
+            ids[i] = i;
+        qsort(ids, (size_t)n, sizeof ids[0], cmp_top);
+        ntop = n < TOP_MAX ? n : TOP_MAX;
+        memcpy(top_ids, ids, (size_t)ntop * sizeof ids[0]);
+        free(ids);
+    }
     if (top_cursor >= ntop)
         top_cursor = ntop > 0 ? ntop - 1 : 0;
     if (top_top > top_cursor)
         top_top = top_cursor;
 }
 
-/* "plays": one "count<TAB>path" a line. */
-static void plays_load(void)
+static void counts_load(void)
 {
-    char p[1024], line[LIB_PATH + 16];
+    char p[1024];
     settings_path(p, sizeof p, "plays");
-    nplays = top_cursor = top_top = 0;
-    FILE *f = fopen(p, "r");
-    if (f) {
-        while (nplays < PLAYS_MAX && fgets(line, sizeof line, f)) {
-            line[strcspn(line, "\r\n")] = '\0';
-            char *tab = strchr(line, '\t');
-            int n = atoi(line);
-            if (tab && n > 0 && under_root(tab + 1)) {
-                memcpy(plays[nplays].path, tab + 1, strlen(tab + 1) + 1);
-                plays[nplays++].n = n;
-            }
-        }
-        fclose(f);
-    }
+    top_cursor = top_top = 0;
+    plays_load(p, under_root);
+    /* There was room for 500 songs until 2026-12-26, and each new one took the
+     * place of the one before: those still in History get their play back. */
+    for (int i = nrecent - 1; i >= 0; i--)
+        if (!plays_of(recent[i]))
+            plays_add(recent[i]);
     build_top();
-}
-
-static void plays_save(void)
-{
-    size_t cap = (size_t)nplays * (LIB_PATH + 16) + 1, n = 0;
-    char *text = malloc(cap);
-    if (!text)
-        return;
-    text[0] = '\0';
-    for (int i = 0; i < nplays; i++)
-        n += (size_t)snprintf(text + n, cap - n, "%d\t%s\n", plays[i].n, plays[i].path);
-    settings_write("plays", text);
-    free(text);
 }
 
 /* `path` was played: it goes to the top of Recent and its count goes up. */
@@ -969,22 +949,7 @@ static void hist_played(const char *path)
     snprintf(recent[0], LIB_PATH, "%s", path);
     recent_save();
 
-    for (i = 0; i < nplays && strcmp(plays[i].path, path) != 0; i++)
-        ;
-    if (i == nplays) {
-        if (nplays < PLAYS_MAX) {
-            i = nplays++;
-        } else {   /* full: the least played makes room */
-            i = 0;
-            for (int j = 1; j < nplays; j++)
-                if (plays[j].n < plays[i].n)
-                    i = j;
-        }
-        snprintf(plays[i].path, LIB_PATH, "%s", path);
-        plays[i].n = 0;
-    }
-    plays[i].n++;
-    plays_save();
+    plays_add(path);
     build_top();
     if (mode == MODE_RECENT || mode == MODE_TOP || mode == MODE_HOME || mode == MODE_GROUP)
         dirty = 1;
@@ -1005,20 +970,13 @@ static void hist_forget(const char *path)
             break;
         }
     }
-    for (int i = 0; i < nplays; i++) {
-        if (strcmp(plays[i].path, path) == 0) {
-            memmove(&plays[i], &plays[i + 1], (size_t)(nplays - i - 1) * sizeof plays[0]);
-            nplays--;
-            plays_save();
-            build_top();
-            break;
-        }
-    }
+    if (plays_forget(path))
+        build_top();
 }
 
 static const char *top_path(int i)
 {
-    return plays[top_ids[i]].path;
+    return plays_at(top_ids[i])->path;
 }
 
 /* ---- the play queue ---- */
@@ -1043,14 +1001,6 @@ static int item_path(int i, char *out, unsigned size)
         return 0;
     }
     return lib_join(out, size, pdir, plist[i].name);
-}
-
-static int play_count(const char *path)
-{
-    for (int i = 0; i < nplays; i++)
-        if (strcmp(plays[i].path, path) == 0)
-            return plays[i].n;
-    return 0;
 }
 
 /* Hash of the folder part of a path: the album, or the artist's folder. */
@@ -1094,7 +1044,7 @@ static void build_order(int first, int *pos_out)
         int w = 1;
         fold[i] = (unsigned)i;
         if (item_path(i, p, sizeof p) == 0) {
-            int c = play_count(p);
+            int c = plays_of(p);
             w = 1 + (c < 10 ? c : 10);
             fold[i] = folder_hash(p);
         }
@@ -1283,14 +1233,6 @@ static void q_load(void)
  * loses neither the list nor its shuffled order. First line: 1 for a folder or 0,
  * how many songs, the folder. Then a line per song as they play: a hash of its
  * path and its number in the list. A folder in its own order needs no songs. */
-static uint64_t path_hash(const char *p)
-{
-    uint64_t h = 14695981039346656037u;
-    while (*p)
-        h = (h ^ (unsigned char)*p++) * 1099511628211u;
-    return h;
-}
-
 static void pl_save(void)
 {
     int n = psrc == SRC_FOLDER && !opt_shuffle ? 0 : nplist;
@@ -5195,7 +5137,7 @@ static void storage_action(action_t a)
 static v1_iso_entry_t iso_entries[V1_ISO_MAX_ENTRIES];
 static int iso_n = 0;
 static int iso_idx = 0;
-#define ISO_ROWS 3
+#define ISO_ROWS 4
 static int iso_top = 0;
 static int usb_iso_active = 0;
 static int usb_iso_cdrom = 0;
@@ -5459,16 +5401,9 @@ static int smart_playcount_cb(const char *path, void *ctx)
  * ones would always stand first, as in New songs. */
 static int smart_unplayed(const idx_t *idx)
 {
-    static uint8_t heard[LIB_MAX];
     int n = 0, all = !idx || !idx->t ? 0 : idx->n < LIB_MAX ? idx->n : LIB_MAX;
-    memset(heard, 0, sizeof heard);
-    for (int i = 0; i < nplays; i++) {
-        const idx_track_t *t = plays[i].n > 0 ? index_find(plays[i].path) : NULL;
-        if (t && t - idx->t < all)
-            heard[t - idx->t] = 1;
-    }
     for (int i = 0; i < all; i++)
-        if (!heard[i])
+        if (!plays_of(idx->t[i].path))
             smart_ids[n++] = i;
     for (int i = n - 1; i > 0; i--) {
         int j = rand() % (i + 1), k = smart_ids[i];
@@ -5544,9 +5479,9 @@ void ui_smart_counts(int out[3])
     int n = idx && idx->t ? idx->n : 0;
     if (idx != c_idx || n != c_n || plays_gen != c_gen) {
         int cap = n < SMART_NEW ? n : SMART_NEW;
-        int unplayed = n;
-        for (int i = 0; i < nplays; i++)
-            unplayed -= plays[i].n > 0 && index_find(plays[i].path) != NULL;
+        int unplayed = 0;
+        for (int i = 0; i < n; i++)
+            unplayed += !plays_of(idx->t[i].path);
         c_cnt[SMART_RECENT_ADDED] = cap;
         c_cnt[SMART_UNPLAYED] = unplayed;
         c_cnt[SMART_TOP_25] = cap;
@@ -9144,7 +9079,7 @@ void ui_init(const char *r)
     vault_load_entries();
     favs_load();
     recent_load();
-    plays_load();
+    counts_load();
     mode = MODE_HOME;       /* every start opens Home */
     home_cursor = 1;        /* Library; the card (0) when there is a track to resume */
     index_start(root);
@@ -9365,10 +9300,7 @@ int ui_recent_len(void)
 
 int ui_plays_of(const char *path)
 {
-    for (int i = 0; i < nplays; i++)
-        if (strcmp(plays[i].path, path) == 0)
-            return plays[i].n;
-    return 0;
+    return plays_of(path);
 }
 
 /* ---- the quick panel ----
@@ -10507,9 +10439,11 @@ static void rate_text(char *out, unsigned size)
         out[0] = '\0';
 }
 
+/* What a row says of a file: nothing when it is FLAC, as nearly all are. */
 static const char *file_codec(const char *name)
 {
-    return lib_codec(name);
+    const char *c = lib_codec(name);
+    return strcmp(c, "FLAC") == 0 ? "" : c;
 }
 
 /* Pure-integer geometric helpers: zero floating-point math on X1600E. */
@@ -10532,12 +10466,6 @@ static void icon_pause(int cx, int cy, int half, uint32_t c)
     int bw = half > 4 ? 3 : 2;
     gfx_rect(cx - bw - 1, cy - half, bw, half * 2 + 1, c);
     gfx_rect(cx + 2, cy - half, bw, half * 2 + 1, c);
-}
-
-static void icon_folder(int x, int y, uint32_t c)
-{
-    gfx_rect(x, y, 5, 2, c);
-    gfx_rect(x, y + 2, 12, 8, c);
 }
 
 /* The spectrum and the meters from what the engine wrote (vis.c): read at
@@ -10776,10 +10704,10 @@ void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
     } else {
         gfx_rect(12, y + ROW_H - 1, SCREEN_W - 24, 1, C_HAIR);
     }
-    int ty = l2[0] ? y + 6 : y, th = l2[0] ? 17 : ROW_H;     /* alone: in the middle */
+    int ty = l2[0] ? y + ROW_1 : y, th = l2[0] ? 17 : ROW_H;     /* alone: in the middle */
     int rx = text_mid_right(&font_g7, 228, ty, th, right, rc);
     text_mid(&font_g11, 12, ty, th, l1, sel ? C_ON : C_SOFT, rx - 22);
-    text_mid(&font_g9, 12, y + 25, 14, l2, c2, 216);
+    text_mid(&font_g9, 12, y + ROW_2, 14, l2, c2, 216);
 }
 
 /* A state for the info bar, in capitals as everything there is. */
@@ -11011,14 +10939,15 @@ static void browse_row(int i, row_t *r)
     while (nd < nents && ents[nd].is_dir)
         nd++;
     r->is_dir = ents[i].is_dir;
-    r->number = i - nd + 1;
+    int number = i - nd + 1;
+    r->number = 0;
     r->right = r->is_dir ? NULL : file_codec(ents[i].name);
     r->playing = 0;
     char path[LIB_PATH];
     if (r->is_dir) {
         folder_text(ents[i].name, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
     } else if (lib_join(path, sizeof path, dir, ents[i].name) == 0 && lib_is_audio(path)) {
-        song_names(path, r->number, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
+        song_names(path, number, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
         r->playing = is_current(path);
     } else {
         strip_ext(r->l1, sizeof r->l1, ents[i].name);
@@ -11029,7 +10958,7 @@ static void browse_row(int i, row_t *r)
 static void fav_row(int i, row_t *r)
 {
     path_row(favs[i], r);
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void draw_mini(void)
@@ -11103,39 +11032,44 @@ static void draw_list(const char *title, const char *info, const char *hint, int
         else
             gfx_rect(12, y + ROW_H - 1, right - 24, 1, C_HAIR);
 
-        /* Left column: folder glyph, playing mark, or 2-digit index. */
-        if (r.icon) {
-            icon_draw(r.icon, 13, y + (ROW_H - ICON_PX) / 2, 1, sel ? C_ON_ACC : C_FG);
-        } else if (r.is_dir) {
-            icon_folder(12, y + (ROW_H - 10) / 2, sel ? C_ON : C_MUTED);
-        } else if (r.playing) {
+        /* A number only where the order is the point (an album, a playlist, the
+         * queue, Most played); the song that plays has its mark there. Elsewhere
+         * the names begin at the margin and the mark is at the right. */
+        int rx = right - 12, text_r = rx, x = r.number > 0 ? 36 : 12;
+        uint32_t mark = sel ? C_ON_ACC : C_GOLD, quiet = sel ? C_ON_SOFT : C_DIM;
+        if (r.playing) {
+            int px = x > 12 ? 15 : rx - 6;
             if (engine_state() == ENG_PLAYING)
-                icon_play(15, y + ROW_H / 2, 4, sel ? C_ON_ACC : C_GOLD);
+                icon_play(px, y + ROW_H / 2, 4, mark);
             else
-                icon_pause(16, y + ROW_H / 2, 4, sel ? C_ON_ACC : C_GOLD);
+                icon_pause(px + 1, y + ROW_H / 2, 4, mark);
+            if (x == 12)
+                text_r = rx - 6;
         } else if (r.number > 0) {
             char num[12];
             snprintf(num, sizeof num, "%02d", r.number);
             text_mid(&font_g7, 12, y, ROW_H, num, sel ? C_ON : C_DIM, 0);
         }
-
-        /* Right column: safely inset inside the slanted focus cut. */
-        int rx = right - 12;
-        int text_r;
-        if (!r.right)
-            text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", sel ? C_ON_SOFT : C_DIM);
-        else
-            text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, sel ? C_ON_SOFT : C_DIM);
+        if (text_r == rx) {
+            if (r.icon || r.is_dir) {
+                text_r = rx - ICON_PX;
+                icon_draw(r.icon ? r.icon : "folder", text_r, y + (ROW_H - ICON_PX) / 2, 1, quiet);
+            } else if (!r.right) {
+                text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", quiet);
+            } else if (r.right[0]) {
+                text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, quiet);
+            }
+        }
 
         uint32_t c1 = sel ? C_ON : C_SOFT;
-        int text_w = text_r - 44;
-        int ty = r.l2[0] ? y + 6 : y, th = r.l2[0] ? 17 : ROW_H;
+        int text_w = text_r - (text_r < rx ? 8 : 0) - x;
+        int ty = r.l2[0] ? y + ROW_1 : y, th = r.l2[0] ? 17 : ROW_H;
         if (sel && !off)
-            marquee_mid(MQ_ROW, &font_g11, 36, ty, th, r.l1, c1, text_w);
+            marquee_mid(MQ_ROW, &font_g11, x, ty, th, r.l1, c1, text_w);
         else
-            text_mid(&font_g11, 36, ty, th, r.l1, c1, text_w);
+            text_mid(&font_g11, x, ty, th, r.l1, c1, text_w);
         if (r.l2[0])
-            text_mid(&font_g9, 36, y + 25, 14, r.l2, sel ? C_ON_SOFT : C_MUTED, text_w);
+            text_mid(&font_g9, x, y + ROW_2, 14, r.l2, sel ? C_ON_SOFT : C_MUTED, text_w);
     }
     int list_end = LIST_Y + nrows * ROW_H;
     if (off)
@@ -11198,7 +11132,7 @@ static void artist_row(int i, row_t *r)
     r->right = NULL;
     r->is_dir = 0;
     r->playing = 0;
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void album_row(int i, row_t *r)
@@ -11213,14 +11147,14 @@ static void album_row(int i, row_t *r)
         if (f_artist[0])
             snprintf(r->l2, sizeof r->l2, "%d song%s", g->count, g->count == 1 ? "" : "s");
         else
-            snprintf(r->l2, sizeof r->l2, "%s · %d",
+            snprintf(r->l2, sizeof r->l2, "%s · %d song%s",
                      t->albumartist[0] ? t->albumartist : g->sub ? "Various artists" : t->artist,
-                     g->count);
+                     g->count, g->count == 1 ? "" : "s");
     }
     r->right = NULL;
     r->is_dir = 0;
     r->playing = 0;
-    r->number = f_artist[0] ? i : i + 1;
+    r->number = 0;
 }
 
 static void track_row(int i, row_t *r)
@@ -11231,7 +11165,7 @@ static void track_row(int i, row_t *r)
     r->right = file_codec(t->path);
     r->is_dir = 0;
     r->playing = is_current(t->path);
-    r->number = i + 1;
+    r->number = ntrk > 1 && f_album[0] && strcmp(f_album, "Unknown album") != 0 ? i + 1 : 0;
 }
 
 static void genre_row(int i, row_t *r)
@@ -11245,7 +11179,7 @@ static void genre_row(int i, row_t *r)
     r->right = NULL;
     r->is_dir = 0;
     r->playing = 0;
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void playlist_row(int i, row_t *r)
@@ -11260,7 +11194,7 @@ static void playlist_row(int i, row_t *r)
     r->right = NULL;
     r->is_dir = 0;
     r->playing = 0;
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void pltrack_row(int i, row_t *r)
@@ -12483,14 +12417,14 @@ static void draw_now(void)
 static void recent_row(int i, row_t *r)
 {
     path_row(recent[i], r);
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void top_row(int i, row_t *r)
 {
     path_row(top_path(i), r);
     char l2[LIB_PATH];
-    int n = plays[top_ids[i]].n;
+    int n = plays_at(top_ids[i])->n;
     snprintf(l2, sizeof l2, "%d play%s · %.400s", n, n == 1 ? "" : "s", r->l2);
     snprintf(r->l2, sizeof r->l2, "%s", l2);
     r->number = i + 1;
@@ -12515,7 +12449,7 @@ static void search_row(int i, row_t *r)
     r->right = file_codec(t->path);
     r->is_dir = 0;
     r->playing = is_current(t->path);
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void draw_recent(void)
@@ -12606,8 +12540,8 @@ static void draw_search(void)
         int w = r.icon ? 196 : 216;
         if (r.icon)
             icon_draw(r.icon, 217, y + (ROW_H - ICON_PX) / 2, 1, C_MUTED);
-        text_mid(&font_g11, 12, y + 6, 17, r.l1, C_FG, w);
-        text_mid(&font_g9, 12, y + 25, 14, r.l2, C_MUTED, w);
+        text_mid(&font_g11, 12, y + ROW_1, 17, r.l1, C_FG, w);
+        text_mid(&font_g9, 12, y + ROW_2, 14, r.l2, C_MUTED, w);
         gfx_rect(12, y + ROW_H - 1, 216, 1, C_HAIR);
     }
     if (mini_on())
@@ -13919,7 +13853,7 @@ static void smart_row(int i, row_t *r)
         snprintf(who, sizeof who, "%.399s", r->l2);
         snprintf(r->l2, sizeof r->l2, "%d play%s · %s", n, n == 1 ? "" : "s", who);
     }
-    r->number = i + 1;
+    r->number = 0;
 }
 
 static void draw_smart(void)

@@ -7,7 +7,7 @@
 #include "ui_parts.h"
 #include "ui_theme.h"
 
-#define VIS 5
+#define VIS ((PART_END - PART_TOP) / PART_ROW2)
 #define SILENT_MS 6000             /* tags speak every 2 s */
 #define N_HIST 100
 #define HIST_MS 500

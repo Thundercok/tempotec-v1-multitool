@@ -28,7 +28,9 @@ void draw_head(int y, const char *s);
 void draw_none(int y, const char *what, const char *hint);
 
 #define PART_TOP 56                /* first row, under the info bar */
-#define PART_ROW2 46               /* a two-line row */
+#define PART_ROW2 39               /* a two-line row */
+#define PART_LINE1 3               /* its name, 17 high */
+#define PART_LINE2 21              /* its second line, 14 high */
 #define PART_END 294               /* the help bar begins */
 
 #endif

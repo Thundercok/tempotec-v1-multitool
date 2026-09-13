@@ -7,7 +7,7 @@
 #include "ui_parts.h"
 #include "ui_theme.h"
 
-#define VIS 4                      /* tags on the screen, under the switch */
+#define VIS ((PART_END - PART_TOP) / PART_ROW2 - 1)  /* tags on the screen, under the switch */
 
 static tagwatch_t w;
 static blescan_t scan;

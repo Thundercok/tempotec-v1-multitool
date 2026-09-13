@@ -14,7 +14,7 @@
 #define N_CPU 108
 #define CPU_MS 2000
 #define N_APPS 8
-#define ROWS 5
+#define ROWS ((PART_END - PART_TOP) / PART_ROW2)
 #define SEND_MS 150                /* a level goes out no oftener */
 #define ANSWER_MS 3000
 #define SHOW_S 90
@@ -682,10 +682,11 @@ static void draw_control(void)
             snprintf(s, sizeof s, "%d%%", a->val);
         else if (a->kind == ML_FLIP && a->val >= 0)
             snprintf(s, sizeof s, a->val ? "ON" : "OFF");
-        draw_row2(y, sel, a->title, l2, c, s, a->kind == ML_FLIP && a->val == 1 ? C_GOLD : C_FG);
+        /* The bar of a level is its second line. */
+        draw_row2(y, sel, a->title, a->kind == ML_LEVEL && !l2[0] ? " " : l2, c, s, a->kind == ML_FLIP && a->val == 1 ? C_GOLD : C_FG);
         if (a->kind == ML_LEVEL && !l2[0])
             for (int b = 0; b < 36; b++)
-                gfx_rect(12 + b * 6, y + 29, 4, 7, b * 100 < a->val * 36 ? (sel ? adjusting ? C_ON_ACC : C_ON : C_FG) :
+                gfx_rect(12 + b * 6, y + 24, 4, 7, b * 100 < a->val * 36 ? (sel ? adjusting ? C_ON_ACC : C_ON : C_FG) :
                          sel ? C_MUTED : C_TRACK);
     }
     draw_scroll(PART_TOP, PART_END - PART_TOP, top, ROWS, n_rows());

@@ -75,6 +75,16 @@ sections below are the old ones.
   for 2,468). Before, only the song was kept and its folder took the place of the
   list. Songs that left the card are passed over; during a song from the queue the
   place in the list is kept (`listpos`). Also after the card was lent to a computer.
+- Play counts have no limit (`plays.c`; there was room for 500 songs). On the owner's
+  V1 it was full: each song played for the first time took the place of the one
+  before it, so 46 of the last 100 had no count, Unplayed went on offering them and
+  Most played stood still. Those still in History get a count back at the first
+  start. A play adds one line to the file `plays` instead of writing all of it.
+- Two-line rows are 39 high (46 before): six on a page, and five instead of four
+  while the bar of the song is there. Names begin at the margin. A number stands
+  only where the order is the point (an album, a playlist, the queue, Most played);
+  the mark of the song that plays, folders and "›" are at the right. FLAC is not
+  said any more, other formats are.
 - One weight of letters. Names were bold in some lists, thin in others, and the
   marked row had a bold of its own; now all of it is Galmuri11 as it is, and what
   matters shows by size and colour. The bold face is out of the program: 0.49 MB

@@ -1414,15 +1414,15 @@ static void draw_list(void)
         }
         const wifi_ap_t *ap = &s_aps[i];
         int joined = ap->ssid[0] && s_link[0] && strcmp(ap->ssid, s_link) == 0;
-        text_mid(&font_g11, 12, y + 6, 17, wifi_ap_label(ap), sel ? C_ON : C_SOFT, 180);
+        text_mid(&font_g11, 12, y + PART_LINE1, 17, wifi_ap_label(ap), sel ? C_ON : C_SOFT, 180);
         snprintf(v, sizeof v, "%s%s", joined ? "Joined, " : "", is_open(ap->sec) ? "open" : ap->sec);
         if (v[0] == 'o')
             v[0] = 'O';
-        text_mid(&font_g9, 12, y + 25, 14, v,
+        text_mid(&font_g9, 12, y + PART_LINE2, 14, v,
                  sel ? (joined ? C_ON_ACC : C_ON_SOFT) : joined ? C_GOLD : C_MUTED, 140);
-        ui_signal_bars(W - 12 - 18, y + 9, ap->rssi, sel);
+        ui_signal_bars(W - 12 - 18, y + 6, ap->rssi, sel);
         snprintf(v, sizeof v, "CH %d", wifi_freq_ch(ap->freq));
-        text_mid_right(&font_g7, W - 12, y + 25, 14, v, sel ? C_ON_SOFT : C_DIM);
+        text_mid_right(&font_g7, W - 12, y + PART_LINE2, 14, v, sel ? C_ON_SOFT : C_DIM);
     }
     draw_scroll(PART_TOP, WIFI_PAGE * PART_ROW2, page, WIFI_PAGE, total);
 
