@@ -34,7 +34,6 @@
 #include "tags.h"
 #include "ui_theme.h"
 #include "usb_inspector.h"
-#include "ble_ui.h"
 #include "prof_ui.h"
 #include "tag_ui.h"
 #include "ui_parts.h"
@@ -72,7 +71,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
-               MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_BLE, MODE_TAGS,
+               MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_TAGS,
                MODE_PROF } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
@@ -132,8 +131,8 @@ static const hgroup_t hgroups[N_GRP] = {
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
       39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), SET(R_BOOTVOL), GRP_LINE,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"TOOLS", 17,
-     {41, 35, 37, 23, 21, GRP_LINE,                       /* Profiler, BT Radar, Tag Watch, Wi-Fi Radar, Net Diag */
+    {"TOOLS", 15,
+     {41, 37, 21, GRP_LINE,                               /* Profiler, Tag Watch, Net Diag */
       17, 18, 16, 24, 31, 22, GRP_LINE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
       19, 20, 33, 32}},                                    /* 2FA Vault, Hex / SHA, Storage, System Info */
 };
@@ -178,10 +177,8 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {SET(R_RESUME), "resume", "Goes on where you stopped"},
     {SET(R_AALIST), "person", "Which name artists shows"},
     {SET(R_DEVNAME), "name", "The name others see"},
-    {41, "radar", "Map of devices around you"},
-    {35, "radar", "Find things that send Bluetooth"},
+    {41, "radar", "Bluetooth and Wi-Fi around you"},
     {37, "tag", "Warns if a tag follows you"},
-    {23, "bars", "Networks and busy channels"},
     {21, "net", "Who answers on the network"},
     {17, "remote", "Remote control for a TV"},
     {16, "modem", "Sends text as sound"},
@@ -200,9 +197,9 @@ static const char *const tile_names[N_TILES + 1] = {
     [6] = "Most played", [7] = "Queue", [8] = "Favourites", [11] = "USB DAC", [12] = "USB storage",
     [14] = "Genres", [15] = "Playlists", [16] = "Modem", [17] = "IR Blaster", [18] = "Signal Gen",
     [19] = "2FA Vault", [20] = "Hex / SHA", [21] = "Net Diag", [22] = "Rescue ISO",
-    [23] = "Wi-Fi Radar", [24] = "USB Serial", [25] = "New songs", [26] = "Unplayed",
+    [24] = "USB Serial", [25] = "New songs", [26] = "Unplayed",
     [28] = "Shuffle all", [30] = "BT DAC",
-    [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "Headphones", [35] = "BT Radar",
+    [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "Headphones",
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
@@ -1423,8 +1420,7 @@ static unsigned long long start_at_ms;  /* the next start_track begins here */
 static void start_track(const char *path, int show)
 {
     siggen_stop();
-    if (bleui_on() || profui_on()) {
-        bleui_close();
+    if (profui_on()) {
         profui_close();
         mode = MODE_HOME;
     }
@@ -5561,20 +5557,6 @@ int ui_replaygain_set(int rg_mode)
     return 0;
 }
 
-void ui_wifi_radar_open(void)
-{
-    wifi_back = MODE_HOME;
-    wifi_open_radar();
-    mode = MODE_WIFI;
-    dirty = 1;
-}
-
-void ui_wifi_radar_scan(void)
-{
-    wifi_trigger_scan();
-    dirty = 1;
-}
-
 int ui_wifi_radar_export_csv(void)
 {
     errno = 0;
@@ -6377,9 +6359,9 @@ static void set_goto(page_t p, int cursor);
 static mode_t_ tag_back;             /* where Back leaves Tag Watch to */
 static int tag_alert;                /* it has something to show */
 
-/* Bluetooth Radar (ble_ui.c) or Profiler (prof_ui.c). The music stops: the clicks need the jack, and
+/* Everything the radios hear around the V1 (prof_ui.c). The music stops: the clicks need the jack, and
  * the radio does one thing at a time. */
-static void open_radar(int prof)
+static void open_profiler(void)
 {
     if (uac2_active()) {
         show_toast("Stop USB DAC first");
@@ -6399,11 +6381,11 @@ static void open_radar(int prof)
     engine_halt();
     audio_close();
     tagui_pause();
-    if ((prof ? profui_open(now_cache) : bleui_open(now_cache)) != 0) {
+    if (profui_open(now_cache) != 0) {
         show_toast(blehw_error());
         return;
     }
-    mode = prof ? MODE_PROF : MODE_BLE;
+    mode = MODE_PROF;
     dirty = 1;
 }
 
@@ -6428,11 +6410,6 @@ static void open_tile(int t)
     case 21: open_netdiag(); return;
     case 22: open_iso(); return;
     case 12: usb_begin(); return;
-    case 23:
-        wifi_back = MODE_GROUP;
-        wifi_open_radar();
-        mode = MODE_WIFI;
-        break;
     case 24: open_serial(); return;
     case 25: ui_smart_open(SMART_RECENT_ADDED); return;
     case 26: ui_smart_open(SMART_UNPLAYED); return;
@@ -6445,8 +6422,7 @@ static void open_tile(int t)
     case 32: open_sysinfo(); return;
     case 33: open_storage(); return;
     case 34: open_bthp(); return;
-    case 35: open_radar(0); return;
-    case 41: open_radar(1); return;
+    case 41: open_profiler(); return;
     case 36:
         mode = MODE_SETTINGS;
         eq_edit = 0;
@@ -8598,7 +8574,6 @@ void ui_init(const char *r)
 
 void ui_shutdown(void)
 {
-    bleui_close();
     profui_close();
     tagui_pause();
     usbi_close(&usbi_mon);
@@ -8664,8 +8639,6 @@ const char *ui_cursor_name(void)
         v1_ir_preset_t p;
         return ir_get_preset_any(g, &p) ? p.name : "";
     }
-    case MODE_BLE:
-        return bleui_cursor_name();
     case MODE_PROF:
         return profui_cursor_name();
     case MODE_TAGS:
@@ -8702,7 +8675,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "radar", "tags", "profiler"};
+                                        "storage", "bthp", "battery", "tags", "profiler"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -9212,11 +9185,6 @@ static void ui_action_(action_t a)
     case MODE_DUCKY: ducky_ui_action(a); break;
     case MODE_SYSINFO: sysinfo_action(a); break;
     case MODE_STORAGE: storage_action(a); break;
-    case MODE_BLE:
-        if (bleui_action(a, now_cache))
-            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
-        dirty = 1;
-        break;
     case MODE_PROF:
         if (profui_action(a, now_cache))
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
@@ -9384,8 +9352,6 @@ int ui_wait_ms(long now_ms)
         if (tw < w)
             w = tw;
     }
-    if (bleui_on() && w > bleui_wait_ms())
-        w = bleui_wait_ms();
     if ((screen_on || profui_singing()) && profui_on() && w > profui_wait_ms())
         w = profui_wait_ms();
     if (profui_on() && w > 250)
@@ -9409,7 +9375,7 @@ int ui_wait_ms(long now_ms)
  * it waits until you are done there. */
 static void tags_tick(long now_ms)
 {
-    int bt = bleui_on() || profui_on() || hp.state != HP_OFF || mode == MODE_BTHP ||
+    int bt = profui_on() || hp.state != HP_OFF || mode == MODE_BTHP ||
              (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED);
     int r = tagui_tick(now_ms, !bt && !powering_off);
     if ((r & TAGUI_CHANGED) && screen_on && (mode == MODE_TAGS || mode == MODE_GROUP))
@@ -9461,13 +9427,7 @@ void ui_tick(long now_ms)
         }
     }
     duck_poll(now_ms);
-    if (bleui_on()) {                        /* also with the screen off */
-        if (mode != MODE_BLE)
-            bleui_close();                   /* left by another way than Back */
-        else if (bleui_tick(now_ms) && screen_on)
-            dirty = 1;
-    }
-    if (profui_on()) {
+    if (profui_on()) {                       /* also with the screen off */
         if (mode != MODE_PROF)
             profui_close();
         else if (profui_tick(now_ms) && screen_on)
@@ -10195,7 +10155,7 @@ static void battery(int x, int y)
 
 /* A one-line row, ROW1_H high: the label left, its value right. `live`: Play
  * (or Next / Prev) does something with it. */
-static void draw_row1(int y, int sel, const char *label, const char *val, int live)
+void draw_row1(int y, int sel, const char *label, const char *val, int live)
 {
     if (sel)
         ui_focus_bar(0, y, SCREEN_W, ROW1_H - 1);
@@ -10886,10 +10846,6 @@ static void home_subs(void)
         snprintf(subs[21], sizeof subs[21], "%s", usb_iso_name);
     else
         subs[21][0] = '\0';
-    if (wifi_ap_count())
-        snprintf(subs[22], sizeof subs[22], "%d network%s", wifi_ap_count(), wifi_ap_count() == 1 ? "" : "s");
-    else
-        subs[22][0] = '\0';
     serial_ensure_init();
     snprintf(subs[23], sizeof subs[23], "%d baud", ser_con.baud);
     {
@@ -13425,7 +13381,6 @@ void ui_draw(void)
     case MODE_NETDIAG: draw_netdiag(); break;
     case MODE_SYSINFO: draw_sysinfo(); break;
     case MODE_STORAGE: draw_storage(); break;
-    case MODE_BLE: bleui_draw(); break;
     case MODE_PROF: profui_draw(); break;
     case MODE_TAGS: tagui_draw(); break;
     case MODE_ISO: draw_iso(); break;

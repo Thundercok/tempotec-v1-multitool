@@ -52,7 +52,7 @@ These are in the code and pass tests on a computer. No run on the V1 is recorded
 | **Sound** | 5-band parametric EQ, AutoEQ import, crossfeed, balance, fades, volume limit |
 | **Now Playing** | Live spectrum, left and right waves, A-B repeat |
 | **Timers** | Sleep timer that powers off, and a stop when no key is pressed for hours |
-| **Network** | Wi-Fi join, Wi-Fi Radar with CSV export, Net Diag |
+| **Network** | Wi-Fi join, Profiler (Bluetooth and Wi-Fi map, channels, CSV export), Net Diag |
 | **Lab tools** | Signal generator, IR blaster and text modem over the headphone jack |
 | **Files and codes** | Hex viewer, SHA-256, offline 2FA codes, read-only Rescue ISO |
 | **Mac app** | [QuickPick](host/quickpick/README.md): control the player over a USB cable |

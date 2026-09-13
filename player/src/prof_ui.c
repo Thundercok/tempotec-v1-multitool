@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ble_ui.h"
 #include "chime.h"
 #include "gfx.h"
 #include "mac_ui.h"
@@ -37,10 +38,16 @@
 #define DRIFT 9                    /* pixels nearer or farther before it moves */
 #define SING_MS 300                /* a device sings no faster */
 
-enum { ON_PLACE, ON_BLE, ON_AP, ON_MAC };  /* what the cursor, or the open file, is */
+/* What the cursor is on, or the open page: a file, or behind this place the list
+ * and the Wi-Fi channels. */
+enum { ON_PLACE, ON_BLE, ON_AP, ON_MAC, ON_LIST, ON_CHANNELS };
+enum { PLACE_LIST, PLACE_CHANNELS, PLACE_SOUND, N_PLACE };
+#define PLACE_Y 94
+#define PLACE_ROW_H 28
 
 static blescan_t scan;
-static int on, target, file, cursor, sound, waking;    /* cursor: 0 this place, then the Mac, devices, networks */
+static int on, target, file, cursor, hunting, waking;    /* cursor: 0 this place, then the Mac, devices, networks */
+static int place_row, from_list;  /* from_list: the file goes back to the list */
 static int sel_kind, mac;          /* mac: 1 while the owner's Mac is on the cable */
 static const uint8_t mac_id[6] = { 0, 0, 0, 0, 0, 1 };    /* its place on the map */
 static uint8_t sel[6];
@@ -84,7 +91,7 @@ int profui_open(long now_ms)
     blescan_init(&scan);
     memset(spot, 0, sizeof spot);
     on = 1;
-    target = cursor = sound = n_hist = 0;
+    target = cursor = hunting = place_row = from_list = n_hist = 0;
     sel_kind = ON_PLACE;
     n_ap = ap_scanning = ap_seen = wifi_asked = n_event = n_pulse = 0;
     ap_at = 0;
@@ -105,8 +112,8 @@ void profui_close(void)
     if (!on)
         return;
     macui_close();
-    mac = 0;
-    blegeiger_stop();
+    mac = hunting = 0;
+    bleui_hunt_end();
     chime_stop();
     blehw_stop();
     blescan_init(&scan);           /* nothing about others is kept */
@@ -174,11 +181,6 @@ static void place_cursor(void)
 static int silent(void)
 {
     return now - prey.last_ms > SILENT_MS;
-}
-
-static void clicks(void)
-{
-    blegeiger_set(ble_dbm(&prey), target && file == ON_BLE && !silent() && !lost[0]);
 }
 
 static void log_state(void)
@@ -350,7 +352,7 @@ static int networks(void)
         n_ap = ap_scanning = ap_seen = 0;
         return had > 0;
     }
-    if (!ap_scanning && (!ap_at || now - ap_at >= (!n_ap || (target && file == ON_AP) ? AP_SCAN_OPEN_MS : AP_SCAN_MS))) {
+    if (!ap_scanning && (!ap_at || now - ap_at >= (!n_ap || (target && (file == ON_AP || file == ON_CHANNELS)) ? AP_SCAN_OPEN_MS : AP_SCAN_MS))) {
         ap_at = now;
         ap_scanning = 1;
         wifi_trigger_scan();
@@ -380,6 +382,24 @@ static int networks(void)
     return 1;
 }
 
+static void open_file(void)
+{
+    file = kind_at(cursor);
+    target = 1;
+    n_hist = from_list = 0;
+    if (file == ON_BLE) {
+        prey = *ble_at(cursor);
+        log_state();
+    } else if (file == ON_AP) {
+        ap_open = *ap_at_row(cursor);
+        ap_missed = 0;
+    } else if (file == ON_MAC) {
+        macui_enter(now);
+    } else {
+        place_row = 0;
+    }
+}
+
 int profui_action(action_t a, long now_ms)
 {
     now = key_at = now_ms;
@@ -390,27 +410,62 @@ int profui_action(action_t a, long now_ms)
         }
         return 0;
     }
-    if (target) {
-        if (a == ACT_PLAYPAUSE && file == ON_BLE) {
-            sound = !sound;
-            blegeiger_stop();
-            chime_stop();                        /* one of them has the jack */
-            if (sound && blegeiger_start() != 0)
-                sound = 0;
-            if (!sound && sing)
+    if (hunting) {
+        if (bleui_hunt_action(a, now)) {
+            hunting = 0;
+            if (sing)
                 sing = chime_start() == 0;
-            clicks();
-        } else if (a == ACT_PLAYPAUSE && file == ON_PLACE) {
+        }
+        return 0;
+    }
+    if (target && file == ON_LIST) {
+        int r = bleui_list_action(a, now);
+        keep_until = now + HOLD_MS;
+        if (r == 1) {
+            file = ON_PLACE;
+        } else if (r == 2 && blescan_find(&scan, bleui_sel()) >= 0) {   /* the map goes along */
+            sel_kind = ON_BLE;
+            memcpy(sel, bleui_sel(), 6);
+            place_cursor();
+            open_file();
+            from_list = 1;
+        }
+        return 0;
+    }
+    if (target && file == ON_CHANNELS) {
+        if (wifi_action(a))
+            file = ON_PLACE;
+        return 0;
+    }
+    if (target && file == ON_PLACE && a != ACT_BACK) {
+        if (a == ACT_NEXT || a == ACT_PREV) {
+            place_row = (place_row + (a == ACT_NEXT ? 1 : N_PLACE - 1)) % N_PLACE;
+        } else if (a == ACT_PLAYPAUSE && place_row == PLACE_LIST) {
+            file = ON_LIST;
+            bleui_list(&scan, NULL, now);
+        } else if (a == ACT_PLAYPAUSE && place_row == PLACE_CHANNELS) {
+            file = ON_CHANNELS;
+            wifi_open_radar();
+        } else if (a == ACT_PLAYPAUSE) {
             sing = !sing;
             if (!sing)
                 chime_stop();
             else if (chime_start() != 0)
                 sing = 0;
+        }
+        return 0;
+    }
+    if (target) {
+        if (a == ACT_PLAYPAUSE && file == ON_BLE) {
+            chime_stop();                        /* the clicks have the jack */
+            hunting = 1;
+            bleui_hunt(&prey, now);
+        } else if (a == ACT_BACK && from_list) {
+            from_list = 0;
+            file = ON_LIST;
+            bleui_list(&scan, prey.addr, now);
         } else if (a == ACT_BACK) {
-            blegeiger_stop();
-            if (sing)
-                sing = chime_start() == 0;
-            sound = target = 0;
+            target = 0;
             place_cursor();
         }
         return 0;
@@ -423,19 +478,8 @@ int profui_action(action_t a, long now_ms)
         cursor = (cursor + (a == ACT_NEXT ? 1 : total() - 1)) % total();
         keep_sel();
         keep_until = now + HOLD_MS;
-    } else if (a == ACT_PLAYPAUSE && (mac || scan.n || n_ap)) {
-        file = kind_at(cursor);
-        target = 1;
-        n_hist = 0;
-        if (file == ON_BLE) {
-            prey = *ble_at(cursor);
-            log_state();
-        } else if (file == ON_AP) {
-            ap_open = *ap_at_row(cursor);
-            ap_missed = 0;
-        } else if (file == ON_MAC) {
-            macui_enter(now);
-        }
+    } else if (a == ACT_PLAYPAUSE) {
+        open_file();
     }
     return 0;
 }
@@ -460,7 +504,7 @@ int profui_tick(long now_ms)
     }
     if (!lost[0] && blehw_poll(&scan, now) < 0) {
         snprintf(lost, sizeof lost, "%s", blehw_error());
-        clicks();
+        blegeiger_set(0, 0);
         return 1;
     }
     messages();
@@ -476,13 +520,16 @@ int profui_tick(long now_ms)
         if (i >= 0)
             prey = scan.d[i];
         log_state();
-        clicks();
+        if (hunting)
+            changed |= bleui_hunt_tick(now, lost[0] != 0);
     }
     if (now - sort_at >= SORT_MS && now >= keep_until) {
         sort_at = now;
         blescan_expire(&scan, now, target && file == ON_BLE ? prey.addr : NULL);
         blescan_sort(&scan);
         place_cursor();
+        if (target && file == ON_LIST)
+            bleui_list_sorted();
         changed = 1;
     }
     if (networks()) {
@@ -503,7 +550,7 @@ int profui_tick(long now_ms)
 
 int profui_wait_ms(void)
 {
-    int w = target && file == ON_MAC ? macui_wait_ms() : 150;
+    int w = target && file == ON_MAC ? macui_wait_ms() : hunting ? FRAME_MS : 150;
     return (moving() || sing) && w > FRAME_MS ? FRAME_MS : w;
 }
 
@@ -848,7 +895,7 @@ static void draw_map(void)
         draw_none(PART_TOP, lost[0] ? "The radio stopped" : blehw_starting() ? "Starting Bluetooth…" : "Listening…",
                   lost[0] ? "Go back and open it again" : blehw_starting() ? "The first time takes 10 seconds" :
                   "It only listens, it never connects");
-        draw_help("");
+        draw_help(lost[0] ? "" : "PLAY: LIST, CHANNELS, SOUND");
         return;
     }
     snprintf(s, sizeof s, "%d IN USE", used);
@@ -889,14 +936,14 @@ static void draw_map(void)
     text_mid(&font_g9, CX - 6, CY - 8, 17, "V1", C_INK_DARK, 0);
     corners((int)(frame_x + 0.5f), (int)(frame_y + 0.5f), cursor ? 9 : 15, C_ACCENT);
     draw_panel();
-    draw_help(kind_at(cursor) == ON_MAC ? macui_mine() ? "PLAY: CONTROL IT" : "PLAY: PROFILE IT" : cursor ? "PLAY: OPEN ITS FILE" : "PLAY: WHAT HAPPENED, SOUND");
+    draw_help(kind_at(cursor) == ON_MAC ? macui_mine() ? "PLAY: CONTROL IT" : "PLAY: PROFILE IT" : cursor ? "PLAY: OPEN ITS FILE" : "PLAY: LIST, CHANNELS, SOUND");
 }
 
 /* How busy it has been, and what changed. */
 static void draw_place(void)
 {
     char s[64];
-    int used = in_use(), y = 62, h = 52, most = 8;
+    int used = in_use(), y = 60, h = 32, most = 8;
     draw_header("THIS PLACE");
     snprintf(s, sizeof s, "%d SIGNAL%s, %d IN USE", scan.n, scan.n == 1 ? "" : "S", used);
     draw_info(lost[0] ? lost : s, lost[0] || used ? C_GOLD : C_MUTED, "LAST 18 MIN", C_DIM);
@@ -913,8 +960,21 @@ static void draw_place(void)
         if (u || pulse_used[i])
             gfx_rect(12 + i * 2, y + h - (u > 2 ? u : 2), 2, u > 2 ? u : 2, C_GOLD);
     }
-    draw_head(118, "WHAT CHANGED");
-    y = 118 + HEAD_H;
+    wifi_radar_stats_t w;
+    char v[32];
+    y = PLACE_Y;
+    snprintf(v, sizeof v, "%d ›", scan.n);
+    draw_row1(y, place_row == PLACE_LIST, "Devices by strength", v, 1);
+    y += PLACE_ROW_H;
+    wifi_compute_radar(&w);
+    if (ap_seen && w.n_24g)
+        snprintf(v, sizeof v, "Quietest: %d ›", w.best_ch);
+    draw_row1(y, place_row == PLACE_CHANNELS, "Wi-Fi channels", ap_seen && w.n_24g ? v : "›", 1);
+    y += PLACE_ROW_H;
+    draw_row1(y, place_row == PLACE_SOUND, "Hear them all", sing ? "On" : "Off", 1);
+    y += PLACE_ROW_H + 2;
+    draw_head(y, "WHAT CHANGED");
+    y += HEAD_H;
     if (!n_event)
         text_mid(&font_g9, 12, y, FACT_H, now - began_at < WARM_MS ? "Getting to know who is here…" : "Nothing yet",
                  C_MUTED, 216);
@@ -925,7 +985,7 @@ static void draw_place(void)
         text_mid(&font_g9, 12, y, FACT_H - 1, event[i].text, fresh ? C_GOLD : C_FG, 208 - gfx_text_width(&font_g9, s));
         gfx_rect(12, y + FACT_H - 1, 216, 1, C_HAIR);
     }
-    draw_help(sing ? "PLAY: SOUND OFF" : "PLAY: HEAR THEM ALL");
+    draw_help(place_row != PLACE_SOUND ? "PLAY: OPEN" : sing ? "PLAY: SOUND OFF" : "PLAY: SOUND ON");
 }
 
 /* The name, big words, how strong, and the facts. */
@@ -974,7 +1034,7 @@ static void draw_target(void)
     int quiet = silent(), dbm = ble_dbm(&prey);
     draw_header("TARGET");
     snprintf(s, sizeof s, "%d dBm", dbm);
-    draw_info(sound ? "CLICKS ON" : "CLICKS OFF", C_MUTED, quiet ? "NO SIGNAL" : s, C_DIM);
+    draw_info("BLUETOOTH", C_MUTED, quiet ? "NO SIGNAL" : s, C_DIM);
     ble_label(&prey, name, sizeof name);
     creature(212, 74, &prey, 3, quiet ? C_DIM : colour(&prey), C_BG);
     int y = draw_file(name, lost[0] ? "Offline" : quiet ? "Gone quiet" : prey.act > 1 ? ble_act_text(prey.act) :
@@ -989,7 +1049,7 @@ static void draw_target(void)
             draw_fact(y, ble_act_text(hist[i].act), s, C_FG);
         }
     }
-    draw_help(sound ? "PLAY: CLICKS OFF" : "PLAY: FIND IT BY EAR");
+    draw_help("PLAY: HUNT IT DOWN");
 }
 
 void profui_draw(void)
@@ -999,6 +1059,12 @@ void profui_draw(void)
         draw_map();
     else if (file == ON_MAC)
         macui_draw();
+    else if (hunting)
+        bleui_draw_hunt(lost);
+    else if (file == ON_LIST)
+        bleui_draw_list(lost, now);
+    else if (file == ON_CHANNELS)
+        wifi_draw();
     else if (file == ON_BLE)
         draw_target();
     else if (file == ON_AP)
@@ -1009,13 +1075,28 @@ void profui_draw(void)
 
 const char *profui_screen_name(void)
 {
-    return !target ? "profiler" : file == ON_MAC ? macui_screen_name() : file == ON_BLE ? "profiler:target" : file == ON_AP ? "profiler:network" : "profiler:place";
+    if (!target)
+        return "profiler";
+    if (hunting)
+        return "profiler:hunt";
+    switch (file) {
+    case ON_MAC: return macui_screen_name();
+    case ON_BLE: return "profiler:target";
+    case ON_AP: return "profiler:network";
+    case ON_LIST: return "profiler:list";
+    case ON_CHANNELS: return "profiler:channels";
+    default: return "profiler:place";
+    }
 }
 
 const char *profui_cursor_name(void)
 {
     static char s[48];
     int k = target ? file : kind_at(cursor);
+    if (k == ON_LIST)
+        return bleui_list_name();
+    if (k == ON_CHANNELS)
+        return wifi_cursor_name();
     if (k == ON_PLACE)
         snprintf(s, sizeof s, "This place");
     else if (k == ON_MAC)

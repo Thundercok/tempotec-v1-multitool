@@ -1148,7 +1148,6 @@ void wifi_trigger_scan(void)
 {
     if (!s_scanning)
         wifi_start_scan();
-    set_msg("Looking at every channel…");
 }
 
 static void tok_label(int t, char *out, unsigned size)
@@ -1581,7 +1580,7 @@ static void draw_radar(void)
     wifi_radar_stats_t st;
     wifi_compute_radar(&st);
     char v[96];
-    draw_header("WI-FI RADAR");
+    draw_header("CHANNELS");
     if (s_scanning)
         snprintf(v, sizeof v, "LOOKING");
     else
@@ -1651,7 +1650,7 @@ static void draw_radar(void)
     } else {
         text_mid(&font_g9, 12, y, FACT_H, "Nothing odd in the air", C_MUTED, 216);
     }
-    draw_help("PLAY: SAVE THE LIST · VOL+: LOOK");
+    draw_help("PLAY: SAVE THE LIST");
 }
 
 void wifi_draw(void)

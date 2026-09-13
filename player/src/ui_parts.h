@@ -14,6 +14,8 @@ int text_mid_right(const font_t *f, int x1, int y, int h, const char *s, uint32_
 void draw_header(const char *title);
 /* Under the header: what the screen holds, and where the cursor is. */
 void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc);
+/* One line, 28 high: the label left, its value right. live: Play does something. */
+void draw_row1(int y, int sel, const char *label, const char *val, int live);
 void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
                const char *right, uint32_t rc);
 void draw_scroll(int y, int h, int top_row, int vis, int n);
