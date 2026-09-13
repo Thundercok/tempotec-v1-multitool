@@ -43,7 +43,7 @@ Times are seconds since the kernel started, measured on the V1.
 | `S10mdev` | device nodes | everything | 0.87 | in `rcS` |
 | `S11module_driver_default` | 30 drivers, one after another | screen, keys, sound, card | 0.95–3.15 | in `rcS`, same order, 29 of them |
 | (`cywdhd` among them) | Wi-Fi driver, about 0.57 s | Wi-Fi, Bluetooth power | | after the player |
-| `S11jpeg_display_shell` | vendor logo | nobody | background | our own logo |
+| `S11jpeg_display_shell` | vendor logo | nobody | background | no logo: Home as it was, `v1-boot` |
 | `S20urandom` | saves a seed on a read-only root | nobody, it cannot work | short | removed |
 | `S21mount_ubifs` | mounts `/usr/data` | player, settings | 3.20–3.42 | `v1-data` |
 | `S30dbus` | message bus | Bluetooth only | 3.50 | when Bluetooth is first used |
@@ -63,16 +63,17 @@ recovery system still has the vendor's script, as at every flash so far.)
 
 ## The new start-up
 
-All of it is in `firmware/os/rootfs/`, in shell. There is no new C program,
-because nothing was left that needed one.
+All of it is in `firmware/os/rootfs/`, in shell, but for `v1-boot`: the panel only
+shows what a program tells it to (`FBIOPAN_DISPLAY`), and a shell cannot.
 
 | File | Job |
 |---|---|
-| `etc/init.d/rcS` | the whole start-up, in order: `v1-guard`, nodes, logo, drivers, ADB, `/usr/data`, player, then the radio driver 3 s later |
+| `etc/init.d/rcS` | the whole start-up, in order: `v1-guard`, nodes, `/usr/data` and the picture beside the drivers, ADB, player, then the radio driver 3 s later |
 | `etc/init.d/rcK` | clean power-off: stops the player and radios, unmounts the card and `/usr/data` |
 | `usr/bin/v1-guard` | the way back after a bad flash, see "If a flash goes bad" |
 | `usr/bin/v1-adb` | ADB gadget. A second attempt 20 s after power-on covers a driver that hangs |
 | `usr/bin/v1-data` | mounts `/usr/data`, never erases |
+| `usr/bin/v1-boot` | the picture at start-up, see "What the screen shows". The one C program (`firmware/os/v1-boot.c`, 7.5 KB) |
 | `usr/bin/v1-radio` | `load` Wi-Fi driver; `bt` starts Bluetooth once; `bt-wait` also waits until it is ready |
 | `usr/bin/v1-ui` | runs the launcher and the installed player. Uses the spare `/usr/bin/v1-player` if the installed one is missing, or crashes within 20 s |
 | `usr/libexec/v1os/*` | stand-ins for `wpa_supplicant` and `bluetoothctl` that call `v1-radio` first, so today's player works unchanged |
@@ -91,11 +92,32 @@ until Bluetooth is used (bluealsa 4.0, `sys_server` 3.3, bt-agent 3.2,
 bluetoothd 3.0; shared pages are counted more than once, so the real figure is
 lower). Most of the remaining time is the drivers.
 
+## What the screen shows
+
+Written 2026-12-26, **not on the V1 yet**. Before: a black screen with "V1", then
+the player's own start screen.
+
+- When the player ends it draws Home as the next start will find it, with the
+  song to go on with, and keeps the pixels in `/usr/data/player/boot.raw`
+  (`ui_boot_save`, 150 KB, written only when it changed).
+- `v1-boot` shows it as soon as the panel is there. The clock and the battery are
+  blank, and the help bar says STARTING.
+- A line over the help bar grows with the real steps: one for each driver, one
+  for `/usr/data`, one for the player (`/run/v1-step`). If a driver hangs, it
+  stops there.
+- The player draws no start screen of its own then (`/run/v1-picture`). Its first
+  picture is Home, the same to the pixel between the top row and the help bar.
+- For this `/usr/data` is mounted beside the drivers, not after them. It needs
+  none of them. The player still waits for both.
+- First start, or no readable picture: `/etc/v1-boot.raw`, Home with empty cards.
+  If `v1-boot` cannot run: the same as a JPEG, the old way.
+- After a crash or a pulled battery the picture is that of the last clean end.
+
 ## Build and check
 
 ```bash
-sh firmware/os/build.sh STOCK.upt PLAYER OUT.upt
-python3 -I firmware/os/check.py STOCK.upt PLAYER OUT.upt
+sh firmware/os/build.sh STOCK.upt PLAYER BOOT OUT.upt      # BOOT: make boot in player/
+python3 -I firmware/os/check.py STOCK.upt PLAYER BOOT OUT.upt
 sh firmware/tests/test_os_scripts.sh
 ```
 

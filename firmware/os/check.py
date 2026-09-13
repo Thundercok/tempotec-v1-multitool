@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks of an image made by firmware/os/build.sh. Changes nothing.
 
-    python3 -I firmware/os/check.py STOCK.upt PLAYER IMAGE.upt
+    python3 -I firmware/os/check.py STOCK.upt PLAYER BOOT IMAGE.upt
 
 Reads the finished .upt back and compares it with the vendor's package: what
 was added, removed and changed (contents, modes, owners), the kernel, the size
@@ -27,6 +27,7 @@ GLIBC = (2, 22)                          # the V1's libc.so.6
 SCRIPTS = ["etc/init.d/rcS", "etc/init.d/rcK", "usr/bin/v1-adb", "usr/bin/v1-data",
            "usr/bin/v1-radio", "usr/bin/v1-ui", "usr/bin/v1-guard", "usr/libexec/v1os/wpa_supplicant",
            "usr/libexec/v1os/bluetoothctl"]
+PICTURES = ["etc/logo.jpeg", "etc/v1-boot.raw"]
 # What our scripts and the player run, and what an update over ADB needs.
 MUST_RUN = """bin/busybox sbin/mdev sbin/start-stop-daemon usr/bin/cmd_jpeg_display sbin/adbserver.sh
 sbin/usb_adb_enable.sh usr/bin/adbd usr/sbin/ubiattach usr/bin/flock usr/bin/setsid usr/bin/killall
@@ -111,9 +112,9 @@ def elf_needs(blob: bytes) -> tuple[list[str], set[tuple[int, ...]]] | None:
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         raise SystemExit(__doc__)
-    stock_upt, player, new_upt = map(Path, sys.argv[1:])
+    stock_upt, player, boot, new_upt = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for name, upt in (("stock", stock_upt), ("new", new_upt)):
@@ -133,9 +134,10 @@ def main() -> int:
         old = read_image(work / "stock/rootfs.squashfs", work)
         new = read_image(work / "new/rootfs.squashfs", work)
 
-    ours = {s: (HERE / "rootfs" / s).read_bytes() for s in SCRIPTS + ["etc/logo.jpeg"]}
+    ours = {s: (HERE / "rootfs" / s).read_bytes() for s in SCRIPTS + PICTURES}
     ours["usr/bin/hiby_player.sh"] = (HERE.parent / "tools/device/v1-player-launcher").read_bytes()
     ours["usr/bin/v1-player"] = player.read_bytes()
+    ours["usr/bin/v1-boot"] = boot.read_bytes()
     removed = [line.strip("/") for line in (HERE / "remove.txt").read_text().split("\n")
                if line and not line.startswith("#")]
 
@@ -148,7 +150,7 @@ def main() -> int:
     report(not touched, f"every other file, mode, owner and link is the vendor's "
                         f"({len(new) - len(ours)} entries) {sorted(touched)[:5]}")
     wrong = [p for p, blob in ours.items()
-             if new.get(p) != ("R", 0o644 if p == "etc/logo.jpeg" else 0o755, "0", "0", blob)]
+             if new.get(p) != ("R", 0o644 if p in PICTURES else 0o755, "0", "0", blob)]
     report(not wrong, f"our {len(ours)} files: contents, modes and owner {wrong}")
 
     def find(path: str) -> str | None:
@@ -207,6 +209,8 @@ def main() -> int:
     report(newest <= GLIBC, f"newest glibc symbol asked for: {'.'.join(map(str, newest))} (the V1 has 2.22)")
     needs, _ = elf_needs(ours["usr/bin/v1-player"])
     report(not unmet(new, ours["usr/bin/v1-player"], ""), f"spare player's libraries: {' '.join(needs)}")
+
+    report((HERE / "rootfs/etc/v1-boot.raw").stat().st_size == 240 * 320 * 2, "the spare start-up picture has the panel's size")
 
     print("nothing wrong found; whether it boots is still unproven" if not bad else f"{bad} wrong")
     return bool(bad)

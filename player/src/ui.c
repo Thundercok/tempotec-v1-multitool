@@ -10820,9 +10820,22 @@ static void draw_favs(void)
 
 /* ---- Home: the Now Playing card, four cards, Tools ---- */
 
+static int boot_shot;               /* drawing the picture for the next start */
+
+/* Where a small text will stand. */
+static void blank_text(int x, int y, int w)
+{
+    gfx_rect(x, y, w, 7, C_GRID);
+}
+
 static void draw_status_row(const char *centre, uint32_t centre_c)
 {
     char clk[8];
+    if (boot_shot) {
+        blank_text(12, 11, 26);
+        text_mid_center(&font_g7, 58, 124, 0, 28, centre, centre_c);
+        return;
+    }
     clock_text(clk, sizeof clk);
     text_mid(&font_g9, 12, 0, 28, clk, C_FG, 0);
     if (vol_shown) {
@@ -11048,7 +11061,7 @@ static void draw_home(void)
         snprintf(cs[2], sizeof cs[2], "Wi-Fi asleep");
     else
         snprintf(cs[2], sizeof cs[2], "Wi-Fi: %.60s", subs[37]);
-    snprintf(cs[3], sizeof cs[3], "%s", batt_pct < 0 ? "Screen, power, keys" : subs[38]);
+    snprintf(cs[3], sizeof cs[3], "%s", batt_pct < 0 || boot_shot ? "Screen, power, keys" : subs[38]);
 
     static const char *const labels[4] = {"Music", "Sound", "Connect", "Settings"};
     static const char *const icons[4] = {"note", "speaker", "plug", "gear"};
@@ -11066,6 +11079,11 @@ static void draw_home(void)
     icon_draw("wrench", dx + 10, dy + (dh - ICON_PX * ICON_K) / 2, ICON_K, tools_sel ? C_ON_ACC : C_FG);
     text_mid(&font_g11b, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 160);
     text_mid(&font_g7, dx + 21 + ICON_PX * ICON_K, dy + 27, 13, "Radio, signals, USB, files", tools_sel ? C_ON_SOFT : C_MUTED, 160);
+
+    if (boot_shot) {
+        draw_help2("STARTING", C_MUTED, "", C_MUTED);
+        return;
+    }
 
     /* The help bar: the sound that goes out and its volume, or the keys. */
     char khz[16];
@@ -12204,43 +12222,97 @@ static void draw_quick(void)
                                            : "PLAY: CHANGE");
 }
 
-/* Start screen: quiet, authentic 2000s pocket-MP3 / OLED Walkman power-on.
- * Pure black canvas, centered pixel wordmark, minimal 3-bar audio mark, and
- * a segmented LCD status bar — no poster graphics or fake percentages. */
+/* Home before it knows anything: the same cards in the same places, so that
+ * nothing jumps when the real one comes. `status` stands in the help bar. Also
+ * the start-up's picture as long as there is no saved one
+ * (firmware/os/rootfs/etc/v1-boot.raw). */
 void ui_splash(const char *status)
 {
+    static const short card[6][4] = {{12, 28, 216, 60}, {12, 95, 104, 64}, {124, 95, 104, 64},
+                                     {12, 165, 104, 64}, {124, 165, 104, 64}, {12, 236, 216, 48}};
     style_load();
     gfx_clear(C_BG);
+    blank_text(12, 11, 26);
+    blank_text(92, 11, 56);
+    for (int i = 0; i < 6; i++) {
+        int x = card[i][0], y = card[i][1], w = card[i][2], h = card[i][3];
+        ui_tile_card(x, y, w, h, 0);
+        if (i == 0) {
+            blank_text(x + 10, y + 26, 110);
+            blank_text(x + 10, y + 43, 84);
+        } else if (i == 5) {
+            gfx_rect(x + 10, y + 14, 20, 20, C_GRID);
+            blank_text(x + 43, y + 13, 44);
+            blank_text(x + 43, y + 31, 104);
+        } else {
+            gfx_rect(x + 10, y + 7, 20, 20, C_GRID);
+            blank_text(x + 10, y + 36, 50);
+            blank_text(x + 10, y + 51, 34);
+        }
+    }
+    char s[64];
+    snprintf(s, sizeof s, "%s", status && status[0] ? status : "Starting");
+    draw_help2(caps(s), C_MUTED, "", C_MUTED);
+}
 
-    /* Three level bars above the name */
-    gfx_rect(84, 114, 24, 1, C_HAIR);
-    gfx_rect(132, 114, 24, 1, C_HAIR);
-    gfx_rect(114, 111, 2, 6, C_BLUE);
-    gfx_rect(119, 106, 2, 11, C_FG);
-    gfx_rect(124, 109, 2, 8, C_ACCENT);
+/* Home as the next start will find it, for the start-up to show at once
+ * (firmware/os/v1-boot.c). What will have changed by then, the clock and the
+ * battery, is left blank. The last thing before the player ends. */
+void ui_boot_picture(void)
+{
+    if (cur_path[0]) {
+        snprintf(resume_path, sizeof resume_path, "%s", cur_path);
+        resume_ms = (unsigned long long)settings_load_int("lastpos", 0) * 1000;
+    }
+    engine_halt();
+    cur_path[0] = toast[0] = '\0';
+    menu_on = quick_on = plug_on = usbi_on = powering_off = vol_shown = hp_music = 0;
+    sleep_until = sleep_mode_val = 0;
+    jump_until_ms = 0;
+    mode = MODE_HOME;
+    home_group = -1;
+    home_cursor = resume_path[0] ? 0 : 1;
+    screen_on = boot_shot = 1;
+    ui_draw();
+    boot_shot = 0;
+}
 
-    /* The name of this V1 */
-    int nw = gfx_text_width(&font_g11b, opt_device_name);
-    int nx = (SCREEN_W - nw) / 2;
-    if (nx < 16)
-        nx = 16;
-    text_mid(&font_g11b, nx, 128, 18, opt_device_name, C_FG, SCREEN_W - 32);
-
-    /* The model */
-    const char *sub = "V1";
-    int sw = gfx_text_width(&font_g7, sub);
-    text_mid(&font_g7, (SCREEN_W - sw) / 2, 152, 12, sub, C_DIM, SCREEN_W - 32);
-
-    /* A line above what it is doing */
-    gfx_rect(36, 236, SCREEN_W - 72, 1, C_HAIR);
-
-    /* What it is doing */
-    const char *msg = (status && status[0]) ? status : "Starting…";
-    int mw = gfx_text_width(&font_g9, msg);
-    int mx = (SCREEN_W - mw) / 2;
-    if (mx < 16)
-        mx = 16;
-    text_mid(&font_g9, mx, 250, 14, msg, C_SOFT, SCREEN_W - 32);
+/* Keeps that picture in `path`: the pixels, then the colour of the line that the
+ * start-up draws under it. Written only when it is another one. */
+int ui_boot_save(const char *path)
+{
+    char tmp[1100];
+    static unsigned char a[4096], b[4096];
+    ui_boot_picture();
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if (gfx_dump_raw(tmp) != 0)
+        return -1;
+    uint32_t c = C_ACCENT;
+    unsigned v = (c >> 19 & 31) << 11 | (c >> 10 & 63) << 5 | (c >> 3 & 31);
+    FILE *f = fopen(tmp, "ab"), *g;
+    int bad = !f || fputc((int)(v & 255), f) == EOF || fputc((int)(v >> 8), f) == EOF;
+    if (f && fclose(f) != 0)
+        bad = 1;
+    int same = 0;
+    f = fopen(tmp, "rb");
+    g = fopen(path, "rb");
+    if (f && g) {
+        size_t n, m;
+        do {
+            n = fread(a, 1, sizeof a, f);
+            m = fread(b, 1, sizeof b, g);
+            same = n == m && memcmp(a, b, n) == 0;
+        } while (same && n);
+    }
+    if (f)
+        fclose(f);
+    if (g)
+        fclose(g);
+    if (bad || same) {
+        unlink(tmp);
+        return bad ? -1 : 0;
+    }
+    return rename(tmp, path);
 }
 
 /* A short message in a strip of its own at the very top, over the header:

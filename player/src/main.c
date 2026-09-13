@@ -6,6 +6,7 @@
  *   player --ctl [--timeout MS] COMMAND...      e.g. player --ctl next */
 #include <signal.h>
 #include <time.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #define FB_PATH "/dev/fb0"
 #define DEFAULT_ROOT "/usr/data/mnt/sd_0"
 #define DEFAULT_STATE "/usr/data/player"
+#define BOOT_SHOWN "/run/v1-picture"
 #define SPLASH_MS 250   /* the start screen stays at least this long */
 #define USAGE                                                         \
     "Usage: player [CARD_ROOT]          run the player (default " DEFAULT_ROOT ")\n" \
@@ -262,9 +264,13 @@ int main(int argc, char **argv)
     faults_init();
     backlight_init();
     /* Start screen while the card is read, shown at least SPLASH_MS. */
+    /* Our own OS has put Home there already (firmware/os/v1-boot.c): leave it. */
     long t0 = now_ms();
-    ui_splash("Reading the card\u2026");
-    gfx_present();
+    int shown = unlink(BOOT_SHOWN) == 0;
+    if (!shown) {
+        ui_splash("Reading the card\u2026");
+        gfx_present();
+    }
 #ifdef PLAYER_DEVICE
     int card_ok = card_mount(root);
 #endif
@@ -273,7 +279,7 @@ int main(int argc, char **argv)
     ui_set_card_missing(!card_ok);
 #endif
     fprintf(stderr, "player: card read in %ld ms\n", now_ms() - t0);
-    long left = SPLASH_MS - (now_ms() - t0);
+    long left = shown ? 0 : SPLASH_MS - (now_ms() - t0);
     if (left > 0) {
         struct timespec ts = {left / 1000, (left % 1000) * 1000000L};
         nanosleep(&ts, NULL);
@@ -344,6 +350,10 @@ int main(int argc, char **argv)
         rc_server_close(rcfd, ctl_fifo());
     diag_shutdown();
     ui_shutdown();
+    char boot[1024];
+    settings_path(boot, sizeof boot, "boot.raw");
+    if (ui_boot_save(boot) != 0)
+        fprintf(stderr, "player: no picture for the next start\n");
     engine_halt();
     engine_shutdown();
     input_close();

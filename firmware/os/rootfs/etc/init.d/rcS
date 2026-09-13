@@ -20,16 +20,19 @@ mark() { read -r up _ < "$R/proc/uptime"; echo "$up $*" >> "$LOG"; }
 # rest: the order decides the /dev/input numbers the player opens.
 MODULES="utils rmem_manager soc_utils soc_i2c i2c_gpio_add axp2101 cw2015 keyboard_gpio_add soc_gpio soc_pwm pwm_backlight soc_fb soc_aic soc_msc soc_adc sa_sound_switch sa_sound_hbc3000 codec_cs43198_dual cst8xx_touch keyboard_adc lcd_st7789_8080_8bit leds_sgm31324_add sa_config sa_earpods_adc sa_hgl_dma sau soc_efuse tcs1421 x1600_tempotec_v1_sound_card"
 
+# The saved picture of Home and the line under it; the image's own when there is
+# none. The old way, a JPEG, only if v1-boot cannot run.
 splash() {
-  i=0
-  until [ -e "$R/dev/fb0" ]; do
-    [ $i -ge 250 ] && return 1
-    sleep 0.02; i=$((i + 1))
-  done
+  v1-boot /usr/data/player/boot.raw /etc/v1-boot.raw && return
+  [ -e "$R/dev/fb0" ] && [ ! -e "$R/run/v1-picture" ] || return
   cmd_jpeg_display "$R/etc/logo.jpeg"
   sleep 0.1
   echo 60 > "$R/sys/class/backlight/backlight_pwm0/brightness"
 }
+# One for each driver, one for userdata, one for the player.
+set -- $MODULES
+steps=$(($# + 2)) n=0
+step() { n=$((n + 1)); echo "$n $steps" > "$R/run/v1-step"; }
 
 mark start
 v1-guard arm < /dev/null > "$R/tmp/v1-guard.log" 2>&1      # before anything that can hang
@@ -40,19 +43,25 @@ mark guard
 start-stop-daemon -S -b -m -p /var/run/mdev.pid -x /sbin/mdev -- -df
 splash < /dev/null > /dev/null 2>&1 &
 splash_pid=$!
+# Now and not after the drivers: the saved picture is there. It needs no driver.
+( v1-data mount; touch "$R/run/v1-data-done" ) < /dev/null > "$R/tmp/v1-data.log" 2>&1 &
+data_pid=$!
 
-cd "$R/module_driver" && for m in $MODULES; do sh "$m.sh"; done
+cd "$R/module_driver" && for m in $MODULES; do sh "$m.sh"; step; done
 cd /
 mark modules
 
 v1-adb start < /dev/null > "$R/tmp/v1-adb.log" 2>&1 &
 ifconfig lo up
-v1-data mount
+wait $data_pid
+step
 mark userdata
 
-# The splash must not land on top of the player's first screen.
+step
+# The line must not land on top of the player's first screen.
 i=0
 while kill -0 $splash_pid 2>/dev/null && [ $i -lt 75 ]; do sleep 0.02; i=$((i + 1)); done
+killall v1-boot 2>/dev/null
 
 mark player
 v1-ui < /dev/null > "$R/tmp/v1-ui.log" 2>&1 &

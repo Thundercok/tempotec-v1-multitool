@@ -23,7 +23,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 
-.PHONY: test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
+.PHONY: boot test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -236,6 +236,11 @@ else
 endif
 
 # V1: framebuffer, evdev keys, ALSA output.
+# The start-up's picture and line (firmware/os/v1-boot.c), for the image of our OS.
+boot:
+	mkdir -p build
+	$(CC) -Os -Wall -Wextra -std=gnu99 -s -o build/v1-boot.v1 ../firmware/os/v1-boot.c
+
 device:
 	mkdir -p $(dir $(OUT))
 	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \

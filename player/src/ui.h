@@ -7,7 +7,9 @@
 #include "remote.h"
 #include "v1_dac.h"
 
-void ui_splash(const char *status);  /* start screen; draws, does not present */
+void ui_splash(const char *status);  /* an empty Home; draws, does not present */
+void ui_boot_picture(void);          /* draws Home as the next start finds it; ends everything else */
+int ui_boot_save(const char *path);  /* that, into a file for firmware/os/v1-boot.c */
 void ui_init(const char *root);      /* reads settings and the last folder; opens Home */
 void ui_action(action_t a);
 /* How many times the key of the next ui_action has repeated (0: a press).

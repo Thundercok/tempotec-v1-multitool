@@ -209,7 +209,7 @@ setup; launcher 0; player
 s=$(date +%s); run /etc/init.d/rcS; e=$(date +%s); seen "^ui "; seen "^adbserver"
 check rcs_guard_before_everything 'order "^nandwrite" "^start-stop-daemon.*mdev"'
 check rcs_returns '[ $((e - s)) -le 5 ]'
-check rcs_order 'order "^start-stop-daemon.*mdev" "insmod utils" && order "insmod x1600_tempotec_v1_sound_card" "^ubiattach" && order "^ubiattach" "^ui "'
+check rcs_order 'order "^start-stop-daemon.*mdev" "insmod utils" && order "insmod x1600_tempotec_v1_sound_card" "^ui " && order "^ubiattach" "^ui "'
 check rcs_adb_up 'grep -q "^adbserver.sh 440" $T/calls'
 check rcs_no_radio_before_player 'order "^ui " "insmod cywdhd" || ! grep -q cywdhd $T/calls'
 check rcs_no_bluetooth '! grep -qE "bt_init|S30dbus" $T/calls'
@@ -225,8 +225,43 @@ check rcs_stuck_splash_does_not_hold_player '[ $((e - s)) -le 6 ] && seen "^ui "
 
 setup; launcher 0; player; echo "sleep 4" > "$T/module_driver/soc_i2c.sh"
 V1_LATE=1; export V1_LATE; run /etc/init.d/rcS & w=$!
-check rcs_hung_driver_still_gets_adb 'seen "^adbserver.sh 440" && ! grep -q "^ubiattach" $T/calls'
+check rcs_hung_driver_still_gets_adb 'seen "^adbserver.sh 440" && ! grep -q "^ui " $T/calls'
 wait $w; unset V1_LATE
+
+# ---- the picture at start-up: v1-boot, really built and run ----
+if command -v cc > /dev/null 2>&1; then
+  cc -O1 -Wall -Wextra -Werror -o "$F/v1-boot" "$here/../os/v1-boot.c" || exit 1
+  px() { od -An -tx1 -j $((($2 * 240 + $1) * 2)) -N 2 "$T/dev/fb0" | tr -d ' '; }
+  boot() { rm -f "$T/bin/v1-boot"; cp "$F/v1-boot" "$T/usr/bin/v1-boot"; launcher 0; player; cp "$OS/etc/v1-boot.raw" "$T/etc/"; }
+  # a picture of one colour, with the colour of the line behind it
+  saved() { mkdir -p "$T/usr/data/player"; { head -c 153600 /dev/zero | tr '\0' '\125'; printf '\252\273'; } > "$T/usr/data/player/boot.raw"; }
+
+  setup; boot; saved; run /etc/init.d/rcS; seen "^ui "
+  check boot_shows_the_saved_home '[ "$(px 10 10)" = 5555 ] && [ "$(px 239 319)" = 5555 ]'
+  check boot_line_is_full_when_the_player_starts '[ "$(px 0 294)" = aabb ] && [ "$(px 239 295)" = aabb ] && [ "$(px 0 296)" = 5555 ]'
+  check boot_tells_the_player '[ -e $T/run/v1-picture ]'
+  check boot_no_logo '! grep -q cmd_jpeg_display $T/calls'
+  check boot_backlight '[ "$(cat $T/sys/class/backlight/backlight_pwm0/brightness)" = 60 ]'
+
+  setup; boot; run /etc/init.d/rcS; seen "^ui "
+  check boot_first_start_shows_the_empty_home '[ "$(px 1 40)" = "$(od -An -tx1 -j $(((40 * 240 + 1) * 2)) -N 2 "$OS/etc/v1-boot.raw" | tr -d " ")" ] && [ -e $T/run/v1-picture ]'
+
+  setup; boot; saved; head -c 1000 "$T/usr/data/player/boot.raw" > "$T/short"; mv "$T/short" "$T/usr/data/player/boot.raw"
+  run /etc/init.d/rcS; seen "^ui "
+  check boot_broken_picture_is_not_shown '[ "$(px 10 10)" != 5555 ] && [ -e $T/run/v1-picture ]'
+
+  setup; boot; saved; mv "$T/usr/data/player/boot.raw" "$T/late"
+  fake ubiattach 'sleep 2; mv "$T/late" "$T/usr/data/player/boot.raw"; touch "$T/dev/ubi1_0"'; s=$(date +%s); run /etc/init.d/rcS; e=$(date +%s); seen "^ui "
+  check boot_slow_userdata_is_not_waited_for '[ "$(px 10 10)" != 5555 ] && [ $((e - s)) -le 6 ]'
+
+  setup; boot; saved; mkdir -p "$T/half"; echo "3 10" > "$T/run/v1-step"; touch "$T/run/v1-data-done"
+  V1_ROOT=$T "$F/v1-boot" /usr/data/player/boot.raw /etc/v1-boot.raw & w=$!; sleep 0.5
+  check boot_line_grows '[ "$(px 71 294)" = aabb ] && [ "$(px 72 294)" = 5555 ]'
+  echo "10 10" > "$T/run/v1-step"; wait $w
+  check boot_ends_with_the_last_step '[ $? = 0 ] && [ "$(px 239 294)" = aabb ]'
+else
+  echo "SKIP v1-boot: no C compiler"
+fi
 
 # ---- rcK ----
 setup; run /etc/init.d/rcK

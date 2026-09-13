@@ -2110,6 +2110,88 @@ static void put_line(const char *path, const char *text)
     }
 }
 
+static long file_size(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 ? (long)st.st_size : -1;
+}
+
+static int same_files(const char *p, const char *q)
+{
+    FILE *a = fopen(p, "rb"), *b = fopen(q, "rb");
+    int c = a && b ? 0 : 1;
+    while (!c) {
+        int x = fgetc(a);
+        c = x != fgetc(b);
+        if (x == EOF)
+            break;
+    }
+    if (a)
+        fclose(a);
+    if (b)
+        fclose(b);
+    return !c;
+}
+
+/* What the start-up shows (firmware/os/v1-boot.c). The last test: it ends all. */
+static void test_boot(const char *out, const char *card)
+{
+    char p[1100], q[1100], song[700];
+    ui_boot_picture();                        /* ends the power off of the test before */
+    ui_init(card);
+    ui_index_wait();
+    snprintf(song, sizeof song, "%s/Album One", card);
+    ui_browse(song);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(1300);
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_quick_row()[0] != 0, "boot: a song plays, with Controls open");
+    snprintf(song, sizeof song, "%s", ui_now_path());
+    snprintf(p, sizeof p, "%s/boot.pic", out);
+    unlink(p);
+    ui_shutdown();
+    check(ui_boot_save(p) == 0 && file_size(p) == 240 * 320 * 2 + 2, "boot: the picture is saved at the end");
+    shot(out, "99-boot-saved");
+    struct stat was, now;
+    stat(p, &was);
+    check(ui_boot_save(p) == 0 && stat(p, &now) == 0 && was.st_ino == now.st_ino, "boot: the same picture is not written again");
+
+    /* The next start: the real Home has everything in the same place. */
+    ui_init(card);
+    ui_index_wait();
+    ui_tick(1);
+    ui_draw();
+    shot(out, "99-boot-home");
+    check(strcmp(ui_screen(), "home") == 0 && song[0], "boot: the player starts on Home");
+    snprintf(q, sizeof q, "%s/99-boot-home.raw", out);
+    FILE *a = fopen(p, "rb"), *b = fopen(q, "rb");
+    int other = 0, first = -1, last = -1;
+    for (int i = 0; a && b && i < 240 * 320; i++) {
+        int d = fgetc(a) != fgetc(b);
+        d |= fgetc(a) != fgetc(b);
+        int y = i / 240;
+        if (d && y >= 28 && y < 294) {
+            other++;
+            first = first < 0 ? y : first;
+            last = y;
+        }
+    }
+    if (a)
+        fclose(a);
+    if (b)
+        fclose(b);
+    if (other)
+        printf("boot: %d pixels differ, rows %d to %d\n", other, first, last);
+    check(a && b && !other, "boot: between the top row and the help bar the picture is the real Home");
+
+    /* The one in the image, for a first start. */
+    settings_save_int("style", 0);
+    ui_splash("Starting");
+    shot(out, "99-boot-empty");
+    snprintf(q, sizeof q, "%s/99-boot-empty.raw", out);
+    check(same_files(q, "../firmware/os/rootfs/etc/v1-boot.raw"), "boot: the image has the same empty Home");
+}
+
 /* Power held: Home from anywhere, each screen ended as Back ends it. */
 static void test_go_home(const char *song_dir)
 {
@@ -4725,6 +4807,7 @@ int main(int argc, char **argv)
                   strcmp(rerr, "powering off") == 0,
               "remote refused while powering off");
     }
+    test_boot(out, root);
     engine_shutdown();
     gfx_close();
 
