@@ -14,7 +14,10 @@
 #include "blescan.h"
 #include "input.h"
 
-/* The music must be stopped and the radio free. 0, or -1 (blehw_error()). */
+/* The radio must be free; music may play on. 0, or -1 (blehw_error()).
+ * jack(1) is called before the Profiler makes a sound of its own (the clicks of a
+ * hunt, the notes of the devices), jack(0) when it is quiet again. */
+void profui_set_jack(void (*jack)(int mine));
 int profui_open(long now_ms);
 void profui_close(void);
 int profui_on(void);
@@ -25,6 +28,7 @@ int profui_tick(long now_ms);
 int profui_wait_ms(void);
 int profui_takes_volume(void);                 /* the volume keys are the screen's now */
 int profui_keeps_light(void);                  /* no screen timeout: you are thinking, or watching the Mac */
+int profui_noisy(void);                         /* it has the jack */
 int profui_singing(void);                       /* each message is a note */
 void profui_draw(void);
 

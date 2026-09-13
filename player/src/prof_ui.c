@@ -82,6 +82,23 @@ static int sing, gliding, was_up;
 static long key_at, hop_at, glide_at;
 static float frame_x, frame_y;
 
+static void (*jack)(int mine);
+static int jack_mine;
+
+void profui_set_jack(void (*f)(int mine))
+{
+    jack = f;
+}
+
+/* The music has the jack until the clicks or the notes need it. */
+static void take_jack(int mine)
+{
+    int was = jack_mine;
+    jack_mine = mine;
+    if (jack && was != mine)
+        jack(mine);
+}
+
 int profui_open(long now_ms)
 {
     if (on)
@@ -127,6 +144,7 @@ void profui_close(void)
     memset(event, 0, sizeof event);
     sing = 0;
     on = target = n_hist = n_event = n_pulse = n_ap = 0;
+    take_jack(0);
 }
 
 int profui_on(void)
@@ -415,6 +433,7 @@ int profui_action(action_t a, long now_ms)
             hunting = 0;
             if (sing)
                 sing = chime_start() == 0;
+            take_jack(sing);
         }
         return 0;
     }
@@ -448,10 +467,13 @@ int profui_action(action_t a, long now_ms)
             wifi_open_radar();
         } else if (a == ACT_PLAYPAUSE) {
             sing = !sing;
+            if (sing)
+                take_jack(1);
             if (!sing)
                 chime_stop();
             else if (chime_start() != 0)
                 sing = 0;
+            take_jack(sing);
         }
         return 0;
     }
@@ -459,6 +481,7 @@ int profui_action(action_t a, long now_ms)
         if (a == ACT_PLAYPAUSE && file == ON_BLE) {
             chime_stop();                        /* the clicks have the jack */
             hunting = 1;
+            take_jack(1);
             bleui_hunt(&prey, now);
         } else if (a == ACT_BACK && from_list) {
             from_list = 0;
@@ -562,6 +585,11 @@ int profui_takes_volume(void)
 int profui_keeps_light(void)
 {
     return on && target && file == ON_MAC && macui_keeps_light();
+}
+
+int profui_noisy(void)
+{
+    return on && jack_mine;
 }
 
 int profui_singing(void)

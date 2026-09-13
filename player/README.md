@@ -68,6 +68,9 @@ sections below are the old ones.
   each time it opens; before, both stopped at the same 25 and did not say so.
 - An artist with one album opens on the songs (on the owner's card 886 of 1059).
 - A setting is on flash (`fsync`) before it replaces the old file.
+- IR Blaster, Signal Gen, Modem and the Profiler's sounds borrow the jack: the
+  song stops, the tool is heard, the song goes on where it was (`jack_take`,
+  `jack_give`). Before, they asked to "stop playback first", which no key does.
 - The volume keys are the volume on every screen (the Mac's controls are the one
   exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
   never got them; what they did is in the menu of a held Play now.
@@ -241,8 +244,10 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
 - Bluetooth Radar and Wi-Fi Radar were tools of their own until 2026-12-26. They
   are pages of the Profiler now, on the same radio and the same list of devices:
   the list (`bleui_list`), the hunt (`bleui_hunt`), and the channels with the CSV
-  export (`wifi_open_radar`). The music now stops for the channels too. Tag Watch
-  stays on its own: it listens behind the music.
+  export (`wifi_open_radar`). Music from the jack plays on, and gives its place
+  only to the clicks of a hunt and to the notes; then it goes on where it was
+  (`prof_jack`). Not heard on the V1 yet. Tag Watch stays on its own: it listens
+  with every screen closed.
 - With Hear them all on each message is a
   note, one per device, louder when near (`src/chime.c`). New: two notes up.
   Gone: down.
@@ -253,8 +258,7 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
 - The states are what Apple devices broadcast unencrypted (`apple_state()` in
   `src/blescan.c`). The codes were found by watching devices (furiousMAC
   "continuity" notes), not published by Apple; an unknown one shows its number.
-- It only listens, never connects, and forgets everything when it closes. The
-  music stops while it is open, as with the radar.
+- It only listens, never connects, and forgets everything when it closes.
 - Drawn in the style of the V1, like every other screen.
 
 ## 2026-12-25: Tag Watch
@@ -291,7 +295,7 @@ V1 in the middle, Devices by strength.
 - Play on a device opens its file, Play there hunts it: near / far, warmer / colder, the last 50 s as a
   graph, and clicks in the headphones that speed up as you come closer. Play
   again turns the clicks off, Back returns to the file.
-- The music stops while it is open. Bluetooth headphones are switched off;
+- The music stops while a device is hunted. Bluetooth headphones are switched off;
   Bluetooth DAC and USB DAC must be stopped first.
 - On our own OS Bluetooth is off after start-up, so opening the radar starts it
   first (`/usr/bin/v1-radio bt-wait`, about 8 s, in the background). Tried on the

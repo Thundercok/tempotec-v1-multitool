@@ -1420,12 +1420,16 @@ static int cue_skip(int dir);
 static void siggen_stop(void);
 
 static unsigned long long start_at_ms;  /* the next start_track begins here */
+static int jack_lent;                    /* a song gave the jack to a tool: 1 it played, 2 paused */
+static unsigned long long jack_ms;       /* and it was here */
+static void start_track(const char *path, int show);
 
 /* Loads and plays `path`; show: switch to Now Playing. */
 static void start_track(const char *path, int show)
 {
+    jack_lent = 0;
     siggen_stop();
-    if (profui_on()) {
+    if (profui_noisy()) {                    /* it has the jack */
         profui_close();
         mode = MODE_HOME;
     }
@@ -3192,15 +3196,41 @@ static int modem_audio_sink(const int16_t *stereo, unsigned frames, void *ctx)
 #endif
 }
 
-static int modem_tx(void)
+/* A tool wants to be heard: the song leaves the jack, and is told to go on by
+ * jack_give(). The engine stops on its own thread, after a fade: waited for, or
+ * both would write. */
+static void jack_take(void)
 {
-    siggen_stop();
+    eng_state_t st = engine_state();
+    jack_lent = !cur_path[0] || cue_playing || st == ENG_STOPPED ? 0 : st == ENG_PLAYING ? 1 : 2;
+    jack_ms = engine_elapsed_ms();
+    if (st != ENG_STOPPED) {
+        save_position();
+        engine_halt();
+        for (int i = 0; i < 400 && engine_state() != ENG_STOPPED; i++)
+            usleep(5000);
+    }
+    audio_close();
+}
+
+/* The song goes on where it was; one that was paused waits there for Play. */
+static void jack_give(void)
+{
+    int was = jack_lent;
+    jack_lent = 0;
+    if (was == 1) {
+        start_at_ms = jack_ms;
+        start_track(cur_path, 0);
+    } else if (was == 2) {
+        snprintf(resume_path, sizeof resume_path, "%s", cur_path);
+        resume_ms = jack_ms;
+    }
+}
+
+static int modem_tx_(void)
+{
     if (modem_n <= 0)
         modem_load_messages();
-    if (engine_state() != ENG_STOPPED) {
-        show_toast("Stop playback first");
-        return -1;
-    }
     const modem_msg_t *m = &modem_msgs[modem_idx];
     unsigned len = (unsigned)strlen(m->text);
     if (len == 0 || len > MODEM_MAX_PAYLOAD) {
@@ -3230,6 +3260,15 @@ static int modem_tx(void)
     }
     dirty = 1;
     return 0;
+}
+
+static int modem_tx(void)
+{
+    siggen_stop();
+    jack_take();
+    int rc = modem_tx_();
+    jack_give();
+    return rc;
 }
 
 static void modem_action(action_t a)
@@ -3475,12 +3514,8 @@ static int ir_tx_one(const v1_ir_preset_t *p, int global_idx, int show_msg)
     return 0;
 }
 
-static int ir_tx(void)
+static int ir_tx_(void)
 {
-    if (engine_state() != ENG_STOPPED) {
-        show_toast("Stop playback first");
-        return -1;
-    }
     v1_ir_preset_t p;
     if (!ir_get_preset_any(ir_preset_idx, &p))
         return -1;
@@ -3489,12 +3524,17 @@ static int ir_tx(void)
     return rc;
 }
 
-static int ir_sweep_tx(v1_ir_cat_t cat)
+static int ir_tx(void)
 {
-    if (engine_state() != ENG_STOPPED) {
-        show_toast("Stop playback first");
-        return -1;
-    }
+    siggen_stop();
+    jack_take();
+    int rc = ir_tx_();
+    jack_give();
+    return rc;
+}
+
+static int ir_sweep_tx_(v1_ir_cat_t cat)
+{
     int sent = 0;
     unsigned total_frames = 0;
     int total = ir_total_presets();
@@ -3523,6 +3563,15 @@ static int ir_sweep_tx(v1_ir_cat_t cat)
     }
     dirty = 1;
     return sent;
+}
+
+static int ir_sweep_tx(v1_ir_cat_t cat)
+{
+    siggen_stop();
+    jack_take();
+    int rc = ir_sweep_tx_(cat);
+    jack_give();
+    return rc;
 }
 
 static const char *ir_cat_text(void)
@@ -3778,6 +3827,7 @@ static void siggen_stop(void)
     sig_running = 0;
     sig_stop_req = 0;
     pthread_mutex_unlock(&sig_mu);
+    jack_give();
     dirty = 1;
 }
 
@@ -3791,11 +3841,9 @@ static int siggen_start(void)
             return 0;
         siggen_stop();
     }
-    if (engine_state() != ENG_STOPPED) {
-        show_toast("Stop playback first");
-        return -1;
-    }
+    jack_take();
     if (audio_open(48000u, 2) != 0) {
+        jack_give();
         show_toast("Audio busy");
         return -1;
     }
@@ -3811,6 +3859,7 @@ static int siggen_start(void)
         sig_running = 0;
         pthread_mutex_unlock(&sig_mu);
         audio_close();
+        jack_give();
         show_toast("The tone did not start");
         return -1;
     }
@@ -3831,13 +3880,9 @@ static void open_siggen(void)
     dirty = 1;
 }
 
-static int siggen_emit_burst(void)
+static int siggen_emit_burst_(void)
 {
     siggen_stop();
-    if (engine_state() != ENG_STOPPED) {
-        show_toast("Stop playback first");
-        return -1;
-    }
     const unsigned rate = 48000u;
     const unsigned frames = (sig_wave == V1_SIG_SWEEP) ? 24000u : 12000u;
     int16_t *st = calloc((size_t)frames * 2u, sizeof *st);
@@ -3870,6 +3915,15 @@ static int siggen_emit_burst(void)
     }
     dirty = 1;
     return 0;
+}
+
+static int siggen_emit_burst(void)
+{
+    siggen_stop();
+    jack_take();
+    int rc = siggen_emit_burst_();
+    jack_give();
+    return rc;
 }
 
 static void siggen_action(action_t a)
@@ -6310,8 +6364,17 @@ static void set_goto(page_t p, int cursor);
 static mode_t_ tag_back;             /* where Back leaves Tag Watch to */
 static int tag_alert;                /* it has something to show */
 
-/* Everything the radios hear around the V1 (prof_ui.c). The music stops: the clicks need the jack, and
- * the radio does one thing at a time. */
+static void prof_jack(int mine)
+{
+    if (mine)
+        jack_take();
+    else
+        jack_give();
+}
+
+/* Everything the radios hear around the V1 (prof_ui.c). Music from the jack plays
+ * on, and stops only while the Profiler makes sounds itself. Bluetooth headphones
+ * go: the radio does one thing at a time. */
 static void open_profiler(void)
 {
     if (uac2_active()) {
@@ -6328,10 +6391,12 @@ static void open_profiler(void)
         if (hp_music)
             hp_to_jack("Headphones off");
         bthp_quit(&hp);
+        engine_halt();                       /* out loud all of a sudden: no */
+        audio_close();
     }
-    engine_halt();
-    audio_close();
     tagui_pause();
+    jack_lent = 0;
+    profui_set_jack(prof_jack);
     if (profui_open(now_cache) != 0) {
         show_toast(blehw_error());
         return;
@@ -8603,6 +8668,7 @@ void ui_init(const char *r)
 
 void ui_shutdown(void)
 {
+    jack_lent = 0;
     profui_close();
     tagui_pause();
     usbi_close(&usbi_mon);
@@ -10500,10 +10566,10 @@ static void draw_mini(void)
         }
     }
     int cy = y + 2 + (MINI_H - 2) / 2;
-    if (engine_state() == ENG_PLAYING)
-        icon_pause(14, cy, 4, C_FG);
-    else
+    if (engine_state() == ENG_PLAYING)         /* how it is, as in the lists and on Now Playing */
         icon_play(13, cy, 4, C_FG);
+    else
+        icon_pause(14, cy, 4, C_FG);
     char t[32];
     mmss(t, sizeof t, el);
     int tx = text_mid_right(&font_g9, 228, y + 2, MINI_H - 2, t, C_MUTED);

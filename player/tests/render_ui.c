@@ -986,6 +986,109 @@ static void test_hold_tools(const char *out, long *clock)
     *clock = t;
 }
 
+/* Music plays on in the Profiler, but for the time that it makes sounds itself. */
+static void test_profiler_music(const char *card, long *clock)
+{
+    static const char used[] = "\x0a\xff\x4c\x00\x10\x05\x3b\x1c\x02\x03\x04";
+    char song[900], now[900];
+    long t = *clock;
+    snprintf(song, sizeof song, "%s/Album One", card);
+    ui_browse(song);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(700);
+    snprintf(now, sizeof now, "%s", ui_now_path());
+    ui_home(41);
+    ui_action(ACT_PLAYPAUSE);
+    hear_in(profui_scan(), 1, -47, used, sizeof used - 1, t);
+    step(&t, 1500);
+    unsigned long long at = engine_elapsed_ms();
+    check(profui_on() && engine_state() == ENG_PLAYING && at >= 500, "Profiler: the music plays on");
+    ui_action(ACT_PLAYPAUSE);                 /* this place */
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "profiler:channels") == 0 && engine_state() == ENG_PLAYING,
+          "Profiler: and over the Wi-Fi channels");
+    ui_action(ACT_BACK);
+    ui_action(ACT_BACK);
+    for (int i = 0; i < 6 && !strstr(profui_cursor_name(), "4F01"); i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    at = engine_elapsed_ms();
+    ui_action(ACT_PLAYPAUSE);
+    check(blegeiger_on() && engine_state() != ENG_PLAYING, "Profiler: the clicks of a hunt take its place");
+    sleep_ms(300);
+    ui_action(ACT_BACK);
+    sleep_ms(200);
+    check(!blegeiger_on() && profui_on() && engine_state() == ENG_PLAYING && strcmp(ui_now_path(), now) == 0 &&
+              engine_elapsed_ms() + 200 >= at && engine_elapsed_ms() < at + 900,
+          "Profiler: then it goes on where it was");
+    ui_action(ACT_PLAYPAUSE);
+    check(blegeiger_on(), "Profiler: another hunt");
+    ui_action(ACT_HOME);
+    step(&t, 100);
+    sleep_ms(200);
+    check(!profui_on() && !blegeiger_on() && engine_state() == ENG_PLAYING && strcmp(ui_screen(), "home") == 0,
+          "Profiler: hold Power during a hunt: Home, and the music is back");
+    ui_action(ACT_HOME);                      /* the song */
+    ui_action(ACT_PLAYPAUSE);
+    unsigned long long held = engine_elapsed_ms();
+    ui_home(41);
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 1500);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    check(chime_on(), "Profiler: the notes, with the music paused");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(!chime_on() && engine_state() != ENG_PLAYING, "Profiler: what was paused does not start by itself");
+    ui_home(0);
+    step(&t, 100);
+    ui_action(ACT_PLAYPAUSE);
+    if (engine_state() != ENG_PLAYING)
+        ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(engine_state() == ENG_PLAYING && strcmp(ui_now_path(), now) == 0 && engine_elapsed_ms() + 100 >= held,
+          "Profiler: and Play goes on from where it was paused");
+    ui_home(0);
+    step(&t, 100);
+    *clock = t;
+}
+
+/* The tools that make a sound borrow the jack from the song. */
+static void test_borrow(const char *card, long *clock)
+{
+    char song[900], now[900];
+    long t = *clock;
+    snprintf(song, sizeof song, "%s/Album One", card);
+    ui_browse(song);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(600);
+    snprintf(now, sizeof now, "%s", ui_now_path());
+    ui_home(17);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);
+    unsigned long long at = engine_elapsed_ms();
+    ui_action(ACT_PLAYPAUSE);
+    check(strncmp(ui_toast_text(), "Sent: ", 6) == 0, "IR Blaster: sends while a song plays");
+    sleep_ms(250);
+    check(engine_state() == ENG_PLAYING && strcmp(ui_now_path(), now) == 0 && engine_elapsed_ms() + 200 >= at &&
+              engine_elapsed_ms() < at + 1500,
+          "IR Blaster: and the song goes on where it was");
+    ui_home(18);
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_siggen_start() == 0 && ui_siggen_running() && engine_state() != ENG_PLAYING, "Signal Gen: a tone takes its place");
+    sleep_ms(200);
+    ui_action(ACT_BACK);
+    sleep_ms(250);
+    check(!ui_siggen_running() && engine_state() == ENG_PLAYING && strcmp(ui_now_path(), now) == 0,
+          "Signal Gen: Back ends the tone, the song is back");
+    ui_home(0);
+    step(&t, 100);
+    *clock = t;
+}
+
 /* Music that is mostly artists with one song, and lists that say how many there are. */
 static void test_many(const char *out, const char *card)
 {
@@ -4911,6 +5014,8 @@ int main(int argc, char **argv)
     test_hold_tools(out, &t);
     test_own_eqs(root, out, &t);
     test_many(out, root);
+    test_profiler_music(root, &t);
+    test_borrow(root, &t);
 
     test_headphones(out, &t);
     test_battery(out, &t);
