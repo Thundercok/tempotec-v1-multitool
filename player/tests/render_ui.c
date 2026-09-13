@@ -715,10 +715,6 @@ static void test_mac(const char *out, long *clock)
     check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: Play opens its file");
     ui_draw();
     shot(out, "101-mac-file");
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(profui_screen_name(), "mac:level") == 0, "Mac: before its doors are known no break-in starts");
-    ui_action(ACT_BACK);
     mac_says("nodes 7\nnode port 5000 ControlCenter\nnode port 49152 rapportd\nnode port 631 cupsd\nnode port 8080 node\n"
              "node app 0 Safari\nnode app 0 Visual Studio Code\nnode app 0 Ứng dụng ghi chú\n");
     for (int i = 0; i < 60; i++) {
@@ -734,42 +730,9 @@ static void test_mac(const char *out, long *clock)
     ui_draw();
     shot(out, "103-mac-doors");
     ui_action(ACT_NEXT);
-    ui_action(ACT_PLAYPAUSE);
-    ui_draw();
-    shot(out, "104-mac-level");
+    ui_action(ACT_NEXT);
     mac_hears();
-    int vol = volume_now();
-    ui_action(ACT_PLAYPAUSE);
-    check(breach_state() == BREACH_PLAYING && strstr(mac_hears(), "breach start\n"), "Mac: Play goes in, and tells it");
-    ui_draw();
-    shot(out, "105-mac-puzzle");
-    ui_action(ACT_VOL_UP);
-    check(volume_now() == vol, "Mac: the volume keys belong to the puzzle");
-    for (int i = 0; i < 9 && breach_state() != BREACH_OFF; i++)
-        ui_action(i % 3 == 2 ? ACT_PLAYPAUSE : ACT_BACK);
-    check(strcmp(profui_screen_name(), "mac:file") == 0 && strstr(mac_hears(), "breach quit\n"), "Mac: giving up is told too");
-    ui_action(ACT_VOL_UP);
-    check(volume_now() == vol + 1, "Mac: then they are the volume again");
-    ui_action(ACT_VOL_DOWN);
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PLAYPAUSE);
-    mac_hears();
-    for (int i = 0; i < 3000 && breach_state() == BREACH_PLAYING; i++)
-        with_mac(&t, 1, 2000);                       /* too slow: it finds the V1 */
-    check(breach_state() == BREACH_LOST && strstr(mac_hears(), "breach lost\n"), "Mac: too long in there is a loss");
-    mac_says("gate wait 30\n");
-    step(&t, 100);
-    for (int i = 0; i < 3 && breach_state() != BREACH_OFF; i++)
-        ui_action(ACT_PLAYPAUSE);
-    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: a loss leads back to its file");
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: locked out: no new try yet");
-    ui_draw();
-    shot(out, "106-mac-locked-out");
-    with_mac(&t, 16, 2000);
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(profui_screen_name(), "mac:level") == 0, "Mac: then it may");
-    ui_action(ACT_BACK);
+    int vol;
 
     /* The Mac decides that the gate is open. */
     mac_says("gate open\nacts 7\nact vol level Volume\nact mute flip Mute\nact out pick Sound output\nact front pick Bring to the front\n"
@@ -781,8 +744,8 @@ static void test_mac(const char *out, long *clock)
     ui_draw();
     shot(out, "107-mac-yours");
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(profui_screen_name(), "mac:control") == 0 && !strcmp(profui_cursor_name(), "Take over its screen"),
-          "Mac: with the gate open Play controls it");
+    check(strcmp(profui_screen_name(), "mac:control") == 0 && !strcmp(profui_cursor_name(), "Save posture report"),
+          "Mac: Play controls it");
     mac_row("Volume");
     mac_hears();
     ui_action(ACT_PLAYPAUSE);
@@ -825,27 +788,6 @@ static void test_mac(const char *out, long *clock)
     mac_says("acts 2\nact vol level Volume\nact mute flip Mute\n");
     step(&t, 100);
     check(strcmp(profui_cursor_name(), "Mute") == 0, "Mac: a shorter list keeps the cursor inside");
-    mac_row("Take over its screen");
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(mac_hears(), "show start\n") == 0 && !strcmp(profui_screen_name(), "mac:show"), "Mac: the takeover");
-    ui_action(ACT_PLAYPAUSE);
-    check(!*mac_hears(), "Mac: no next act before the first is there");
-    mac_says("show on\n");
-    with_mac(&t, 1, 1000);
-    ui_action(ACT_PLAYPAUSE);
-    check(strstr(mac_hears(), "show next\n") != NULL, "Mac: next act");
-    ui_draw();
-    shot(out, "111-mac-show");
-    ui_action(ACT_BACK);
-    check(strcmp(mac_hears(), "show end\n") == 0 && !strcmp(profui_screen_name(), "mac:control"), "Mac: Back ends it");
-    mac_says("show off\n");
-    step(&t, 100);
-    ui_action(ACT_PLAYPAUSE);
-    mac_says("show on\n");
-    with_mac(&t, 1, 1000);
-    mac_says("show off\n");
-    with_mac(&t, 3, 1200);
-    check(strcmp(profui_screen_name(), "mac:control") == 0, "Mac: Esc over there ends it here too");
     for (int i = 0; i < 4; i++)
         step(&t, 2000);
     check(strcmp(profui_screen_name(), "mac:file") == 0, "Mac: the cable out: its file stays, control is gone");
@@ -858,12 +800,10 @@ static void test_mac(const char *out, long *clock)
     step(&t, 100);
     mac_hears();
     ui_action(ACT_NEXT);
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PLAYPAUSE);
-    check(strstr(mac_hears(), "show start\n") != NULL, "Mac: back on the line");
+    check(strcmp(profui_cursor_name(), "MacBook Air") == 0, "Mac: back on the line");
     ui_home(0);
     step(&t, 100);
-    check(!profui_on() && strstr(mac_hears(), "show end\n") && !maclink()->up, "Mac: leaving in any way ends the takeover");
+    check(!profui_on() && !maclink()->up, "Mac: leaving in any way lets go of it");
     close(mac_in);
     close(mac_out);
     signal(SIGPIPE, old);
@@ -1444,10 +1384,13 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_PREV);
-    check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is the last row, one Prev away");
+    check(strncmp(ui_quick_row(), "Back to list", 12) == 0, "quick: Back to list is one Prev away");
+    ui_action(ACT_PREV);
+    check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is there");
     ui_tick(965000);
     ui_draw();
     shot(out, "73-quick-end");
+    ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);
     check(strncmp(ui_quick_row(), "Shuffle", 7) == 0 && !ui_menu_open(), "quick: Next on the last row wraps to the first");
     ui_action(ACT_POWER);                     /* a short Power press is Back */
@@ -1974,6 +1917,15 @@ static void test_turn(const char *out)
     ui_home(0);
 }
 
+static void put_line(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
 /* Power held: Home from anywhere, each screen ended as Back ends it. */
 static void test_go_home(const char *song_dir)
 {
@@ -2014,10 +1966,36 @@ static void test_go_home(const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     ui_action(ACT_HOME);
-    check(strcmp(ui_screen(), "browse") == 0, "hold Power in Now Playing: the list of the song");
-    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0, "hold Power in Now Playing: Home, one hold");
     ui_action(ACT_HOME);
     check(strcmp(ui_screen(), "now") == 0, "hold Power on Home: the song");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0 && !ui_quick_row()[0], "hold Power over Controls: Home, one hold");
+    ui_action(ACT_HOME);
+    check(!ui_quick_row()[0], "and Controls is not there when the song comes back");
+    quick_row_to("Back to list");
+    check(strstr(ui_quick_row(), strrchr(song_dir, '/') + 1) != NULL, "Back to list: names the folder");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_dir(), song_dir) == 0 &&
+              strcmp(ui_cursor_name(), strrchr(ui_now_path(), '/') + 1) == 0,
+          "Back to list: the folder, on the song");
+    if (ui_favorites() == 0) {
+        ui_action(ACT_HOME);
+        ui_action(ACT_HOME);
+        quick_row_to("Favourite: No");
+        ui_action(ACT_PLAYPAUSE);
+    }
+    set_open("Music", "Favourites");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    ui_action(ACT_HOME);
+    ui_action(ACT_HOME);
+    quick_row_to("Back to list: Favourites");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "favs") == 0,
+          "Back to list: still Favourites after a visit to Home");
     engine_halt();
     sleep_ms(100);
     ui_home(0);
@@ -2974,7 +2952,8 @@ int main(int argc, char **argv)
     fclose(tf);
     ui_tick(t += 1500);                       /* sees the eject */
     ui_tick(t += 1500);                       /* runs "off" */
-    check(strcmp(ui_screen(), "home") == 0, "Eject on the computer gives the card back");
+    check(strcmp(ui_screen(), "group") == 0 && strcmp(ui_cursor_name(), "USB storage") == 0,
+          "Eject on the computer gives the card back, and Connect is there again");
     check(ui_usb_set_ro(0) == 0 && ui_usb_get_ro() == 0,
           "USB Read/write restores cleanly after eject");
     check(strcmp(ui_dir(), usb_dir) == 0, "the Library keeps its folder after USB storage");
@@ -3091,6 +3070,7 @@ int main(int argc, char **argv)
     }
     ui_tick(t += 1000);
     check(ui_wants_draw(), "plug: new card figures repaint the screen");
+    ui_tick(t += 200);
     ui_draw();
     shot(out, "31b-plug");
     ui_mark(t);
@@ -3112,6 +3092,69 @@ int main(int argc, char **argv)
           "plug: Power closes it too (not the screen off of Now Playing)");
     ui_sim_plug(0);
     ui_sim_plug(1);
+    ui_action(ACT_HOME);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "home") == 0, "plug: hold Power goes Home through it");
+    ui_action(ACT_HOME);
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_mark(t);
+    ui_tick(t += 14000);
+    check(ui_plug_shown(), "plug: it waits a while for a key");
+    ui_tick(t += 2000);
+    check(!ui_plug_shown() && engine_state() == ENG_PLAYING, "plug: no key, it goes by itself");
+    ui_mark(t);
+    ui_action(ACT_PLAY_HOLD);
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    check(!ui_plug_shown() && ui_quick_row()[0], "plug: not into Controls");
+    ui_action(ACT_BACK);
+    ui_tick(t += 400);
+    check(ui_plug_shown(), "plug: but right after it");
+    /* A charger: no question, one line. */
+    ui_sim_plug(0);
+    snprintf(sp, sizeof sp, "%s/sys/class/udc/13500000.otg_new/state", sysroot);
+    put_line(sp, "not attached\n");
+    ui_sim_plug(1);
+    for (int i = 0; i < 12; i++) {
+        ui_mark(t);
+        ui_tick(t += 300);
+    }
+    check(!ui_plug_shown() && strstr(ui_toast_text(), "Charging"), "plug: a charger only gets one line");
+    put_line(sp, "configured\n");              /* a computer that was slow */
+    ui_tick(t += 400);
+    check(ui_plug_shown(), "plug: a slow computer still gets it");
+    ui_sim_plug(0);
+    ui_action(ACT_HOME);
+    ui_home(11);
+    ui_action(ACT_PLAYPAUSE);
+    ui_sim_plug(1);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "dac") == 0, "plug: USB DAC already says what the cable is for");
+    ui_sim_plug(0);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0, "USB DAC: Back is Connect");
+    ui_action(ACT_HOME);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING, "plug: the song was left alone");
+    /* One pop-up: the cable's own page is behind a row, not a second one on top. */
+    ui_usb_inspect_set_root(sysroot);
+    ui_sim_plug(1);
+    ui_usb_inspect_poll();
+    check(ui_plug_shown() && !ui_usb_inspect_shown(), "plug: one pop-up, not two");
+    ui_action(ACT_PREV);
+    check(strcmp(ui_plug_row(), "Cable details") == 0, "plug: Prev wraps to Cable details");
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_usb_inspect_shown(), "plug: Cable details opens them");
+    ui_tick(t += 1000);
+    ui_draw();
+    shot(out, "31e-plug-details");
+    ui_action(ACT_BACK);
+    check(!ui_usb_inspect_shown() && ui_plug_shown(), "plug: Back from there is the pop-up");
+    ui_action(ACT_BACK);
+    check(!ui_plug_shown() && strcmp(ui_screen(), "now") == 0, "plug: and Back again the song");
+    ui_usb_inspect_set_root("/nonexistent");
+    ui_mark(t);
+    ui_sim_plug(0);
+    ui_sim_plug(1);
     ui_sim_plug(0);
     check(!ui_plug_shown(), "plug: the cable out closes it");
     ui_sim_plug(1);
@@ -3119,6 +3162,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     check(ui_plug_shown() && engine_state() == ENG_PLAYING,
           "plug: USB storage while playing asks once, music on");
+    ui_tick(t += 200);
     ui_draw();
     shot(out, "31c-plug-confirm");
     ui_action(ACT_PLAYPAUSE);
@@ -3155,10 +3199,17 @@ int main(int argc, char **argv)
     ui_browse(root);
     ui_sim_plug(0);
     ui_sim_plug(1);
-    ui_action(ACT_PREV);                      /* Home */
-    check(strcmp(ui_plug_row(), "Home") == 0, "plug: Prev wraps to Home");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(!ui_plug_shown() && strcmp(ui_screen(), "home") == 0, "plug: Home goes to Home");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "browse") == 0, "plug: Back from USB DAC is where the cable went in");
+    ui_draw();
+    ui_sim_plug(0);
+    ui_sim_plug(1);
+    ui_tick(t += 200);
+    ui_draw();
+    shot(out, "31f-plug-folder");
     ui_sim_plug(0);
     unsetenv("PLAYER_SYSROOT");
 

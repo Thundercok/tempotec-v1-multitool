@@ -759,7 +759,7 @@ const char *macui_cursor_name(void)
     if (at == AT_LEVEL)
         return level_name[level];
     if (at == AT_CONTROL)
-        return !row ? "Take over its screen" : m->act[row - 1].title;
+        return !row ? "Save posture report" : m->act[row - 1].title;
     if (at == AT_PICK && row > 0 && row <= m->nact && pick < m->act[row - 1].nopt)
         return m->act[row - 1].opt[pick];
     return macui_name();

@@ -265,6 +265,8 @@ static int nfav, fav_cursor, fav_top;
 static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static mode_t_ trk_back = MODE_ALBUMS;   /* and a list of tracks */
+static mode_t_ dac_back = MODE_HOME;     /* and the USB DAC */
+static mode_t_ song_list = MODE_BROWSE;  /* the list a song was last started from; MODE_BROWSE: its folder */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
 static int dirty = 1;
@@ -490,6 +492,7 @@ static const char *const playidle_names[] = {"Stay on", "Off in 1 h", "Off in 2 
  * a disk to the ADB gadget), and comes back when the computer ejects it. */
 enum { USB_OFF, USB_STARTING, USB_ON, USB_ENDING };
 static int usb_state;
+static int usb_from_group;          /* opened from Connect: the end of it leads back there */
 static int usb_ro;                  /* 0=RW (lun.0/ro=0), 1=RO (lun.0/ro=1) */
 static char usb_msg[64];
 static long usb_force_until;        /* a second Back before then ends it anyway */
@@ -505,16 +508,27 @@ static unsigned long long io_base_wr, io_prev_wr;
 static long io_prev_ms, io_last_write_ms;
 static unsigned io_kbs;
 
-/* Plug screen: drawn over the current screen when a cable goes in (the
- * battery goes from discharging to Charging/Full). Back or Charge only
- * closes it and leaves the screen and the music as they were. */
+/* USB pop-up: a panel from the bottom, like Controls, over the screen that was
+ * there. A cable goes in when the battery goes from discharging to
+ * Charging/Full; then the link says whether a computer is on the other end. A
+ * charger gets one line, no question. Back, Charge only, or no key for a while
+ * closes the panel and leaves the screen and the music as they were. */
 #define N_PLUG_ROWS 4
-enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DAC, PLUG_HOME };
+enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DAC, PLUG_DETAILS };
 #define PLUG_POLL_MS 2000           /* the charging status, to see the cable go in */
-#define PLUG_SAMPLE_MS 1000         /* the plug screen's figures */
+#define PLUG_SAMPLE_MS 1000         /* the panel's figures */
+#define PLUG_LOOK_MS 300            /* the link, while it is not known who is there */
+#define PLUG_BLIND_MS 1500          /* no link to read: the panel opens anyway */
+#define PLUG_CHARGER_MS 3000        /* no computer by then: a charger */
+#define PLUG_GIVEUP_MS 12000        /* a computer that wakes up later than this is not asked about */
+#define PLUG_STAY_MS 15000          /* no key: it goes away by itself */
+#define PLUG_HEAD_H 48
+#define PLUG_H (29 + PLUG_HEAD_H + N_PLUG_ROWS * ROW1_H + HELP_H)
 static int plug_on, plug_cursor, plug_confirm;
 static int plug_prev = -1;          /* last charging reading; -1: none yet (boot) */
-static long plug_poll_ms, plug_sample_ms;
+static int plug_wait, plug_said;    /* a cable went in, who is there is not known yet */
+static long plug_poll_ms, plug_sample_ms, plug_in_ms;
+static long plug_at;                /* when the panel opened; it slides in from there */
 static void io_reset(long now_ms);
 static int io_update(long now_ms);
 
@@ -1375,6 +1389,11 @@ static void now_show(void)
     if (mode != MODE_NOW && !(mode == MODE_QUEUE && q_back == MODE_NOW) &&
         !(mode == MODE_TRACKS && trk_back == MODE_NOW))
         now_back = mode;
+    if (mode == MODE_TRACKS || mode == MODE_FAVS || mode == MODE_RECENT || mode == MODE_TOP ||
+        mode == MODE_PLTRACKS || mode == MODE_SMART || mode == MODE_SEARCH)
+        song_list = mode;
+    else if (mode == MODE_BROWSE || mode == MODE_GROUP)
+        song_list = MODE_BROWSE;
     mode = MODE_NOW;
 }
 
@@ -2735,6 +2754,16 @@ static int like_song(void)
     return like.kind;
 }
 
+static void open_song_folder(void)
+{
+    char *slash = strrchr(cur_path, '/');
+    if (!slash)
+        return;
+    snprintf(dir, sizeof dir, "%.*s", (int)(slash - cur_path), cur_path);
+    reload(slash + 1);
+    mode = MODE_BROWSE;
+}
+
 /* Opens it on the song. Back from there is the song again. */
 static void open_like_song(void)
 {
@@ -2758,15 +2787,44 @@ static void open_like_song(void)
         trk_back = MODE_NOW;
         mode = MODE_TRACKS;
     } else {
-        snprintf(dir, sizeof dir, "%s", cur_path);
-        char *slash = strrchr(dir, '/');
-        if (!slash)
-            return;
-        *slash = '\0';
-        reload(slash + 1);
-        mode = MODE_BROWSE;
+        open_song_folder();
     }
     dirty = 1;
+}
+
+/* Controls > Back to list: where the song was picked, on the song. */
+static void open_song_list(void)
+{
+    if (cue_playing) {
+        mode = MODE_CUE;
+    } else if (song_list == MODE_BROWSE) {
+        open_song_folder();
+    } else {
+        mode = song_list;
+        list_follow();
+    }
+    dirty = 1;
+}
+
+static const char *song_list_name(void)
+{
+    static char name[LIB_PATH];
+    switch (cue_playing ? MODE_CUE : song_list) {
+    case MODE_TRACKS: return "Tracks";
+    case MODE_FAVS: return "Favourites";
+    case MODE_RECENT: return "History";
+    case MODE_TOP: return "Most played";
+    case MODE_PLTRACKS: return "Playlist";
+    case MODE_SMART: return "Songs";
+    case MODE_SEARCH: return "Search";
+    case MODE_CUE: return "Tracks";
+    default: break;
+    }
+    snprintf(name, sizeof name, "%s", cur_path);
+    char *slash = strrchr(name, '/');
+    if (slash)
+        *slash = '\0';
+    return base_name(name);
 }
 
 static void now_action(action_t a)
@@ -2817,6 +2875,7 @@ static void open_dac(void)
         dac_probed = 1;
     }
     dac_cursor = 0;
+    dac_back = MODE_HOME;
     mode = MODE_DAC;
     dirty = 1;
 }
@@ -3032,7 +3091,7 @@ static void dac_action(action_t a)
         dirty = 1;
         break;
     case ACT_BACK:
-        mode = MODE_HOME;
+        mode = dac_back == MODE_NOW && !cur_path[0] ? MODE_HOME : dac_back;
         dirty = 1;
         break;
     default:
@@ -6962,8 +7021,14 @@ static void forget_deleted(void)
 {
     chain_from[0] = '\0';                    /* the next folder may have gone */
     int gone = 0;
-    for (int i = 0; i < ndeleted; i++)
+    for (int i = ndeleted - 1; i >= 0; i--) {
+        if (access(deleted[i], F_OK) == 0) {     /* copied back since: a song like any other */
+            ndeleted--;
+            memmove(deleted[i], deleted[i + 1], (size_t)(ndeleted - i) * LIB_PATH);
+            continue;
+        }
         gone += index_forget(deleted[i]);
+    }
     if (gone)
         index_refresh();
 }
@@ -7718,6 +7783,7 @@ static void usb_begin_common(int is_iso, const v1_iso_entry_t *entry)
     engine_halt();
     cur_path[0] = '\0';
     pidx = -1;
+    usb_from_group = mode == MODE_GROUP;
     if (!is_iso)
         mode = MODE_USB;
     else
@@ -7896,11 +7962,15 @@ static void usb_tick(long now_ms)
                 dirty = 1;
                 break;
             }
-            mode = MODE_HOME;
-            home_group = -1;
+            if (usb_from_group && home_group >= 0) {
+                mode = MODE_GROUP;
+            } else {
+                mode = MODE_HOME;
+                home_group = -1;
+                home_cursor = resume_path[0] ? 0 : 1;
+            }
         }
         card_reread();
-        home_cursor = resume_path[0] ? 0 : 1;
         dirty = 1;
         break;
     }
@@ -7965,25 +8035,37 @@ static void io_text(char *out, size_t cap)
 }
 
 static const char *const plug_labels[N_PLUG_ROWS] = {
-    "Charge only", "USB storage", "USB DAC", "Home"
+    "Charge only", "USB storage", "USB DAC", "Cable details"
 };
 
-static void plug_open(long now_ms)
+/* A screen that is itself about the cable: whoever plugs in there has already
+ * said what for. */
+static int plug_mode_busy(void)
 {
-    if (plug_on || mode == MODE_USB || powering_off)
-        return;
-    menu_on = 0;
-    plug_on = 1;
-    plug_cursor = PLUG_CHARGE;
-    plug_confirm = 0;
-    io_reset(now_ms);
-    plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
+    return mode == MODE_USB || mode == MODE_DAC || mode == MODE_ISO || mode == MODE_SERIAL || mode == MODE_DUCKY ||
+           mode == MODE_PROF || usb_state != USB_OFF || uac2_active();
+}
+
+static void plug_light(long now_ms)
+{
     if (!screen_on) {
         screen_on = 1;
         backlight_set(1);
     }
     last_key_ms = now_ms;   /* the screen timeout counts from the plug */
     dirty = 1;
+}
+
+static void plug_open(long now_ms)
+{
+    plug_wait = 0;
+    plug_on = 1;
+    plug_cursor = PLUG_CHARGE;
+    plug_confirm = 0;
+    plug_at = now_ms;
+    plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
+    skip_pending = 0;
+    plug_light(now_ms);
 }
 
 static void plug_close(void)
@@ -7993,19 +8075,63 @@ static void plug_close(void)
     dirty = 1;
 }
 
-/* A charging reading. A rise opens the plug screen, a fall (the cable out)
- * closes it. The first reading after start only sets the baseline, so a
- * cable already in at boot does not open it. */
+/* Who is on the other end? Asked until it is known. */
+static void plug_look(long now_ms)
+{
+    long age = now_ms - plug_in_ms;
+    plug_sample_ms = now_ms + PLUG_LOOK_MS;
+    (void)io_update(now_ms);
+    int blind = io_s.host == UP_HOST_UNKNOWN || io_s.gadget_bound == 0;
+    if (powering_off || plug_mode_busy() || age > PLUG_GIVEUP_MS) {
+        plug_wait = 0;
+    } else if (blind ? age >= PLUG_BLIND_MS : io_s.host != UP_HOST_NONE) {
+        if (!menu_on && !quick_on && !row_edit)    /* not into a choice being made */
+            plug_open(now_ms);
+    } else if (!blind && age >= PLUG_CHARGER_MS && !plug_said) {
+        char m[32];
+        plug_said = 1;
+        plug_light(now_ms);
+        snprintf(m, sizeof m, batt_pct >= 0 ? "Charging, %d%%" : "Charging", batt_pct);
+        show_toast(m);
+    }
+}
+
+/* A charging reading. A rise is a cable going in, a fall (the cable out)
+ * closes the panel. The first reading after start only sets the baseline, so
+ * a cable already in at boot does not open it. */
 static void plug_note(int chg, long now_ms)
 {
     chg = chg ? 1 : 0;
-    if (plug_prev >= 0) {
-        if (chg && !plug_prev)
-            plug_open(now_ms);
-        else if (!chg && plug_prev && plug_on)
+    if (plug_prev >= 0 && chg != plug_prev) {
+        plug_wait = chg;
+        plug_said = 0;
+        if (chg) {
+            plug_in_ms = now_ms;
+            io_reset(now_ms);
+            plug_look(now_ms);
+        } else if (plug_on) {
+            if (usbi_on && usbi_mon.profile.is_gadget)
+                usbi_on = 0;
             plug_close();
+        }
     }
     plug_prev = chg;
+}
+
+static void plug_tick(long now_ms)
+{
+    if ((!plug_on && !plug_wait) || now_ms < plug_sample_ms)
+        return;
+    if (plug_wait) {
+        plug_look(now_ms);
+        return;
+    }
+    plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
+    if (io_update(now_ms))
+        dirty = 1;
+    long since = last_key_ms > plug_at ? last_key_ms : plug_at;
+    if (!usbi_on && now_ms - since >= PLUG_STAY_MS)
+        plug_close();
 }
 
 static void plug_action(action_t a)
@@ -8036,15 +8162,23 @@ static void plug_action(action_t a)
             plug_close();
             usb_begin();
             return;
-        case PLUG_DAC:
+        case PLUG_DAC: {
+            mode_t_ from = mode;
             plug_close();
-            home_group = -1;
             open_dac();
+            dac_back = from;
             return;
-        default:
-            plug_close();
-            home_group = -1;
-            mode = MODE_HOME;
+        }
+        default:                              /* over the panel: Back is the panel */
+            (void)ui_usb_inspect_poll();
+            if (!usbi_has_active(&usbi_mon)) {
+                show_toast("Nothing known about it yet");
+                return;
+            }
+            usbi_on = 1;
+            usbi_tab = USBI_TAB_ID;
+            usbi_scroll = 0;
+            dirty = 1;
             return;
         }
         break;
@@ -8107,10 +8241,16 @@ int ui_usb_inspect_poll(void)
     usbi_ensure_init();
     usbi_event_t ev = usbi_poll(&usbi_mon);
     if (ev == USBI_EVT_CONNECTED) {
+        /* The V1's own link to a computer: the USB pop-up asks about that, one
+           pop-up is enough. Its Cable details shows this. */
+        if (usbi_mon.profile.is_gadget)
+            return 0;
         /* It takes the keys and lights the screen, so not at start and never
            over music: a charger must not steal Play. */
-        if (!usbi_on && (usbi_now_ms() < usbi_quiet_until || engine_state() == ENG_PLAYING))
+        if (!usbi_on && (usbi_now_ms() < usbi_quiet_until || engine_state() == ENG_PLAYING ||
+                         mode == MODE_SERIAL))
             return 0;
+        plug_close();
         usbi_on = 1;
         usbi_tab = USBI_TAB_ID;
         usbi_scroll = 0;
@@ -8653,7 +8793,7 @@ static const char *sound_name(void)
     return eq_cfg.on && aeq_in_use() ? aeq_cur_name : eq_name();
 }
 
-enum { QP_SHUFFLE, QP_REPEAT, QP_QUEUE, QP_FAV, QP_ALBUM, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, N_QP };
+enum { QP_SHUFFLE, QP_REPEAT, QP_QUEUE, QP_FAV, QP_ALBUM, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, QP_LIST, N_QP };
 #define QP_VIS 6
 static int quick_cur, quick_top;
 static long quick_at;                 /* when it opened; it slides in from there */
@@ -8694,7 +8834,7 @@ static void ab_step(void)
 static const char *quick_text(int row, char *val, unsigned size)
 {
     static const char *const l[N_QP] = {"Shuffle", "Repeat", "Queue", "Favourite", "Same album", "Equalizer", "Speed",
-                                        "Sleep timer", "View", "A-B repeat", "Delete song"};
+                                        "Sleep timer", "View", "A-B repeat", "Delete song", "Back to list"};
     static const char *const views[N_VIEWS] = {"Spectrum", "Lyrics", "Cover", "Waves"};
     char a[16], b[16];
     switch (row) {
@@ -8730,6 +8870,7 @@ static const char *quick_text(int row, char *val, unsigned size)
             mmss(b, sizeof b, (unsigned long long)ab_b);
         snprintf(val, size, "%s - %s", a, ab_b >= 0 ? b : "?");
         break;
+    case QP_LIST: snprintf(val, size, "%s ›", cur_path[0] ? song_list_name() : ""); break;
     default: snprintf(val, size, "›"); break;
     }
     return l[row];
@@ -8762,6 +8903,12 @@ static void quick_action(action_t a)
                 break;
             quick_on = 0;
             open_like_song();
+            break;
+        case QP_LIST:
+            if (!cur_path[0])
+                break;
+            quick_on = 0;
+            open_song_list();
             break;
         case QP_SHUFFLE: order_apply(!opt_shuffle, opt_repeat); break;
         case QP_REPEAT:
@@ -8893,18 +9040,31 @@ static void act_back_to_group(action_t a)
         mode = MODE_GROUP;
 }
 
-/* Power held: Home, from any screen, however deep. Each screen still ends as
- * Back ends it (a radio stops, a value is kept); folders and the search keep
- * their place. In Now Playing it is the list behind the song, on Home the
- * song. */
+/* Power held: Home, from any screen, however deep, and through any panel over
+ * it: one hold is always enough. Each screen still ends as Back ends it (a
+ * radio stops, a value is kept); folders and the search keep their place. On
+ * Home it is the song, so the two are one hold apart. */
 static void go_home(void)
 {
-    if (powering_off || !screen_on || usbi_on || plug_on || mode == MODE_NOW || mode == MODE_HOME ||
-        mode == MODE_USB) {
+    if (powering_off)
+        return;
+    if (!screen_on) {
+        ui_action_(ACT_POWER);                /* only wakes it */
+        return;
+    }
+    int over = usbi_on || plug_on || menu_on;
+    if (mode == MODE_USB || (mode == MODE_HOME && !over)) {
         act_back_to_group(ACT_BACK);
         return;
     }
-    menu_on = quick_on = 0;
+    if (plug_on)
+        plug_close();
+    usbi_on = menu_on = quick_on = 0;
+    if (mode == MODE_NOW) {
+        mode = now_back;
+        list_follow();                        /* the list will be on this song */
+        mode = MODE_HOME;
+    }
     for (int i = 0; i < 80 && mode != MODE_HOME && mode != MODE_NOW && mode != MODE_BROWSE &&
                     mode != MODE_SEARCH && mode != MODE_GROUP; i++) {
         act_back_to_group(ACT_BACK);
@@ -9188,18 +9348,19 @@ static int spec_active(void)
 }
 
 /* The panel's way still to go up, in pixels. */
-static int quick_offset(void)
+static int panel_offset(long at, int h)
 {
-    long t = now_cache - quick_at;
+    long t = now_cache - at;
     if (t < 0 || t >= SLIDE_MS)
         return 0;
     float k = 1.0f - (float)t / SLIDE_MS;
-    return (int)(QUICK_H * k * k);
+    return (int)(h * k * k);
 }
 
 static int animating(void)
 {
-    return screen_on && (marq_moving || slide_from || (quick_on && mode == MODE_NOW && quick_offset()));
+    return screen_on && (marq_moving || slide_from || (quick_on && mode == MODE_NOW && panel_offset(quick_at, QUICK_H)) ||
+                         (plug_on && !usbi_on && panel_offset(plug_at, PLUG_H)));
 }
 
 int ui_wait_ms(long now_ms)
@@ -9469,11 +9630,7 @@ void ui_tick(long now_ms)
             plug_note(chg, now_ms);
     }
     power_tick(now_ms);
-    if (plug_on && now_ms >= plug_sample_ms) {
-        plug_sample_ms = now_ms + PLUG_SAMPLE_MS;
-        if (io_update(now_ms))
-            dirty = 1;
-    }
+    plug_tick(now_ms);
     if (usbi_inited && now_ms >= usbi_poll_ms) {
         usbi_poll_ms = now_ms + USBI_POLL_MS;
         (void)ui_usb_inspect_poll();
@@ -9491,8 +9648,6 @@ int ui_wants_draw(void)
         return 0;
     if (dirty)
         return 1;
-    if (plug_on)   /* repaints when a figure changes, and for the clock */
-        return (long)(time(NULL) / 60) != drawn_min;
     if (animating() && now_cache - drawn_at >= ANIM_FRAME_MS)
         return 1;
     if (spec_active() && now_cache - drawn_at >= SPEC_FRAME_MS)
@@ -11997,17 +12152,23 @@ static void draw_menu(void)
 }
 
 /* The quick panel, over the lower part of Now Playing. */
-static void draw_quick(void)
+/* A panel from the bottom: what is above it steps back, a tab with its name. */
+static void panel_head(int y, const char *name)
 {
-    int y = SCREEN_H - QUICK_H + quick_offset();
     gfx_dim(0, 0, SCREEN_W, y);
     gfx_rect(0, y, SCREEN_W, SCREEN_H - y, C_SURF);
-    int qw = gfx_text_width(&font_g11b, "CONTROLS") + 24;
+    int w = gfx_text_width(&font_g11b, name) + 24;
     gfx_rect(0, y, SCREEN_W, 1, C_FG);
-    gfx_rect(0, y, qw, 28, C_FG);
-    gfx_rect(qw + 3, y, 3, 28, C_ACCENT);
+    gfx_rect(0, y, w, 28, C_FG);
+    gfx_rect(w + 3, y, 3, 28, C_ACCENT);
     gfx_rect(0, y + 28, SCREEN_W, 1, C_FG);
-    text_mid(&font_g11b, 12, y, 28, "CONTROLS", C_INK_DARK, 0);
+    text_mid(&font_g11b, 12, y, 28, name, C_INK_DARK, 0);
+}
+
+static void draw_quick(void)
+{
+    int y = SCREEN_H - QUICK_H + panel_offset(quick_at, QUICK_H);
+    panel_head(y, "CONTROLS");
     char val[112], v[24];
     snprintf(v, sizeof v, "%d / %d", quick_cur + 1, N_QP);
     text_mid_right(&font_g7, 228, y, 28, v, C_MUTED);
@@ -12022,7 +12183,7 @@ static void draw_quick(void)
                                               : ab_b < 0 ? "PLAY: SET B"
                                                          : "PLAY: OFF")
                   : quick_cur == QP_DELETE ? "PLAY: ASKS FIRST"
-                  : quick_cur == QP_QUEUE || quick_cur == QP_ALBUM ? "PLAY: OPEN"
+                  : quick_cur == QP_QUEUE || quick_cur == QP_ALBUM || quick_cur == QP_LIST ? "PLAY: OPEN"
                                            : "PLAY: CHANGE");
 }
 
@@ -12070,7 +12231,7 @@ void ui_splash(const char *status)
  * too long for one. */
 static void draw_toast(void)
 {
-    int bare = !usbi_on && !plug_on && (mode == MODE_HOME || mode == MODE_NOW);
+    int bare = !usbi_on && (mode == MODE_HOME || mode == MODE_NOW);
     int h = bare ? 28 : HDR_H - 1;            /* those two have a lower top row */
     gfx_rect(0, 0, SCREEN_W, h, C_SURFHI);
     gfx_rect(0, 0, 4, h, C_GOLD);
@@ -13019,45 +13180,44 @@ static void draw_usb(void)
  * and the USB mode to pick. */
 static void draw_plug(void)
 {
-    gfx_clear(C_BG);
-    draw_header("USB CABLE");
-    draw_info(usbplug_host_text(&io_s), C_DIM, "", 0);
-
+    int y = SCREEN_H - PLUG_H + panel_offset(plug_at, PLUG_H);
     char v[48];
-    const char *up = io_s.udc_state;
-    int ty = LIST_Y + 6;
-    draw_card(ty, 4 * FACT_H + 8);
-    if (batt_pct >= 0)
-        snprintf(v, sizeof v, batt_charging ? "%d%%, charging" : "%d%%, not charging", batt_pct);
-    else
-        snprintf(v, sizeof v, batt_charging ? "Charging" : "Not charging");
-    draw_fact_in(ty + 4, "Battery", v, C_FG);
-    draw_fact_in(ty + 4 + FACT_H, "Computer", !io_s.udc_ok || !up[0] ? "Unknown"
-                 : strcmp(up, "configured") == 0 ? "Connected" : strcmp(up, "suspended") == 0 ? "Asleep"
-                 : strcmp(up, "not attached") == 0 ? "None" : up, C_FG);
-    if (!io_s.adbd_pid)
-        snprintf(v, sizeof v, "Off");
-    else if (io_s.gadget_bound == 0)
-        snprintf(v, sizeof v, "On, not on the cable");
-    else if (io_s.adb_shells)
-        snprintf(v, sizeof v, "On, %d shell%s open", io_s.adb_shells, io_s.adb_shells == 1 ? "" : "s");
-    else
-        snprintf(v, sizeof v, "On");
-    draw_fact_in(ty + 4 + 2 * FACT_H, "ADB", v, C_FG);
-    io_text(v, sizeof v);
-    draw_fact_in(ty + 4 + 3 * FACT_H, "Written to the card", v, io_kbs ? C_GOLD : C_FG);
+    panel_head(y, "USB");
+    if (batt_pct >= 0) {
+        snprintf(v, sizeof v, "%d%%", batt_pct);
+        text_mid_right(&font_g11b, 228, y, 28, v, C_FG);
+    }
 
-    char vals[N_PLUG_ROWS][24];
-    snprintf(vals[PLUG_CHARGE], sizeof vals[0], "ADB stays on");
-    snprintf(vals[PLUG_STORAGE], sizeof vals[0], "%s",
-             plug_confirm ? "Stops the music?" : usb_ro ? "Read-only" : "Read and write");
-    snprintf(vals[PLUG_DAC], sizeof vals[0], "%s", uac2.simulated ? "Test only" : uac2_active() ? "On" : "Off");
-    vals[PLUG_HOME][0] = '\0';
+    /* Who is there, and what goes on. */
+    int hy = y + 29;
+    static const char *const who[] = {[UP_HOST_UNKNOWN] = "The cable is in", [UP_HOST_NONE] = "No computer",
+                                      [UP_HOST_ENUM] = "Connecting…", [UP_HOST_CONFIGURED] = "Computer connected",
+                                      [UP_HOST_SUSPENDED] = "Computer asleep"};
+    icon_draw("plug", 12, hy + (PLUG_HEAD_H - ICON_PX * ICON_K) / 2, ICON_K, C_ACCENT);
+    int tx = 23 + ICON_PX * ICON_K;
+    text_mid(&font_g11b, tx, hy + 7, 17, who[io_s.host], C_FG, 228 - tx);
+    if (io_kbs) {
+        char rate[16];
+        usbplug_fmt_rate(io_kbs, rate, sizeof rate);
+        snprintf(v, sizeof v, "Writing to the card, %s", rate);
+    } else {
+        snprintf(v, sizeof v, "%s%s", batt_charging ? "Charging" : "Not charging",
+                 io_s.adb_shells ? " · ADB shell open" : io_s.adbd_pid && io_s.gadget_bound ? " · ADB on" : "");
+    }
+    text_mid(&font_g9, tx, hy + 25, 14, v, io_kbs ? C_GOLD : C_MUTED, 228 - tx);
+    gfx_rect(0, hy + PLUG_HEAD_H - 1, SCREEN_W, 1, C_FG);
+
+    const char *vals[N_PLUG_ROWS] = {
+        [PLUG_CHARGE] = "",
+        [PLUG_STORAGE] = plug_confirm ? "Stop the music?" : engine_state() == ENG_PLAYING ? "Stops the music"
+                         : usb_ro ? "Read-only" : "Read and write",
+        [PLUG_DAC] = uac2.simulated ? "Test only" : "Sound from it",
+        [PLUG_DETAILS] = "›"};
     for (int i = 0; i < N_PLUG_ROWS; i++)
-        draw_row1(ty + 4 * FACT_H + 14 + i * ROW1_H, i == plug_cursor, plug_labels[i], vals[i], 1);
-
-    draw_help2(plug_confirm ? "PLAY AGAIN: STOP AND CONNECT" : "PLAY: CHOOSE", plug_confirm ? C_GOLD : C_MUTED,
-               "BACK", C_FG);
+        draw_row1(hy + PLUG_HEAD_H + i * ROW1_H, i == plug_cursor, plug_labels[i], vals[i], 1);
+    if (y + PLUG_H <= SCREEN_H)
+        draw_help2(plug_confirm ? "PLAY AGAIN: STOP AND CONNECT" : "PLAY: CHOOSE", plug_confirm ? C_GOLD : C_MUTED,
+                   "BACK", C_FG);
 }
 
 #define USBI_ROW_H 59
@@ -13082,7 +13242,7 @@ static void draw_usb_inspect(void)
     char v[64];
     int n = 0;                                /* entries of the list tabs */
     gfx_clear(C_BG);
-    draw_header(is_diag ? "LAPTOP DIAG" : (is_gadget ? "USB GADGET" : "USB INSPECTOR"));
+    draw_header(is_diag ? "LAPTOP DIAG" : (is_gadget ? "CABLE" : "USB INSPECTOR"));
     draw_tabs(is_diag ? diag_tabs : is_gadget ? gadget_tabs : tab_names, N_USBI_TABS, usbi_tab);
 
     int warn_cnt = 0;
@@ -13093,10 +13253,10 @@ static void draw_usb_inspect(void)
     if (usbi_tab == USBI_TAB_ID) {
         static const char *const k_usb[] = {"Maker", "Product", "Serial", "Kind", "USB", "Speed", "Power", "Revision"};
         static const char *const k_diag[] = {"Name", "System", "Chip type", "Processor", "Battery", "Kernel"};
-        static const char *const k_gadget[] = {"Port", "State", "Works as", "Speed", "Battery", "Fastest"};
+        static const char *const k_gadget[] = {"Port", "State", "Works as", "Speed", "Battery", "Fastest", "ADB", "Written"};
         const char *const *k = is_diag ? k_diag : is_gadget ? k_gadget : k_usb;
         char f[8][48];
-        int nf = is_text_iface ? 6 : 8;
+        int nf = is_diag ? 6 : 8;
         snprintf(f[0], sizeof f[0], "%s", p->manufacturer);
         snprintf(f[1], sizeof f[1], "%s", p->product);
         snprintf(f[2], sizeof f[2], "%s", p->serial);
@@ -13104,6 +13264,15 @@ static void draw_usb_inspect(void)
             snprintf(f[3], sizeof f[3], "%s", p->speed);
             snprintf(f[4], sizeof f[4], "%s", p->max_power);
             snprintf(f[5], sizeof f[5], "%s", p->usb_version);
+            if (!io_s.adbd_pid)
+                snprintf(f[6], sizeof f[6], "Off");
+            else if (io_s.gadget_bound == 0)
+                snprintf(f[6], sizeof f[6], "On, not on the cable");
+            else if (io_s.adb_shells)
+                snprintf(f[6], sizeof f[6], "On, %d shell%s open", io_s.adb_shells, io_s.adb_shells == 1 ? "" : "s");
+            else
+                snprintf(f[6], sizeof f[6], "On");
+            io_text(f[7], sizeof f[7]);
         } else {
             snprintf(f[3], sizeof f[3], "%s %02X/%02X/%02X", usbi_class_short(p->dev_class),
                      p->dev_class, p->dev_subclass, p->dev_protocol);
@@ -13228,8 +13397,6 @@ void ui_draw(void)
     marq_wake = 0;
     if (usbi_on)
         draw_usb_inspect();
-    else if (plug_on)
-        draw_plug();
     else switch (mode) {
     case MODE_HOME: draw_home(); break;
     case MODE_GROUP: draw_group(); break;
@@ -13271,12 +13438,14 @@ void ui_draw(void)
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
-    if (letter && !menu_on && !plug_on)
+    if (letter && !menu_on && !plug_on && !usbi_on)
         draw_jump(letter);
     if (quick_on && mode == MODE_NOW && !plug_on && !usbi_on)
         draw_quick();
     if (menu_on)
         draw_menu();
+    if (plug_on && !usbi_on)
+        draw_plug();
     if (toast[0])
         draw_toast();
     if (powering_off)
