@@ -13,7 +13,8 @@
 
 > [!WARNING]
 > **This is an alpha.** It has run on one V1, the author's. It replaces the system of
-> your player, and it may go wrong. Read [INSTALL.md](INSTALL.md) before you flash anything.
+> your player, and it may go wrong. The older TempoTec V1 and V1-A are other machines:
+> do not use it there. Read [INSTALL.md](INSTALL.md) before you flash anything.
 
 [Install](INSTALL.md) · [What it does](#what-it-does) · [What it does not do](#what-it-does-not-do) · [Numbers](#numbers) · [Inside the V1](#inside-the-v1) · [Contribute](CONTRIBUTING.md)
 

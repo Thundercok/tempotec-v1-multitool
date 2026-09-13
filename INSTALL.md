@@ -5,8 +5,9 @@
 - This replaces the V1's system. It has run on **one** V1, the author's. Yours may
   differ. If it goes wrong you may have to rescue it, and in the worst case it may
   not start again. There is no warranty.
-- It is for the **TempoTec Variations V1 with firmware 1.3**. Not tried: firmware
-  1.4, the V1-A, any other player. Do not flash those.
+- It is for the **TempoTec *Variations* V1 with firmware 1.3**: 240×320 screen, two
+  CS43131. The older TempoTec V1 and V1-A have nearly the same name and are other
+  machines. Do not flash those, nor firmware 1.4, which was not tried.
 - You lose what the stock system has and this does not: streaming, DLNA, AirPlay,
   DSD, AAC, Ogg, Opus, APE, use as a USB DAC. See [the list](https://github.com/Thundercok/tempotec-v1-multitool#what-it-does-not-do).
 - **Anyone who plugs a cable into the V1 has full access to it** (root over adb,
