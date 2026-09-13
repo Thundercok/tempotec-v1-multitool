@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static const char *dir = "/usr/data/player";
 
@@ -27,7 +28,8 @@ static int write_atomic(const char *name, const char *text)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return -1;
-    int ok = fputs(text, f) >= 0;
+    /* On flash before the rename: else a power cut can leave an empty file. */
+    int ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = (fclose(f) == 0) && ok;
     return ok && rename(tmp, p) == 0 ? 0 : -1;
 }
@@ -105,7 +107,7 @@ int settings_save_volume(int v)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return -1;
-    int ok = fprintf(f, "%d\n", v) > 0;
+    int ok = fprintf(f, "%d\n", v) > 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = (fclose(f) == 0) && ok;
     /* Rename, so a power cut leaves the old value rather than a half-written file. */
     return ok && rename(tmp, p) == 0 ? 0 : -1;

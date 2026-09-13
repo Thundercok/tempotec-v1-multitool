@@ -9,7 +9,7 @@
 
 #include "index.h"
 
-#define SMART_PL_MAX 25
+#define SMART_PL_MAX 100
 
 typedef enum {
     SMART_RECENT_ADDED = 0,

@@ -155,7 +155,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {25, "plus", "Last put on the card"},
     {5, "clock", "What you played last"},
     {6, "star", "What you play the most"},
-    {26, "empty", "Songs you never played"},
+    {26, "empty", "Never played, mixed"},
     {36, "sliders", "Bass, treble and five bands"},
     {SET(R_XFEED), "cross", "Headphones sound like speakers"},
     {SET(R_BALANCE), "balance", "Louder left, or louder right"},
@@ -361,7 +361,8 @@ static int ser_inited;
 
 /* Smart Dynamic Playlists state */
 static smart_pl_kind_t smart_kind = SMART_RECENT_ADDED;
-static int smart_ids[SMART_PL_MAX];
+#define SMART_NEW 100                /* New songs: the newest */
+static int smart_ids[LIB_MAX];
 static int smart_n;
 static int smart_cursor, smart_top;
 
@@ -2252,6 +2253,20 @@ static void hist_action(action_t a)
     }
 }
 
+/* The artist's albums; the songs at once when there is only one album. */
+static void open_artist(void)
+{
+    open_albums(cname(art[art_cursor].rep), MODE_ARTISTS);
+    if (nalb != 2 || alb[0].rep >= 0)         /* "All tracks" and that one */
+        return;
+    f_album[0] = f_genre[0] = '\0';
+    f_aa_on = f_whole = 0;
+    build_tracks();
+    trk_cursor = trk_top = 0;
+    trk_back = MODE_ARTISTS;
+    mode = MODE_TRACKS;
+}
+
 static void artists_action(action_t a)
 {
     switch (a) {
@@ -2261,7 +2276,7 @@ static void artists_action(action_t a)
         break;
     case ACT_PLAYPAUSE:
         if (nart)
-            open_albums(cname(art[art_cursor].rep), MODE_ARTISTS);
+            open_artist();
         break;
     case ACT_BACK:
         mode = MODE_HOME;
@@ -4879,13 +4894,37 @@ static int smart_playcount_cb(const char *path, void *ctx)
     return ui_plays_of(path);
 }
 
+/* Never played, in a new order each time: all of them, else the same few newest
+ * ones would always stand first, as in New songs. */
+static int smart_unplayed(const idx_t *idx)
+{
+    static uint8_t heard[LIB_MAX];
+    int n = 0, all = !idx || !idx->t ? 0 : idx->n < LIB_MAX ? idx->n : LIB_MAX;
+    memset(heard, 0, sizeof heard);
+    for (int i = 0; i < nplays; i++) {
+        const idx_track_t *t = plays[i].n > 0 ? index_find(plays[i].path) : NULL;
+        if (t && t - idx->t < all)
+            heard[t - idx->t] = 1;
+    }
+    for (int i = 0; i < all; i++)
+        if (!heard[i])
+            smart_ids[n++] = i;
+    for (int i = n - 1; i > 0; i--) {
+        int j = rand() % (i + 1), k = smart_ids[i];
+        smart_ids[i] = smart_ids[j];
+        smart_ids[j] = k;
+    }
+    return n;
+}
+
 static void smart_rebuild(smart_pl_kind_t kind)
 {
     if (index_poll())
         index_refresh();
     const idx_t *idx = index_get();
     smart_kind = kind;
-    smart_n = smart_pl_build(idx, kind, smart_playcount_cb, NULL, smart_ids, SMART_PL_MAX);
+    smart_n = kind == SMART_UNPLAYED ? smart_unplayed(idx)
+              : smart_pl_build(idx, kind, smart_playcount_cb, NULL, smart_ids, SMART_NEW);
     if (smart_cursor >= smart_n)
         smart_cursor = smart_n > 0 ? smart_n - 1 : 0;
     if (smart_top > smart_cursor)
@@ -4943,11 +4982,10 @@ void ui_smart_counts(int out[3])
     static int c_cnt[3];
     int n = idx && idx->t ? idx->n : 0;
     if (idx != c_idx || n != c_n || plays_gen != c_gen) {
-        int cap = n < SMART_PL_MAX ? n : SMART_PL_MAX;
-        int unplayed = 0;
-        for (int i = 0; i < n && unplayed < SMART_PL_MAX; i++)
-            if (ui_plays_of(idx->t[i].path) == 0)
-                unplayed++;
+        int cap = n < SMART_NEW ? n : SMART_NEW;
+        int unplayed = n;
+        for (int i = 0; i < nplays; i++)
+            unplayed -= plays[i].n > 0 && index_find(plays[i].path) != NULL;
         c_cnt[SMART_RECENT_ADDED] = cap;
         c_cnt[SMART_UNPLAYED] = unplayed;
         c_cnt[SMART_TOP_25] = cap;
@@ -4986,20 +5024,8 @@ static void smart_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-        if (smart_n > 0) {
-            smart_cursor = (smart_cursor + 1) % smart_n;
-            if (smart_cursor < smart_top) smart_top = smart_cursor;
-            if (smart_cursor >= smart_top + 5) smart_top = smart_cursor - 4;
-            dirty = 1;
-        }
-        break;
     case ACT_PREV:
-        if (smart_n > 0) {
-            smart_cursor = (smart_cursor + smart_n - 1) % smart_n;
-            if (smart_cursor < smart_top) smart_top = smart_cursor;
-            if (smart_cursor >= smart_top + 5) smart_top = smart_cursor - 4;
-            dirty = 1;
-        }
+        list_move(&smart_cursor, &smart_top, smart_n, rows(), a);
         break;
     case ACT_PLAYPAUSE:
         if (smart_n > 0) {
@@ -9873,7 +9899,7 @@ static void song_names(const char *path, int pos, char *title, unsigned ts, char
             snprintf(artist, as, "%.*s", (int)(sep - name), name);
         name = sep + 3;
     }
-    snprintf(title, ts, "%s", name);
+    snprintf(title, ts, "%s", name + strspn(name, " "));
 }
 
 static void song_title(const char *path, char *out, unsigned size)
@@ -12870,7 +12896,7 @@ static void draw_sys_past(void)
 {
     char v[48];
     int y = LIST_Y;
-    snprintf(v, sizeof v, "%d THING%s", sys_nev, sys_nev == 1 ? "" : "S");
+    snprintf(v, sizeof v, "%d EVENT%s", sys_nev, sys_nev == 1 ? "" : "S");
     draw_info("NEWEST FIRST", C_MUTED, v, C_DIM);
     if (!sys_nev)
         draw_none(y, "Nothing yet", "Wi-Fi, Bluetooth, cables, crashes come here");
@@ -13330,12 +13356,12 @@ static void smart_row(int i, row_t *r)
 static void draw_smart(void)
 {
     static const char *const head[] = {"NEW SONGS", "UNPLAYED", "TOP 25"};
-    static const char *const what[] = {"NEWEST FIRST", "NEVER PLAYED", "MOST PLAYS FIRST"};
+    static const char *const what[] = {"NEWEST FIRST", "MIXED", "MOST PLAYS FIRST"};
     static const char *const none[] = {"No music on the card", "You have played everything",
                                        "Nothing counted yet\nPlay a few, then look again"};
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · %s", smart_n, smart_n == 1 ? "" : "S", what[smart_kind]);
-    draw_list(head[smart_kind], info, "PLAY: START", smart_n, smart_cursor, &smart_top,
+    draw_list(head[smart_kind], info, "PLAY: START · HOLD: OPTIONS", smart_n, smart_cursor, &smart_top,
               smart_row, index_get()->n ? none[smart_kind] : lib_empty("No music on the card"));
 }
 

@@ -986,6 +986,58 @@ static void test_hold_tools(const char *out, long *clock)
     *clock = t;
 }
 
+/* Music that is mostly artists with one song, and lists that say how many there are. */
+static void test_many(const char *out, const char *card)
+{
+    const idx_t *x = index_get();
+    int fresh = 0, one = 0, more = 0;
+    for (int i = 0; i < x->n; i++)
+        fresh += ui_plays_of(x->t[i].path) == 0;
+    set_open("Music", "Unplayed");
+    ui_action(ACT_PLAYPAUSE);
+    check(ui_smart_track_count() == fresh, "Unplayed: all of them");
+    char seen[64] = "";
+    int twice = 0;
+    ui_smart_entry_t e;
+    for (int i = 0; i < ui_smart_track_count() && i < 60; i++) {
+        if (ui_smart_get_track(i, &e) != 0 || ui_plays_of(e.path) != 0)
+            twice = 1;
+        for (int k = 0; k < x->n && k < 60; k++)
+            if (strcmp(x->t[k].path, e.path) == 0) {
+                twice |= seen[k];
+                seen[k] = 1;
+            }
+    }
+    check(!twice, "Unplayed: each once, none that was played");
+    set_open("Music", "Artists");
+    ui_action(ACT_PLAYPAUSE);
+    char first[128];
+    snprintf(first, sizeof first, "%s", ui_cursor_name());
+    for (int i = 0; i < 40; i++) {
+        char who[128], what[200];
+        snprintf(who, sizeof who, "%s", ui_cursor_name());
+        if (i && strcmp(who, first) == 0)
+            break;
+        ui_action(ACT_PLAYPAUSE);
+        if (strcmp(ui_screen(), "tracks") == 0) {
+            if (!one++) {
+                ui_draw();
+                shot(out, "21-artist-one-album");
+            }
+        } else {
+            more++;
+        }
+        ui_action(ACT_BACK);
+        snprintf(what, sizeof what, "Artists: Back from %s is the artist", who);
+        if (strcmp(ui_screen(), "artists") != 0 || strcmp(ui_cursor_name(), who) != 0)
+            check(0, what);
+        ui_action(ACT_NEXT);
+    }
+    check(one && more, "Artists: one album: its songs at once; more: the albums");
+    ui_home(0);
+    (void)card;
+}
+
 /* EQ files on the card: from one to the next while a song plays. */
 static void test_own_eqs(const char *card, const char *out, long *clock)
 {
@@ -4858,6 +4910,7 @@ int main(int argc, char **argv)
     test_this_v1(out, &t);
     test_hold_tools(out, &t);
     test_own_eqs(root, out, &t);
+    test_many(out, root);
 
     test_headphones(out, &t);
     test_battery(out, &t);

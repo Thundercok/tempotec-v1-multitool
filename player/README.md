@@ -64,6 +64,10 @@ sections below are the old ones.
 - Music > Lists has the four that make themselves: New songs, Unplayed, History,
   Most played (`GRP_LISTS`, a page behind a page: Back is Music). Favourites, the
   one made by hand, stays in Music.
+- New songs has the newest 100. Unplayed has every song never played, mixed anew
+  each time it opens; before, both stopped at the same 25 and did not say so.
+- An artist with one album opens on the songs (on the owner's card 886 of 1059).
+- A setting is on flash (`fsync`) before it replaces the old file.
 - The volume keys are the volume on every screen (the Mac's controls are the one
   exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
   never got them; what they did is in the menu of a held Play now.
