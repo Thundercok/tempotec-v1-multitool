@@ -57,6 +57,12 @@ sections below are the old ones.
 - The volume keys are the volume on every screen (the Mac's controls are the one
   exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
   never got them; what they did is in the menu of a held Play now.
+- Own EQ files (AutoEQ / Equalizer APO text in the card's folder `EQ`): Equalizer
+  in Controls goes Off, each file, the presets, the own bands, while the song
+  plays (`sound_step`; up to 8 files, one that cannot be read is passed over). In
+  the AutoEQ list Play uses a file and Play again turns it off; the list stays.
+- A favourite is a heart everywhere; the star is Most played. "If paused" and "If
+  playing" are now Auto off and Auto off, music.
 - Power held for 1 s goes to Home from any screen, sent while it is still held
   (`ACT_HOME`, `go_home`). Each screen ends as Back ends it. One hold is enough
   from everywhere, also from Now Playing and through an open panel, menu or
@@ -89,7 +95,7 @@ sections below are the old ones.
   artist Same folder. Back is the song again.
 - With no artist tag Now Playing takes the artist from the file name, as the
   lists do.
-- "If paused" (auto power off) and "Wi-Fi sleep" moved from the Battery page to
+- "If paused" (auto power off, now Auto off) and "Wi-Fi sleep" moved from the Battery page to
   cards beside it in Settings; the page only shows, with a taller chart. Start
   volume is there too, no longer in Sound.
 - Shorter names, the same on the card and on the screen: New songs (was

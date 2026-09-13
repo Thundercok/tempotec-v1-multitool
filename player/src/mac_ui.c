@@ -600,8 +600,8 @@ static void draw_file(void)
     static const char *const title[PAGES] = { "THE FILE", "WHAT IT DOES", "WAYS IN", "POSTURE" };
     const maclink_t *m = maclink();
     char s[40];
-    draw_header("HOST RECON");
-    snprintf(s, sizeof s, "%d/%d", page + 1, PAGES);
+    draw_header("YOUR MAC");
+    snprintf(s, sizeof s, "%d / %d", page + 1, PAGES);
     draw_info(note ? note : !m->up ? "NO AGENT CONNECTED" : title[page], note || !m->up ? C_GOLD : C_MUTED, s, C_DIM);
     if (page == 0)
         file_facts();
@@ -666,7 +666,7 @@ static void draw_control(void)
     const maclink_t *m = maclink();
     char s[16];
     draw_header("CONTROL");
-    snprintf(s, sizeof s, "%d/%d", row + 1, n_rows());
+    snprintf(s, sizeof s, "%d / %d", row + 1, n_rows());
     draw_info(note ? note : macui_name(), note ? C_GOLD : C_MUTED, s, C_DIM);
     for (int k = 0; k < ROWS && top + k < n_rows(); k++) {
         int i = top + k, y = PART_TOP + k * PART_ROW2, sel = i == row;
@@ -690,8 +690,8 @@ static void draw_control(void)
     }
     draw_scroll(PART_TOP, PART_END - PART_TOP, top, ROWS, n_rows());
     const ml_act_t *a = row ? &m->act[row - 1] : NULL;
-    draw_help(adjusting ? "NEXT, PREV: MORE, LESS" : !a ? "PLAY: SAVE REPORT" : a->kind == ML_LEVEL ? "PLAY: CHANGE IT" :
-              a->kind == ML_PICK ? "PLAY: CHOOSE" : a->kind == ML_FLIP ? "PLAY: ON, OFF" : "PLAY: DO IT");
+    draw_help(adjusting ? "PREV / NEXT: SET · PLAY: KEEP" : !a ? "PLAY: SAVE REPORT" : a->kind == ML_LEVEL ? "PLAY: CHANGE" :
+              a->kind == ML_PICK ? "PLAY: CHOOSE" : a->kind == ML_FLIP ? "PLAY: CHANGE" : "PLAY: DO IT");
 }
 
 static void draw_pick(void)
@@ -699,7 +699,7 @@ static void draw_pick(void)
     const ml_act_t *a = &maclink()->act[row - 1];
     char s[16];
     draw_header("CHOOSE");
-    snprintf(s, sizeof s, "%d/%d", pick + 1, a->nopt);
+    snprintf(s, sizeof s, "%d / %d", pick + 1, a->nopt);
     draw_info(a->title, C_MUTED, s, C_DIM);
     for (int k = 0; k < ROWS && pick_top + k < a->nopt; k++) {
         int i = pick_top + k;

@@ -171,8 +171,8 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {SET(R_ACCENT), "style", "Colours of the screen"},
     {40, "buttons", "What each key does"},
     {39, "battery", "How long it lasts, and why"},
-    {SET(R_AUTOOFF), "pause", "Nothing plays, no key pressed"},
-    {SET(R_PLAYIDLE), "hourglass", "Music plays, no key pressed"},
+    {SET(R_AUTOOFF), "pause", "When nothing plays, no key"},
+    {SET(R_PLAYIDLE), "hourglass", "When you forgot it playing"},
     {SET(R_SLEEPEND), "moon", "When the sleep timer ends"},
     {SET(R_CHAIN), "next", "Then plays the next folder"},
     {SET(R_RESUME), "resume", "Goes on where you stopped"},
@@ -428,6 +428,7 @@ static int aeq_n;
 static char aeq_cur_name[LIB_NAME];
 static eq_params_t aeq_cur;
 static int aeq_has_cur;
+static int aeq_looked;              /* aeq_files is what is on the card */
 
 /* Crossfeed level (Sound > Crossfeed), XF_LEVELS values, Off by default. */
 static int opt_xfeed;
@@ -471,7 +472,7 @@ static int opt_rg = 1;      /* ReplayGain: 0 off, 1 track, 2 album */
 static int opt_lock = 1;    /* with the screen off, only Power acts (wakes it) */
 static const char *const rg_names[] = {"Off", "Track", "Album"};
 static const int autooff_min[] = {0, 10, 20, 30, 60};
-static const char *const autooff_names[] = {"Stay on", "Off in 10 min", "Off in 20 min", "Off in 30 min", "Off in 1 h"};
+static const char *const autooff_names[] = {"Never", "After 10 min", "After 20 min", "After 30 min", "After 1 h"};
 #define N_AUTOOFF 5
 #define AUTOOFF_WARN_MS 30000
 static long active_ms;              /* last time something played */
@@ -483,7 +484,7 @@ static int powering_off;
  * powers off (Home shows RESUME at the next start). Never while charging. */
 static int opt_playidle = 2;
 static const int playidle_min[] = {0, 60, 120, 180, 240};
-static const char *const playidle_names[] = {"Stay on", "Off in 1 h", "Off in 2 h", "Off in 3 h", "Off in 4 h"};
+static const char *const playidle_names[] = {"Never", "After 1 h", "After 2 h", "After 3 h", "After 4 h"};
 #define N_PLAYIDLE 5
 
 /* USB storage: the card goes to the computer over the cable (v1-usbdisk adds
@@ -5681,7 +5682,7 @@ int ui_bookmark_clear(int idx)
 static void eq_changed(int save);
 static const char *sound_name(void);
 static void aeq_open(void);
-static void aeq_pick(int i);
+static int aeq_use(int i, char say[64]);
 
 int ui_autoeq_count(void)
 {
@@ -5713,7 +5714,10 @@ int ui_autoeq_apply(int idx)
         (void)ui_autoeq_count();
     if (idx >= aeq_n)
         return -1;
-    aeq_pick(idx);
+    char say[64];
+    (void)aeq_use(idx, say);
+    if (say[0])
+        show_toast(say);
     dirty = 1;
     return 0;
 }
@@ -7327,6 +7331,15 @@ static int aeq_in_use(void)
     return memcmp(eq_cfg.band, aeq_cur.band, sizeof eq_cfg.band) == 0;
 }
 
+static int aeq_on_cursor(void)
+{
+    char nm[LIB_NAME];
+    if (set_cursor >= aeq_n)
+        return 0;
+    aeq_name(aeq_files[set_cursor], nm, sizeof nm);
+    return strcmp(nm, aeq_cur_name) == 0;
+}
+
 static void aeq_save_cur(void)
 {
     char t[256 + LIB_NAME];
@@ -7379,45 +7392,58 @@ static void aeq_open(void)
     }
 }
 
-/* Play on a profile: read, fit onto the bands, play and save them. */
-static void aeq_pick(int i)
+/* A profile: read, fitted onto the bands, played and saved. 0, or -1 with the
+ * EQ left alone; *say: what is worth telling, "" when there is nothing. */
+static int aeq_use(int i, char say[64])
 {
     static aeq_profile_t prof;   /* 1.5 KB; static, not on the stack */
     eq_params_t p;
     aeq_report_t r;
+    char none[64];
+    if (!say)
+        say = none;
+    say[0] = '\0';
     if (i < 0 || i >= aeq_n)
-        return;
+        return -1;
     int rc = aeq_load(aeq_files[i], &prof);
-    if (rc == -2) {
-        show_toast("Profile too big (16 KB max)");
-        return;
-    }
     if (rc != 0 || aeq_fit(&prof, &p, &r) != 0) {
-        show_toast("No EQ filters in that file");
-        return;
+        snprintf(say, 64, "%s", rc == -2 ? "Profile too big (16 KB max)" : "No EQ filters in that file");
+        return -1;
     }
     eq_cfg = p;
     eq_cfg.on = 1;
-    eq_changed(1);
     aeq_cur = eq_cfg;
+    eq_clamp(&aeq_cur);
     aeq_name(aeq_files[i], aeq_cur_name, sizeof aeq_cur_name);
     aeq_has_cur = 1;
+    eq_changed(1);
     aeq_save_cur();
-    char msg[64];
-    int skipped = prof.unsupported + prof.bad + prof.dropped;
-    int n;
+    int skipped = prof.unsupported + prof.bad + prof.dropped, n = 0;
     if (r.folded)
-        n = snprintf(msg, sizeof msg, "%d filters in 5 bands, %.1f dB rms", prof.n, r.rms_db);
-    else
-        n = snprintf(msg, sizeof msg, "Loaded: %d filter%s", r.used, r.used == 1 ? "" : "s");
-    if (r.clamped && n > 0 && (unsigned)n < sizeof msg)
-        n += snprintf(msg + n, sizeof msg - (unsigned)n, ", clamped");
-    if (skipped && n > 0 && (unsigned)n < sizeof msg)
-        snprintf(msg + n, sizeof msg - (unsigned)n, " (%d skipped)", skipped);
-    show_toast(msg);
-    page = PAGE_EQ;
-    set_cursor = EQ_ROW_AUTOEQ;
-    set_top = 0;
+        n = snprintf(say, 64, "%d filters in 5 bands, %.1f dB off", prof.n, r.rms_db);
+    else if (r.clamped)
+        n = snprintf(say, 64, "Some of it was out of range");
+    if (skipped)
+        snprintf(say + n, 64 - (unsigned)n, "%s%d not understood", n ? ", " : "", skipped);
+    return 0;
+}
+
+/* Play in the list of profiles: use it, and again: off. The list stays, to
+ * compare one with the other. */
+static void aeq_pick(int i)
+{
+    char nm[LIB_NAME], say[64];
+    if (i < 0 || i >= aeq_n)
+        return;
+    aeq_name(aeq_files[i], nm, sizeof nm);
+    if (aeq_in_use() && strcmp(nm, aeq_cur_name) == 0) {
+        eq_cfg.on = 0;
+        eq_changed(1);
+        return;
+    }
+    (void)aeq_use(i, say);
+    if (say[0])
+        show_toast(say);
 }
 
 static void eq_freq_text(char *out, unsigned size, int f)
@@ -7922,6 +7948,7 @@ static void card_reread(void)
     /* The next folder may be another one now. The engine may have been told
      * the old one already, so it is told again. */
     chain_from[0] = '\0';
+    aeq_looked = 0;
     if (cur_path[0] && engine_state() != ENG_STOPPED &&
         (next_kind == NX_FOLDER || next_kind == NX_NONE))
         queue_next();
@@ -8804,15 +8831,42 @@ int ui_plays_of(const char *path)
 
 /* What the Equalizer row steps through: Off, the EQ presets (Flat is Off), then
  * the owner's own bands when there are any. */
+/* The profiles on the card, looked for once and again when the card is read. */
+#define SOUND_FILES 8                 /* more than these are only in the list */
+static int sound_files(void)
+{
+    if (!aeq_looked) {
+        (void)ui_autoeq_count();
+        aeq_looked = 1;
+    }
+    return aeq_n < SOUND_FILES ? aeq_n : SOUND_FILES;
+}
+
+/* The next sound: off, the profiles on the card, the presets, the own bands. */
 static void sound_step(int d)
 {
-    int p = eq_preset_of(&eq_cfg);
-    int n = EQ_N_PRESETS + (eq_has_custom || p < 0);
-    int i = !eq_cfg.on ? 0 : p < 0 ? EQ_N_PRESETS : p;
-    i = (i + d + n) % n;
-    if (i > 0 && i < EQ_N_PRESETS)
-        eq_apply_preset(&eq_cfg, i);
-    else if (i == EQ_N_PRESETS && eq_has_custom)
+    char nm[LIB_NAME];
+    int files = sound_files(), p = eq_preset_of(&eq_cfg), at = -1, own = eq_has_custom;
+    for (int i = 0; i < files && aeq_has_cur; i++) {
+        aeq_name(aeq_files[i], nm, sizeof nm);
+        if (strcmp(nm, aeq_cur_name) == 0)
+            at = i;
+    }
+    if (own && at >= 0 && eq_custom.preamp_hd == aeq_cur.preamp_hd &&
+        memcmp(eq_custom.band, aeq_cur.band, sizeof eq_custom.band) == 0)
+        own = 0;                      /* the own bands are that profile */
+    int presets = EQ_N_PRESETS - 1, n = 1 + files + presets + own;
+    int i = !eq_cfg.on || p == 0 ? 0 : aeq_in_use() && at >= 0 ? 1 + at : p > 0 ? files + p : n - 1;
+    for (int k = 0; k < n; k++) {     /* a file that cannot be read is passed over */
+        i = (i + d + n) % n;
+        if (i < 1 || i > files || aeq_use(i - 1, NULL) == 0)
+            break;
+    }
+    if (i >= 1 && i <= files)
+        return;
+    if (i > files && i <= files + presets)
+        eq_apply_preset(&eq_cfg, i - files);
+    else if (i > files + presets)
         eq_cfg = eq_custom;
     eq_cfg.on = i > 0;
     eq_changed(1);
@@ -9982,35 +10036,6 @@ static void icon_folder(int x, int y, uint32_t c)
     gfx_rect(x, y + 2, 12, 8, c);
 }
 
-/* Crisp 9x9 pixel 5-point star (surgical P4 gold when track is favourited). */
-static void icon_star(int cx, int cy, int filled, uint32_t c)
-{
-    if (filled) {
-        gfx_rect(cx+0, cy-4, 1, 1, c);
-        gfx_rect(cx+0, cy-3, 1, 1, c);
-        gfx_rect(cx-1, cy-2, 3, 1, c);
-        gfx_rect(cx-4, cy-1, 9, 1, c);
-        gfx_rect(cx-3, cy+0, 7, 1, c);
-        gfx_rect(cx-2, cy+1, 5, 1, c);
-        gfx_rect(cx-2, cy+2, 5, 1, c);
-        gfx_rect(cx-3, cy+3, 3, 1, c);
-        gfx_rect(cx+1, cy+3, 3, 1, c);
-        gfx_rect(cx-3, cy+4, 1, 1, c);
-        gfx_rect(cx+3, cy+4, 1, 1, c);
-    } else {
-        gfx_rect(cx,     cy - 4, 1, 2, c);
-        gfx_rect(cx - 4, cy - 1, 3, 1, c);
-        gfx_rect(cx + 2, cy - 1, 3, 1, c);
-        gfx_rect(cx - 3, cy,     1, 1, c);
-        gfx_rect(cx + 3, cy,     1, 1, c);
-        gfx_rect(cx - 2, cy + 1, 1, 2, c);
-        gfx_rect(cx + 2, cy + 1, 1, 2, c);
-        gfx_rect(cx - 3, cy + 3, 2, 1, c);
-        gfx_rect(cx + 2, cy + 3, 2, 1, c);
-        gfx_rect(cx - 1, cy + 2, 3, 1, c);
-    }
-}
-
 /* The spectrum and the meters from what the engine wrote (vis.c): read at
  * most every 60 ms. Bars rise at once and fall SPEC_FALL_DB_S; caps hold
  * SPEC_HOLD_MS. Not playing: bars and meters go to the floor. */
@@ -11108,13 +11133,13 @@ static void setting_text(int r, const char **label, char *val, unsigned size)
 {
     static const char *const l[] = {
         [R_CHAIN] = "Next folder", [R_RESUME] = "Resume", [R_FADE] = "Fade",
-        [R_SLEEPEND] = "After sleep", [R_PLAYIDLE] = "If playing",
+        [R_SLEEPEND] = "After sleep", [R_PLAYIDLE] = "Auto off, music",
         [R_MAXVOL] = "Max volume", [R_BOOTVOL] = "Start volume", [R_BALANCE] = "Balance",
         [R_RG] = "ReplayGain", [R_XFEED] = "Crossfeed",
         [R_TIMEOUT] = "Screen off", [R_BRIGHT] = "Brightness", [R_LOCK] = "Key lock",
         [R_KEYRESET] = "Reset keys", [R_DEVNAME] = "Device name", [R_ACCENT] = "Style",
         [R_AALIST] = "Artists list", [R_USBRO] = "Card access",
-        [R_AUTOOFF] = "If paused", [R_WIFISAVE] = "Wi-Fi sleep",
+        [R_AUTOOFF] = "Auto off", [R_WIFISAVE] = "Wi-Fi sleep",
     };
     const char *v = "";
     char b[24];
@@ -11272,7 +11297,6 @@ static void draw_group(void)
     draw_help(row_edit                         ? "PREV / NEXT: SET · PLAY: KEEP"
               : cur == 28                      ? "PLAY: START"
               : cur < SET_BASE                 ? "PLAY: OPEN"
-              : row_values(cur - SET_BASE) > 2 ? "PLAY: EDIT"
                                                : "PLAY: CHANGE");
 }
 
@@ -11349,7 +11373,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         } else {
             aeq_name(aeq_files[i], name, sizeof name);
             *label = name;
-            snprintf(val, size, "%s", aeq_in_use() && strcmp(name, aeq_cur_name) == 0 ? "In use" : "Load");
+            snprintf(val, size, "%s", aeq_in_use() && strcmp(name, aeq_cur_name) == 0 ? "In use" : "");
         }
     } else {
         setting_text(button_rows[i], label, val, size);
@@ -11473,10 +11497,8 @@ static void draw_settings(void)
     draw_help(row_edit ? "PREV / NEXT: SET · PLAY: KEEP"
               : eq_edit ? (eq_edit >= EQ_ROW_BAND ? "PREV / NEXT: SET · PLAY: NEXT FIELD"
                                                             : "PREV / NEXT: SET · PLAY: KEEP")
-              : page == PAGE_AUTOEQ                             ? (aeq_n ? "PLAY: LOAD" : "")
+              : page == PAGE_AUTOEQ                             ? (!aeq_n ? "" : aeq_in_use() && aeq_on_cursor() ? "PLAY: OFF" : "PLAY: USE IT")
               : page == PAGE_EQ && set_cursor == EQ_ROW_AUTOEQ  ? "PLAY: OPEN"
-              : page == PAGE_EQ && set_cursor > EQ_ROW_ON       ? "PLAY: EDIT"
-              : page == PAGE_BUTTONS && row_values(button_rows[set_cursor]) > 2 ? "PLAY: EDIT"
               : page == PAGE_BUTTONS && button_rows[set_cursor] == R_KEYRESET   ? "PLAY: RESET"
                                                                 : "PLAY: CHANGE");
 }
@@ -11887,7 +11909,7 @@ static void draw_now(void)
     snprintf(line, sizeof line, art_s[0] && now_note[0] ? "%s · %s" : "%s%s", art_s, now_note);
     text_mid(&font_g9, 12 + dx, y, 16, line, C_MUTED, fav ? 196 : 216);
     if (fav && !dx)
-        icon_star(223, y + 8, 1, C_GOLD);
+        icon_draw("heart", 217, y + 3, 1, C_GOLD);      /* as on Favourites */
     if (album)
         text_mid(&font_g7, 12 + dx, y + 16, 13, cur_tags.album, C_DIM, 216);
 

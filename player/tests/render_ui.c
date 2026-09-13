@@ -978,6 +978,58 @@ static void test_hold_tools(const char *out, long *clock)
     *clock = t;
 }
 
+/* EQ files on the card: from one to the next while a song plays. */
+static void test_own_eqs(const char *card, const char *out, long *clock)
+{
+    static const char *const file[] = {"Zen 3 Balanced", "Zen 3 Broken", "Zen 3 Clear", "Zen 3 Deep"};
+    char dirp[900], p[4][1100], got[400] = "";
+    snprintf(dirp, sizeof dirp, "%s/EQ", card);
+    int made = mkdir(dirp, 0755) == 0;
+    for (int i = 0; i < 4; i++) {
+        snprintf(p[i], sizeof p[i], "%s/%s ParametricEQ.txt", dirp, file[i]);
+        FILE *f = fopen(p[i], "w");
+        if (i == 1)
+            fputs("nothing\n", f);
+        else
+            fprintf(f, "Preamp: -4.0 dB\nFilter 1: ON PK Fc 250 Hz Gain -%d.0 dB Q 0.70\n", i + 1);
+        fclose(f);
+    }
+    ui_autoeq_apply(-1);
+    check(ui_autoeq_count() == 4, "own EQs: four files on the card");
+    char song[900];
+    snprintf(song, sizeof song, "%s/Album One", card);
+    ui_browse(song);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    quick_row_to("Equalizer: Off");
+    for (int i = 0; i < 4; i++) {
+        ui_action(ACT_PLAYPAUSE);
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s|", ui_quick_row() + strlen("Equalizer: "));
+        if (i == 1) {
+            step(clock, 3000);
+            ui_draw();
+            shot(out, "71-quick-own-eq");
+        }
+    }
+    check(strcmp(got, "Zen 3 Balanced|Zen 3 Clear|Zen 3 Deep|Bass|") == 0,
+          "own EQs: each Play is the next file, a broken one is passed over, then the presets");
+    int turns = 0, twice = 0;
+    while (turns < 20 && strcmp(ui_quick_row(), "Equalizer: Off") != 0) {
+        ui_action(ACT_PLAYPAUSE);
+        twice += strstr(ui_quick_row(), "Zen") != NULL;
+        turns++;
+    }
+    check(turns < 20 && twice <= 1, "own EQs: and round to Off");
+    ui_action(ACT_BACK);
+    for (int i = 0; i < 4; i++)
+        unlink(p[i]);
+    if (made)
+        rmdir(dirp);
+    (void)ui_autoeq_count();
+    ui_autoeq_apply(-1);
+    ui_home(0);
+}
+
 static void test_radar(const char *out, long *clock)
 {
     static const char tag[] = "\x1e\xff\x4c\x00\x12\x19\x10" "aaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1889,7 +1941,7 @@ static void test_map(const char *out)
                   "New songs,History,Most played,Unplayed"},
         {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Fade"},
         {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
-        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,If paused,If playing,"
+        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
         {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
                   "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault,Hex / SHA"},
@@ -2002,7 +2054,7 @@ static int is_setting(const char *name)
 {
     static const char *const l[] = {
         "Crossfeed", "Balance", "ReplayGain", "Max volume", "Start volume", "Fade", "Card access",
-        "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "If playing", "If paused",
+        "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "Auto off, music", "Auto off",
         "Wi-Fi sleep",
         "Device name", "Style", "Artists list"};
     for (unsigned i = 0; i < sizeof l / sizeof l[0]; i++)
@@ -4019,17 +4071,24 @@ int main(int argc, char **argv)
         fclose(pf);
 
         ui_action(ACT_PLAYPAUSE);
-        check(strcmp(ui_setting_row(), "Bad: Load") == 0, "profiles sorted by name: Bad first");
+        check(strcmp(ui_setting_row(), "Bad: ") == 0, "profiles sorted by name: Bad first");
         ui_action(ACT_PLAYPAUSE);
-        check(strcmp(ui_screen(), "settings") == 0 && strcmp(ui_setting_row(), "Bad: Load") == 0 &&
+        check(strcmp(ui_screen(), "settings") == 0 && strcmp(ui_setting_row(), "Bad: ") == 0 &&
                   eq_saved(&ep) == 0 && !ep.on,
               "a file with no filters: refused, EQ left alone");
         ui_action(ACT_NEXT);
-        check(strcmp(ui_setting_row(), "Test Phones: Load") == 0, "Test Phones (name without ParametricEQ)");
+        check(strcmp(ui_setting_row(), "Test Phones: ") == 0, "Test Phones (name without ParametricEQ)");
         ui_draw();
         shot(out, "59-autoeq-list");
         ui_action(ACT_PLAYPAUSE);
-        check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "loaded: back on the AutoEQ row, its name shown");
+        check(strcmp(ui_setting_row(), "Test Phones: In use") == 0, "in use, and the list stays, to compare");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Test Phones: ") == 0 && !ui_autoeq_eq_on(), "Play again: off");
+        ui_action(ACT_PLAYPAUSE);
+        ui_draw();
+        shot(out, "59-autoeq-in-use");
+        ui_action(ACT_BACK);
+        check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "Back: the AutoEQ row has its name");
         check(eq_saved(&ep) == 0 && ep.on && ep.preamp_hd <= -13 && ep.band[0].type == EQ_LOW_SHELF &&
                   ep.band[0].freq == 105 && ep.band[4].type == EQ_HIGH_SHELF && !eq_boosts(&ep, 44100) &&
                   !eq_boosts(&ep, 96000),
@@ -4047,8 +4106,9 @@ int main(int argc, char **argv)
         ui_action(ACT_PREV);
         check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0, "an edit after loading: no longer the profile");
         ui_action(ACT_PLAYPAUSE);
-        check(strcmp(ui_setting_row(), "Test Phones: Load") == 0, "the list opens on the last profile");
+        check(strcmp(ui_setting_row(), "Test Phones: ") == 0, "the list opens on the last profile");
         ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_BACK);
         check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "loading it again brings its bands back");
         {   /* a name over 63 bytes: --ctl status names it as the profile list does, whole UTF-8 */
             char f3[1100], stem[80];
@@ -4696,7 +4756,7 @@ int main(int argc, char **argv)
     fprintf(tf, "#!/bin/sh\ntouch '%s'\nexit 1\n", marker);
     fclose(tf);
     ui_set_battery(60, 0);
-    set_open("Settings", "If playing");
+    set_open("Settings", "Auto off, music");
     ui_draw();
     shot(out, "33b-playidle");
     turn(1);                                  /* 2 h -> 3 h */
@@ -4774,6 +4834,7 @@ int main(int argc, char **argv)
 
     test_this_v1(out, &t);
     test_hold_tools(out, &t);
+    test_own_eqs(root, out, &t);
 
     test_headphones(out, &t);
     test_battery(out, &t);
@@ -4785,7 +4846,7 @@ int main(int argc, char **argv)
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");
 
     /* Auto power off: 10 min after the last key with nothing playing. */
-    set_open("Settings", "If paused");
+    set_open("Settings", "Auto off");
     turn(1);
     check(settings_load_int("autooff", 0) == 1, "auto power off 10 min saved");
     ui_draw();

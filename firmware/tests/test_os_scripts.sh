@@ -255,7 +255,8 @@ if command -v cc > /dev/null 2>&1; then
   check boot_slow_userdata_is_not_waited_for '[ "$(px 10 10)" != 5555 ] && [ $((e - s)) -le 6 ]'
 
   setup; boot; saved; mkdir -p "$T/half"; echo "3 10" > "$T/run/v1-step"; touch "$T/run/v1-data-done"
-  V1_ROOT=$T "$F/v1-boot" /usr/data/player/boot.raw /etc/v1-boot.raw & w=$!; sleep 0.5
+  V1_ROOT=$T "$F/v1-boot" /usr/data/player/boot.raw /etc/v1-boot.raw & w=$!
+  k=0; while [ "$(px 0 294)" != aabb ] && [ $k -lt 100 ]; do sleep 0.05; k=$((k + 1)); done; sleep 0.1
   check boot_line_grows '[ "$(px 71 294)" = aabb ] && [ "$(px 72 294)" = 5555 ]'
   echo "10 10" > "$T/run/v1-step"; wait $w
   check boot_ends_with_the_last_step '[ $? = 0 ] && [ "$(px 239 294)" = aabb ]'
