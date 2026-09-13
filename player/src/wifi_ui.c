@@ -1189,11 +1189,6 @@ int wifi_action(action_t a)
             } else {
                 join_begin();
             }
-        } else if (a == ACT_VOL_UP) {
-            s_radar_standalone = 0;
-            s_radar_ch = 0;
-            s_scr = WS_RADAR;
-            set_msg("");
         } else if (a == ACT_BACK) {
             return 1;
         }
@@ -1216,8 +1211,6 @@ int wifi_action(action_t a)
             } else {
                 set_msg("Could not save the list");
             }
-        } else if (a == ACT_VOL_UP) {
-            wifi_trigger_scan();
         } else if (a == ACT_BACK) {
             set_msg("");
             if (s_radar_standalone)

@@ -47,6 +47,7 @@
 #include "modem.h"
 #include "netdiag.h"
 #include "sysinfo.h"
+#include "diag.h"
 #include "serial_ui.h"
 #include "btdac.h"
 #include "battlog.h"
@@ -131,10 +132,10 @@ static const hgroup_t hgroups[N_GRP] = {
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
       39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), SET(R_BOOTVOL), GRP_LINE,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"TOOLS", 15,
+    {"TOOLS", 14,
      {41, 37, 21, GRP_LINE,                               /* Profiler, Tag Watch, Net Diag */
       17, 18, 16, 24, 31, 22, GRP_LINE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
-      19, 20, 33, 32}},                                    /* 2FA Vault, Hex / SHA, Storage, System Info */
+      32, 19, 20}},                                        /* This V1, 2FA Vault, Hex / SHA */
 };
 /* Each item's picture (icons.c); what it is or does, under its name when it is
  * marked. */
@@ -188,8 +189,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {22, "cdrom", "Starts a computer from an ISO"},
     {19, "key", "Login codes"},
     {20, "hash", "Bytes and checksum of a file"},
-    {32, "info", "Chip, memory, version"},
-    {33, "card", "What fills the card"},
+    {32, "info", "Battery, card, programs, past"},
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
@@ -199,7 +199,7 @@ static const char *const tile_names[N_TILES + 1] = {
     [19] = "2FA Vault", [20] = "Hex / SHA", [21] = "Net Diag", [22] = "Rescue ISO",
     [24] = "USB Serial", [25] = "New songs", [26] = "Unplayed",
     [28] = "Shuffle all", [30] = "BT DAC",
-    [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "Headphones",
+    [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
@@ -249,7 +249,8 @@ static char next_ui_path[LIB_PATH];
 /* Play hold opens a small menu of what can be done with the entry. */
 typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
                M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
-               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO } mitem_t;
+               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO,
+               M_NET_WHERE, M_NET_PORT, M_NET_SAVE, M_ISO_LOOK, M_SER_SPEED, M_SER_HOLD } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static int menu_confirm;             /* the menu asks "delete?" */
 static mode_t_ menu_mode;            /* the screen the menu opened on */
@@ -4451,22 +4452,6 @@ static void netdiag_action(action_t a)
             show_toast("Looked again");
         }
         break;
-    case ACT_VOL_UP:
-        if (net_view == 2) {
-            net_target_idx = (net_target_idx + 1) % 4;
-            dirty = 1;
-        } else {
-            (void)ui_netdiag_export();
-        }
-        break;
-    case ACT_VOL_DOWN:
-        if (net_view == 2) {
-            net_port_idx = (net_port_idx + 1) % 6;
-            dirty = 1;
-        } else {
-            (void)ui_netdiag_export();
-        }
-        break;
     case ACT_BACK:
         mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
@@ -4476,24 +4461,71 @@ static void netdiag_action(action_t a)
     }
 }
 
-/* ---- System Inspector (Tools > System Info): kernel, memory, mounts, processes ---- */
+/* ---- This V1 (Tools): how it is now, and behind the rows its battery, card,
+ * programs, disks, power and what happened to it (the black box, diag.h) ---- */
 #define SYS_LIST_ROWS 7
 #define SYS_ROW_H 32
-static v1_sysinfo_t sys_info;
-static int sys_view;   /* 0 summary, 1 mounts, 2 processes, 3 power */
-static int sys_top;    /* first visible row of the mounts, processes or power list */
-#define SYS_VIEWS 4
 #define SYS_POWER_ROWS 3
+#define SYS_LIVE_MS 2000
+enum { SYS_NOW, SYS_PAST, SYS_BATTERY, SYS_CARD, SYS_PROGRAMS, SYS_DISKS, SYS_POWER, SYS_MACHINE, N_SYS };
+static const char *const sys_names[N_SYS] = {"This V1", "What happened", "Battery", "Card", "Programs", "Disks", "Power",
+                                             "Machine"};
+static v1_sysinfo_t sys_info;
+static int sys_view;               /* the open page; SYS_NOW: the rows */
+static int sys_row = SYS_PAST;     /* the marked row, by its page */
+static int sys_top;                /* first visible row of a page */
+static int sys_cpu = -1;           /* percent, since the last look */
+static unsigned long long sys_busy, sys_all;
+static long sys_live_ms;
+static unsigned long long stor_total_kb, stor_free_kb;   /* the card */
+static bb_event_t sys_ev[BB_MAX_EVENTS];
+static int sys_nev;
+static int battery_from_v1;        /* Back from Battery leads here */
+
+/* How busy the processor was since the last call. */
+static void sysinfo_cpu(void)
+{
+    char line[160] = "";
+    unsigned long long busy, all;
+    FILE *f = fopen("/proc/stat", "r");
+    if (!f)
+        return;
+    if (fgets(line, sizeof line, f) && v1_sys_parse_cpu(line, &busy, &all) == 0) {
+        if (sys_all && all > sys_all && busy >= sys_busy)
+            sys_cpu = (int)((busy - sys_busy) * 100 / (all - sys_all));
+        sys_busy = busy;
+        sys_all = all;
+    }
+    fclose(f);
+}
 
 static void sysinfo_refresh(void)
 {
     v1_sysinfo_refresh(&sys_info);
-    sys_top = 0;
+    sysinfo_cpu();
+    sys_nev = bb_get_events(diag_blackbox(), sys_ev, BB_MAX_EVENTS);
+    if (v1_sys_space(root, &stor_total_kb, &stor_free_kb) != 0)
+        stor_total_kb = stor_free_kb = 0;
+    sys_live_ms = now_cache;
+}
+
+static void sysinfo_tick(long now_ms)
+{
+    if (sys_view != SYS_NOW || now_ms - sys_live_ms < SYS_LIVE_MS)
+        return;
+    sys_live_ms = now_ms;
+    v1_sysinfo_quick(&sys_info);
+    sysinfo_cpu();
+    dirty = 1;
 }
 
 static void open_sysinfo(void)
 {
-    sys_view = 0;
+    sys_view = SYS_NOW;
+    sys_row = SYS_PAST;
+    sys_top = 0;
+    sys_all = 0;
+    sys_cpu = -1;
     sysinfo_refresh();
     mode = MODE_SYSINFO;
     dirty = 1;
@@ -4501,54 +4533,55 @@ static void open_sysinfo(void)
 
 static int sysinfo_rows(void)
 {
-    return sys_view == 1 ? sys_info.n_mounts : sys_view == 3 ? sys_info.n_supplies : sys_info.n_procs;
+    switch (sys_view) {
+    case SYS_PAST: return sys_nev;
+    case SYS_PROGRAMS: return sys_info.n_procs;
+    case SYS_DISKS: return sys_info.n_mounts;
+    case SYS_POWER: return sys_info.n_supplies;
+    default: return 0;
+    }
 }
 
 static int sysinfo_page(void)
 {
-    return sys_view == 3 ? SYS_POWER_ROWS : SYS_LIST_ROWS;
+    return sys_view == SYS_POWER ? SYS_POWER_ROWS : SYS_LIST_ROWS;
 }
+
+static void open_storage(void);
 
 static void sysinfo_action(action_t a)
 {
-    switch (a) {
-    case ACT_NEXT:
-        sys_view = (sys_view + 1) % SYS_VIEWS;
-        sys_top = 0;
-        dirty = 1;
-        break;
-    case ACT_PREV:
-        sys_view = (sys_view + SYS_VIEWS - 1) % SYS_VIEWS;
-        sys_top = 0;
-        dirty = 1;
-        break;
-    case ACT_PLAYPAUSE:
+    int d = a == ACT_NEXT ? 1 : a == ACT_PREV ? -1 : 0;
+    dirty = 1;
+    if (sys_view == SYS_NOW) {
+        if (d) {
+            sys_row = 1 + (sys_row - 1 + d + N_SYS - 1) % (N_SYS - 1);
+        } else if (a == ACT_BACK) {
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        } else if (a == ACT_PLAYPAUSE && sys_row == SYS_BATTERY) {
+            battery_from_v1 = 1;
+            mode = MODE_BATTERY;
+        } else if (a == ACT_PLAYPAUSE && sys_row == SYS_CARD) {
+            open_storage();
+        } else if (a == ACT_PLAYPAUSE) {
+            sysinfo_refresh();
+            sys_view = sys_row;
+            sys_top = 0;
+        }
+        return;
+    }
+    if (d) {
+        if (sys_top + d >= 0 && sys_top + d + sysinfo_page() <= sysinfo_rows())
+            sys_top += d;
+    } else if (a == ACT_PLAYPAUSE) {
         sysinfo_refresh();
+        sys_top = 0;
         show_toast("Looked again");
-        dirty = 1;
-        break;
-    case ACT_VOL_UP:
-        if (sys_top > 0) {
-            sys_top--;
-            dirty = 1;
-        }
-        break;
-    case ACT_VOL_DOWN:
-        if (sys_top + sysinfo_page() < sysinfo_rows()) {
-            sys_top++;
-            dirty = 1;
-        }
-        break;
-    case ACT_BACK:
-        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
-        dirty = 1;
-        break;
-    default:
-        break;
+    } else if (a == ACT_BACK) {
+        sys_view = SYS_NOW;
     }
 }
 
-/* ---- Storage explorer (Tools > Storage): read-only folder browse ---- */
 #define STOR_ROWS 7
 static char stor_root[LIB_PATH];   /* where the explorer opened; BACK stops here */
 static char stor_path[LIB_PATH];   /* folder being listed */
@@ -4557,7 +4590,6 @@ static int stor_n;
 static int stor_sel;
 static int stor_top;
 static int stor_err;               /* folder could not be read */
-static unsigned long long stor_total_kb, stor_free_kb;
 
 static void stor_fix_top(void)
 {
@@ -4631,7 +4663,6 @@ static void storage_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
-    case ACT_VOL_DOWN:
         if (stor_sel + 1 < stor_n) {
             stor_sel++;
             stor_fix_top();
@@ -4639,7 +4670,6 @@ static void storage_action(action_t a)
         }
         break;
     case ACT_PREV:
-    case ACT_VOL_UP:
         if (stor_sel > 0) {
             stor_sel--;
             stor_fix_top();
@@ -4662,7 +4692,7 @@ static void storage_action(action_t a)
         break;
     case ACT_BACK:
         if (!stor_up())
-            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+            mode = MODE_SYSINFO;               /* This V1, on Card */
         dirty = 1;
         break;
     default:
@@ -4811,11 +4841,6 @@ static void iso_action(action_t a)
             show_toast("Put .iso files in /iso");
         }
         break;
-    case ACT_VOL_UP:
-        iso_scan();
-        show_toast("Looked again");
-        dirty = 1;
-        break;
     case ACT_BACK:
         if (usb_iso_active && usb_state == USB_ON) {
             usb_end();
@@ -4921,20 +4946,6 @@ static void serial_action(action_t a)
         break;
     case ACT_PLAYPAUSE:
         (void)ui_serial_send_beacon();
-        break;
-    case ACT_VOL_UP:
-        (void)v1_serial_cycle_baud(&ser_con);
-        {
-            char msg[32];
-            snprintf(msg, sizeof msg, "%d baud", ser_con.baud);
-            show_toast(msg);
-        }
-        dirty = 1;
-        break;
-    case ACT_VOL_DOWN:
-        v1_serial_toggle_freeze(&ser_con);
-        show_toast(ser_con.frozen ? "Console frozen" : "Console live");
-        dirty = 1;
         break;
     case ACT_BACK:
         mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
@@ -5080,11 +5091,6 @@ static void smart_action(action_t a)
             play_paths(smart_get_path, smart_n, smart_cursor);
             dirty = 1;
         }
-        break;
-    case ACT_VOL_UP:
-        smart_cursor = smart_top = 0;
-        smart_rebuild((smart_pl_kind_t)((smart_kind + 1) % SMART_KIND_COUNT));
-        dirty = 1;
         break;
     case ACT_BACK:
         mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
@@ -5898,7 +5904,7 @@ static void battery_text(char *out, unsigned size)
 static void battery_action(action_t a)
 {
     if (a == ACT_BACK) {
-        mode = MODE_HOME;       /* ui_action: Settings, on Battery */
+        mode = battery_from_v1 ? MODE_SYSINFO : MODE_HOME;   /* HOME, ui_action: Settings, on Battery */
         dirty = 1;
     }
 }
@@ -6420,7 +6426,6 @@ static void open_tile(int t)
     case 30: open_btdac(); return;
     case 31: open_ducky(); return;
     case 32: open_sysinfo(); return;
-    case 33: open_storage(); return;
     case 34: open_bthp(); return;
     case 41: open_profiler(); return;
     case 36:
@@ -6438,7 +6443,10 @@ static void open_tile(int t)
         wifi_open();
         mode = MODE_WIFI;
         break;
-    case 39: mode = MODE_BATTERY; break;
+    case 39:
+        battery_from_v1 = 0;
+        mode = MODE_BATTERY;
+        break;
     case 40:
         mode = MODE_SETTINGS;
         set_goto(PAGE_BUTTONS, 0);
@@ -6767,6 +6775,35 @@ static int menu_open(void)
         if (nq)
             menu_add(M_CLEAR);
         break;
+    case MODE_SMART:
+        if (!smart_n)
+            return 0;
+        snprintf(menu_path, sizeof menu_path, "%s", smart_get_path(smart_cursor));
+        menu_add(M_PLAY_NEXT);
+        menu_add(M_ADD_QUEUE);
+        menu_add(M_FAV);
+        menu_add(M_SHOW_QUEUE);
+        break;
+    case MODE_NETDIAG:                    /* the tools: what does not fit on Play */
+        menu_group = 1;
+        snprintf(menu_path, sizeof menu_path, "Net Diag");
+        if (net_view == 2) {
+            menu_add(M_NET_WHERE);
+            menu_add(M_NET_PORT);
+        }
+        menu_add(M_NET_SAVE);
+        break;
+    case MODE_ISO:
+        menu_group = 1;
+        snprintf(menu_path, sizeof menu_path, "Rescue ISO");
+        menu_add(M_ISO_LOOK);
+        break;
+    case MODE_SERIAL:
+        menu_group = 1;
+        snprintf(menu_path, sizeof menu_path, "USB Serial");
+        menu_add(M_SER_SPEED);
+        menu_add(M_SER_HOLD);
+        break;
     default:
         return 0;
     }
@@ -6777,7 +6814,14 @@ static int menu_open(void)
 
 static const char *menu_label(mitem_t m)
 {
+    static char v[80];
     switch (m) {
+    case M_NET_WHERE: snprintf(v, sizeof v, "Where: %s", net_active_target()); return v;
+    case M_NET_PORT: snprintf(v, sizeof v, "Port: %u", (unsigned)net_preset_ports[net_port_idx]); return v;
+    case M_NET_SAVE: return "Save to netdiag.txt";
+    case M_ISO_LOOK: return "Look for images again";
+    case M_SER_SPEED: snprintf(v, sizeof v, "Speed: %d baud", ser_con.baud); return v;
+    case M_SER_HOLD: return ser_con.frozen ? "Go on" : "Hold the text";
     case M_PLAY_NEXT: return "Play next";
     case M_ADD_QUEUE: return "Add to queue";
     case M_FAV: return fav_index(menu_path) >= 0 ? "Remove from favourites" : "Add to favourites";
@@ -7064,6 +7108,15 @@ static void menu_run(mitem_t m)
 {
     char msg[64];
     switch (m) {
+    case M_NET_WHERE: net_target_idx = (net_target_idx + 1) % 4; break;
+    case M_NET_PORT: net_port_idx = (net_port_idx + 1) % 6; break;
+    case M_NET_SAVE: (void)ui_netdiag_export(); break;
+    case M_ISO_LOOK:
+        iso_scan();
+        show_toast("Looked again");
+        break;
+    case M_SER_SPEED: (void)v1_serial_cycle_baud(&ser_con); break;
+    case M_SER_HOLD: v1_serial_toggle_freeze(&ser_con); break;
     case M_PLAY_NEXT:
         q_insert(0, menu_path);
         show_toast(nq < Q_MAX ? "Plays next" : "Queue is full");
@@ -7167,10 +7220,12 @@ static void menu_action(action_t a)
     case ACT_PREV:
         menu_cursor = (menu_cursor + menu_n - 1) % menu_n;
         break;
-    case ACT_PLAYPAUSE:
-        menu_on = 0;
-        menu_run(menu_items[menu_cursor]);
+    case ACT_PLAYPAUSE: {
+        mitem_t m = menu_items[menu_cursor];
+        menu_on = m == M_NET_WHERE || m == M_NET_PORT || m == M_SER_SPEED;   /* a value: stays, to go on turning */
+        menu_run(m);
         break;
+    }
     case ACT_BACK:
     case ACT_PLAY_HOLD:
         menu_on = 0;
@@ -8643,6 +8698,8 @@ const char *ui_cursor_name(void)
         return profui_cursor_name();
     case MODE_TAGS:
         return tagui_cursor_name();
+    case MODE_SYSINFO:
+        return sys_names[sys_view == SYS_NOW ? sys_row : sys_view];
     case MODE_SIGGEN: {
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
@@ -9356,6 +9413,8 @@ int ui_wait_ms(long now_ms)
         w = profui_wait_ms();
     if (profui_on() && w > 250)
         w = 250;                             /* the radio, with the screen off */
+    if (screen_on && mode == MODE_SYSINFO && w > 1000)
+        w = 1000;
     if (tagui_on() && w > tagui_wait_ms())
         w = tagui_wait_ms();
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
@@ -9433,6 +9492,8 @@ void ui_tick(long now_ms)
         else if (profui_tick(now_ms) && screen_on)
             dirty = 1;
     }
+    if (screen_on && mode == MODE_SYSINFO)
+        sysinfo_tick(now_ms);
     tags_tick(now_ms);
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_HOME))
@@ -12657,14 +12718,12 @@ static void draw_netdiag(void)
                 snprintf(v, sizeof v, "%s, port %u", pr->host, (unsigned)pr->port);
             text_mid(&font_g7, 22, y + 65, 14, v, C_MUTED, 196);
         }
-        y += 96;
-        draw_head(y, "VOL+: WHERE · VOL-: PORT");
     }
 
     if (net_view == 2)
-        draw_help("PREV / NEXT: TAB · PLAY: TRY");
+        draw_help("PLAY: TRY · HOLD: WHERE, PORT");
     else
-        draw_help2(net_exported ? "SAVED TO NETDIAG.TXT" : "PLAY: REFRESH · VOL: SAVE",
+        draw_help2(net_exported ? "SAVED TO NETDIAG.TXT" : "PLAY: REFRESH · HOLD: SAVE",
                    net_exported ? C_GOLD : C_MUTED, "BACK", C_FG);
 }
 
@@ -12678,98 +12737,236 @@ static void draw_meter(int y, const char *label, const char *value,
         draw_share(12, y + 22, 216, used, total);
 }
 
+/* "3 d 4 h", "5 h", "12 min" */
+static void span_text(long sec, char *out, size_t cap)
+{
+    long m = sec / 60;
+    if (m >= 24 * 60)
+        snprintf(out, cap, "%ld d %ld h", m / 1440, m % 1440 / 60);
+    else
+        battlog_time(m, out, (unsigned)cap);
+}
+
+static int sys_mem_pct(void)
+{
+    unsigned long long avail = sys_info.mem_avail_kb ? sys_info.mem_avail_kb : sys_info.mem_free_kb;
+    return sys_info.mem_total_kb > avail ? (int)((sys_info.mem_total_kb - avail) * 100 / sys_info.mem_total_kb) : -1;
+}
+
+/* The supply that measures something (axp_battery reports 0 V). */
+static const v1_sys_supply_t *sys_cell(void)
+{
+    for (int i = 0; i < sys_info.n_supplies; i++)
+        if (sys_info.supplies[i].voltage_uv > 0)
+            return &sys_info.supplies[i];
+    return NULL;
+}
+
+/* Half the width: a figure in percent and its bar. */
+static void sys_gauge(int x, const char *label, int pct)
+{
+    char v[16];
+    snprintf(v, sizeof v, pct < 0 ? "-" : "%d%%", pct);
+    fact_at(x, x + 102, 60, 20, label, v, pct >= 90 ? C_GOLD : C_FG);
+    draw_share(x, 82, 102, (unsigned long long)(pct > 0 ? pct : 0), 100);
+}
+
+static void draw_sys_now(void)
+{
+    char v[64], t[32];
+    const v1_sys_supply_t *cell = sys_cell();
+    if (sys_info.uptime_s) {
+        span_text((long)sys_info.uptime_s, t, sizeof t);
+        snprintf(v, sizeof v, "RUNNING FOR %s", t);
+    } else {
+        snprintf(v, sizeof v, "HOW IT IS NOW");
+    }
+    t[0] = '\0';
+    if (cell && cell->temp_dc != V1_SYS_NA && cell->temp_dc > 0)
+        snprintf(t, sizeof t, "%d.%d °C", cell->temp_dc / 10, cell->temp_dc % 10);
+    draw_info(caps(v), C_MUTED, t, C_DIM);
+    sys_gauge(12, "CPU", sys_cpu);
+    sys_gauge(126, "Memory", sys_mem_pct());
+
+    for (int i = SYS_PAST; i < N_SYS; i++) {
+        v[0] = '\0';
+        switch (i) {
+        case SYS_PAST:
+            if (sys_nev)
+                snprintf(v, sizeof v, "%.40s", sys_ev[0].text);
+            break;
+        case SYS_BATTERY: battery_text(v, sizeof v); break;
+        case SYS_CARD:
+            if (stor_total_kb) {
+                v1_sys_format_kb(stor_free_kb, t, sizeof t);
+                snprintf(v, sizeof v, "%s free", t);
+            }
+            break;
+        case SYS_PROGRAMS: snprintf(v, sizeof v, "%d", sys_info.n_procs_total); break;
+        case SYS_DISKS: snprintf(v, sizeof v, "%d", sys_info.n_mounts); break;
+        case SYS_POWER:
+            if (cell)
+                snprintf(v, sizeof v, "%d.%02d V", cell->voltage_uv / 1000000, cell->voltage_uv / 10000 % 100);
+            break;
+        default: snprintf(v, sizeof v, "%d core%s", sys_info.ncpus, sys_info.ncpus == 1 ? "" : "s"); break;
+        }
+        snprintf(v + strlen(v), sizeof v - strlen(v), "%s›", v[0] ? " " : "");
+        draw_row1(98 + (i - 1) * ROW1_H, i == sys_row, sys_names[i], v, 1);
+    }
+    draw_help("PLAY: OPEN");
+}
+
+/* The processor and the memory over the last two hours, then the events. */
+static void draw_sys_past(void)
+{
+    static bb_sample_t h[BB_HIST_LEN];
+    int n = bb_get_samples(diag_blackbox(), h, BB_HIST_LEN), gy = 60, gh = 52, y = 134;
+    int vis = SYS_LIST_ROWS;
+    char v[48];
+    snprintf(v, sizeof v, "%d THING%s", sys_nev, sys_nev == 1 ? "" : "S");
+    draw_info("LAST 2 HOURS, NEWEST RIGHT", C_MUTED, v, C_DIM);
+    gfx_rect(12, gy, 216, gh, C_WELL);
+    for (int i = 1; i < 4; i++)
+        gfx_rect(12, gy + gh * i / 4, 216, 1, C_GRID);
+    if (n > 108)
+        memmove(h, h + n - 108, 108 * sizeof h[0]), n = 108;
+    for (int i = 0; i < n; i++) {
+        int x = 228 - (n - i) * 2, c = h[i].cpu_pct * (gh - 2) / 100, m = h[i].mem_pct * (gh - 2) / 100;
+        gfx_rect(x, gy + gh - c, 2, c, C_TRACK);
+        gfx_rect(x, gy + gh - c - 1, 2, 2, C_FG);
+        gfx_rect(x, gy + gh - m - 1, 2, 2, C_GOLD);
+    }
+    if (!n)
+        text_mid_center(&font_g9, 12, 216, gy, gh, "One reading a minute", C_MUTED);
+    text_mid(&font_g7, 12, gy + gh + 4, 14, "CPU", C_FG, 60);
+    text_mid(&font_g7, 40, gy + gh + 4, 14, "MEMORY", C_GOLD, 60);
+    if (!sys_nev)
+        draw_none(y, "Nothing yet", NULL);
+    long t0 = (long)time(NULL);
+    for (int i = sys_top; i < sys_nev && i < sys_top + vis; i++, y += FACT_H) {
+        const bb_event_t *e = &sys_ev[i];
+        long ago = t0 - e->unix_ts;
+        v[0] = '\0';
+        if (e->unix_ts > 0 && ago >= 0)
+            ago < 60 ? (void)snprintf(v, sizeof v, "now") : span_text(ago, v, sizeof v);
+        text_mid_right(&font_g9, 226, y, FACT_H - 1, v, C_MUTED);
+        text_mid(&font_g9, 12, y, FACT_H - 1, e->text, e->kind == BB_EV_CRASH || e->kind == BB_EV_AUDIO ? C_GOLD : C_FG,
+                 206 - gfx_text_width(&font_g9, v));
+        gfx_rect(12, y + FACT_H - 1, 214, 1, C_HAIR);
+    }
+    draw_scroll(134, vis * FACT_H, sys_top, vis, sys_nev);
+}
+
+static void draw_sys_machine(void)
+{
+    const blackbox_t *bb = diag_blackbox();
+    char a[24], b[24], v[64];
+    int y = LIST_Y + 4;
+    draw_info("WHAT IT IS, AND ITS RECORDS", C_MUTED, "", C_DIM);
+    draw_fact(y, "Kernel", sys_info.kernel[0] ? sys_info.kernel : "Unknown", C_FG);
+    snprintf(v, sizeof v, "%d", sys_info.ncpus);
+    draw_fact(y += FACT_H, "Processor cores", sys_info.ncpus > 0 ? v : "Unknown", C_FG);
+    snprintf(v, sizeof v, "%u.%02u, %u.%02u, %u.%02u",
+             sys_info.load_x100[0] / 100, sys_info.load_x100[0] % 100,
+             sys_info.load_x100[1] / 100, sys_info.load_x100[1] % 100,
+             sys_info.load_x100[2] / 100, sys_info.load_x100[2] % 100);
+    draw_fact(y += FACT_H, "Load, 1 5 15 min", v, C_FG);
+    snprintf(v, sizeof v, "%u.%u s", bb->boot_ms / 1000, bb->boot_ms / 100 % 10);
+    draw_fact(y += FACT_H, "Last start took", bb->boot_ms ? v : "Unknown", C_FG);
+    snprintf(v, sizeof v, "%d%%, memory %d%%", bb->peak_cpu, bb->peak_mem);
+    draw_fact(y += FACT_H, "Busiest seen", bb->hist_count ? v : "Unknown", C_FG);
+    snprintf(v, sizeof v, "%u, sound breaks %u", bb->crash_count, bb->audio_count);
+    draw_fact(y += FACT_H, "Crashes", v, bb->crash_count ? C_GOLD : C_FG);
+    y += FACT_H + 10;
+
+    unsigned long long avail = sys_info.mem_avail_kb ? sys_info.mem_avail_kb : sys_info.mem_free_kb;
+    unsigned long long used = sys_info.mem_total_kb > avail ? sys_info.mem_total_kb - avail : 0;
+    v1_sys_format_kb(used, a, sizeof a);
+    v1_sys_format_kb(sys_info.mem_total_kb, b, sizeof b);
+    snprintf(v, sizeof v, "%s of %s", a, b);
+    draw_meter(y, "Memory", sys_info.mem_total_kb ? v : "Unknown", used, sys_info.mem_total_kb);
+    y += METER_H + 4;
+    used = sys_info.swap_total_kb > sys_info.swap_free_kb ? sys_info.swap_total_kb - sys_info.swap_free_kb : 0;
+    v1_sys_format_kb(used, a, sizeof a);
+    v1_sys_format_kb(sys_info.swap_total_kb, b, sizeof b);
+    snprintf(v, sizeof v, "%s of %s", a, b);
+    draw_meter(y, "Swap", sys_info.swap_total_kb ? v : "None", used, sys_info.swap_total_kb);
+}
+
 static void draw_sysinfo(void)
 {
-    static const char *const tabs[SYS_VIEWS] = {"OVERVIEW", "DISKS", "PROGRAMS", "POWER"};
     gfx_clear(C_BG);
-    draw_header("SYSTEM INFO");
-    draw_tabs(tabs, SYS_VIEWS, sys_view);
-
-    int y = LIST_Y + 4, n = sysinfo_rows();
     char a[24], b[24], v[64];
-    if (sys_view == 0) {
-        long up = (long)(sys_info.uptime_s / 60ULL);
-        draw_fact(y, "Kernel", sys_info.kernel[0] ? sys_info.kernel : "Unknown", C_FG);
-        if (up >= 24 * 60)
-            snprintf(v, sizeof v, "%ld d %ld h", up / 1440, up % 1440 / 60);
-        else
-            battlog_time(up, v, sizeof v);
-        draw_fact(y + FACT_H, "Running for", sys_info.uptime_s ? v : "Unknown", C_FG);
-        snprintf(v, sizeof v, "%d", sys_info.ncpus);
-        draw_fact(y + 2 * FACT_H, "Processor cores", sys_info.ncpus > 0 ? v : "Unknown", C_FG);
-        snprintf(v, sizeof v, "%u.%02u, %u.%02u, %u.%02u",
-                 sys_info.load_x100[0] / 100, sys_info.load_x100[0] % 100,
-                 sys_info.load_x100[1] / 100, sys_info.load_x100[1] % 100,
-                 sys_info.load_x100[2] / 100, sys_info.load_x100[2] % 100);
-        draw_fact(y + 3 * FACT_H, "Load, 1 5 15 min", v, C_FG);
-        y += 4 * FACT_H + 14;
-
-        unsigned long long avail = sys_info.mem_avail_kb ? sys_info.mem_avail_kb : sys_info.mem_free_kb;
-        unsigned long long used = sys_info.mem_total_kb > avail ? sys_info.mem_total_kb - avail : 0;
-        v1_sys_format_kb(used, a, sizeof a);
-        v1_sys_format_kb(sys_info.mem_total_kb, b, sizeof b);
-        snprintf(v, sizeof v, "%s of %s", a, b);
-        draw_meter(y, "Memory", sys_info.mem_total_kb ? v : "Unknown", used, sys_info.mem_total_kb);
-        y += METER_H + 6;
-        used = sys_info.swap_total_kb > sys_info.swap_free_kb ? sys_info.swap_total_kb - sys_info.swap_free_kb : 0;
-        v1_sys_format_kb(used, a, sizeof a);
-        v1_sys_format_kb(sys_info.swap_total_kb, b, sizeof b);
-        snprintf(v, sizeof v, "%s of %s", a, b);
-        draw_meter(y, "Swap", sys_info.swap_total_kb ? v : "None", used, sys_info.swap_total_kb);
-    } else if (sys_view == 1) {
+    snprintf(v, sizeof v, "%s", sys_names[sys_view]);
+    draw_header(caps(v));
+    if (sys_view == SYS_NOW) {
+        draw_sys_now();
+        return;
+    }
+    int y = LIST_Y + 4, n = sysinfo_rows(), page_n = sysinfo_page();
+    if (sys_view == SYS_PAST) {
+        draw_sys_past();
+    } else if (sys_view == SYS_MACHINE) {
+        draw_sys_machine();
+    } else if (sys_view == SYS_DISKS) {
+        snprintf(v, sizeof v, "%d MOUNTED", n);
+        draw_info(v, C_MUTED, "", C_DIM);
         if (n == 0)
             draw_none(LIST_Y, "No disks to show", NULL);
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++, y += SYS_ROW_H) {
             const v1_sys_mount_t *m = &sys_info.mounts[i];
-            int rx = text_mid_right(&font_g7, 228, y, 15, m->readonly ? "READ-ONLY" : m->fstype, C_DIM);
+            int rx = text_mid_right(&font_g7, 226, y, 15, m->readonly ? "READ-ONLY" : m->fstype, C_DIM);
             text_mid(&font_g9, 12, y, 15, m->mount, C_FG, rx - 24);
             v1_sys_format_kb(m->free_kb, a, sizeof a);
             v1_sys_format_kb(m->total_kb, b, sizeof b);
             snprintf(v, sizeof v, m->total_kb ? "%s free of %s" : "Takes no room", a, b);
-            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 216);
-            gfx_rect(12, y + SYS_ROW_H - 4, 216, 1, C_HAIR);
+            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 214);
+            gfx_rect(12, y + SYS_ROW_H - 4, 214, 1, C_HAIR);
             if (m->total_kb > 0) {
                 unsigned long long used = m->total_kb > m->free_kb ? m->total_kb - m->free_kb : 0;
-                gfx_rect(12, y + SYS_ROW_H - 5, (int)(used * 216ULL / m->total_kb), 2, C_BLUE);
+                gfx_rect(12, y + SYS_ROW_H - 5, (int)(used * 214ULL / m->total_kb), 2, C_BLUE);
             }
         }
-    } else if (sys_view == 3) {
+    } else if (sys_view == SYS_POWER) {
+        draw_info("AS THE CHIP REPORTS IT", C_MUTED, "", C_DIM);
         if (n == 0)
             draw_none(LIST_Y, "No power figures", "This machine does not report them");
         for (int i = sys_top; i < n && i < sys_top + SYS_POWER_ROWS; i++, y += 70) {
             const v1_sys_supply_t *sp = &sys_info.supplies[i];
             char st[48], ms[64];
             v1_sys_supply_lines(sp, st, sizeof st, ms, sizeof ms);
-            int rx = text_mid_right(&font_g7, 228, y + 4, 16, sp->type, C_DIM);
+            int rx = text_mid_right(&font_g7, 226, y + 4, 16, sp->type, C_DIM);
             text_mid(&font_g11b, 12, y + 4, 16, sp->name, C_FG, rx - 24);
-            text_mid(&font_g9, 12, y + 24, 14, st, C_FG, 216);
-            text_mid(&font_g9, 12, y + 42, 14, ms, C_MUTED, 216);
-            gfx_rect(12, y + 64, 216, 1, C_HAIR);
+            text_mid(&font_g9, 12, y + 24, 14, st, C_FG, 214);
+            text_mid(&font_g9, 12, y + 42, 14, ms, C_MUTED, 214);
+            gfx_rect(12, y + 64, 214, 1, C_HAIR);
         }
     } else {
+        snprintf(v, sizeof v, "%d RUNNING, BIGGEST FIRST", sys_info.n_procs_total);
+        draw_info(v, C_MUTED, "", C_DIM);
         if (n == 0)
             draw_none(LIST_Y, "No programs to show", NULL);
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++, y += SYS_ROW_H) {
             const v1_sys_proc_t *pr = &sys_info.procs[i];
             v1_sys_format_kb(pr->rss_kb, a, sizeof a);
-            int rx = text_mid_right(&font_g9, 228, y, 15, pr->rss_kb ? a : "-", pr->rss_kb ? C_FG : C_DIM);
+            int rx = text_mid_right(&font_g9, 226, y, 15, pr->rss_kb ? a : "-", pr->rss_kb ? C_FG : C_DIM);
             text_mid(&font_g9, 12, y, 15, pr->name, C_FG, rx - 24);
             snprintf(v, sizeof v, "Number %d, %s", pr->pid,
                      pr->state == 'R' ? "working" : pr->state == 'Z' ? "ended" : pr->state == 'T' ? "stopped"
                      : pr->state == 'D' ? "waiting for the disk" : "asleep");
-            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 216);
-            gfx_rect(12, y + SYS_ROW_H - 4, 216, 1, C_HAIR);
+            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 214);
+            gfx_rect(12, y + SYS_ROW_H - 4, 214, 1, C_HAIR);
         }
     }
-    if (sys_view)
-        draw_scroll(LIST_Y, HELP_Y - LIST_Y, sys_top, sysinfo_page(), n);
-    draw_help(sys_view && n > sysinfo_page() ? "PREV / NEXT: TAB · VOL: SCROLL" : "PREV / NEXT: TAB · PLAY: REFRESH");
+    if (sys_view != SYS_PAST && n)
+        draw_scroll(LIST_Y, HELP_Y - LIST_Y, sys_top, page_n, n);
+    draw_help(n > page_n ? "PREV / NEXT: MOVE · PLAY: REFRESH" : "PLAY: REFRESH");
 }
 
 static void draw_storage(void)
 {
     gfx_clear(C_BG);
-    draw_header("STORAGE");
+    draw_header("CARD");
     char a[24], b[24], v[64] = "";
     if (stor_n)
         snprintf(v, sizeof v, "%d / %d", stor_sel + 1, stor_n);
@@ -12835,7 +13032,7 @@ static void draw_iso(void)
                   live ? "IN USE" : e->is_iso ? "CD" : "DISK", live ? C_GOLD : C_DIM);
     }
     draw_scroll(y, ISO_ROWS * ROW_H, iso_top, ISO_ROWS, iso_n);
-    draw_help(mounted ? "PLAY: EJECT" : iso_n ? "PLAY: CONNECT · VOL+: LOOK AGAIN" : "VOL+: LOOK AGAIN");
+    draw_help(mounted ? "PLAY: EJECT" : iso_n ? "PLAY: CONNECT · HOLD: LOOK" : "PLAY: LOOK AGAIN");
 }
 
 static void draw_serial(void)
@@ -12864,7 +13061,7 @@ static void draw_serial(void)
         }
         draw_scroll(LIST_Y, HELP_Y - LIST_Y, start, vis, ser_con.count);
     }
-    draw_help(ser_con.frozen ? "PLAY: SEND A TEST · VOL-: GO ON" : "PLAY: SEND A TEST · VOL+: SPEED");
+    draw_help("PLAY: SEND A TEST · HOLD: SPEED");
 }
 
 static void draw_btdac(void)
@@ -13105,7 +13302,7 @@ static void draw_smart(void)
                                        "Nothing counted yet\nPlay a few, then look again"};
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · %s", smart_n, smart_n == 1 ? "" : "S", what[smart_kind]);
-    draw_list(head[smart_kind], info, "PLAY: START · VOL+: SWITCH", smart_n, smart_cursor, &smart_top,
+    draw_list(head[smart_kind], info, "PLAY: START", smart_n, smart_cursor, &smart_top,
               smart_row, index_get()->n ? none[smart_kind] : lib_empty("No music on the card"));
 }
 

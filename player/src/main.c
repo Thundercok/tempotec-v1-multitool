@@ -17,12 +17,12 @@
 
 #include "audio.h"
 #include "backlight.h"
-#include "ble_ui.h"
 #include "diag.h"
 #include "engine.h"
 #include "faults.h"
 #include "gfx.h"
 #include "input.h"
+#include "prof_ui.h"
 #include "remote.h"
 #include "settings.h"
 #include "ui.h"
@@ -147,7 +147,7 @@ static int on_diag_command(const rc_cmd_t *cmd, char *err, size_t cap, int *ok)
         *ok = diag_note(cmd->text, err, cap) == 0;
         return 1;
     case RC_SNAP:
-        *ok = diag_snap(bleui_on() ? bleui_scan() : NULL, err, cap) == 0;
+        *ok = diag_snap(profui_on() ? profui_scan() : NULL, err, cap) == 0;
         return 1;
     case RC_EXPORT:
 #ifdef PLAYER_DEVICE

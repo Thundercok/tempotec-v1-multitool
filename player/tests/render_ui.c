@@ -34,6 +34,9 @@
 #include "library.h"
 #include "bthp_stub.h"
 #include "sync_stub.h"
+#include "diag.h"
+#include "serial_ui.h"
+#include <stdint.h>
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
 
@@ -834,6 +837,144 @@ static void test_mac(const char *out, long *clock)
     close(mac_out);
     signal(SIGPIPE, old);
     wifi_off();
+    *clock = t;
+}
+
+static void sys_open(const char *row)
+{
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), row) != 0; i++)
+        ui_action(ACT_NEXT);
+    check(strcmp(ui_cursor_name(), row) == 0, row);
+    ui_action(ACT_PLAYPAUSE);
+}
+
+/* Tools > This V1: how it is, and its pages behind the rows. */
+static void test_this_v1(const char *out, long *clock)
+{
+    long t = *clock;
+    ui_mark(t);
+    ui_home(0);
+    ui_action(ACT_BACK);
+    blackbox_t *bb = (blackbox_t *)(uintptr_t)diag_blackbox();
+    static const char *const what[] = {"Wi-Fi on", "Joined Nha Tro Xanh", "Bluetooth on", "USB connected"};
+    long wall = (long)time(NULL);
+    bb_init(bb);
+    bb_record_boot(bb, 4120, wall - 9000);
+    for (int i = 0; i < 24; i++)
+        bb_log_event(bb, i == 20 ? BB_EV_CRASH : BB_EV_WIFI, t, wall - 7000 + i * 280,
+                     i == 20 ? "crash: signal 11 in player" : what[i % 4]);
+    for (int i = 0; i < 90; i++) {
+        bb_sample_t *h = &bb->hist[bb->hist_head];
+        memset(h, 0, sizeof *h);
+        h->cpu_pct = (uint8_t)(12 + i % 9 + (i > 40 && i < 55 ? 50 : 0));
+        h->mem_pct = (uint8_t)(48 + i / 6);
+        bb->hist_head = (bb->hist_head + 1) % BB_HIST_LEN;
+        bb->hist_count++;
+    }
+    ui_home(32);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "sysinfo") == 0 && strcmp(ui_cursor_name(), "What happened") == 0, "Tools > This V1 opens");
+    step(&t, 2100);
+    step(&t, 2100);
+    ui_draw();
+    shot(out, "34-v1-now");
+    ui_action(ACT_PREV);
+    check(strcmp(ui_cursor_name(), "Machine") == 0, "This V1: Prev wraps to the last row");
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 2100);
+    ui_draw();
+    shot(out, "35-v1-machine");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "sysinfo") == 0 && strcmp(ui_cursor_name(), "Machine") == 0, "This V1: Back is the rows, on the same one");
+    sys_open("What happened");
+    step(&t, 2100);
+    ui_draw();
+    shot(out, "36-v1-past");
+    for (int i = 0; i < 40; i++)
+        ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "36-v1-past-end");
+    ui_action(ACT_BACK);
+    sys_open("Battery");
+    check(strcmp(ui_screen(), "battery") == 0, "This V1: Battery");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "sysinfo") == 0, "This V1: Back from Battery is This V1");
+    sys_open("Card");
+    check(strcmp(ui_screen(), "storage") == 0, "This V1: Card");
+    ui_draw();
+    shot(out, "37-v1-card");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "sysinfo") == 0 && strcmp(ui_cursor_name(), "Card") == 0, "This V1: Back from Card is This V1");
+    sys_open("Programs");
+    ui_draw();
+    ui_action(ACT_BACK);
+    sys_open("Disks");
+    ui_draw();
+    ui_action(ACT_BACK);
+    sys_open("Power");
+    ui_draw();
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0, "This V1: hold Power is Home, from a page too");
+    set_open("Settings", "Battery");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0, "Battery opened from Settings goes back there");
+    ui_home(0);
+    *clock = t;
+}
+
+/* What used to wait for the volume keys, which are always the volume. */
+static void test_hold_tools(const char *out, long *clock)
+{
+    long t = *clock;
+    v1_serial_console_t con;
+    ui_home(24);
+    ui_action(ACT_PLAYPAUSE);
+    ui_serial_get_state(&con);
+    int baud = con.baud;
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_menu_open(), "USB Serial: hold Play has the rest");
+    ui_action(ACT_PLAYPAUSE);
+    ui_serial_get_state(&con);
+    check(con.baud != baud && ui_menu_open(), "USB Serial: Play turns the speed, the menu stays");
+    ui_draw();
+    shot(out, "38-hold-serial");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_serial_get_state(&con);
+    check(con.frozen && !ui_menu_open(), "USB Serial: the text can be held");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_home(21);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);
+    check(ui_netdiag_view() == 2, "Net Diag: Prev goes to Reach");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "39-hold-netdiag");
+    int had = ui_netdiag_exported();
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(!had && ui_netdiag_exported() && !ui_menu_open(), "Net Diag: saves from the menu");
+    ui_draw();
+    shot(out, "39-netdiag-reach");
+    ui_home(22);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_menu_open(), "Rescue ISO: hold Play looks again");
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "39-iso");
+    ui_home(25);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_menu_open(), "New songs: hold Play has the song's menu");
+    ui_draw();
+    shot(out, "39-hold-new");
+    ui_home(0);
     *clock = t;
 }
 
@@ -1751,7 +1892,7 @@ static void test_map(const char *out)
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,If paused,If playing,"
                      "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
         {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
-                  "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,Storage,System Info"},
+                  "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault,Hex / SHA"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
     static char seen[64][48];
@@ -1974,7 +2115,7 @@ static void test_go_home(const char *song_dir)
 {
     static const struct { const char *card, *row; } deep[] = {
         {"Music", "Artists"}, {"Music", "Search"}, {"Connect", "Wi-Fi"}, {"Sound", "Equalizer"}, {"Settings", "Battery"},
-        {"Tools", "Profiler"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "Storage"}};
+        {"Tools", "Profiler"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "This V1"}};
     char what[128];
     for (unsigned i = 0; i < sizeof deep / sizeof deep[0]; i++) {
         set_open(deep[i].card, deep[i].row);
@@ -4549,28 +4690,8 @@ int main(int argc, char **argv)
     fclose(tf);
     t = p + 3 * h2;
 
-    /* Tools > System Info: opens, pages with NEXT, scrolls, Back to the group. */
-    ui_home(32);
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_screen(), "sysinfo") == 0, "Tools > System Info opens its screen");
-    ui_draw();
-    shot(out, "34-sysinfo-sys");
-    ui_action(ACT_NEXT);
-    ui_draw();
-    shot(out, "35-sysinfo-mounts");
-    ui_action(ACT_NEXT);
-    ui_action(ACT_VOL_DOWN);
-    ui_draw();
-    shot(out, "36-sysinfo-procs");
-    ui_action(ACT_NEXT);
-    ui_action(ACT_VOL_DOWN);
-    ui_draw();
-    shot(out, "37-sysinfo-power");
-    ui_action(ACT_NEXT);
-    ui_draw();
-    check(ui_screen() && strcmp(ui_screen(), "sysinfo") == 0, "NEXT after POWER stays in System Info");
-    ui_action(ACT_BACK);
-    check(strcmp(ui_screen(), "group") == 0, "Back from System Info returns to Tools");
+    test_this_v1(out, &t);
+    test_hold_tools(out, &t);
 
     test_headphones(out, &t);
     test_battery(out, &t);

@@ -49,6 +49,14 @@ sections below are the old ones.
 - A setting with more than two values is changed in place: Play, then Prev /
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.
+- Tools > This V1 (was System Info and Storage): the processor and memory now,
+  read every 2 s, and rows for what happened (the black box of `diag.h`: two
+  hours of processor and memory, and its events), Battery, Card, Programs, Disks,
+  Power and Machine. Battery is also still in Settings; Back goes where it was
+  opened. The lists scroll with Prev / Next.
+- The volume keys are the volume on every screen (the Mac's controls are the one
+  exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
+  never got them; what they did is in the menu of a held Play now.
 - Power held for 1 s goes to Home from any screen, sent while it is still held
   (`ACT_HOME`, `go_home`). Each screen ends as Back ends it. One hold is enough
   from everywhere, also from Now Playing and through an open panel, menu or
