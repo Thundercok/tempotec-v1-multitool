@@ -176,11 +176,21 @@ static void test_refresh_is_safe(void)
     assert(s.n_supplies <= V1_SYS_MAX_SUPPLIES);
 }
 
+static void test_cpu(void)
+{
+    unsigned long long busy, total;
+    assert(v1_sys_parse_cpu("cpu  10 1 20 300 40 5 6 7 0 0\ncpu0 1 2 3 4\n", &busy, &total) == 0);
+    assert(total == 389 && busy == 49);
+    assert(v1_sys_parse_cpu("cpu 1 2", &busy, &total) == -1);
+    assert(v1_sys_parse_cpu("", &busy, &total) == -1);
+}
+
 int main(void)
 {
     test_uptime_loadavg();
     test_meminfo();
     test_cpuinfo();
+    test_cpu();
     test_mounts();
     test_proc_stat();
     test_format();

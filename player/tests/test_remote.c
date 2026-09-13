@@ -287,6 +287,18 @@ int main(void)
               strstr(out, "cast on|off|toggle") && strstr(out, "seek S"),
           "client: help lists the commands, no player needed");
 
+    rc_cmd_t c;
+    char e[RC_NAME_MAX];
+    check(rc_parse("place Quán cà phê #12", &c, e, sizeof e) == 0 && c.verb == RC_PLACE &&
+              strcmp(c.text, "Quán cà phê") == 0 && strcmp(c.token, "12") == 0,
+          "place takes the rest of the line, UTF-8 and spaces");
+    check(rc_parse("note seat #4 is best #12", &c, e, sizeof e) == 0 && c.verb == RC_NOTE &&
+              strcmp(c.text, "seat #4 is best") == 0, "a note may hold a '#'");
+    check(rc_parse("note", &c, e, sizeof e) != 0 && strcmp(e, "missing argument") == 0, "an empty note");
+    check(rc_parse("note a\tb", &c, e, sizeof e) != 0, "a control byte in a note");
+    check(rc_parse("snap", &c, e, sizeof e) == 0 && c.verb == RC_SNAP, "snap");
+    check(rc_parse("export x", &c, e, sizeof e) != 0, "export takes no path");
+
     pid_t p = start_fake(fifo, state, 0);
     check(p > 0, "stand-in player opens the FIFO (replacing the stale one)");
     check(rc_server_running(fifo) == 1, "running: a player holds the FIFO -> a second one must not start");
@@ -309,6 +321,8 @@ int main(void)
     int okc = 0;
     for (int i = 0; i < 20; i++)
         okc += run_client(fifo, state, "vol +", 2000, out, sizeof out) == RC_EXIT_OK;
+    check(run_client(fifo, state, "note seat #4", 2000, out, sizeof out) == RC_EXIT_OK,
+          "client: a note with '#4' in it is sent");
     check(okc == 20, "client: 20 commands in a row all answered");
     stop_fake(p);
 
