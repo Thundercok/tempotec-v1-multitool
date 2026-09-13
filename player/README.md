@@ -66,6 +66,17 @@ sections below are the old ones.
   find a song are on the strip; titles come before artists, artists before albums.
   Until a song is among the first four: 22 presses on average, 55 before (285
   songs of the owner's card).
+- Search finds artists and albums too, before the songs: at most two artists and one
+  album whose own name matches, with two songs or more (DEN: Đen, 40 songs). Play
+  opens it, Back is the results; hold Play shuffles it or adds it to the queue. A
+  song is then 24 presses away on average instead of 22.
+- Off and on again, the music goes on with the list it was in, in the same shuffled
+  order (`pl_save`, `pl_load`, file `playing`: a hash and a number per song, 52 KB
+  for 2,468). Before, only the song was kept and its folder took the place of the
+  list. Songs that left the card are passed over; during a song from the queue the
+  place in the list is kept (`listpos`). Also after the card was lent to a computer.
+- What is counted is a song everywhere; "track" is left for a number on an album,
+  CUE sheets and ReplayGain.
 - Lists by name put "Đen" at D and "Ánh" at A, not after Z; holding Next stops at
   those letters too.
 - USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until

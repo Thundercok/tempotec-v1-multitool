@@ -1677,6 +1677,108 @@ static void test_up_next(const char *out, const char *root)
     ui_home(0);
 }
 
+/* The whole of what plays next, as one text. */
+static void up_text(char *out, size_t size)
+{
+    char p[1024];
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; ui_up_next_path(i, p, sizeof p) == 0 && n < size; i++)
+        n += (size_t)snprintf(out + n, size - n, "%s\n", strrchr(p, '/') + 1);
+}
+
+/* The V1 goes off and on, and Play on Home goes on. */
+static void off_and_on(const char *root, long *t)
+{
+    ui_shutdown();
+    engine_halt();
+    sleep_ms(60);
+    ui_init(root);
+    ui_index_wait();
+    ui_home(0);
+    ui_mark(*t += 1000);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(t, 200);
+}
+
+/* Off and on again: the same list, in the same shuffled order, on the song. */
+static void test_kept_list(const char *out, const char *root)
+{
+    static char was[65536], is[65536];
+    char song[1024], p[1024], first[1024];
+    long t = 7200000;
+    ui_index_wait();
+    ui_home(0);
+    ui_mark(t);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PLAYPAUSE);                 /* Shuffle all songs */
+    run_ms(&t, 200);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 3000);                         /* one song on; long enough to be kept */
+    snprintf(song, sizeof song, "%s", ui_now_path());
+    up_text(was, sizeof was);
+    int n = ui_up_next();
+    off_and_on(root, &t);
+    up_text(is, sizeof is);
+    check(n > 4 && strcmp(ui_now_path(), song) == 0 && strcmp(was, is) == 0,
+          "off and on: all songs, shuffled, go on in the same order");
+    ui_draw();
+    shot(out, "81-kept-list");
+    /* Off at once, before it was written in peace. */
+    order_to(0, "Repeat: Off");
+    up_text(was, sizeof was);
+    off_and_on(root, &t);
+    up_text(is, sizeof is);
+    check(strcmp(was, is) == 0, "off and on: the order that was changed last");
+    /* A song put in from the queue is on no list: after it the list goes on. */
+    order_to(1, "Repeat: Off");
+    ui_up_next_path(2, p, sizeof p);
+    ui_up_next_path(0, first, sizeof first);
+    quick_row_to("Queue");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* Play next */
+    ui_action(ACT_BACK);
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    int queued = strcmp(ui_now_path(), p) == 0;
+    up_text(was, sizeof was);
+    off_and_on(root, &t);
+    up_text(is, sizeof is);
+    int back = strcmp(ui_now_path(), p) == 0 && strcmp(was, is) == 0;
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    check(queued && back && strcmp(ui_now_path(), first) == 0, "off and on: during a song from the queue, the list goes on after it");
+    /* A song that left the card in between is passed over. */
+    char away[1100];
+    ui_up_next_path(0, first, sizeof first);
+    ui_up_next_path(1, p, sizeof p);
+    n = ui_up_next();
+    snprintf(away, sizeof away, "%s.away", first);
+    rename(first, away);
+    off_and_on(root, &t);
+    ui_index_wait();
+    char q[1024] = "";
+    ui_up_next_path(0, q, sizeof q);
+    printf("INFO gone: %d -> %d, next %s\n", n, ui_up_next(), q);
+    int passed = ui_up_next() == n - 1 && strcmp(q, p) == 0;
+    ui_action(ACT_NEXT);
+    run_ms(&t, 600);
+    check(passed && strcmp(ui_now_path(), p) == 0, "off and on: a song that left the card is passed over");
+    order_to(0, "Repeat: Off");
+    rename(away, first);
+    ui_shutdown();
+    engine_halt();
+    sleep_ms(60);
+    ui_init(root);                            /* the index has it again */
+    ui_index_wait();
+    ui_home(0);
+}
+
 /* The quick panel over Now Playing (hold Play). The EQ is off and its bands
  * are the Test Phones profile's here, crossfeed off, speed 1x. */
 static void test_quick(const char *out, const char *song_dir)
@@ -1777,7 +1879,7 @@ static void test_quick(const char *out, const char *song_dir)
     for (int i = 0; i < 5; i++)
         ui_action(ACT_PLAYPAUSE);
     ui_sleep_status(&m, NULL, NULL);
-    check(strcmp(ui_quick_row(), "Sleep timer: End of track") == 0 && m == -1, "quick: sleep at the end of the track");
+    check(strcmp(ui_quick_row(), "Sleep timer: End of song") == 0 && m == -1, "quick: sleep at the end of the track");
     ui_action(ACT_PLAYPAUSE);
     ui_sleep_status(&m, NULL, NULL);
     check(strcmp(ui_quick_row(), "Sleep timer: Off") == 0 && m == 0, "quick: sleep timer off");
@@ -2121,7 +2223,7 @@ static void test_shortcuts(const char *out, const char *root)
     ui_action(ACT_BACK);
     check(strcmp(ui_screen(), "albums") == 0 && strcmp(ui_cursor_name(), want) == 0, "then the artist's albums, where they were");
     ui_action(ACT_PREV);
-    check(strcmp(ui_cursor_name(), "All tracks") == 0, "still the artist's, with All tracks first");
+    check(strcmp(ui_cursor_name(), "All songs") == 0, "still the artist's, with All tracks first");
     engine_halt();
     sleep_ms(100);
     ui_home(0);
@@ -3120,7 +3222,7 @@ int main(int argc, char **argv)
     ui_draw();
     shot(out, "21-artists");
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "All tracks") == 0, "an artist's albums start with All tracks");
+    check(strcmp(ui_cursor_name(), "All songs") == 0, "an artist's albums start with All tracks");
     ui_action(ACT_NEXT);
     check(strcmp(ui_cursor_name(), "Duets") == 0, "the shared track's album is under the artist");
     ui_action(ACT_PLAYPAUSE);
@@ -3244,6 +3346,19 @@ int main(int argc, char **argv)
     check(strcmp(ui_screen(), "search") == 0 && !ui_menu_open(), "hold on the letters opens the results");
     ui_draw();
     shot(out, "30-results");
+    check(strcmp(ui_cursor_name(), "Duets") == 0, "an album whose name matches stands before the songs");
+    ui_action(ACT_PLAY_HOLD);
+    check(ui_menu_open(), "and has the menu of an album");
+    ui_draw();
+    shot(out, "30-results-menu");
+    ui_action(ACT_BACK);
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "30-results-album");
+    check(strcmp(ui_screen(), "tracks") == 0 && strcmp(ui_cursor_name(), "Duet") == 0, "Play opens it");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "search") == 0 && strcmp(ui_cursor_name(), "Duets") == 0, "Back is the results, on it");
+    ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     check(engine_state() == ENG_PLAYING && ui_playlist_len() == 2, "a result plays, the results are the list");
@@ -4410,6 +4525,7 @@ int main(int argc, char **argv)
     test_trail(root);
     test_shortcuts(out, root);
     test_up_next(out, root);
+    test_kept_list(out, root);
     test_style(out);
     test_contrast();
 

@@ -62,3 +62,18 @@ a 64 MB, 5-key device, and none fixes a daily playback problem.
 
 Each item needs a host test and a try on the V1 before it is called done.
 "Done on host" means coded and host-tested only.
+
+## 2026-12-26: looked at again (Sonix 1.8.0 for the V1, read, not tried)
+
+`Jepl4r/sonix-player` answers 404 now; the V1 fork is alive (106 stars, commits
+the same day). Taken from its FEATURES.md, release notes and issues.
+
+- **Closed today:** the list and its shuffled order survive a power off (Sonix
+  keeps its queue; we kept only the song), and search finds artists and albums.
+- **Not a gap for this owner:** Ogg, Opus, AAC, APE and DSD. All 2,563 music files
+  on the card are FLAC.
+- **Still theirs:** making and changing playlists on the V1, choosing several
+  songs at once, moving a row of the queue. Parked by the owner.
+- **Ours by design:** everything works with five keys. Sonix leans on touch; its
+  users still ask for a key that goes back or home (issue 600) and got a lock for
+  Prev / Next with the screen off only on 2026-12-25.
