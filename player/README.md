@@ -61,6 +61,9 @@ sections below are the old ones.
 - USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until
   something reads `/dev/uac_sa`. The code is still there (`ui_dac_open`).
 - Start volume is in Sound, next to Max volume.
+- Music > Lists has the four that make themselves: New songs, Unplayed, History,
+  Most played (`GRP_LISTS`, a page behind a page: Back is Music). Favourites, the
+  one made by hand, stays in Music.
 - The volume keys are the volume on every screen (the Mac's controls are the one
   exception). Net Diag, Rescue ISO, USB Serial and New songs waited for them and
   never got them; what they did is in the menu of a held Play now.

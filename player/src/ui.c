@@ -97,7 +97,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 41  /* numbers of the screens in the groups (open_tile): 1-41, some unused */
+#define N_TILES 43  /* numbers of the screens in the groups (open_tile): 1-42, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 
 #define N_KEYS 5    /* the keys whose job can be changed */
@@ -118,12 +118,12 @@ typedef enum { R_CHAIN, R_RESUME, R_FADE, R_SLEEPEND, R_PLAYIDLE,
 #define SET(r) (SET_BASE + (r))
 #define GRP_ITEMS 18
 typedef struct { const char *name; int n; int items[GRP_ITEMS]; } hgroup_t;
-enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, N_GRP };
+enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, GRP_LISTS, N_GRP };   /* Lists is behind Music */
 #define GRP_LINE 0                    /* in items: a line between two kinds */
 static const hgroup_t hgroups[N_GRP] = {
-    {"MUSIC", 13,
+    {"MUSIC", 10,
      {1, 2, 3, 14, 15, 4, GRP_LINE,                       /* Folders, Artists, Albums, Genres, Playlists, Search */
-      28, 8, 25, 5, 6, 26}},                               /* Shuffle all, Favourites, New songs, History, Most played, Unplayed */
+      28, 8, 42}},                                         /* Shuffle all, Favourites, Lists */
     {"SOUND", 7,
      {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
     /* Not here: 11, USB DAC. It is a simulation until something reads /dev/uac_sa. */
@@ -137,6 +137,8 @@ static const hgroup_t hgroups[N_GRP] = {
      {41, 37, 21, GRP_LINE,                               /* Profiler, Tag Watch, Net Diag */
       17, 18, 16, 24, 31, 22, GRP_LINE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
       32, 19}},                                            /* This V1, 2FA Vault */
+    {"LISTS", 4,
+     {25, 26, 5, 6}},                                      /* New songs, Unplayed, History, Most played */
 };
 /* Each item's picture (icons.c); what it is or does, under its name when it is
  * marked. */
@@ -149,6 +151,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {8, "heart", "The songs you marked"},
     {15, "playlist", "M3U files on the card"},
     {28, "shuffle", "Plays all songs, mixed, now"},
+    {42, "rows", "New, unplayed, played, most played"},
     {25, "plus", "Last put on the card"},
     {5, "clock", "What you played last"},
     {6, "star", "What you play the most"},
@@ -200,7 +203,7 @@ static const char *const tile_names[N_TILES + 1] = {
     [24] = "USB Serial", [25] = "New songs", [26] = "Unplayed",
     [28] = "Shuffle all", [30] = "BT DAC",
     [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
-    [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler",
+    [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler", [42] = "Lists",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -6273,6 +6276,7 @@ static void ducky_ui_action(action_t a)
 }
 
 static void shuffle_play(void);
+static void grp_show(const hgroup_t *g);
 
 static void set_goto(page_t p, int cursor);
 
@@ -6342,6 +6346,13 @@ static void open_tile(int t)
     case 32: open_sysinfo(); return;
     case 34: open_bthp(); return;
     case 41: open_profiler(); return;
+    case 42:
+        home_group = GRP_LISTS;
+        grp_cursor = grp_was[GRP_LISTS];
+        grp_top = 0;
+        grp_show(&hgroups[GRP_LISTS]);
+        mode = MODE_GROUP;
+        break;
     case 36:
         mode = MODE_SETTINGS;
         eq_edit = 0;
@@ -6495,6 +6506,14 @@ static void group_action(action_t a)
         break;
     case ACT_BACK:
         grp_was[home_group] = grp_cursor;
+        if (home_group == GRP_LISTS) {
+            home_group = GRP_MUSIC;
+            grp_cursor = grp_was[GRP_MUSIC];
+            grp_top = 0;
+            grp_show(&hgroups[GRP_MUSIC]);
+            dirty = 1;
+            break;
+        }
         home_group = -1;
         mode = MODE_HOME;
         dirty = 1;
@@ -8962,7 +8981,11 @@ void ui_home(int tile)
                 grp_cursor = i;
                 grp_top = 0;
                 grp_show(&hgroups[g]);
-                home_cursor = 1 + g;
+                home_cursor = 1 + (g == GRP_LISTS ? GRP_MUSIC : g);
+                if (g == GRP_LISTS)
+                    for (int k = 0; k < hgroups[GRP_MUSIC].n; k++)
+                        if (hgroups[GRP_MUSIC].items[k] == 42)
+                            grp_was[GRP_MUSIC] = k;
                 dirty = 1;
                 return;
             }
@@ -10875,6 +10898,7 @@ static void home_subs(void)
     subs[31][0] = '\0';
     subs[32][0] = '\0';
     subs[34][0] = '\0';
+    subs[41][0] = '\0';
     snprintf(subs[36], sizeof subs[36], "%s", tagui_state());
     if (wifi_asleep)
         snprintf(subs[37], sizeof subs[37], "Asleep");

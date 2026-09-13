@@ -84,16 +84,23 @@ static int row_to(const char *label)
 static void set_open(const char *card, const char *label)
 {
     static const char *const cards[] = {"Music", "Sound", "Connect", "Settings", "Tools"};
-    int buttons = strcmp(card, "Buttons") == 0;
+    int buttons = strcmp(card, "Buttons") == 0, lists = strcmp(card, "Lists") == 0;
+    static const char *const in_lists[] = {"New songs", "Unplayed", "History", "Most played"};
+    for (int i = 0; i < 4 && label && strcmp(card, "Music") == 0; i++)
+        lists |= strcmp(label, in_lists[i]) == 0;
     ui_home(0);
     for (int i = 0; i < 5; i++) {
         ui_action(ACT_NEXT);
-        if (strcmp(cards[i], buttons ? "Settings" : card) == 0)
+        if (strcmp(cards[i], buttons ? "Settings" : lists ? "Music" : card) == 0)
             break;
     }
     ui_action(ACT_PLAYPAUSE);
     if (buttons) {
         row_to("Buttons");
+        ui_action(ACT_PLAYPAUSE);
+    }
+    if (lists) {
+        row_to("Lists");
         ui_action(ACT_PLAYPAUSE);
     }
     if (label)
@@ -1938,8 +1945,7 @@ static void test_shortcuts(const char *out, const char *root)
 static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
-        {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,"
-                  "New songs,History,Most played,Unplayed"},
+        {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
         {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
         {"Connect", "Wi-Fi,Headphones,BT DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
@@ -1947,10 +1953,11 @@ static void test_map(const char *out)
         {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
                   "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
+        {"Lists", "New songs,Unplayed,History,Most played"},
     };
     static char seen[64][48];
     int n = 0, twice = 0, bare = 0;
-    for (int c = 0; c < 6; c++) {
+    for (int c = 0; c < 7; c++) {
         char got[512] = "", first[64], row[64], what[128], name[64];
         int start = n;
         set_open(want[c].card, NULL);
@@ -1965,7 +1972,7 @@ static void test_map(const char *out)
                     printf("  twice: %s\n", row);
                     twice = 1;
                 }
-            if (c < 5 && !ui_card_ok()) {
+            if (c != 5 && !ui_card_ok()) {
                 printf("  no picture or line: %s\n", row);
                 bare = 1;
             }
@@ -1991,6 +1998,19 @@ static void test_map(const char *out)
     }
     check(!twice, "nothing is in two places");
     check(!bare, "every card has a picture and a line about it");
+
+    /* Lists is one step behind Music, and Back goes the same way. */
+    set_open("Music", "History");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "recent") == 0, "Lists: History opens");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0 && row_is("History"), "Lists: Back from it is Lists, on History");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "group") == 0 && row_is("Lists"), "Lists: Back is Music, on Lists");
+    ui_action(ACT_PLAYPAUSE);
+    check(row_is("History"), "Lists: opens on the row it was left on");
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0, "Lists: hold Power is Home");
 
     /* One step back each time, and a list keeps its row. */
     set_open("Buttons", NULL);
@@ -2079,12 +2099,13 @@ static void test_screens(const char *out, const char *root)
         put_file(root, files[i], "REM a test\nDELAY 100\nSTRING hello\n");
     ui_usb_inspect_set_root("/nonexistent");
 
-    for (int card = 1; card <= 5; card++) {
+    for (int card = 1; card <= 6; card++) {       /* 6: Lists, behind Music */
         for (int k = 0; k < 20; k++) {
-            ui_home(0);
-            for (int i = 0; i < card; i++)
+            ui_home(card == 6 ? 25 : 0);
+            for (int i = 0; i < card && card < 6; i++)
                 ui_action(ACT_NEXT);
-            ui_action(ACT_PLAYPAUSE);
+            if (card < 6)
+                ui_action(ACT_PLAYPAUSE);
             char first[48], name[48], what[128];
             snprintf(first, sizeof first, "%s", ui_cursor_name());
             for (int i = 0; i < k; i++)
@@ -2092,8 +2113,8 @@ static void test_screens(const char *out, const char *root)
             snprintf(name, sizeof name, "%s", ui_cursor_name());
             if (k && strcmp(name, first) == 0)
                 break;
-            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "USB storage") == 0 || is_setting(name))
-                continue;                     /* it plays; it has a test of its own; Play changes it */
+            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || is_setting(name))
+                continue;                     /* it plays; these two have tests of their own; Play changes it */
             ui_action(ACT_PLAYPAUSE);
             ui_say("");
             ui_draw();
