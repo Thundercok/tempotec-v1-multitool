@@ -12348,7 +12348,7 @@ static void draw_search(void)
     }
     if (mini_on())
         draw_mini();
-    draw_help2("PLAY: TYPE · HOLD: RESULTS", C_MUTED, sq_len ? "DELETE" : "BACK", C_FG);
+    draw_help2("PLAY: TYPE · HOLD: RESULTS", C_MUTED, "BACK", C_FG);
 }
 
 /* The big letter while a held key runs through a sorted list. */
