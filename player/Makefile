@@ -18,7 +18,7 @@ CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
+       src/audio.c src/fold.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
@@ -49,7 +49,7 @@ tests/test_tagwatch: tests/test_tagwatch.c src/tagwatch.c src/tagwatch.h src/ble
 tests/test_blescan: tests/test_blescan.c src/blescan.c src/blescan.h src/chime.c src/chime.h src/audio.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_blescan.c src/blescan.c src/chime.c -lpthread -lm
 
-DIAG_SRC = src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/blescan.c src/sysinfo.c
+DIAG_SRC = src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/blescan.c src/sysinfo.c src/fold.c
 tests/test_diag_engines: tests/test_diag_engines.c $(DIAG_SRC) $(DIAG_SRC:.c=.h) src/wifi_ui.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_diag_engines.c $(DIAG_SRC) -lpthread -lm
 
@@ -86,8 +86,11 @@ tests/test_tags: tests/test_tags.c src/tags.c
 tests/test_lyrics: tests/test_lyrics.c src/lyrics.c src/tags.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_lyrics.c src/lyrics.c src/tags.c
 
-tests/test_playlist: tests/test_playlist.c src/playlist.c src/library.c
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_playlist.c src/playlist.c src/library.c
+tests/test_playlist: tests/test_playlist.c src/playlist.c src/library.c src/fold.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_playlist.c src/playlist.c src/library.c src/fold.c
+
+tests/test_fold: tests/test_fold.c src/fold.c src/fold.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_fold.c src/fold.c
 
 tests/test_jpeg: tests/test_jpeg.c src/jpeg.c src/png.c src/cover.c src/tags.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_jpeg.c src/jpeg.c src/png.c src/cover.c src/tags.c -lpthread
@@ -132,8 +135,8 @@ tests/player_host: src/main.c $(CORE)
 tests/test_netdiag: tests/test_netdiag.c src/netdiag.c src/netdiag.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_netdiag.c src/netdiag.c
 
-tests/test_sysinfo: tests/test_sysinfo.c src/sysinfo.c src/sysinfo.h
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_sysinfo.c src/sysinfo.c
+tests/test_sysinfo: tests/test_sysinfo.c src/sysinfo.c src/fold.c src/sysinfo.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_sysinfo.c src/sysinfo.c src/fold.c
 
 tests/test_tempo: tests/test_tempo.c src/tempo.c src/tempo.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tempo.c src/tempo.c -lm
@@ -157,7 +160,7 @@ tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src
 # test_*.c here once; check, test and clean all use this list, and
 # check-lists fails if a tests/test_*.c is missing from it or from .gitignore.
 UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resample test_autoeq test_crossfeed test_tempo test_bookmark \
-       test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist \
+       test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist test_fold \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
        test_hidkbd test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report

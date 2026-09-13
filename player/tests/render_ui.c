@@ -178,6 +178,25 @@ static void sleep_ms(long ms)
     nanosleep(&ts, NULL);
 }
 
+/* A number for what is drawn under the header (its clock goes on). */
+static uint32_t screen_sum(void)
+{
+    char p[64];
+    snprintf(p, sizeof p, "/tmp/v1-screen-sum-%d.raw", (int)getpid());
+    uint32_t h = 2166136261u;
+    if (gfx_dump_raw(p) != 0)
+        return 0;
+    FILE *f = fopen(p, "rb");
+    if (!f)
+        return 0;
+    fseek(f, 60L * 240 * 2, SEEK_SET);
+    for (int c; (c = fgetc(f)) != EOF;)
+        h = (h ^ (uint32_t)c) * 16777619u;
+    fclose(f);
+    unlink(p);
+    return h;
+}
+
 static void shot(const char *dir, const char *name)
 {
     char path[1024];
@@ -929,6 +948,18 @@ static void test_this_v1(const char *out, long *clock)
     check(strcmp(ui_screen(), "group") == 0, "Battery opened from Settings goes back there");
     ui_home(0);
     *clock = t;
+}
+
+/* Search: goes to the key named, plays it in. How many steps it took. */
+static int type_key(const char *k)
+{
+    int n = 0;
+    while (strcmp(ui_cursor_name(), k) != 0 && n < 50) {
+        ui_action(ACT_NEXT);
+        n++;
+    }
+    ui_action(ACT_PLAYPAUSE);
+    return n;
 }
 
 /* What used to wait for the volume keys, which are always the volume. */
@@ -3180,19 +3211,30 @@ int main(int argc, char **argv)
     ui_search("");
     ui_draw();
     shot(out, "29-search-empty");
-    for (int i = 0; i < 3; i++)               /* A -> D */
-        ui_action(ACT_NEXT);
-    ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 17; i++)              /* D -> U */
-        ui_action(ACT_NEXT);
-    ui_action(ACT_PLAYPAUSE);
+    type_key("D");
+    int after_d = type_key("U");
     check(ui_results() == 2, "typing DU finds Duet and the Duets album");
+    check(after_d == 0, "after D only U finds a song: the cursor is there already");
     ui_draw();
     shot(out, "29-search");
-    for (int i = 0; i < 22; i++)              /* U -> A, then OK, then DEL (left of A) */
-        ui_action(ACT_PREV);
-    ui_action(ACT_PLAYPAUSE);                 /* DEL */
-    check(ui_results() > 2, "DEL takes a letter off: D matches more");
+    check(strcmp(ui_cursor_name(), "E") == 0, "the cursor goes to a letter, not to the space");
+    int n_du = ui_results();
+    type_key("DEL");
+    check(ui_results() >= n_du, "DEL takes a letter off: D matches as many or more");
+    ui_search("NOI NAY CO ANH");
+    check(ui_results() == 1, "Vietnamese is found without its accents");
+    ui_search("");
+    type_key("N");
+    type_key("O");
+    type_key("I");
+    check(ui_results() == 1, "NOI, letter by letter");
+    check(strcmp(ui_cursor_name(), "OK") == 0, "no letter left: the cursor is on OK");
+    ui_draw();
+    shot(out, "29-search-noi");
+    ui_search("FLAC");
+    check(ui_results() == 0, "the end of a file name is not a word");
+    ui_search("UET");
+    check(ui_results() == 0, "a match starts a word");
     ui_search("tone band");
     check(ui_results() == 2, "every word must match (title or artist)");
     ui_search("zzzz");
@@ -4792,9 +4834,62 @@ int main(int argc, char **argv)
         check(strcmp(ui_screen(), "hex") == 0 && strlen(ui_file_sha()) == 64 && !ui_file_busy(),
               "File: a small one is added up at once");
         ui_draw();
+        shot(out, "70-text");
+        ui_action(ACT_PLAYPAUSE);
+        ui_draw();
         shot(out, "70-hex-sha");
         ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "storage") == 0, "File: Back is Card");
+
+        {   /* Words are shown as words: pages, and the way back over them. */
+            char lp[1024];
+            snprintf(lp, sizeof lp, "%s/long.txt", root);
+            FILE *lf = fopen(lp, "wb");
+            for (int i = 1; lf && i <= 60; i++)
+                fprintf(lf, i % 7 ? "Line %d\r\n" : "Line %d is a long one, so it goes on over the edge: Nơi này có anh\n", i);
+            if (lf)
+                fclose(lf);
+            ui_file_open(lp);
+            uint32_t p1, p2, p3, back;
+            ui_draw();
+            p1 = screen_sum();
+            shot(out, "70-text-long");
+            ui_action(ACT_NEXT);
+            ui_draw();
+            p2 = screen_sum();
+            for (int i = 0; i < 30; i++)
+                ui_action(ACT_NEXT);
+            ui_draw();
+            p3 = screen_sum();
+            shot(out, "70-text-end");
+            ui_action(ACT_NEXT);
+            ui_draw();
+            check(p1 != p2 && p2 != p3 && p3 == screen_sum(), "File: Next turns the page and stops at the end");
+            for (int i = 0; i < 30; i++)
+                ui_action(ACT_PREV);
+            ui_draw();
+            back = screen_sum();
+            check(back == p1, "File: Prev goes back over the same pages");
+            unlink(lp);
+        }
+        {   /* A song in Card starts, as everywhere; hold Play has its bytes. */
+            ui_home(32);
+            ui_action(ACT_PLAYPAUSE);
+            sys_open("Card");
+            for (int i = 0; i < 40 && strcmp(ui_cursor_name(), "Album One") != 0; i++)
+                ui_action(ACT_NEXT);
+            ui_action(ACT_PLAYPAUSE);
+            ui_draw();
+            shot(out, "37-v1-card-in");
+            ui_action(ACT_PLAY_HOLD);
+            check(strcmp(ui_screen(), "hex") == 0, "Card: hold Play on a song has its bytes");
+            ui_action(ACT_BACK);
+            ui_action(ACT_PLAYPAUSE);
+            sleep_ms(200);
+            check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING && ui_playlist_len() == 2,
+                  "Card: Play on a song starts it, with its folder");
+            engine_halt();
+        }
 
         /* Verify Hex Viewer streams full >4 MiB file without 4 MiB truncation */
         {

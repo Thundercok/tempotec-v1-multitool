@@ -21,6 +21,7 @@
 #include "autoeq.h"
 #include "crossfeed.h"
 #include "eq.h"
+#include "fold.h"
 #include "gfx.h"
 #include "icons.h"
 #include "index.h"
@@ -1785,9 +1786,9 @@ static int cmp_in_album(const idx_track_t *x, const idx_track_t *y)
 static int cmp_credit(const void *a, const void *b)
 {
     const credit_t *p = a, *q = b;
-    int c = strcasecmp(cnames + p->name, cnames + q->name);
+    int c = fold_cmp(cnames + p->name, cnames + q->name);
     if (!c)
-        c = strcasecmp(ix(p->id)->album, ix(q->id)->album);
+        c = fold_cmp(ix(p->id)->album, ix(q->id)->album);
     return c ? c : cmp_in_album(ix(p->id), ix(q->id));
 }
 
@@ -1817,9 +1818,9 @@ static const char *genre_of(const idx_track_t *t)
 static int cmp_album(const void *a, const void *b)
 {
     const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
-    int c = strcasecmp(x->album, y->album);
+    int c = fold_cmp(x->album, y->album);
     if (!c)
-        c = strcasecmp(x->albumartist, y->albumartist);
+        c = fold_cmp(x->albumartist, y->albumartist);
     return c ? c : cmp_in_album(x, y);
 }
 
@@ -1933,7 +1934,7 @@ static void build_tracks(void)
 static int cmp_genre(const void *a, const void *b)
 {
     const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
-    int c = strcasecmp(genre_of(x), genre_of(y));
+    int c = fold_cmp(genre_of(x), genre_of(y));
     return c ? c : strcmp(x->path, y->path);
 }
 
@@ -2020,14 +2021,12 @@ static const char *key_at(int i)
     }
 }
 
-/* 'A'-'Z' for a letter, '#' for digits and signs, 1 for other scripts. */
+/* 'A'-'Z' for a letter, with an accent or not, '#' for digits and signs, 1 for other scripts. */
 static int letter_of(const char *s)
 {
-    unsigned char c = s ? (unsigned char)s[0] : 0;
+    int c = s ? fold_first(s) : 0;
     if (c >= 'a' && c <= 'z')
-        c = (unsigned char)(c - 32);
-    if (c >= 'A' && c <= 'Z')
-        return c;
+        return c - 32;
     return c >= 0x80 ? 1 : '#';
 }
 
@@ -2063,7 +2062,8 @@ static int jump_letter(void)
 }
 
 /* ---- search: letters picked with the keys, results as you type ----
- * Every word typed must be in the title, artist, album or file name. */
+ * Every word typed must start a word of the title, artist, album or file name.
+ * Accents and signs are not needed: NGOT finds "Ngọt", DONT finds "Don't". */
 #define SEARCH_MAX 500
 #define SQ_MAX 40
 static const char pick_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
@@ -2075,24 +2075,64 @@ static char sq[SQ_MAX + 1];
 static int sq_len, s_pick, s_focus;  /* s_focus: 0 the letters, 1 the results */
 static int sres[SEARCH_MAX], nsres, s_total, s_cursor, s_top;
 
-static int has_word(const char *hay, const char *w, int wl)
+/* The keys that lead to a song after what is typed; the others are left out,
+ * so the way to the next letter is short. */
+static uint8_t s_live[N_PICK];
+static uint8_t s_rank[IDX_MAX];      /* how good a match is: 1 best, 0 none */
+
+static int pick_of(char c)
 {
-    for (; *hay; hay++) {
-        int k = 0;
-        while (k < wl && hay[k] && (hay[k] | 32) == (w[k] | 32) &&
-               ((w[k] >= 'A' && w[k] <= 'Z') || (w[k] >= 'a' && w[k] <= 'z') || hay[k] == w[k]))
-            k++;
-        if (k == wl)
-            return 1;
+    const char *p = c ? strchr(pick_chars, c >= 'a' && c <= 'z' ? c - 32 : c) : NULL;
+    return p ? (int)(p - pick_chars) : -1;
+}
+
+/* Marks the letters after w in hay, both as fold_words writes them. */
+static void mark_next(const char *hay, const char *w)
+{
+    size_t l = strlen(w);
+    int digit = w[l - 1] >= '0' && w[l - 1] <= '9';
+    for (const char *p = hay; (p = strstr(p, w)) != NULL; p++) {
+        char c = p[l];
+        if (c == ' ') {                   /* "24K" is two words, but typed as one */
+            c = p[l + 1];
+            if ((c >= '0' && c <= '9') == digit)
+                continue;
+        }
+        int k = pick_of(c);
+        if (k >= 0)
+            s_live[k] = 1;
     }
-    return 0;
+}
+
+static const char *pick_label(int k, char *buf)
+{
+    if (k == PICK_DEL)
+        return "DEL";
+    if (k == PICK_OK)
+        return "OK";
+    if (pick_chars[k] == ' ')
+        return "SPC";
+    buf[0] = pick_chars[k];
+    buf[1] = '\0';
+    return buf;
+}
+
+/* The key `step` places on from k, over the ones that lead nowhere. */
+static int pick_step(int k, int step)
+{
+    do
+        k = (k + step + N_PICK) % N_PICK;
+    while (!s_live[k]);
+    return k;
 }
 
 static int cmp_result(const void *a, const void *b)
 {
-    const idx_track_t *x = ix(*(const int *)a), *y = ix(*(const int *)b);
-    int c = strcasecmp(x->title, y->title);
-    return c ? c : strcasecmp(x->artist, y->artist);
+    int i = *(const int *)a, j = *(const int *)b;
+    if (s_rank[i] != s_rank[j])
+        return s_rank[i] < s_rank[j] ? -1 : 1;
+    int c = fold_cmp(ix(i)->title, ix(j)->title);
+    return c ? c : fold_cmp(ix(i)->artist, ix(j)->artist);
 }
 
 static void search_run(int keep_cursor)
@@ -2101,30 +2141,77 @@ static void search_run(int keep_cursor)
     if (!keep_cursor)
         s_cursor = s_top = 0;
     const idx_t *x = index_get();
-    const char *w[SQ_MAX];
-    int wl[SQ_MAX], nw = 0;
+    static char w[SQ_MAX][SQ_MAX * 2 + 2];     /* the words typed */
+    int nw = 0;
+    char whole[SQ_MAX * 2 + 2];
+    fold_words(whole, sizeof whole, sq);
     for (int i = 0; i < sq_len;) {
+        char one[SQ_MAX + 1];
+        int l = 0;
         while (i < sq_len && sq[i] == ' ')
             i++;
-        int st = i;
         while (i < sq_len && sq[i] != ' ')
-            i++;
-        if (i > st) {
-            w[nw] = sq + st;
-            wl[nw++] = i - st;
-        }
+            one[l++] = sq[i++];
+        one[l] = '\0';
+        fold_words(w[nw], sizeof w[nw], one);
+        if (w[nw][0])
+            nw++;
     }
+    int open = nw && sq[sq_len - 1] != ' ';    /* the last word can go on */
+    memset(s_live, !open, sizeof s_live);
+    memset(s_rank, 0, sizeof s_rank);
     for (int i = 0; nw && i < x->n; i++) {
         const idx_track_t *t = &x->t[i];
-        int ok = 1;
-        for (int k = 0; ok && k < nw; k++)
-            ok = has_word(t->title, w[k], wl[k]) || has_word(t->artist, w[k], wl[k]) ||
-                 has_word(t->album, w[k], wl[k]) || has_word(base_name(t->path), w[k], wl[k]);
-        if (ok && nsres < SEARCH_MAX)
-            sres[nsres++] = i;
-        s_total += ok;
+        char f[4][TAG_MAX + LIB_NAME];         /* title, artist, album, file name */
+        char file[LIB_NAME];
+        snprintf(file, sizeof file, "%s", base_name(t->path));
+        char *dot = strrchr(file, '.');
+        if (dot)
+            *dot = '\0';
+        fold_words(f[0], sizeof f[0], t->title);
+        fold_words(f[1], sizeof f[1], t->artist);
+        fold_words(f[2], sizeof f[2], t->album);
+        fold_words(f[3], sizeof f[3], file);
+        int ok = 1, in[4] = {1, 1, 1, 1};
+        for (int k = 0; ok && k < nw; k++) {
+            ok = 0;
+            for (int j = 0; j < 4; j++) {
+                int hit = strstr(f[j], w[k]) != NULL;
+                ok |= hit;
+                in[j] &= hit;
+            }
+        }
+        if (!ok)
+            continue;
+        s_total++;
+        s_rank[i] = strncmp(f[0], whole, strlen(whole)) == 0 ? 1 : in[0] ? 2 : in[1] ? 3 : 4;
+        for (int j = 0; open && j < 4; j++)
+            mark_next(f[j], w[nw - 1]);
     }
+    /* More than fit: the best ones. */
+    for (int r = 1; r <= 4; r++)
+        for (int i = 0; s_total && i < x->n && nsres < SEARCH_MAX; i++)
+            if (s_rank[i] == r)
+                sres[nsres++] = i;
     qsort(sres, (size_t)nsres, sizeof sres[0], cmp_result);
+    if (!s_total)
+        memset(s_live, 1, sizeof s_live);
+    s_live[pick_of(' ')] = open;
+    s_live[PICK_DEL] = sq_len > 0;
+    s_live[PICK_OK] = sq_len > 0;
+    if (!s_live[s_pick]) {        /* to the nearest letter that is left, else to OK */
+        int best = PICK_OK, near = N_PICK;
+        for (int k = 0; k < N_CHARS; k++) {
+            int d = abs(k - s_pick);
+            if (d > N_PICK - d)
+                d = N_PICK - d;
+            if (s_live[k] && pick_chars[k] != ' ' && d < near) {
+                near = d;
+                best = k;
+            }
+        }
+        s_pick = best;
+    }
     if (s_cursor >= nsres)
         s_cursor = nsres > 0 ? nsres - 1 : 0;
     if (s_top > s_cursor)
@@ -2195,10 +2282,10 @@ static void search_action(action_t a)
     }
     switch (a) {
     case ACT_NEXT:
-        s_pick = (s_pick + 1) % N_PICK;
+        s_pick = pick_step(s_pick, 1);
         break;
     case ACT_PREV:
-        s_pick = (s_pick + N_PICK - 1) % N_PICK;
+        s_pick = pick_step(s_pick, -1);
         break;
     case ACT_PLAYPAUSE:
         if (s_pick == PICK_OK) {
@@ -4218,8 +4305,8 @@ void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
     if (qr_text && qcap) snprintf(qr_text, qcap, "%s", vault_entries[vault_idx].qr_payload);
 }
 
-/* ---- A file of the card (This V1 > Card, Play on it): its bytes, and its SHA-256
- * when asked for ---- */
+/* ---- A file of the card (This V1 > Card, Play on it): its words, or its bytes
+ * and its SHA-256 when asked for ---- */
 #define HEX_PAGE_BYTES 48u
 #define HEX_AUTO_BYTES (1u << 20)     /* so small that it is added up at once */
 #define HEX_CHUNK (128u * 1024)       /* read per round, so that keys and music go on */
@@ -4231,6 +4318,105 @@ static char hex_sha256[65];
 static v1_sha256_ctx_t hex_ctx;
 static FILE *hex_f;                   /* open while it is added up */
 static int hex_bad;
+
+/* A file of words is shown as words: what the tools save (netdiag.txt, the
+ * Wi-Fi list), lyrics, cue sheets. Lines wrap; the starts of the pages passed
+ * are kept for the way back. */
+#define TXT_MAX (1u << 20)
+#define TXT_ROWS 14
+#define TXT_ROW_H 16
+static char *txt;                     /* the whole file, or NULL: not words */
+static int txt_len, txt_on;           /* on: the words, not the bytes */
+static int *txt_pages, txt_page, txt_cap;
+
+static void txt_close(void)
+{
+    free(txt);
+    free(txt_pages);
+    txt = NULL;
+    txt_pages = NULL;
+    txt_len = txt_on = txt_page = txt_cap = 0;
+}
+
+static void txt_load(void)
+{
+    txt_close();
+    if (!hex_size || hex_size > TXT_MAX)
+        return;
+    FILE *f = fopen(hex_path, "rb");
+    if (!f)
+        return;
+    txt = malloc((size_t)hex_size + 1);
+    txt_len = txt ? (int)fread(txt, 1, (size_t)hex_size, f) : 0;
+    fclose(f);
+    int bad = !txt_len;
+    for (int i = 0; i < txt_len && i < 4096 && !bad; i++) {
+        unsigned char c = (unsigned char)txt[i];
+        bad = c == 127 || (c < 32 && c != '\n' && c != '\r' && c != '\t' && c != '\f' && c != 27);
+    }
+    if (!bad) {
+        txt_pages = malloc(64 * sizeof *txt_pages);
+        bad = !txt_pages;
+    }
+    if (bad) {
+        txt_close();
+        return;
+    }
+    txt[txt_len] = '\0';
+    txt_cap = 64;
+    txt_pages[0] = txt_len >= 3 && memcmp(txt, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+    txt_on = 1;
+}
+
+/* The line that starts at `at`, fit to the screen, in out; where the next starts. */
+static int txt_line(int at, char *out, size_t cap)
+{
+    size_t n = 0;
+    while (n + 1 < cap && at + (int)n < txt_len && txt[at + (int)n] != '\n') {
+        unsigned char c = (unsigned char)txt[at + (int)n];
+        out[n++] = c < 32 || c == 127 ? ' ' : (char)c;
+    }
+    out[n] = '\0';
+    size_t fit = (size_t)gfx_text_fit(&font_g9, out, 212);
+    if (fit >= n)
+        return at + (int)n + (at + (int)n < txt_len && txt[at + (int)n] == '\n');
+    if (!fit)
+        fit = 1;
+    out[fit] = '\0';
+    at += (int)fit;
+    if (at < txt_len && txt[at] == ' ')
+        at++;
+    return at;
+}
+
+/* Where the page after this one starts. */
+static int txt_next_page(void)
+{
+    char l[256];
+    int at = txt_pages[txt_page];
+    for (int i = 0; i < TXT_ROWS && at < txt_len; i++)
+        at = txt_line(at, l, sizeof l);
+    return at;
+}
+
+static void txt_turn(int fwd)
+{
+    if (!fwd) {
+        txt_page -= txt_page > 0;
+        return;
+    }
+    int at = txt_next_page();
+    if (at >= txt_len)
+        return;
+    if (txt_page + 1 >= txt_cap) {
+        int *p = realloc(txt_pages, (size_t)txt_cap * 2 * sizeof *p);
+        if (!p)
+            return;
+        txt_pages = p;
+        txt_cap *= 2;
+    }
+    txt_pages[++txt_page] = at;
+}
 
 static void hex_load_page(void)
 {
@@ -4294,6 +4480,7 @@ void ui_file_open(const char *path)
         while (hex_f)
             (void)hex_tick();
     }
+    txt_load();
     mode = MODE_HEX;
     dirty = 1;
 }
@@ -4303,6 +4490,11 @@ int ui_file_busy(void) { return hex_f != NULL; }
 
 static void hex_action(action_t a)
 {
+    if (txt_on && (a == ACT_NEXT || a == ACT_PREV)) {
+        txt_turn(a == ACT_NEXT);
+        dirty = 1;
+        return;
+    }
     switch (a) {
     case ACT_NEXT:
         if (hex_offset + HEX_PAGE_BYTES < hex_size)
@@ -4314,13 +4506,16 @@ static void hex_action(action_t a)
         hex_load_page();
         break;
     case ACT_PLAYPAUSE:
-        if (hex_f)
+        if (txt)
+            txt_on = !txt_on;
+        else if (hex_f)
             hex_stop();
         else if (!hex_sha256[0])
             hex_start();
         break;
     case ACT_BACK:
         hex_stop();
+        txt_close();
         mode = MODE_STORAGE;
         break;
     default:
@@ -4655,6 +4850,11 @@ static int stor_up(void)
     return 1;
 }
 
+static int stor_song(void)
+{
+    return stor_n && !stor_ents[stor_sel].is_dir && lib_is_audio(stor_name(-1));
+}
+
 static void storage_action(action_t a)
 {
     switch (a) {
@@ -4667,11 +4867,26 @@ static void storage_action(action_t a)
         if (stor_n > 0) {
             const v1_sys_entry_t *e = &stor_ents[stor_sel];
             char full[LIB_PATH];
-            if (e->is_dir)
+            if (e->is_dir) {
                 stor_enter(e->name);
-            else if (lib_join(full, sizeof full, stor_path, e->name) == 0)
+            } else if (lib_join(full, sizeof full, stor_path, e->name) != 0) {
+                show_toast("Path too long");
+            } else if (!lib_is_audio(e->name)) {
                 ui_file_open(full);
+            } else if (strcmp(cur_path, full) == 0 && engine_state() != ENG_STOPPED) {
+                open_now();
+            } else {
+                enter_folder(stor_path, e->name);   /* as in Folders */
+                play_pos(pidx);
+            }
             dirty = 1;
+        }
+        break;
+    case ACT_PLAY_HOLD:                        /* a song's bytes */
+        if (stor_song()) {
+            char full[LIB_PATH];
+            if (lib_join(full, sizeof full, stor_path, stor_name(-1)) == 0)
+                ui_file_open(full);
         }
         break;
     case ACT_BACK:
@@ -6411,7 +6626,7 @@ static void open_tile(int t)
     case 1: mode = MODE_BROWSE; break;
     case 2: mode = MODE_ARTISTS; break;
     case 3: open_albums("", MODE_HOME); break;
-    case 4: mode = MODE_SEARCH; s_focus = 0; break;
+    case 4: mode = MODE_SEARCH; s_focus = 0; search_run(1); break;
     case 14: mode = MODE_GENRES; break;
     case 15: open_playlists(); break;
     case 5: mode = MODE_RECENT; rec_cursor = rec_top = 0; break;
@@ -8742,6 +8957,10 @@ const char *ui_cursor_name(void)
         return stor_n ? stor_name(-1) : "";
     case MODE_SYSINFO:
         return sys_names[sys_view == SYS_NOW ? sys_row : sys_view];
+    case MODE_SEARCH: {
+        static char lab[2];
+        return s_focus ? nsres ? ix(sres[s_cursor])->title : "" : pick_label(s_pick, lab);
+    }
     case MODE_SIGGEN: {
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
@@ -9273,7 +9492,7 @@ static void ui_action_(action_t a)
         quick_open();
         return;
     }
-    if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && !(mode == MODE_SEARCH && !s_focus)) {
+    if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && mode != MODE_STORAGE && !(mode == MODE_SEARCH && !s_focus)) {
         menu_open();
         return;
     }
@@ -9569,6 +9788,8 @@ void ui_tick(long now_ms)
     }
     if (screen_on && mode == MODE_SYSINFO)
         sysinfo_tick(now_ms);
+    if (txt && mode != MODE_HEX)
+        txt_close();
     if (hex_f && mode != MODE_HEX)
         hex_stop();
     if (hex_tick() && screen_on)
@@ -12052,19 +12273,6 @@ static void draw_top(void)
               "Nothing counted yet\nA track counts after 30 s");
 }
 
-static const char *pick_label(int k, char *buf)
-{
-    if (k == PICK_DEL)
-        return "DEL";
-    if (k == PICK_OK)
-        return "OK";
-    if (pick_chars[k] == ' ')
-        return "SPC";
-    buf[0] = pick_chars[k];
-    buf[1] = '\0';
-    return buf;
-}
-
 static void draw_search(void)
 {
     if (s_focus) {
@@ -12101,8 +12309,15 @@ static void draw_search(void)
     gfx_rect(0, py, SCREEN_W, 38, C_WELL);
     gfx_rect(0, py, SCREEN_W, 1, C_HAIR);
     gfx_rect(0, py + 37, SCREEN_W, 1, C_HAIR);
+    int live = 0;
+    for (int k = 0; k < N_PICK; k++)
+        live += s_live[k];
     for (int d = -3; d <= 3; d++) {
-        int k = ((s_pick + d) % N_PICK + N_PICK) % N_PICK;
+        if (d < -((live - 1) / 2) || d > live / 2)
+            continue;                 /* a few left: each once */
+        int k = s_pick;
+        for (int j = d; j; j += j < 0 ? 1 : -1)
+            k = pick_step(k, d < 0 ? -1 : 1);
         char buf[2];
         const char *lab = pick_label(k, buf);
         int x = SCREEN_W / 2 - cw / 2 + d * cw;
@@ -12119,8 +12334,9 @@ static void draw_search(void)
     int y = py + 46, bottom = list_bottom();
     if (!sq_len) {
         text_mid(&font_g9, 12, y + 4, 16, "Prev / Next: move along the letters", C_DIM, 212);
-        text_mid(&font_g9, 12, y + 22, 16, "Play: add it. DEL and OK are before A", C_DIM, 212);
-        text_mid(&font_g9, 12, y + 40, 16, "Hold Play: go to the results", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 22, 16, "Play: add it. No accents needed", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 40, 16, "Letters that find nothing drop out", C_DIM, 212);
+        text_mid(&font_g9, 12, y + 58, 16, "Hold Play: go to the results", C_DIM, 212);
     }
     for (int i = 0; i < nsres && y + ROW_H - 1 <= bottom; i++, y += ROW_H) {
         const idx_track_t *t = ix(sres[i]);
@@ -12675,6 +12891,19 @@ static void draw_vault(void)
     draw_help("PLAY: SHOW THE QR");
 }
 
+static void draw_txt(void)
+{
+    char l[256];
+    int at = txt_pages[txt_page], y = LIST_Y + 5;
+    for (int i = 0; i < TXT_ROWS && at < txt_len; i++, y += TXT_ROW_H) {
+        at = txt_line(at, l, sizeof l);
+        text_mid(&font_g9, 12, y, TXT_ROW_H, l, C_FG, 214);
+    }
+    if (txt_page || at < txt_len)
+        draw_scroll(LIST_Y, HELP_Y - LIST_Y, txt_pages[txt_page], at - txt_pages[txt_page], txt_len);
+    draw_help(txt_page || at < txt_len ? "PREV / NEXT: PAGE · PLAY: BYTES" : "PLAY: BYTES");
+}
+
 static void draw_hex(void)
 {
     char v[64], sz[24];
@@ -12685,6 +12914,10 @@ static void draw_hex(void)
     else
         v1_sys_format_kb(hex_size / 1024, sz, sizeof sz);
     draw_info(base_name(hex_path), C_FG, sz, C_MUTED);
+    if (txt_on) {
+        draw_txt();
+        return;
+    }
 
     /* 6 rows of 8 bytes: where, the bytes, the letters. Each in its column. */
     const int foot = 66 + 6 * 18 + 2;
@@ -12724,7 +12957,7 @@ static void draw_hex(void)
     } else {
         text_mid(&font_g9, 12, foot + 46, 16, "Tells one copy from another", C_MUTED, 216);
     }
-    draw_help(hex_f ? "PLAY: STOP" : hex_sha256[0] ? "PREV / NEXT: MOVE" : "PREV / NEXT: MOVE · PLAY: CHECK");
+    draw_help(txt ? "PREV / NEXT: MOVE · PLAY: TEXT" : hex_f ? "PLAY: STOP" : hex_sha256[0] ? "PREV / NEXT: MOVE" : "PREV / NEXT: MOVE · PLAY: CHECK");
 }
 
 static void cue_row(int i, row_t *r)
@@ -13091,13 +13324,19 @@ static void draw_sysinfo(void)
 static void draw_storage(void)
 {
     gfx_clear(C_BG);
-    draw_header("CARD");
+    int top = strcmp(stor_path, stor_root) == 0;
+    draw_header(top ? "CARD" : base_name(stor_path));
     char a[24], b[24], v[64] = "";
     if (stor_n)
         snprintf(v, sizeof v, "%d / %d", stor_sel + 1, stor_n);
-    size_t rl = strlen(stor_root);
-    char where[LIB_PATH + 8];
-    snprintf(where, sizeof where, "CARD%s", strncmp(stor_path, stor_root, rl) == 0 ? stor_path + rl : stor_path);
+    char where[LIB_PATH + 8] = "ALL FILES", up[LIB_PATH];
+    if (!top) {                                /* the title is the folder; this is the one over it */
+        snprintf(up, sizeof up, "%s", stor_path);
+        char *slash = strrchr(up, '/');
+        if (slash)
+            *slash = '\0';
+        snprintf(where, sizeof where, "IN %s", strcmp(up, stor_root) == 0 ? "CARD" : base_name(up));
+    }
     draw_info(where, C_DIM, v, C_MUTED);
 
     int y = LIST_Y + 4;
@@ -13125,7 +13364,7 @@ static void draw_storage(void)
         draw_row1(y, i == stor_sel, e->name, a, 1);
     }
     draw_scroll(y0, STOR_ROWS * ROW1_H, stor_top, STOR_ROWS, stor_n);
-    draw_help("PLAY: OPEN");
+    draw_help(stor_song() ? "PLAY: START · HOLD: BYTES" : "PLAY: OPEN");
 }
 
 static void draw_iso(void)

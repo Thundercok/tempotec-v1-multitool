@@ -1,4 +1,5 @@
 #include "library.h"
+#include "fold.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@ static int by_name(const void *a, const void *b)
     const lib_entry_t *x = a, *y = b;
     if (x->is_dir != y->is_dir)
         return y->is_dir - x->is_dir;      /* folders first */
-    return strcasecmp(x->name, y->name);
+    return fold_cmp(x->name, y->name);
 }
 
 static int has_ext(const char *name, const char *ext)

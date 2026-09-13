@@ -55,9 +55,19 @@ sections below are the old ones.
   which has the disks and the power figures as its second and third page. The
   battery is in Settings only.
 - Card lists a whole folder (up to 4096 entries, before 64, with names cut at 47
-  bytes) and asks for the size of a file only when it shows. Play on a file shows
-  its bytes; its SHA-256 is added up piece by piece when Play is pressed, at once
-  under 1 MB. Hex / SHA did that for every file it passed, and saw only 32.
+  bytes) and asks for the size of a file only when it shows. Play on a song
+  starts it with its folder, as in Folders; hold Play has its bytes. A file of
+  words up to 1 MB (what the tools save, lyrics, cue sheets) is shown as words, in
+  pages, and Play swaps to the bytes. Of any other file the bytes; its SHA-256 is
+  added up piece by piece when Play is pressed, at once under 1 MB.
+- Search needs no accents and no signs (`fold.c`): NGOT finds "Ngọt", DONT finds
+  "Don't". Before, 617 of the owner's 2568 titles could not be found as typed. A
+  word typed must start a word. After the first letter only the letters that still
+  find a song are on the strip; titles come before artists, artists before albums.
+  Until a song is among the first four: 22 presses on average, 55 before (285
+  songs of the owner's card).
+- Lists by name put "Đen" at D and "Ánh" at A, not after Z; holding Next stops at
+  those letters too.
 - USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until
   something reads `/dev/uac_sa`. The code is still there (`ui_dac_open`).
 - Start volume is in Sound, next to Max volume.

@@ -1,4 +1,5 @@
 #include "sysinfo.h"
+#include "fold.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -457,7 +458,7 @@ static int entry_cmp(const void *pa, const void *pb)
     const v1_sys_entry_t *a = pa, *b = pb;
     if (a->is_dir != b->is_dir)
         return b->is_dir - a->is_dir;
-    int c = strcasecmp(a->name, b->name);
+    int c = fold_cmp(a->name, b->name);
     return c ? c : strcmp(a->name, b->name);
 }
 

@@ -1,3 +1,4 @@
+#include "fold.h"
 #include "playlist.h"
 
 #include <dirent.h>
@@ -46,7 +47,7 @@ static void walk(const char *dir, int depth, char out[][LIB_PATH], int max, int 
 
 static int cmp_path(const void *a, const void *b)
 {
-    return strcasecmp(a, b);
+    return fold_cmp(a, b);
 }
 
 int m3u_find(const char *root, char out[][LIB_PATH], int max)
