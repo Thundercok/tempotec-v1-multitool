@@ -580,8 +580,6 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
         if (cut_w >= 0 && x - x0 + g->adv > cut_w)
             break;
         draw_glyph(gf, g, x, y, c);
-        if (gf != f && f == &font_g11b)       /* kana and Han have no bold: strike twice */
-            draw_glyph(gf, g, x + 1, y, c);
         x += g->adv;
     }
     if (cut_w >= 0 && ell) {

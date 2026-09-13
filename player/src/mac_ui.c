@@ -483,9 +483,9 @@ static void file_facts(void)
     uint32_t c = !m->up ? C_DIM : m->gate == ML_OPEN ? C_GOLD : C_FG;
     int y = 124, load = maclink_int(ML_CPU, 0);
     macui_icon(206, 76, 2, m->up ? C_FG : C_DIM, C_BG);
-    text_mid_bold(&font_g11, 12, 60, 20, macui_name(), C_FG, 170);
-    int fits = gfx_text_width(&font_g11b, big) * 2 <= 176;
-    gfx_text_scaled(&font_g11b, 12, fits ? 105 : 100, big, c, fits ? 2 : 1);
+    text_mid(&font_g11, 12, 60, 20, macui_name(), C_FG, 170);
+    int fits = gfx_text_width(&font_g11, big) * 2 <= 176;
+    gfx_text_scaled(&font_g11, 12, fits ? 105 : 100, big, c, fits ? 2 : 1);
     for (int i = 0; i < 36; i++)
         gfx_rect(12 + i * 6, 113, 4, 7, m->up && i * 100 < load * 36 ? c : C_TRACK);
     fact(&y, "System", m->fact[ML_OS]);
@@ -716,9 +716,9 @@ static void draw_show(void)
     draw_header("TAKEOVER");
     draw_info(up ? "ON ITS SCREEN NOW" : "STARTING", up ? C_GOLD : C_MUTED, "", C_DIM);
     macui_icon(120, 118, 8, C_FG, C_GOLD);
-    text_mid(&font_g11b, 120 - gfx_text_width(&font_g11b, "V1") / 2, 90, 36, "V1", C_INK_DARK, 0);
+    text_mid(&font_g11, 120 - gfx_text_width(&font_g11, "V1") / 2, 90, 36, "V1", C_INK_DARK, 0);
     snprintf(s, sizeof s, "Act %d", acts_shown);
-    gfx_text_scaled(&font_g11b, 12, 204, s, C_FG, 2);
+    gfx_text_scaled(&font_g11, 12, 204, s, C_FG, 2);
     text_mid(&font_g9, 12, 218, 18, "Look at the Mac.", C_MUTED, 216);
     text_mid(&font_g9, 12, 236, 18, "Back, or the cable out, ends it.", C_MUTED, 216);
     snprintf(s, sizeof s, "It ends by itself in %d s", left > 0 ? left : 0);

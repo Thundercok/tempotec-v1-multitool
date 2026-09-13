@@ -195,14 +195,14 @@ void bleui_draw_hunt(const char *lost)
     draw_info("LAST 50 SECONDS", C_MUTED, s, sound ? C_CYAN : C_DIM);
 
     ble_label(prey, s, sizeof s);
-    text_mid_bold(&font_g11, 12, 62, 20, s, C_FG, 212);
+    text_mid(&font_g11, 12, 62, 20, s, C_FG, 212);
     ago(t, sizeof t, quiet ? now - prey->last_ms : now - prey->first_ms);
     snprintf(s, sizeof s, quiet ? "%s, last heard %s ago" : "%s, heard for %s", ble_kind_text(prey->kind), t);
     text_mid(&font_g9, 12, 82, 16, s, C_MUTED, 212);
 
-    gfx_text_scaled(&font_g11b, 12, 134, quiet ? "No signal" : ble_near_text(dbm),
+    gfx_text_scaled(&font_g11, 12, 134, quiet ? "No signal" : ble_near_text(dbm),
                     quiet ? C_DIM : heat(pct), 2);
-    text_mid_bold(&font_g11, 12, 142, 18,
+    text_mid(&font_g11, 12, 142, 18,
                   lost[0] ? lost : quiet ? (now - prey->last_ms > 30000 ? "Off, or it changed address" : "Listening…") :
                   trend > 0 ? "Warmer" : trend < 0 ? "Colder" : "Steady",
                   trend > 0 && !quiet ? C_GOLD : C_SOFT, 212);

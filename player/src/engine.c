@@ -43,6 +43,7 @@ static int tone_mode;              /* PLAYER_TONE=1: test tone instead of files 
 static int fade_ms;                /* fade length, 0: off */
 static int bal_hd;                 /* balance, half-dB; above 0 the left is lowered */
 static int tail;                   /* paused, but still fading out */
+static int let_go;                 /* quiet for long: the output is closed until the next sound */
 static int fade_cmd;               /* 1: fade in from here, -1: fade out */
 static int fade_pub = FADE_ONE;    /* fade_gain as of the last chunk (tests) */
 static unsigned long long tone_phase;
@@ -140,6 +141,7 @@ static int emit(int32_t *b, unsigned n, unsigned r, int fstep)
     fade_ramp(b, n, &fade_gain, fade_target, fstep);
     for (unsigned i = 0; i < n * 2; i++)
         s16_out[i] = pcm_s16(b[i]);
+    let_go = 0;
     vis_feed(s16_out, n, r);          /* the spectrum and meters; never waits */
     cast_feed(s16_out, n, r);
     return audio_open_music(r, 2) != 0 || audio_write32(b, n) != 0 ? -1 : 0;
@@ -159,18 +161,23 @@ static void output_lost(void)
     pthread_mutex_unlock(&mu);
 }
 
-#define BT_IDLE_S 10               /* paused this long: let go of the link */
+/* Quiet this long: let go of the output. On the jack that closes the sound
+ * device, so the DACs need not stay up through a long pause; Play opens it again. */
+#define BT_IDLE_S 10
+#define JACK_IDLE_S 30
+static int jack_idle_s = JACK_IDLE_S;
 
 /* Sleeps until something is asked for. Call with mu held. */
 static void wait_idle(void)
 {
-    if (out_bt && !out_new) {
+    if (!let_go && !out_new) {
         struct timespec t;
         clock_gettime(CLOCK_REALTIME, &t);
-        t.tv_sec += BT_IDLE_S;
+        t.tv_sec += out_bt ? BT_IDLE_S : jack_idle_s;
         if (pthread_cond_timedwait(&cv, &mu, &t) == ETIMEDOUT) {
+            let_go = 1;
             pthread_mutex_unlock(&mu);
-            audio_close();
+            audio_close_music();
             pthread_mutex_lock(&mu);
         }
     } else {
@@ -456,6 +463,13 @@ void engine_shutdown(void)
     pthread_mutex_unlock(&mu);
     pthread_join(thread, NULL);
     feed_stop();
+}
+
+void engine_set_idle(int seconds)
+{
+    pthread_mutex_lock(&mu);
+    jack_idle_s = seconds;
+    pthread_mutex_unlock(&mu);
 }
 
 int engine_play(const char *path)

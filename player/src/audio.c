@@ -114,6 +114,8 @@ int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
     return 1;
 }
 
+static int music_has;                /* the last one to open it was the music, not a tool */
+
 static void close_it(void)
 {
     if (pcm) {
@@ -194,12 +196,26 @@ void audio_set_bt(const char *mac, unsigned rate, unsigned bits)
     pthread_mutex_unlock(&mu);
 }
 
+static int open_jack(unsigned rate, unsigned channels, int by_music)
+{
+    int rc = 0;
+    pthread_mutex_lock(&mu);
+    music_has = by_music;
+    if (!pcm || on_bt || rate != cur_rate || channels != cur_ch) {
+        close_it();
+        rc = open_it(rate, channels);
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
 int audio_open_music(unsigned rate, unsigned channels)
 {
     if (!audio_is_bt())
-        return audio_open(rate, channels);
+        return open_jack(rate, channels, 1);
     int rc = 0;
     pthread_mutex_lock(&mu);
+    music_has = 1;
     if (!pcm || !on_bt || bt_new) {
         close_it();
         rc = channels == 2 ? open_bt(bt.rate) : -1;
@@ -229,14 +245,7 @@ int audio_open_music(unsigned rate, unsigned channels)
 
 int audio_open(unsigned rate, unsigned channels)
 {
-    int rc = 0;
-    pthread_mutex_lock(&mu);
-    if (!pcm || on_bt || rate != cur_rate || channels != cur_ch) {
-        close_it();
-        rc = open_it(rate, channels);
-    }
-    pthread_mutex_unlock(&mu);
-    return rc;
+    return open_jack(rate, channels, 0);
 }
 
 /* Frames in the output's own format. */
@@ -378,6 +387,14 @@ void audio_close(void)
     pthread_mutex_unlock(&mu);
 }
 
+void audio_close_music(void)
+{
+    pthread_mutex_lock(&mu);
+    if (music_has)
+        close_it();
+    pthread_mutex_unlock(&mu);
+}
+
 #else /* host build */
 
 #include <stdio.h>
@@ -388,10 +405,12 @@ static unsigned cur_rate;
 static int peak, peak_ch[2];
 
 static char bt_mac[18];
+static int music_has;
 
 int audio_open(unsigned rate, unsigned channels)
 {
     (void)channels;
+    __atomic_store_n(&music_has, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&cur_rate, rate, __ATOMIC_RELAXED);
     return 0;
 }
@@ -399,7 +418,9 @@ int audio_open(unsigned rate, unsigned channels)
 /* PLAYER_BT_GONE set: the headphones take nothing (tests). */
 int audio_open_music(unsigned rate, unsigned channels)
 {
-    return bt_mac[0] && getenv("PLAYER_BT_GONE") ? -1 : audio_open(rate, channels);
+    int rc = bt_mac[0] && getenv("PLAYER_BT_GONE") ? -1 : audio_open(rate, channels);
+    __atomic_store_n(&music_has, 1, __ATOMIC_RELAXED);
+    return rc;
 }
 
 void audio_set_bt(const char *mac, unsigned rate, unsigned bits)
@@ -450,6 +471,12 @@ void audio_get_stats(audio_stats_t *s)
 }
 
 void audio_close(void) { __atomic_store_n(&cur_rate, 0, __ATOMIC_RELAXED); }
+
+void audio_close_music(void)
+{
+    if (__atomic_load_n(&music_has, __ATOMIC_RELAXED))
+        audio_close();
+}
 
 int audio_host_peak(void)
 {

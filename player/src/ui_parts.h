@@ -8,7 +8,6 @@
 
 /* Text centred by its capitals between y and y + h, cut at max_w. */
 int text_mid(const font_t *f, int x, int y, int h, const char *s, uint32_t c, int max_w);
-int text_mid_bold(const font_t *f, int x, int y, int h, const char *s, uint32_t c, int max_w);
 int text_mid_right(const font_t *f, int x1, int y, int h, const char *s, uint32_t c);
 
 void draw_header(const char *title);

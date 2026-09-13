@@ -89,7 +89,7 @@ static inline uint32_t ui_col_pick(uint32_t paper, uint32_t blue, uint32_t amber
  * Eliminates the 2-5px downward drift caused by using full font->ascent. */
 static inline int ui_font_cap(const font_t *f)
 {
-    if (f == &font_g11 || f == &font_g11b)
+    if (f == &font_g11)
         return 11;
     if (f == &font_g9)
         return 9;

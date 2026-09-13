@@ -1677,6 +1677,44 @@ static void test_up_next(const char *out, const char *root)
     ui_home(0);
 }
 
+/* A long pause lets go of the sound device, and Play goes on from there. A tool
+ * that opened it in between keeps it. */
+static void test_let_go(const char *root)
+{
+    char dir[1024];
+    audio_stats_t s;
+    snprintf(dir, sizeof dir, "%s/Album Two", root);
+    engine_set_idle(1);
+    ui_home(0);
+    ui_browse(dir);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(300);
+    audio_get_stats(&s);
+    int open = s.rate != 0;
+    engine_toggle_pause();
+    sleep_ms(500);
+    audio_get_stats(&s);
+    check(open && s.rate != 0, "pause: the sound device stays open for a while");
+    sleep_ms(900);
+    audio_get_stats(&s);
+    check(s.rate == 0 && engine_state() == ENG_PAUSED, "pause: then it is let go");
+    unsigned long long at = engine_elapsed_ms();
+    engine_toggle_pause();
+    sleep_ms(300);
+    audio_get_stats(&s);
+    check(s.rate != 0 && engine_state() == ENG_PLAYING && engine_elapsed_ms() >= at &&
+          engine_elapsed_ms() < at + 1500, "pause: Play opens it again and goes on from there");
+    engine_halt();
+    sleep_ms(100);
+    audio_open(48000, 2);                     /* a tool */
+    sleep_ms(1400);
+    audio_get_stats(&s);
+    check(s.rate == 48000, "pause: what a tool has open is not closed under it");
+    audio_close();
+    engine_set_idle(30);
+    ui_home(0);
+}
+
 /* The whole of what plays next, as one text. */
 static void up_text(char *out, size_t size)
 {
@@ -2863,18 +2901,6 @@ int main(int argc, char **argv)
     ui_splash("Reading the card\u2026");
     check(light_at(out, 3, 3) == 0, "style: the start screen follows the saved style");
     settings_save_int("style", 0);
-    {   /* Kanji and kana, which the bold face lacks, are still as heavy as the rest */
-        int n[2];
-        for (int b = 0; b < 2; b++) {
-            gfx_clear(0);
-            gfx_text(b ? &font_g11b : &font_g11, 10, 40, "\u591c\u306b", 0xFFFFFF, 0);
-            n[b] = 0;
-            for (int y = 20; y < 50; y++)
-                for (int x = 0; x < 50; x++)
-                    n[b] += light_at(out, x, y) > 0;
-        }
-        check(n[0] > 30 && n[1] > n[0] * 5 / 4, "bold: kanji and kana are bold too");
-    }
     ui_init(root);
     if (getenv("UI_ONLY") && !strcmp(getenv("UI_ONLY"), "mac")) {      /* while working on it; run_ui.sh does all */
         long mt = 1000;
@@ -4526,6 +4552,7 @@ int main(int argc, char **argv)
     test_shortcuts(out, root);
     test_up_next(out, root);
     test_kept_list(out, root);
+    test_let_go(root);
     test_style(out);
     test_contrast();
 

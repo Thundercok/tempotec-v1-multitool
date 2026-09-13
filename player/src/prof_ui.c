@@ -908,7 +908,7 @@ static void draw_panel(void)
     else if (kind == ON_MAC)
         macui_icon(208, 274, 2, hot ? C_ON_ACC : C_ON, C_SURFHI);
     text_mid_right(&font_g9, 228, 234, 20, right, C_ON);
-    text_mid_bold(&font_g11, 12, 234, 20, name, C_ON, 208 - gfx_text_width(&font_g9, right));
+    text_mid(&font_g11, 12, 234, 20, name, C_ON, 208 - gfx_text_width(&font_g9, right));
     text_mid(&font_g9, 12, 254, 18, l2, hot ? C_ON_ACC : C_ON_SOFT, wide);
     text_mid(&font_g9, 12, 272, 18, near, C_ON_SOFT, wide);
 }
@@ -1020,9 +1020,9 @@ static void draw_place(void)
 static int draw_file(const char *name, const char *big, uint32_t c, int pct, prof_row_t *r, int n)
 {
     int y = 124;
-    text_mid_bold(&font_g11, 12, 60, 20, name, C_FG, 216);
-    int fits = gfx_text_width(&font_g11b, big) * 2 <= 212;
-    gfx_text_scaled(&font_g11b, 12, fits ? 105 : 100, big, c, fits ? 2 : 1);
+    text_mid(&font_g11, 12, 60, 20, name, C_FG, 216);
+    int fits = gfx_text_width(&font_g11, big) * 2 <= 212;
+    gfx_text_scaled(&font_g11, 12, fits ? 105 : 100, big, c, fits ? 2 : 1);
     for (int i = 0; i < 36; i++)
         gfx_rect(12 + i * 6, 113, 4, 7, i * 100 < pct * 36 ? c : C_TRACK);
     for (int i = 0; i < n && y + FACT_H <= PART_END; i++, y += FACT_H)

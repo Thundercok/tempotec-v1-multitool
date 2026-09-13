@@ -30,6 +30,8 @@ typedef struct {
 } audio_stats_t;
 void audio_get_stats(audio_stats_t *s);        /* counts since the start */
 void audio_close(void);
+/* Closes it unless a tool opened it since: the music lets go after a while of quiet. */
+void audio_close_music(void);
 /* Device: sets the DAC output port to headphones, unmutes, DSD off. Call once
  * before the first audio_open. Host: does nothing. */
 void audio_init(void);

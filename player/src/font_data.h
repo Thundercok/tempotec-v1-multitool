@@ -26,8 +26,7 @@ typedef struct {
 } font_pair_t;
 
 extern const font_t font_f18;   /* 18-Fixed: last fallback, wide CJK coverage */
-extern const font_t font_g11;   /* Galmuri11: list rows */
-extern const font_t font_g11b;  /* Galmuri11 Bold: titles */
+extern const font_t font_g11;   /* Galmuri11: names and titles, the one weight there is */
 extern const font_t font_g9;    /* Galmuri9: second lines, labels */
 extern const font_t font_g7;    /* Galmuri7: tiny tags, Latin only */
 extern const font_pair_t font_pairs[];

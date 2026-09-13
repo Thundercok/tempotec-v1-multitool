@@ -75,6 +75,19 @@ sections below are the old ones.
   for 2,468). Before, only the song was kept and its folder took the place of the
   list. Songs that left the card are passed over; during a song from the queue the
   place in the list is kept (`listpos`). Also after the card was lent to a computer.
+- One weight of letters. Names were bold in some lists, thin in others, and the
+  marked row had a bold of its own; now all of it is Galmuri11 as it is, and what
+  matters shows by size and colour. The bold face is out of the program: 0.49 MB
+  less, 11 %.
+- After 30 s of quiet (pause, or the end of the list) the sound device of the jack
+  is closed (`audio_close_music`); before, it stayed open for as long as the V1 was
+  on. Play opens it and goes on from there. A tool that has it open keeps it. What
+  this saves is not measured: the V1 has no current reading on battery.
+- Measured on the V1 with a silent build (without the sound driver and the copy to
+  the panel), FLAC 44.1 kHz: 4 % of the processor with
+  the screen off, 4 % on a list, 6.5 % in Now Playing with bars; 0.2 % at rest. The
+  owner's own log has 460 s for each percent of the battery, nearly all of it
+  playing: about 13 hours.
 - What is counted is a song everywhere; "track" is left for a number on an album,
   CUE sheets and ReplayGain.
 - Lists by name put "Đen" at D and "Ánh" at A, not after Z; holding Next stops at

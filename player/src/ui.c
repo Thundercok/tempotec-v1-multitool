@@ -10330,19 +10330,6 @@ int text_mid(const font_t *f, int x, int box_y, int box_h, const char *s, uint32
     return gfx_text(f, x, ui_center_base(f, box_y, box_h), s, c, max_w);
 }
 
-int text_mid_bold(const font_t *f, int x, int box_y, int box_h, const char *s, uint32_t c,
-                         int max_w)
-{
-    if (f == &font_g11)
-        return gfx_text(&font_g11b, x, ui_center_base(f, box_y, box_h), s, c, max_w);
-    if (f == &font_g9)   /* no bold of its own: the bold face where it fits */
-        return gfx_text(max_w <= 0 || gfx_text_width(&font_g11b, s) <= max_w ? &font_g11b : f, x,
-                        ui_center_base(f, box_y, box_h) + 1, s, c, max_w);
-    int by = ui_center_base(f, box_y, box_h);
-    gfx_text(f, x, by, s, c, max_w);
-    return gfx_text(f, x + 1, by, s, c, max_w);
-}
-
 static void text_mid_center(const font_t *f, int x, int w, int box_y, int box_h, const char *s,
                             uint32_t c)
 {
@@ -10401,52 +10388,6 @@ static void marquee_mid(int slot, const font_t *f, int x, int box_y, int box_h, 
     gfx_text_clip(x, x + w);
     gfx_text(f, x - off, by, s, c, 0);
     gfx_text(f, x - off + cycle, by, s, c, 0);
-    gfx_text_noclip();
-}
-
-/* Crisp 1px horizontal double-strike bold marquee (uniform bold across Latin,
- * Vietnamese, Korean, and CJK in Galmuri11). */
-static void marquee_mid_bold(int slot, const font_t *f, int x, int box_y, int box_h,
-                             const char *s, uint32_t c, int w)
-{
-    if (f == &font_g11) {
-        marquee_mid(slot, &font_g11b, x, box_y, box_h, s, c, w);
-        return;
-    }
-    int by = ui_center_base(f, box_y, box_h);
-    int tw = gfx_text_width(f, s) + 1;
-    if (tw <= w || w <= 0) {
-        gfx_text(f, x, by, s, c, 0);
-        gfx_text(f, x + 1, by, s, c, 0);
-        return;
-    }
-    if (strcmp(marq[slot].key, s) != 0) {
-        snprintf(marq[slot].key, sizeof marq[slot].key, "%s", s);
-        marq[slot].since = now_cache;
-    }
-    int cycle = tw + MARQ_GAP;
-    long run = (long)cycle * 1000 / MARQ_PX_S;
-    long t = now_cache - marq[slot].since;
-    if (t < MARQ_WAIT_MS || t >= MARQ_LOOPS * (MARQ_WAIT_MS + run)) {
-        gfx_text(f, x, by, s, c, w - 1);
-        gfx_text(f, x + 1, by, s, c, w - 1);
-        if (t < MARQ_WAIT_MS)
-            wake_at(marq[slot].since + MARQ_WAIT_MS);
-        return;
-    }
-    long in = t % (MARQ_WAIT_MS + run);
-    int off = 0;
-    if (in < MARQ_WAIT_MS)
-        wake_at(now_cache - in + MARQ_WAIT_MS);
-    else {
-        off = (int)((in - MARQ_WAIT_MS) * MARQ_PX_S / 1000);
-        marq_moving = 1;
-    }
-    gfx_text_clip(x, x + w);
-    gfx_text(f, x - off, by, s, c, 0);
-    gfx_text(f, x - off + 1, by, s, c, 0);
-    gfx_text(f, x - off + cycle, by, s, c, 0);
-    gfx_text(f, x - off + cycle + 1, by, s, c, 0);
     gfx_text_noclip();
 }
 
@@ -10811,7 +10752,7 @@ void draw_row1(int y, int sel, const char *label, const char *val, int live)
     else
         gfx_rect(12, y + ROW1_H - 1, SCREEN_W - 24, 1, C_HAIR);
     int rx = 228;
-    int room = rx - 12 - gfx_text_width(&font_g11b, label) - 12;
+    int room = rx - 12 - gfx_text_width(&font_g11, label) - 12;
     if (room < 70)
         room = 70;                            /* a long label gives way to its value */
     int vw = gfx_text_width(&font_g9, val);
@@ -10819,7 +10760,7 @@ void draw_row1(int y, int sel, const char *label, const char *val, int live)
         vw = room;
     text_mid(&font_g9, rx - vw, y, ROW1_H - 1, val,
              sel ? (live ? C_ON : C_ON_SOFT) : live ? C_MUTED : C_DIM, room);
-    text_mid(sel && live ? &font_g11b : &font_g11, 12, y, ROW1_H - 1, label,
+    text_mid(&font_g11, 12, y, ROW1_H - 1, label,
              sel ? C_ON : live ? C_SOFT : C_MUTED, rx - vw - 10 - 12);
 }
 
@@ -10835,8 +10776,9 @@ void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
     } else {
         gfx_rect(12, y + ROW_H - 1, SCREEN_W - 24, 1, C_HAIR);
     }
-    int rx = text_mid_right(&font_g7, 228, y + 6, 17, right, rc);
-    text_mid(&font_g11b, 12, y + 6, 17, l1, sel ? C_ON : C_SOFT, rx - 22);
+    int ty = l2[0] ? y + 6 : y, th = l2[0] ? 17 : ROW_H;     /* alone: in the middle */
+    int rx = text_mid_right(&font_g7, 228, ty, th, right, rc);
+    text_mid(&font_g11, 12, ty, th, l1, sel ? C_ON : C_SOFT, rx - 22);
     text_mid(&font_g9, 12, y + 25, 14, l2, c2, 216);
 }
 
@@ -10959,7 +10901,7 @@ static void draw_share(int x, int y, int w, unsigned long long used, unsigned lo
 /* An empty screen: what is missing, and what to do about it. */
 void draw_none(int y, const char *what, const char *hint)
 {
-    text_mid(&font_g11b, 12, y + 10, 20, what, C_SOFT, 216);
+    text_mid(&font_g11, 12, y + 10, 20, what, C_SOFT, 216);
     if (hint)
         text_mid(&font_g9, 12, y + 32, 16, hint, C_MUTED, 216);
 }
@@ -10973,12 +10915,12 @@ static int list_bottom(void)
 /* The title block, as wide as the title, with the clock or volume at the right. */
 void draw_header(const char *title)
 {
-    int tw = gfx_text_width(&font_g11b, title);
+    int tw = gfx_text_width(&font_g11, title);
     int rw = tw + 24;
     if (rw > 156)
         rw = 156;
     ui_header_reload(SCREEN_W, HDR_H, rw);
-    text_mid(&font_g11b, 12, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
+    text_mid(&font_g11, 12, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
     char right[32];
     if (vol_shown) {
         volume_text(right, sizeof right);
@@ -11187,26 +11129,13 @@ static void draw_list(const char *title, const char *info, const char *hint, int
 
         uint32_t c1 = sel ? C_ON : C_SOFT;
         int text_w = text_r - 44;
-        if (r.l2[0]) {
-            if (sel) {
-                if (!off)
-                    marquee_mid_bold(MQ_ROW, &font_g11, 36, y + 6, 17, r.l1, c1, text_w);
-                else
-                    text_mid_bold(&font_g11, 36, y + 6, 17, r.l1, c1, text_w);
-            } else {
-                text_mid(&font_g11b, 36, y + 6, 17, r.l1, c1, text_w);
-            }
+        int ty = r.l2[0] ? y + 6 : y, th = r.l2[0] ? 17 : ROW_H;
+        if (sel && !off)
+            marquee_mid(MQ_ROW, &font_g11, 36, ty, th, r.l1, c1, text_w);
+        else
+            text_mid(&font_g11, 36, ty, th, r.l1, c1, text_w);
+        if (r.l2[0])
             text_mid(&font_g9, 36, y + 25, 14, r.l2, sel ? C_ON_SOFT : C_MUTED, text_w);
-        } else {
-            if (sel) {
-                if (!off)
-                    marquee_mid_bold(MQ_ROW, &font_g11, 36, y, ROW_H, r.l1, c1, text_w);
-                else
-                    text_mid_bold(&font_g11, 36, y, ROW_H, r.l1, c1, text_w);
-            } else {
-                text_mid(&font_g11b, 36, y, ROW_H, r.l1, c1, text_w);
-            }
-        }
     }
     int list_end = LIST_Y + nrows * ROW_H;
     if (off)
@@ -11630,7 +11559,7 @@ static void draw_home(void)
         text_mid(&font_g7, tx0, hy + 5, 12, tag, C_ON_ACC, 0);
     else
         ui_tag(&font_g7, hx, hy, 14, tag, 0);
-    marquee_mid(MQ_HOME, &font_g11b, tx0, hy + 20, 17, np_title, np_sel ? C_ON : C_FG, tw);
+    marquee_mid(MQ_HOME, &font_g11, tx0, hy + 20, 17, np_title, np_sel ? C_ON : C_FG, tw);
     text_mid(&font_g9, tx0, hy + 38, 13, np_sub, np_sel ? C_ON_SOFT : C_MUTED, tw);
 
     /* How far the track is, along the bottom of the card. */
@@ -11670,7 +11599,7 @@ static void draw_home(void)
     int dx = 12, dy = 236, dw = 216, dh = 48;
     ui_tile_card(dx, dy, dw, dh, tools_sel);
     icon_draw("wrench", dx + 10, dy + (dh - ICON_PX * ICON_K) / 2, ICON_K, tools_sel ? C_ON_ACC : C_FG);
-    text_mid(&font_g11b, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 160);
+    text_mid(&font_g11, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 160);
     text_mid(&font_g7, dx + 21 + ICON_PX * ICON_K, dy + 27, 13, "Radio, signals, USB, files", tools_sel ? C_ON_SOFT : C_MUTED, 160);
 
     if (boot_shot) {
@@ -11776,7 +11705,7 @@ static void draw_menucard(int x, int y, int w, int h, int sel, const char *icon,
     int k = ICON_K, ih = ICON_PX * k, gap = (h - ih - 27) / 3;
     ui_tile_card(x, y, w, h, sel);
     icon_draw(icon, x + 10, y + gap + 1, k, sel ? C_ON_ACC : C_FG);
-    text_mid(&font_g11b, x + 10, y + h - gap - 28, 16, name, sel ? C_ON : C_FG, w - 18);
+    text_mid(&font_g11, x + 10, y + h - gap - 28, 16, name, sel ? C_ON : C_FG, w - 18);
     text_mid(&font_g7, x + 10, y + h - gap - 11, 12, val, valc, w - 18);
 }
 
@@ -11817,7 +11746,7 @@ static void draw_grow(int it, int y, int h, int sel)
     } else {
         x = text_mid_right(&font_g9, 224, ny, nh, val, editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED);
     }
-    text_mid(sel ? &font_g11b : &font_g11, 48, ny, nh, name, sel ? C_ON : C_FG, x - 54);
+    text_mid(&font_g11, 48, ny, nh, name, sel ? C_ON : C_FG, x - 54);
     if (big)
         text_mid(&font_g7, 48, y + 26, 14, about, C_ON_DIM, 180);
 }
@@ -12080,12 +12009,12 @@ static void split_title(const char *s, int w)
 {
     snprintf(now_lines[0], sizeof now_lines[0], "%s", s);
     now_lines[1][0] = '\0';
-    if (gfx_text_width(&font_g11b, s) <= w)
+    if (gfx_text_width(&font_g11, s) <= w)
         return;
-    size_t n = (size_t)gfx_text_fit(&font_g11b, s, w);
+    size_t n = (size_t)gfx_text_fit(&font_g11, s, w);
     for (size_t i = 1; i <= n && s[i]; i++)
         if ((s[i] == '(' || s[i] == '[') && s[i - 1] == ' ' &&
-            gfx_text_width(&font_g11b, s + i) <= w)
+            gfx_text_width(&font_g11, s + i) <= w)
             n = i;
     size_t from = n;
     while (n > 0 && s[n - 1] == ' ')
@@ -12125,7 +12054,7 @@ static void next_title(char *out, unsigned size)
         snprintf(out, size, "End of list");
 }
 
-/* The lyrics stage: the line now sung in bold white on the fourth row, the
+/* The lyrics stage: the line now sung in white on the fourth row, the
  * ones before it dim, the next ones grey. Long lines wrap. */
 static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
                         unsigned long long len)
@@ -12182,7 +12111,7 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
         if (!lyr.synced) {
             text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, C_ON);
         } else if (ln == cur) {
-            text_mid_center(gfx_text_width(&font_g11b, buf) <= maxw ? &font_g11b : &font_g9,
+            text_mid_center(gfx_text_width(&font_g11, buf) <= maxw ? &font_g11 : &font_g9,
                             sx + 4, sw - 8, y, row_h, buf, C_ON);
         } else {
             text_mid_center(&font_g9, sx + 4, sw - 8, y, row_h, buf, ln < cur ? C_ON_DIM : C_ON_SOFT);
@@ -12321,8 +12250,8 @@ static int title_large(const char *title)
 {
     split_title(title, 108);
     int whole = !now_lines[1][0] || strlen(now_lines[0]) + strlen(now_lines[1]) < strlen(title);
-    return whole && gfx_text_width(&font_g11b, now_lines[0]) <= 108 &&
-           gfx_text_width(&font_g11b, now_lines[1]) <= 108;
+    return whole && gfx_text_width(&font_g11, now_lines[0]) <= 108 &&
+           gfx_text_width(&font_g11, now_lines[1]) <= 108;
 }
 
 static int fit_title(const char *title)
@@ -12470,7 +12399,7 @@ static void draw_now(void)
         if (k == 2)
             gfx_text_scaled(&font_g11, 12 + dx, y + i * lh + 25, now_lines[i], C_FG, 2);
         else
-            marquee_mid(MQ_NOW, &font_g11b, 12 + dx, y + i * lh, lh, now_lines[i], C_FG, 216);
+            marquee_mid(MQ_NOW, &font_g11, 12 + dx, y + i * lh, lh, now_lines[i], C_FG, 216);
     }
     y += th + 2;
     int fav = cur_path[0] && fav_index(cur_path) >= 0;
@@ -12631,7 +12560,7 @@ static void draw_search(void)
     /* The words typed so far, and the caret. */
     int qy = LIST_Y + 10;
     gfx_rect(12, qy, 216, 30, C_SURF);
-    int cx = sq_len ? text_mid_bold(&font_g11, 12, qy, 30, sq, C_FG, 200) + 3 : 12;
+    int cx = sq_len ? text_mid(&font_g11, 12, qy, 30, sq, C_FG, 200) + 3 : 12;
     if (!sq_len)
         text_mid(&font_g11, 18, qy, 30, "Artist, title, album…", C_DIM, 200);
     gfx_rect(cx, qy + 7, 2, 16, C_GOLD);
@@ -12655,7 +12584,7 @@ static void draw_search(void)
         int x = SCREEN_W / 2 - cw / 2 + d * cw;
         if (d == 0) {
             gfx_rect(x, py - 3, cw, 44, C_BLUE);
-            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, cw, py - 1, 42, lab, C_ON_BLUE);
+            text_mid_center(lab[1] ? &font_g9 : &font_g11, x, cw, py - 1, 42, lab, C_ON_BLUE);
         } else {
             uint32_t c = d == -1 || d == 1 ? C_MUTED : C_DIM;
             text_mid_center(lab[1] ? &font_g7 : &font_g11, x, cw, py, 38, lab, c);
@@ -12677,7 +12606,7 @@ static void draw_search(void)
         int w = r.icon ? 196 : 216;
         if (r.icon)
             icon_draw(r.icon, 217, y + (ROW_H - ICON_PX) / 2, 1, C_MUTED);
-        text_mid(&font_g11b, 12, y + 6, 17, r.l1, C_FG, w);
+        text_mid(&font_g11, 12, y + 6, 17, r.l1, C_FG, w);
         text_mid(&font_g9, 12, y + 25, 14, r.l2, C_MUTED, w);
         gfx_rect(12, y + ROW_H - 1, 216, 1, C_HAIR);
     }
@@ -12696,10 +12625,10 @@ static void draw_jump(int letter)
     gfx_rect(x - 2, y - 2, w + 4, w + 4, C_BG);
     gfx_rect(x + 3, y + 3, w, w, C_ACCENT);
     gfx_rect(x, y, w, w, C_FG);
-    int nw = gfx_text_width(&font_g11b, s) * 4 - 4;
+    int nw = gfx_text_width(&font_g11, s) * 4 - 4;
     int tx = x + (w - nw) / 2;
     int ty = y + (w + 44) / 2;
-    gfx_text_scaled(&font_g11b, tx, ty, s, C_INK_DARK, 4);
+    gfx_text_scaled(&font_g11, tx, ty, s, C_INK_DARK, 4);
 }
 
 static void queue_row(int i, row_t *r)
@@ -12778,7 +12707,7 @@ static void draw_menu(void)
             ui_focus_bar(x, ry, w, ROW1_H);
         else if (i + 1 < menu_n && i + 1 != menu_cursor)
             gfx_rect(x + 12, ry + ROW1_H - 1, w - 24, 1, C_HAIR);
-        text_mid(&font_g11b, x + 12, ry, ROW1_H - 1, menu_label(menu_items[i]),
+        text_mid(&font_g11, x + 12, ry, ROW1_H - 1, menu_label(menu_items[i]),
                  sel ? C_ON : C_SOFT, w - 24);
     }
     ui_outline(x, y, w, h, C_FG);
@@ -12791,12 +12720,12 @@ static void panel_head(int y, const char *name)
 {
     gfx_dim(0, 0, SCREEN_W, y);
     gfx_rect(0, y, SCREEN_W, SCREEN_H - y, C_SURF);
-    int w = gfx_text_width(&font_g11b, name) + 24;
+    int w = gfx_text_width(&font_g11, name) + 24;
     gfx_rect(0, y, SCREEN_W, 1, C_FG);
     gfx_rect(0, y, w, 28, C_FG);
     gfx_rect(w + 3, y, 3, 28, C_ACCENT);
     gfx_rect(0, y + 28, SCREEN_W, 1, C_FG);
-    text_mid(&font_g11b, 12, y, 28, name, C_INK_DARK, 0);
+    text_mid(&font_g11, 12, y, 28, name, C_INK_DARK, 0);
 }
 
 static void draw_quick(void)
@@ -12993,7 +12922,7 @@ static void draw_modem(void)
     unsigned len = (unsigned)strlen(cur->text);
     unsigned dur10 = (modem_frame_frames(len) * 10u + 24000u) / 48000u;
     draw_card(62, 64);
-    text_mid(&font_g11b, 22, 68, 16, cur->text, C_FG, 196);
+    text_mid(&font_g11, 22, 68, 16, cur->text, C_FG, 196);
     snprintf(v, sizeof v, "%u character%s, %u.%u s", len, len == 1 ? "" : "s", dur10 / 10u, dur10 % 10u);
     text_mid(&font_g9, 22, 87, 14, v, C_MUTED, 196);
     if (modem_tx_count > 0)
@@ -13032,7 +12961,7 @@ static void draw_ir(void)
             snprintf(v, sizeof v, "SENT %u", ir_tx_count);
             nx = text_mid_right(&font_g7, 218, 68, 14, v, C_GOLD);
         }
-        text_mid(&font_g11b, 22, 68, 14, p->name, C_FG, nx - 30);
+        text_mid(&font_g11, 22, 68, 14, p->name, C_FG, nx - 30);
 
         uint8_t env[32];
         v1_ir_burst_envelope(p, env, 32u);
@@ -13177,7 +13106,7 @@ static void draw_vault(void)
             text_mid_center(&font_g9, ox + 8, box - 16, oy + box / 2 - 8, 16,
                             "Too long for a QR", 0x000000u);
         }
-        text_mid_center(&font_g11b, 12, 216, 234, 18, e->qr_title, C_FG);
+        text_mid_center(&font_g11, 12, 216, 234, 18, e->qr_title, C_FG);
         text_mid_center(&font_g9, 12, 216, 254, 16, e->label, C_MUTED);
         draw_help("PLAY: SHOW THE CODE");
         return;
@@ -13196,7 +13125,7 @@ static void draw_vault(void)
     text_mid(&font_g9, 22, 71, 14, e->label, C_FG, rx - 32);
     if (synced)
         snprintf(v, sizeof v, "%03d %03d", code / 1000, code % 1000);
-    gfx_text_scaled(&font_g11b, 22, 117, synced ? v : "--- ---", synced ? C_FG : C_DIM, 2);
+    gfx_text_scaled(&font_g11, 22, 117, synced ? v : "--- ---", synced ? C_FG : C_DIM, 2);
     if (synced) {
         gfx_rect(22, 126, 196, 4, C_TRACK);
         gfx_rect(22, 126, 196 * rem / 30, 4, late ? C_GOLD : C_BLUE);
@@ -13401,7 +13330,7 @@ static void draw_netdiag(void)
             snprintf(v, sizeof v, "%.1f ms", (double)pr->rtt_us / 1000.0);
         else
             snprintf(v, sizeof v, "- ms");
-        gfx_text_scaled(&font_g11b, 22, y + 36, v, pr->reachable ? C_FG : C_DIM, 2);
+        gfx_text_scaled(&font_g11, 22, y + 36, v, pr->reachable ? C_FG : C_DIM, 2);
         text_mid(&font_g9, 22, y + 46, 16, net_probe_text(pr->status),
                  pr->status == V1_PROBE_IDLE ? C_MUTED : pr->reachable ? C_FG : C_WARN, 196);
         if (pr->status != V1_PROBE_IDLE) {
@@ -13629,7 +13558,7 @@ static void draw_sysinfo(void)
             char st[48], ms[64];
             v1_sys_supply_lines(sp, st, sizeof st, ms, sizeof ms);
             int rx = text_mid_right(&font_g7, 226, y + 4, 16, sp->type, C_DIM);
-            text_mid(&font_g11b, 12, y + 4, 16, sp->name, C_FG, rx - 24);
+            text_mid(&font_g11, 12, y + 4, 16, sp->name, C_FG, rx - 24);
             text_mid(&font_g9, 12, y + 24, 14, st, C_FG, 214);
             text_mid(&font_g9, 12, y + 42, 14, ms, C_MUTED, 214);
             gfx_rect(12, y + 64, 214, 1, C_HAIR);
@@ -13775,7 +13704,7 @@ static void draw_btdac(void)
     int y = LIST_Y + 6;
     if (b->connected) {
         draw_card(y, 44);
-        text_mid(&font_g11b, 22, y + 6, 16, b->name[0] ? b->name : "A phone", C_FG, 196);
+        text_mid(&font_g11, 22, y + 6, 16, b->name[0] ? b->name : "A phone", C_FG, 196);
         text_mid(&font_g7, 22, y + 25, 13, b->mac, C_MUTED, 196);
         y += 50;
         if (b->codec[0]) {
@@ -13790,7 +13719,7 @@ static void draw_btdac(void)
         draw_fact(y, "Volume", "On the phone", C_FG);
     } else if (b->state == BTD_READY) {
         draw_card(y, 44);
-        text_mid(&font_g11b, 22, y + 6, 16, "Pick \"TempoTec V1\"", C_FG, 196);
+        text_mid(&font_g11, 22, y + 6, 16, "Pick \"TempoTec V1\"", C_FG, 196);
         text_mid(&font_g9, 22, y + 25, 13, "in the phone's Bluetooth list", C_MUTED, 196);
         y += 50;
         snprintf(v, sizeof v, "%d", b->paired);
@@ -13818,7 +13747,7 @@ static void draw_battery(void)
         snprintf(v, sizeof v, "%d%%", batt_pct);
     else
         snprintf(v, sizeof v, "--");
-    gfx_text_scaled(&font_g11b, 12, 70, v, batt_pct <= 15 ? C_GOLD : C_FG, 2);
+    gfx_text_scaled(&font_g11, 12, 70, v, batt_pct <= 15 ? C_GOLD : C_FG, 2);
     int left = battlog_left_min(b);
     if (batt_charging) {
         snprintf(v, sizeof v, batt_pct >= 100 ? "Full" : "Charging");
@@ -13917,7 +13846,7 @@ static void draw_bthp(void)
         l2 = n ? "The music stops if they go" : "Put them in pairing mode";
     }
     draw_card(236, 48);
-    text_mid(&font_g11b, 22, 243, 16, l1, C_FG, 196);
+    text_mid(&font_g11, 22, 243, 16, l1, C_FG, 196);
     text_mid(&font_g9, 22, 262, 14, l2, C_MUTED, 196);
 
     const char *hint = "PLAY: CHOOSE";
@@ -13951,7 +13880,7 @@ static void draw_duck(void)
     draw_card(62, 64);
     const char *state = running_now ? "Typing…" : rc == 0 ? "Done" : rc == -1 ? "It failed"
                       : rc > 0 ? "You stopped it" : duck_sum_ok ? "Ready" : "It has a mistake";
-    text_mid(&font_g11b, 22, 68, 16, state,
+    text_mid(&font_g11, 22, 68, 16, state,
              running_now || rc == 0 ? C_GOLD : rc == -1 || !duck_sum_ok ? C_WARN : C_FG, 196);
     if (duck_sum_ok) {
         snprintf(v, sizeof v, "%u line%s, %u key press%s", duck_sum.commands, duck_sum.commands == 1 ? "" : "s",
@@ -14013,7 +13942,7 @@ static void draw_usb(void)
     draw_info(usb_iso_active ? (usb_iso_cdrom ? "AS A CD, READ-ONLY" : "AS A DISK, READ-ONLY")
               : usb_ro ? "READ-ONLY" : "READ AND WRITE", C_DIM, on ? "CONNECTED" : "", C_GOLD);
 
-    text_mid(&font_g11b, 12, 74, 20, !on ? "One moment"
+    text_mid(&font_g11, 12, 74, 20, !on ? "One moment"
              : usb_iso_active ? "The image is on the computer" : "The card is on the computer", C_FG, 216);
     text_mid(&font_g9, 12, 97, 16, usb_msg, C_MUTED, 216);
     if (usb_iso_active && usb_iso_name[0])
@@ -14037,7 +13966,7 @@ static void draw_plug(void)
     panel_head(y, "USB");
     if (batt_pct >= 0) {
         snprintf(v, sizeof v, "%d%%", batt_pct);
-        text_mid_right(&font_g11b, 228, y, 28, v, C_FG);
+        text_mid_right(&font_g11, 228, y, 28, v, C_FG);
     }
 
     /* Who is there, and what goes on. */
@@ -14047,7 +13976,7 @@ static void draw_plug(void)
                                       [UP_HOST_SUSPENDED] = "Computer asleep"};
     icon_draw("plug", 12, hy + (PLUG_HEAD_H - ICON_PX * ICON_K) / 2, ICON_K, C_ACCENT);
     int tx = 23 + ICON_PX * ICON_K;
-    text_mid(&font_g11b, tx, hy + 7, 17, who[io_s.host], C_FG, 228 - tx);
+    text_mid(&font_g11, tx, hy + 7, 17, who[io_s.host], C_FG, 228 - tx);
     if (io_kbs) {
         char rate[16];
         usbplug_fmt_rate(io_kbs, rate, sizeof rate);
@@ -14139,7 +14068,7 @@ static void draw_usb_inspect(void)
         }
     } else if (usbi_tab == USBI_TAB_CAPS) {
         draw_card(y + 2, 40);
-        text_mid(&font_g11b, 22, y + 2, 40, p->caps_text[0] ? p->caps_text : "Unknown", C_FG, 196);
+        text_mid(&font_g11, 22, y + 2, 40, p->caps_text[0] ? p->caps_text : "Unknown", C_FG, 196);
         y += 48;
         if (has_diag_rows) {
             draw_fact(y, "How deep", p->diag_level[0] ? p->diag_level : "Old report", C_FG);
@@ -14237,7 +14166,7 @@ static void draw_poweroff(void)
     int cy = SCREEN_H / 2;
     ui_slant_bar((SCREEN_W - 56) / 2, cy - 22, 44, 4, C_BLUE);
     ui_slant_bar((SCREEN_W - 56) / 2 + 46, cy - 22, 10, 4, C_CYAN);
-    text_mid_center(&font_g11b, 0, SCREEN_W, cy - 8, 22, "Powering off", C_FG);
+    text_mid_center(&font_g11, 0, SCREEN_W, cy - 8, 22, "Powering off", C_FG);
 }
 
 void ui_draw(void)

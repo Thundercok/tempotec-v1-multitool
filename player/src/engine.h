@@ -61,6 +61,8 @@ int engine_finished(void);
 
 /* Fade on play, pause, resume, a new track and stop; gapless track changes
  * are not faded. 0 turns it off (the old hard start and stop). */
+/* Seconds of quiet before the jack's sound device is closed (tests; 30). */
+void engine_set_idle(int seconds);
 void engine_set_fade(int ms);
 /* Balance in half-dB steps, -BAL_MAX_HD..BAL_MAX_HD: above 0 turns the left
  * down (sound moves right), below 0 the right. */

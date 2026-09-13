@@ -1407,14 +1407,14 @@ static void draw_list(void)
         else
             gfx_rect(12, y + PART_ROW2 - 1, W - 24, 1, C_HAIR);
         if (i == s_nap) {
-            text_mid(s_scanning ? &font_g9 : &font_g11b, 12, y, PART_ROW2 - 1,
+            text_mid(s_scanning ? &font_g9 : &font_g11, 12, y, PART_ROW2 - 1,
                      s_scanning ? "Looking for more…" : "Look again",
                      sel ? C_ON : s_scanning ? C_MUTED : C_SOFT, 190);
             continue;
         }
         const wifi_ap_t *ap = &s_aps[i];
         int joined = ap->ssid[0] && s_link[0] && strcmp(ap->ssid, s_link) == 0;
-        text_mid(&font_g11b, 12, y + 6, 17, wifi_ap_label(ap), sel ? C_ON : C_SOFT, 180);
+        text_mid(&font_g11, 12, y + 6, 17, wifi_ap_label(ap), sel ? C_ON : C_SOFT, 180);
         snprintf(v, sizeof v, "%s%s", joined ? "Joined, " : "", is_open(ap->sec) ? "open" : ap->sec);
         if (v[0] == 'o')
             v[0] = 'O';
@@ -1476,7 +1476,7 @@ static void draw_pass(void)
         tok_label(idx, lab, sizeof lab);
         if (k == 0) {
             gfx_rect(x, 122, 30, 52, C_BLUE);
-            text_mid_center(lab[1] ? &font_g9 : &font_g11b, x, 30, 122, 52, lab, C_ON_BLUE);
+            text_mid_center(lab[1] ? &font_g9 : &font_g11, x, 30, 122, 52, lab, C_ON_BLUE);
         } else {
             text_mid_center(lab[1] ? &font_g7 : &font_g11, x, 30, 126, 44, lab,
                             k == -1 || k == 1 ? C_SOFT : C_DIM);
