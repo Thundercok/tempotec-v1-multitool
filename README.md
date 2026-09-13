@@ -83,9 +83,9 @@ Measured on the author's V1 in December 2026.
 ## Install
 
 [INSTALL.md](INSTALL.md) has the steps, the risks and the way back. In short: download the
-[release](https://github.com/Thundercok/tempotec-v1-multitool/releases), get TempoTec's own
-1.3 firmware from their site, run one script that puts the two together, and update the V1
-from the card.
+[release](https://github.com/Thundercok/tempotec-v1-multitool/releases), get a copy of
+TempoTec's own 1.3 firmware, run one script that checks it and puts the two together, and
+update the V1 from the card.
 
 This project **does not distribute vendor firmware**, and will not.
 

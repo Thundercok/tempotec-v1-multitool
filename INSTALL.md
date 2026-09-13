@@ -20,10 +20,22 @@ You need: a microSD card reader, a Mac or Linux computer, a V1 charged above 40 
 
 1. This project's release: [Releases](https://github.com/Thundercok/tempotec-v1-multitool/releases).
    Unpack `v1-multitool-….zip`.
-2. TempoTec's own firmware **1.3** for the V1:
-   <https://www.tempotec.net/pages/firmware-download>. Unpack it until you have
-   `v1.upt` (39,925,760 bytes). It is TempoTec's, so it cannot be part of the
-   release. Keep it: it is your way back.
+2. TempoTec's own firmware **1.3**. It is theirs, so it is not part of the release,
+   and it is not on [their download page](https://www.tempotec.net/pages/firmware-download)
+   either: that stops at 1.2, and 1.3 came over the air. The Sonix project keeps a copy
+   of it, in two parts:
+
+   ```sh
+   from=https://github.com/mr-f0xx/sonix-player-tempotec-v1/raw/1.8.0/sonix-packer/firmware-input
+   curl -LO $from/v1.zip.part1
+   curl -LO $from/v1.zip.part2
+   cat v1.zip.part1 v1.zip.part2 > stock-1.3.zip
+   unzip stock-1.3.zip -d stock-1.3
+   ```
+
+   You need the `v1.upt` out of it (39,925,760 bytes, md5
+   `91fd8a5f4772c2c4a0e4456a77bda8bc`; the next step checks it). It is the same file the
+   author's V1 was made with. Keep it: it is your way back.
 
 ## 2. Make the image
 
@@ -32,7 +44,7 @@ brew install squashfs xorriso                                          # macOS
 sudo apt install python3 squashfs-tools xorriso libarchive-tools       # Debian, Ubuntu
 
 cd v1-multitool-…
-sh firmware/make-image.sh path/to/stock/v1.upt
+sh firmware/make-image.sh path/to/stock-1.3/v1.upt
 ```
 
 It refuses anything but the 1.3 package, puts the image together and checks it. At
@@ -74,7 +86,7 @@ To drop the pushed one: `adb shell rm /usr/data/player/bin/player`, then restart
 With the V1 on the cable and TempoTec's `v1.upt` on the computer:
 
 ```sh
-sh firmware/flash.sh path/to/stock/v1.upt
+sh firmware/flash.sh path/to/stock-1.3/v1.upt
 ```
 
 It copies the package to the card, checks it there and restarts into the recovery
