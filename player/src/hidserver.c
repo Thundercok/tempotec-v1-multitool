@@ -12,7 +12,8 @@
  *
  * Bring the gadget up first (tools/device/v1-hid on) so /dev/hidg0 exists; this
  * does not create it. Protocol lines (hidctl grammar): "T <text>",
- * "K <chord>", "R <16hex>"; plus "AUTH <token>" and blank/# lines.
+ * "K <chord>", "R <16hex>", "U <utf8>" (Unicode via the host's input method);
+ * plus "AUTH <token>", "MODE mac|linux" and blank/# lines.
  *
  *   hidserver [--port N] [--bind ADDR] [--dev /dev/hidg0] [--hold-ms N]
  *             [--idle SEC] [--token TOK | --token-file PATH]
@@ -181,6 +182,7 @@ int main(int argc, char **argv)
     int idle_sec = 120;
     const char *token_arg = NULL;
     const char *token_file = NULL;
+    const char *uni_arg = NULL;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -191,10 +193,11 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--idle") && i + 1 < argc)       idle_sec = atoi(argv[++i]);
         else if (!strcmp(a, "--token") && i + 1 < argc)      token_arg = argv[++i];
         else if (!strcmp(a, "--token-file") && i + 1 < argc) token_file = argv[++i];
+        else if (!strcmp(a, "--uni") && i + 1 < argc)        uni_arg = argv[++i];
         else {
             fprintf(stderr,
                 "usage: %s [--port N] [--bind ADDR] [--dev PATH] [--hold-ms N]\n"
-                "          [--idle SEC] [--token TOK | --token-file PATH]\n", argv[0]);
+                "          [--idle SEC] [--token TOK | --token-file PATH] [--uni mac|linux]\n", argv[0]);
             return 1;
         }
     }
@@ -268,12 +271,27 @@ int main(int argc, char **argv)
         return 4;
     }
 
-    fprintf(stderr, "hidserver: listening on %s:%d  dev=%s  hold=%ums  idle=%ds\n",
-            bind_addr, port, dev ? dev : HIDKBD_DEFAULT_DEV, hold_ms, idle_sec);
+    hidctl_uni_t uni = HIDCTL_UNI_MAC;
+    const char *uni_str = "mac";
+    if (uni_arg) {
+        if (!strcmp(uni_arg, "linux")) {
+            uni = HIDCTL_UNI_LINUX;
+            uni_str = "linux";
+        } else if (strcmp(uni_arg, "mac") != 0) {
+            fprintf(stderr, "hidserver: --uni wants mac or linux\n");
+            close(ls);
+            hidkbd_close(kbd);
+            return 1;
+        }
+    }
+
+    fprintf(stderr, "hidserver: listening on %s:%d  dev=%s  hold=%ums  idle=%ds  uni=%s\n",
+            bind_addr, port, dev ? dev : HIDKBD_DEFAULT_DEV, hold_ms, idle_sec, uni_str);
     fprintf(stderr, "hidserver: token=%s\n", token);
 
     hidrelay_t relay;
     hidrelay_init(&relay, kbd, token, hold_ms * 1000u);
+    hidrelay_set_uni(&relay, uni);
 
     for (;;) {
         struct sockaddr_in ca;

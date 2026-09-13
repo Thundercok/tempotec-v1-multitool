@@ -3,7 +3,7 @@
 
 #include <string.h>
 
-#define HIDCTL_MAX_ITEMS 256   /* chords planned from one line (a long T text) */
+#define HIDCTL_MAX_ITEMS 1024   /* reports planned from one line (U text runs ~9/char) */
 
 void hidctl_init(hidctl_t *h, hidctl_sink_fn fn, void *ctx)
 {
@@ -11,7 +11,14 @@ void hidctl_init(hidctl_t *h, hidctl_sink_fn fn, void *ctx)
         return;
     h->fn = fn;
     h->ctx = ctx;
+    h->uni = HIDCTL_UNI_MAC;
     h->err[0] = 0;
+}
+
+void hidctl_set_uni(hidctl_t *h, hidctl_uni_t mode)
+{
+    if (h)
+        h->uni = mode;
 }
 
 static int set_err(hidctl_t *h, const char *msg)
@@ -112,6 +119,105 @@ static int parse_raw(hidctl_t *h, const char *a, uint8_t out[HIDCTL_REPORT_LEN])
     return 0;
 }
 
+/* Appends one raw 8-byte report [mod,0,key,0..] as an item. 0 or -1 (full). */
+static int push_report(item_t *items, int *ni, uint8_t mod, uint8_t key)
+{
+    if (*ni >= HIDCTL_MAX_ITEMS)
+        return -1;
+    items[*ni].raw = 1;
+    uint8_t *b = items[*ni].rawbytes;
+    b[0] = mod; b[1] = 0; b[2] = key;
+    b[3] = b[4] = b[5] = b[6] = b[7] = 0;
+    (*ni)++;
+    return 0;
+}
+
+/* HID usage for a hex nibble 0..15 ('0'..'9','a'..'f'); these carry no shift. */
+static uint8_t hex_usage(unsigned nib)
+{
+    static const char hx[] = "0123456789abcdef";
+    hid_report_t r;
+    if (ducky_char_report((unsigned char)hx[nib & 0xf], &r) == 0)
+        return r.keys[0];
+    return 0;
+}
+
+/* Decodes one UTF-8 codepoint from *pp (advances it past it). Stops at end of
+ * string or a newline. Returns 1 (got cp), 0 (end), -1 (invalid UTF-8). */
+static int utf8_next(const char **pp, uint32_t *cp)
+{
+    const unsigned char *p = (const unsigned char *)*pp;
+    if (*p == 0 || *p == '\n' || *p == '\r')
+        return 0;
+    unsigned char c = *p++;
+    uint32_t v;
+    int n;
+    if (c < 0x80)                { v = c;        n = 0; }
+    else if ((c & 0xE0) == 0xC0) { v = c & 0x1F; n = 1; }
+    else if ((c & 0xF0) == 0xE0) { v = c & 0x0F; n = 2; }
+    else if ((c & 0xF8) == 0xF0) { v = c & 0x07; n = 3; }
+    else                         return -1;
+    for (int i = 0; i < n; i++) {
+        if ((*p & 0xC0) != 0x80)
+            return -1;
+        v = (v << 6) | (*p++ & 0x3F);
+    }
+    *cp = v;
+    *pp = (const char *)p;
+    return 1;
+}
+
+/* Emits into items[] the key sequence that enters codepoint cp through the
+ * host's Unicode input method. Returns 0 or -1 (buffer full). */
+static int emit_uni_cp(item_t *items, int *ni, hidctl_uni_t mode, uint32_t cp)
+{
+    if (mode == HIDCTL_UNI_LINUX) {
+        /* IBus/GTK: tap Ctrl+Shift+U, type hex (minimal), tap Enter to commit. */
+        if (push_report(items, ni, HID_MOD_LCTRL | HID_MOD_LSHIFT, 0x18) ||  /* U */
+            push_report(items, ni, 0, 0))
+            return -1;
+        int started = 0;
+        for (int sh = 28; sh >= 0; sh -= 4) {
+            unsigned nib = (cp >> sh) & 0xf;
+            if (!started && nib == 0 && sh != 0)
+                continue;                      /* drop leading zeros, keep one */
+            started = 1;
+            if (push_report(items, ni, 0, hex_usage(nib)) ||
+                push_report(items, ni, 0, 0))
+                return -1;
+        }
+        if (push_report(items, ni, 0, 0x28) ||  /* Enter commits the codepoint */
+            push_report(items, ni, 0, 0))
+            return -1;
+        return 0;
+    }
+
+    /* HIDCTL_UNI_MAC "Unicode Hex Input": hold Option, type 4 hex per UTF-16
+     * code unit (a surrogate pair for astral codepoints). */
+    uint16_t units[2];
+    int nu;
+    if (cp <= 0xFFFF) {
+        units[0] = (uint16_t)cp;
+        nu = 1;
+    } else {
+        uint32_t x = cp - 0x10000;
+        units[0] = (uint16_t)(0xD800 + (x >> 10));
+        units[1] = (uint16_t)(0xDC00 + (x & 0x3FF));
+        nu = 2;
+    }
+    for (int u = 0; u < nu; u++) {
+        for (int sh = 12; sh >= 0; sh -= 4) {
+            unsigned nib = (units[u] >> sh) & 0xf;
+            if (push_report(items, ni, HID_MOD_LALT, hex_usage(nib)) ||
+                push_report(items, ni, HID_MOD_LALT, 0))   /* key up, Option still held */
+                return -1;
+        }
+        if (push_report(items, ni, 0, 0))   /* release Option after the 4 hex */
+            return -1;
+    }
+    return 0;
+}
+
 int hidctl_feed(hidctl_t *h, const char *line)
 {
     if (!h || !h->fn)
@@ -164,6 +270,19 @@ int hidctl_feed(hidctl_t *h, const char *line)
         items[ni].raw = 1;
         memcpy(items[ni].rawbytes, b, HIDCTL_REPORT_LEN);
         ni++;
+        break;
+    }
+    case 'U': case 'u': {
+        const char *text = (*q) ? q + 1 : q;   /* skip the one delimiter space */
+        const char *c = text;
+        uint32_t cp;
+        int ur;
+        while ((ur = utf8_next(&c, &cp)) == 1) {
+            if (emit_uni_cp(items, &ni, h->uni, cp) != 0)
+                return set_err(h, "line too long");
+        }
+        if (ur < 0)
+            return set_err(h, "bad UTF-8");
         break;
     }
     default:

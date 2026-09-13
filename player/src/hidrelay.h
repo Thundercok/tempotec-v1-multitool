@@ -40,6 +40,7 @@ typedef struct {
     unsigned  hold_us;             /* per-report hold (device build only) */
     int       authed;              /* 0 until a correct AUTH line */
     char      token[128];          /* required; "AUTH <token>" unlocks */
+    hidctl_uni_t uni;              /* Unicode method for U; default HIDCTL_UNI_MAC */
     unsigned long long reports;    /* reports written since init */
 } hidrelay_t;
 
@@ -63,6 +64,10 @@ void hidrelay_release(hidrelay_t *r);
  * parser state but keeps the writer, token and hold. Call before serving each
  * connection. (Don't re-init from the relay's own token field — it aliases.) */
 void hidrelay_reset(hidrelay_t *r);
+
+/* Sets the Unicode-entry method the U command uses (and the runtime MODE line).
+ * Kept across hidrelay_reset. */
+void hidrelay_set_uni(hidrelay_t *r, hidctl_uni_t mode);
 
 int hidrelay_is_authed(const hidrelay_t *r);
 

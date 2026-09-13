@@ -44,9 +44,16 @@ void hidrelay_init(hidrelay_t *r, hidkbd_t *kbd, const char *token, unsigned hol
         r->token[sizeof r->token - 1] = 0;
     }
     hidctl_init(&r->ctl, relay_sink, r);
+    hidctl_set_uni(&r->ctl, r->uni);   /* r->uni is HIDCTL_UNI_MAC (0) after memset */
 }
 
 int hidrelay_is_authed(const hidrelay_t *r) { return r ? r->authed : 0; }
+
+void hidrelay_set_uni(hidrelay_t *r, hidctl_uni_t mode)
+{
+    r->uni = mode;
+    hidctl_set_uni(&r->ctl, mode);
+}
 
 /* Length-and-bytes compare that doesn't short-circuit on the first mismatch,
  * so a wrong token leaks little through timing. Not a cryptographic MAC, but
@@ -127,6 +134,21 @@ hidrelay_rc hidrelay_line(hidrelay_t *r, const char *line, char *reply, size_t r
         say(reply, replen, "OK\n");
         return HIDRELAY_OK;
     }
+    if (strncmp(p, "MODE", 4) == 0 && (p[4] == ' ' || p[4] == '\t')) {
+        const char *m = p + 4;
+        while (*m == ' ' || *m == '\t')
+            m++;
+        if (strncmp(m, "mac", 3) == 0) {
+            hidrelay_set_uni(r, HIDCTL_UNI_MAC);
+            say(reply, replen, "OK mode mac\n");
+        } else if (strncmp(m, "linux", 5) == 0) {
+            hidrelay_set_uni(r, HIDCTL_UNI_LINUX);
+            say(reply, replen, "OK mode linux\n");
+        } else {
+            say(reply, replen, "ERR mode (want mac|linux)\n");
+        }
+        return HIDRELAY_OK;
+    }
 
     int rc = hidctl_feed(&r->ctl, line);
     if (rc == 0) {
@@ -154,4 +176,5 @@ void hidrelay_reset(hidrelay_t *r)
 {
     r->authed = 0;
     hidctl_init(&r->ctl, relay_sink, r);   /* keeps kbd, token, hold_us */
+    hidctl_set_uni(&r->ctl, r->uni);       /* keep the chosen Unicode method */
 }

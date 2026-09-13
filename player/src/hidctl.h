@@ -24,6 +24,13 @@
  *   R <16 hex>          send ONE raw 8-byte report verbatim, NO auto-release
  *                       (held modifiers, an explicit all-keys-up, or reports
  *                       this grammar can't spell), e.g. "R 0000000000000000"
+ *   U <text>            type arbitrary Unicode (UTF-8), including Vietnamese,
+ *                       via the host's Unicode input method instead of US
+ *                       scancodes, so a non-US layout/IME can't mangle it.
+ *                       The method depends on the host, chosen with
+ *                       hidctl_set_uni: HIDCTL_UNI_MAC (hold Option, 4 hex per
+ *                       UTF-16 unit; needs the "Unicode Hex Input" source) or
+ *                       HIDCTL_UNI_LINUX (Ctrl+Shift+U, hex, Enter; IBus/GTK).
  *
  * A bad command emits nothing and returns an error with the reason, so the
  * controller learns instead of the host getting the wrong keys.
@@ -39,14 +46,24 @@
  * stop (hidctl_feed then returns that value). */
 typedef int (*hidctl_sink_fn)(void *ctx, const uint8_t report[HIDCTL_REPORT_LEN]);
 
+/* Host Unicode-entry method for the U command. */
+typedef enum {
+    HIDCTL_UNI_MAC   = 0,   /* macOS "Unicode Hex Input": hold Option, 4 hex */
+    HIDCTL_UNI_LINUX = 1,   /* IBus/GTK: Ctrl+Shift+U, hex digits, Enter */
+} hidctl_uni_t;
+
 typedef struct {
     hidctl_sink_fn fn;
     void *ctx;
+    hidctl_uni_t uni;   /* method the U command uses (default HIDCTL_UNI_MAC) */
     char err[96];   /* reason of the last parse error ("" if none yet) */
 } hidctl_t;
 
-/* Binds the sink. Call once before hidctl_feed. */
+/* Binds the sink. Call once before hidctl_feed. Sets uni to HIDCTL_UNI_MAC. */
 void hidctl_init(hidctl_t *h, hidctl_sink_fn fn, void *ctx);
+
+/* Picks the host Unicode-entry method the U command emits. */
+void hidctl_set_uni(hidctl_t *h, hidctl_uni_t mode);
 
 /* Feeds one controller command line (a trailing '\n' is fine, not required).
  * Returns:

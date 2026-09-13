@@ -130,6 +130,21 @@ int main(void)
     hidrelay_release(&R);
     at(1, r); check(is_zero(r), "dead-man clears the held key");
 
+    /* MODE switches the Unicode method at runtime and survives a reset. */
+    fresh();
+    feed("AUTH s3cr3t-token");
+    check(feed("MODE linux") == HIDRELAY_OK && strncmp(REP, "OK mode linux", 13) == 0, "MODE linux -> OK");
+    check(R.uni == HIDCTL_UNI_LINUX, "relay uni is now linux");
+    {
+        unsigned b = hidkbd_log_count(KB);
+        feed("U \xC3\xA9");   /* e-acute via linux: Ctrl+Shift+U, e, 9, Enter = 8 reports */
+        check(hidkbd_log_count(KB) - b == 8, "U via relay (linux) -> 8 reports");
+    }
+    hidrelay_reset(&R);
+    feed("AUTH s3cr3t-token");
+    check(R.uni == HIDCTL_UNI_LINUX, "reset keeps uni=linux");
+    check(feed("MODE nope") == HIDRELAY_OK && strncmp(REP, "ERR mode", 8) == 0, "MODE bad -> ERR, link kept");
+
     printf(fails ? "\nFAILED %d\n" : "\nOK\n", fails);
     return fails ? 1 : 0;
 }

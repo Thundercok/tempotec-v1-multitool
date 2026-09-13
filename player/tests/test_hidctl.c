@@ -151,6 +151,45 @@ int main(void)
         check(g_n == 2, "feed stops at the aborting report");
     }
 
+    /* U (Unicode) mac mode: 'é' U+00E9 -> hold Option, type "00e9".
+     * usages: '0'=0x27 'e'=0x08 '9'=0x26, Option mod = 0x04. */
+    reset();
+    hidctl_set_uni(&H, HIDCTL_UNI_MAC);
+    {
+        int rc = hidctl_feed(&H, "U \xC3\xA9");   /* é in UTF-8 */
+        check(rc == 0, "U e-acute (mac) runs clean");
+        check(g_n == 9, "U mac -> 9 reports (4 hex x press+release + Option up)");
+        check(g_rep[0][0] == 0x04 && g_rep[0][2] == 0x27, "mac r0: Option+'0'");
+        check(g_rep[1][0] == 0x04 && g_rep[1][2] == 0, "mac r1: key up, Option still held");
+        check(g_rep[4][2] == 0x08, "mac r4: 'e'");
+        check(g_rep[6][2] == 0x26, "mac r6: '9'");
+        check(is_zero(g_rep[8]), "mac r8: Option released");
+    }
+
+    /* U linux mode: Ctrl+Shift+U, minimal hex "e9", Enter.
+     * Ctrl+Shift = 0x03, 'u' = 0x18, Enter = 0x28. */
+    reset();
+    hidctl_set_uni(&H, HIDCTL_UNI_LINUX);
+    {
+        int rc = hidctl_feed(&H, "U \xC3\xA9");
+        check(rc == 0, "U e-acute (linux) runs clean");
+        check(g_n == 8, "U linux -> 8 reports (Ctrl+Shift+U, e, 9, Enter)");
+        check(g_rep[0][0] == 0x03 && g_rep[0][2] == 0x18, "linux r0: Ctrl+Shift+U");
+        check(g_rep[2][2] == 0x08, "linux r2: 'e'");
+        check(g_rep[4][2] == 0x26, "linux r4: '9'");
+        check(g_rep[6][2] == 0x28, "linux r6: Enter commits");
+    }
+
+    /* U with bad UTF-8 emits nothing. */
+    reset();
+    hidctl_set_uni(&H, HIDCTL_UNI_MAC);
+    check(hidctl_feed(&H, "U \xFF\xFE") == -1 && g_n == 0, "U bad UTF-8 -> error, nothing emitted");
+
+    /* ASCII through U (mac): 'A' U+0041 -> Option "0041". */
+    reset();
+    hidctl_set_uni(&H, HIDCTL_UNI_MAC);
+    check(hidctl_feed(&H, "U A") == 0 && g_n == 9, "U ASCII 'A' (mac) -> 9 reports");
+
     printf(fails ? "\nFAILED (%d)\n" : "\nOK\n", fails);
     return fails ? 1 : 0;
 }
