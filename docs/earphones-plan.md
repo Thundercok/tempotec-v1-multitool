@@ -1,8 +1,22 @@
 # Earphones: pause when they come out, and an EQ for the VE Zen 3 FE
 
-Written 2026-12-26 with the V1 away. Nothing here has been heard or tried on it.
+Written 2026-12-26 with the V1 away. The jack was measured the same evening (below);
+the EQs are on the card, not yet judged by ear.
 
 ## Pause when the plug comes out
+
+**Result, 2026-12-26: the V1 cannot tell. Closed.** Measured on the V1 while the
+owner put the VE Zen 3 FE in and out (how many times was not counted):
+
+- ADC 2 stayed at about 1.76 V for 90 s, and again for 100 s. Averaged, it reads
+  the same with the contact's supply on and off, and sinks towards the same 1.6 V
+  as ADC 1 and 3: an input with nothing on it.
+- Every pin of the chip (ports A to D) was read about eight times a second. No
+  input changed level and stayed there. The short blinks were on PA15 and PA16,
+  the interrupt of the touch panel, and on pins that belong to other circuits.
+
+What is left is measuring the load with the DACs, which needs silence, so it
+cannot pause a song. The plan as it was before the test:
 
 **There is a way nobody has tried properly.** Read from the vendor's drivers:
 
