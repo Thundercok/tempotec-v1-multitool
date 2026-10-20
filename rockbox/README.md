@@ -45,7 +45,7 @@ dropped. What differs is in `config/tempotecv1.h` and `configure`:
 | Screen | 480x800, 233 dpi | 240x320, 200 dpi (diagonal not measured, 2.0" assumed) |
 | Mount points | `/data/mnt/sd_0`, `/data/mnt/usb` | `/usr/data/mnt/sd_0`, `/usr/data/mnt/usb` |
 | `memory=` (audio buffer is `memory - 1` MiB) | 16 | 6 |
-| LED | `led-r1.c` | none (the V1's `leds_sgm31324` is not wired up) |
+| LED | `led-r1.c` | `tempotecv1/led-tempotecv1.c` (SGM31324): green playing, orange paused, red blink charging, off otherwise. The owner reports the LED works (2026-12-02) |
 | USB vendor id | 32BB | 22E1 |
 | Built-in fonts | 20/24 px Terminus | 14 px Terminus (UI), 12 px (bootloader) |
 | Output | `rockbox.r1` | `rockbox.v1` |
@@ -61,8 +61,18 @@ Checked on the V1 over ADB (2026-12-02):
 | `/sys/class/switch/{headset,balance}/state` | only `headset`; the code skips a missing file |
 | `/data` | a symlink to `/usr/data` (32.5 MB free) |
 
-## Theme (`theme/v1-lite.cfg`)
+## Themes
 
-No skins, backdrop, icon files, album art or loadable font: every `-`
-makes Rockbox use what is compiled in, which is the least RAM and the least
-drawing per frame. Text-only lists with a flat colour selection bar.
+`tools/v1_rockbox.sh` installs Nightpod by default (`theme/v1-nightpod.cfg`
+on top of `theme/v1-lite.cfg`). Nightpod rev. 4 is by Christian Soffke,
+CC-BY-SA. Its files stay in `work/themes/nightpod4`, not in git, and the
+script edits the skins as it copies them. `THEME=lite` is text only.
+
+Owner's verdict on Rockbox after using it, 2026-12-02: "surely better". That
+is an opinion. CPU and RAM during playback are not yet measured against HiBy,
+and idle CPU is still higher (4.4 % against 1.9 %).
+
+### Lite (`theme/v1-lite.cfg`)
+
+No skins, backdrop or album art, so little is loaded or drawn. Plain lists in
+18-Fixed with small Tango icons and a flat colour selection bar.
