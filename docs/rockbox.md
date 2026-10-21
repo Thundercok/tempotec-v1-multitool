@@ -89,3 +89,184 @@ re-measure gives 1.9 %, so playing a FLAC adds roughly 3 points. Scrolling spike
 kernel has no `/proc/asound`, so playback could not be confirmed from ALSA.
 Rockbox passes the gate if it is below these with the same FLAC and the
 same kind of scrolling, and all six keys work.
+
+## Flashed, 2026-12-04
+
+The owner chose to flash before the gate was measured. Build
+`v1.3/mod-rockbox/v1.upt` (md5 `7c453f4e…`, how to update: `recovery.md`).
+Rockbox is `/usr/bin/rockbox`, and `tools/device/v1-launcher` is
+`/usr/bin/hiby_player.sh`. HiBy is removed from the rootfs.
+
+**Why the ADB trial went back to HiBy (2026-12-02 to 12-03).** Nothing
+started Rockbox at boot. `tools/v1_rockbox.sh run` lasts until the next
+power-off, so the trial fell back to HiBy whenever the V1 was turned off.
+
+**The card is mounted by `hiby_player`, not by `sys_server`.** The first
+flashed boot ran Rockbox with no card. There was no `FAT-fs` line in
+`dmesg`, `sd_0` was not in `mount`, and the launcher had waited 20 s for
+`.rockbox` for nothing. `hiby_player` asks `sys_server` to mount the card
+(`MOUNT:MOUNT:%s %s` in `sys_server`), and `sys_server` does not mount it by
+itself. Rockbox's `disk_mount_all()` (`usb-hiby.c`) runs only after USB
+storage ends. The launcher now mounts `/dev/mmcblk0p1` itself as vfat, with
+the options HiBy's mount had:
+`rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro`.
+It falls back to `/dev/mmcblk0`, and still starts Rockbox if the mount fails.
+`tests/test_launcher.sh` covers this (9 tests). Confirmed on the next boot:
+mounted at 4 s, then Rockbox showed the Nightpod file list.
+
+Seen on the V1 after flashing:
+
+| | Result |
+|---|---|
+| Boot to Rockbox | yes. The file list from the card had appeared by about 30 s after power-on (second boot) |
+| CPU right after start | 77 % at 30 s, then 0, 5, 0, 9, 0 % (`top`, five samples 3 s apart) |
+| ADB | up. Rockbox's gadget drops it for a few seconds as it starts |
+| First flashed boot | screen black for at least 30 s with backlight at 30 and CPU busy. Owner then power-cycled it. **Cause unknown**; the next boot showed the UI |
+| Playback, six keys, settings saved on power-off | not checked yet |
+
+**Two Rockbox processes cannot share the audio device.** A second instance
+started while the first still held ALSA panicked with
+`open_hwdev(): Cannot open device plughw:0,0: Device or resource busy`. The
+panic screen polls the input devices with timeout 0 in a loop (seen with
+`strace`), about 90 % CPU. This happened during a manual test, not at boot.
+Also seen with `strace`: Rockbox's tick timer starts a new thread on each
+tick (`timer_create` with `SIGEV_THREAD`; 193 `clone` calls in 2 s). That is
+a likely part of the idle CPU cost, not yet measured. *Fixed 2026-12-07, see
+below.*
+
+A screenshot can be read from `/dev/fb0` (240×320 RGB565, stride 480,
+153,600 bytes). It came out all black twice while Rockbox was running, so a
+black capture does not prove the panel is black.
+
+## Fixes of 2026-12-07 (patches 0003 and 0004)
+
+Tested on the V1 over ADB by running the new build from `/tmp`, then
+flashed at 23:46 on 2026-12-07 (see the end of this section). Keys were injected with `/tmp/presskey` (`work/tools/presskey`).
+
+**Screen would not come back on after "hold power" (confirmed cause).** The
+touch driver `hyn_ts` speaks multi-touch protocol A: a finger lifting sends
+an empty frame, never a tracking id of -1, so Rockbox never saw a release.
+Each time the screen comes back on, `hyn_ts` also reports a touch at exactly
+(0,0) and never lifts it (seen in raw `/dev/input/event1` captures). Rockbox
+then held `BUTTON_TOPLEFT` down forever, every key became an unmapped combo,
+and keys neither lit the screen nor changed the volume. It also posted a
+repeat event about every tick. Patch 0003 reads protocol A frames and drops
+the (0,0) contact (`touch-mta.c`, host test `tests/test_touch_mta.sh`).
+
+| Check on the V1, 2026-12-07 | Before | After |
+|---|---|---|
+| Hold power 1.5 s, then a short press, 3 rounds | dark, then stays dark | brightness 0, then 30, every round |
+| Phantom key code `04001000` in the trace log | yes | none |
+| Threads in the Rockbox process | a new one each tick | 2, steady |
+| SIGTERM | crash screen, then about 90 % CPU until SIGKILL | exits in about 1 s, resume position written to `.rockbox/.resume.cfg.new` |
+
+**CPU (confirmed by measurement).** Method: time a fixed shell loop at
+`nice 19` with Rockbox stopped (`kill -STOP`), then running; the loss is
+Rockbox's real share. `top` and `/proc/*/stat` are not reliable here: the
+kernel charges a whole tick to a thread that wakes on the tick.
+
+| State | Before 0004 | After 0004 |
+|---|---|---|
+| Playing FLAC, screen on | about 13.6 % | about 8.5 % |
+| Paused, screen on | not measured | about 2 % |
+| Paused, screen off | not measured | about 2 % |
+
+What 0004 changed: one tick thread instead of a thread per tick; SIGTERM
+saves and exits; the headphone and USB checks read sysfs at most 10 times a
+second instead of 100 each, and the V1 no longer opens the missing
+`/sys/class/switch/balance/state` every tick.
+
+**Not checked yet:**
+- Holding power 3 s to power off. It would call `/sbin/poweroff` and turn
+  the V1 off, so it needs someone at the device. The 2026-12-05 failure of
+  this was most likely the phantom touch: it kept a key "held", so the
+  3 s hold never finished.
+- The volume keys after the fix: `Left Playback Volume` stayed 0 while the
+  file list was showing and the setting was at 0 dB (maximum), so the test
+  said nothing.
+- ALSA prints `snd_pcm_recover) underrun occurred` 3 to 4 times per run.
+  Whether that is audible is unknown.
+- `lcd-linuxfb.c` pans with `FB_ACTIVATE_NOW` instead of `FB_ACTIVATE_VBL`.
+  This change was found in the tree on 2026-12-07 with no note of who made
+  it or why. Every build tested since has it; it is in patch 0004.
+
+New build: `work/firmware/v1.3/mod-rockbox-fixes/v1.upt` (md5 `f0f7a112…`),
+packed with `--patch enable-adb --patch fast-boot --rockbox
+work/rockbox/build-v1`, like the build flashed on 2026-12-07 (`v1-fastboot`,
+md5 `96adf22e…`). Its `/usr/bin/rockbox` and launcher match the local files.
+
+**Flashed 2026-12-07, 23:46**, over ADB as in `docs/recovery.md`
+("Updating without the player"). Battery 100 %, cable in. The md5 read back
+from the card matched before the rename. Recovery took the update and the
+V1 was back in Rockbox about 35 s after the reboot. Checked after boot:
+`/usr/bin/rockbox` md5 `4247927b…` matches `build-v1/rockbox.v1`; the boot
+flag reads `ota:kernel` again; 3 rounds of hold 1.5 s / short press gave
+brightness 0 then 30 each time; 2 threads; no `I/O error` in `dmesg`.
+
+**The owner's "frequent freezes while changing or listening, sometimes when
+the screen goes off, music keeps playing" (reported 2026-12-07): same cause,
+confirmed by reproduction.** Touches were injected the way `hyn_ts` sends
+them with `work/tools/presstouch` (protocol A frames every 10 ms, then an
+empty frame; `presstouch DEV ghost` sends the (0,0) contact).
+
+- Old build (`/usr/bin/rockbox` md5 `966c6321…`, from `v1-fastboot.upt`),
+  run from `/tmp`: Next changed the track twice; after **one tap** on the
+  screen, Next no longer changed it (3 tries over 6 s) while the music kept
+  playing. Any touch, even a palm, therefore looked like a freeze, and the
+  ghost touch did the same after every screen-off.
+- Flashed build (`4247927b…`): one tap, a 600 ms press and the ghost each
+  followed by Next: the track changed every time. Soak: 30 rounds of a tap
+  then Next, with a hold-power screen-off, ghost touch and wake every 5th
+  round: 30/30 track changes, 6/6 screen cycles right, 2 threads after.
+- Without touches, 20 Next presses in a row worked on the flashed build too.
+
+Not ruled out: a freeze with a different cause that these tests do not
+trigger. If one still happens, `adb shell` right away and save
+`ls -l /proc/$(pidof rockbox)/fd`, `cat /proc/$(pidof rockbox)/status` and
+`dmesg | tail -50` before anything else.
+
+## Mono theme, 2026-12-08
+
+A text-only theme written for this repo, now the default of
+`tools/v1_rockbox.sh` (details in `rockbox/README.md`, "Mono").
+
+- Confirmed on the V1, with the skins and config bind-mounted from `/tmp`
+  over the card's files (nothing written to the card): Now Playing, the
+  main menu, the file browser and Settings draw as intended, Korean and
+  Vietnamese names included, and taps select the list item under the
+  finger.
+- Confirmed cause of a layout bug found on the way: a `%Vi` with a name of
+  its own is ignored unless the skin also has `%VI(name)`, and lists then
+  cover the whole screen. Mono uses `%Vi(-,...)`.
+- Not a bug: the clock read 00:0x in the screenshots because they were
+  taken just after midnight (the V1's `date` agreed, +07).
+- Installed on the card at 00:19 with `THEME=mono tools/v1_rockbox.sh
+  theme`: three files written (`config.cfg`, `wps/v1-mono.wps`,
+  `wps/v1-mono.sbs`), md5 checked. After a reboot Rockbox started with Mono
+  in the file browser. `theme` now stops the launcher before it kills
+  Rockbox; without that, the launcher reboots the V1 mid-copy.
+- Seen after that reboot, cause not checked: the screen stayed black for
+  about 30 s after Rockbox started, until the `Music` folder (thousands of
+  files) was listed. Not measured with the old theme. Skins do not read
+  directories, so the theme is an unlikely cause.
+- Not yet checked: the USB screen, the quick screen, pop-up menus and
+  plugins.
+
+## "Dir buffer is full!", fixed 2026-12-08
+
+Reported by the owner on 2026-12-08: the message came up all the time.
+
+- Confirmed cause: the build declares 6 MiB of memory (`memory=6` in
+  `tools/configure`), so `max files in dir` defaults to 1000
+  (`apps/settings_list.c`). The card's `Music` folder holds 2173 files, so
+  every visit showed the message, and the list stopped after the first 1000
+  files read (names such as `(K)NoW_NAME` were missing from it).
+- Fix: `max files in dir: 4000` in `rockbox/theme/v1-lite.cfg`, which every
+  theme starts from. Cost: 4000 * (52 + 40) bytes = 368 KB of the audio
+  buffer. Copied to the card's `config.cfg` at 00:24 (one file, md5
+  checked).
+- Checked after a reboot: the `Music` list includes the files that were
+  missing, and no message was on screen in a capture taken every second
+  from boot. Not checked: scrolling to the last file.
+- The screen still stays black for about 20 s after Rockbox starts (seen on
+  both boots after the change), so that delay is not caused by this limit.

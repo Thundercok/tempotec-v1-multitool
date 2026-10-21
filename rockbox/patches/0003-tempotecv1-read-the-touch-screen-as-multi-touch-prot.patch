@@ -1,0 +1,255 @@
+From 6b0b024af7181372c8e21b802086dbf248f190f5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Wed, 21 Oct 2026 19:00:00 +0700
+Subject: [PATCH 3/4] tempotecv1: read the touch screen as multi-touch protocol
+ A
+
+The V1's hyn_ts sends protocol A: each contact ends with SYN_MT_REPORT,
+each frame with SYN_REPORT, and lifting the finger sends an empty frame,
+never a tracking id of -1. The generic reader waits for that -1, so a
+touch was never released. hyn_ts also reports a contact at exactly (0,0)
+each time the screen comes back on and never lifts it.
+
+Seen on the V1 on 2026-12-07: after the screen had been off, the ghost
+touch held BUTTON_TOPLEFT down, so every key became an unmapped combo.
+Keys no longer woke the screen and the volume keys did nothing.
+
+touch-mta.c reads protocol A frames and drops the (0,0) contact. It is
+pure logic with a host test in the multitool repo
+(tests/test_touch_mta.sh).
+---
+ firmware/SOURCES                              |  1 +
+ firmware/export/config/tempotecv1.h           |  2 +
+ firmware/target/hosted/button-devinput.c      | 34 ++++++++
+ .../target/hosted/hiby/tempotecv1/touch-mta.c | 82 +++++++++++++++++++
+ .../target/hosted/hiby/tempotecv1/touch-mta.h | 45 ++++++++++
+ 5 files changed, 164 insertions(+)
+ create mode 100644 firmware/target/hosted/hiby/tempotecv1/touch-mta.c
+ create mode 100644 firmware/target/hosted/hiby/tempotecv1/touch-mta.h
+
+diff --git a/firmware/SOURCES b/firmware/SOURCES
+index 02c6247..f769d37 100644
+--- a/firmware/SOURCES
++++ b/firmware/SOURCES
+@@ -196,6 +196,7 @@ target/hosted/hiby/debug-hiby.c
+ #ifndef BOOTLOADER
+ target/hosted/hiby/tempotecv1/led-tempotecv1.c
+ target/hosted/hiby/tempotecv1/power-hold.c
++target/hosted/hiby/tempotecv1/touch-mta.c
+ target/hosted/hiby/hibylinux_codec.c
+ #endif
+ #endif
+diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
+index e6a4ff5..185f475 100644
+--- a/firmware/export/config/tempotecv1.h
++++ b/firmware/export/config/tempotecv1.h
+@@ -43,6 +43,8 @@
+ #define HAVE_POWER_HOLD_SCREEN_OFF
+ #define HAVE_BUTTON_DATA
+ #define HAVE_TOUCHSCREEN
++/* hyn_ts sends multi-touch protocol A: no tracking id -1 on release */
++#define HAVE_TOUCHSCREEN_MT_PROTOCOL_A
+ /* No HAVE_KBD_POINT_MODE: its tap-to-type layout needs a 480x640 screen.
+  * The V1 uses the button-driven keyboard. */
+ #endif
+diff --git a/firmware/target/hosted/button-devinput.c b/firmware/target/hosted/button-devinput.c
+index 91cf7a9..0561060 100644
+--- a/firmware/target/hosted/button-devinput.c
++++ b/firmware/target/hosted/button-devinput.c
+@@ -163,6 +163,16 @@ static enum
+ 
+ static int ts_enabled = 1;
+ 
++#ifdef HAVE_TOUCHSCREEN_MT_PROTOCOL_A
++/* The V1's hyn_ts speaks protocol A (tempotecv1/touch-mta.c). Without this
++ * a touch is never released, and the ghost touch it reports each time the
++ * screen comes on turns every key into an unmapped combo (seen 2026-12-07:
++ * keys stopped waking the screen). */
++#include "tempotecv1/touch-mta.h"   /* -I target/hosted/hiby */
++static struct touch_mta mta = { .cx = -1, .cy = -1 };
++static int mta_dev = -1;
++#endif
++
+ void touchscreen_last_state(int *x, int *y, int *state)
+ {
+     *x = _last_x;
+@@ -298,13 +308,37 @@ int button_read_device(BDATA)
+ #ifdef HAVE_TOUCHSCREEN
+                     case EV_ABS: {
+                         if (ts_enabled) {
++#ifdef HAVE_TOUCHSCREEN_MT_PROTOCOL_A
++                            mta_dev = i;
++                            touch_mta_event(&mta, event.type, event.code, event.value);
++#else
+                             handle_touchscreen_event(event.code, event.value);
++#endif
+                         } else {
+                              /* If disabled... ignore */
+                             _last_touch_state = TOUCHSCREEN_STATE_UNKNOWN;
++#ifdef HAVE_TOUCHSCREEN_MT_PROTOCOL_A
++                            touch_mta_init(&mta);
++#endif
+                         }
+                         break;
+                     }
++#ifdef HAVE_TOUCHSCREEN_MT_PROTOCOL_A
++                    case EV_SYN: {
++                        /* only the touch device's frames; a key device's
++                         * SYN_REPORT must not end a touch frame */
++                        if (ts_enabled && i == mta_dev &&
++                            touch_mta_event(&mta, event.type, event.code, event.value)) {
++                            _last_touch_state = mta.down ?
++                                TOUCHSCREEN_STATE_DOWN : TOUCHSCREEN_STATE_UP;
++                            if (mta.down) {
++                                _last_x = mta.x;
++                                _last_y = mta.y;
++                            }
++                        }
++                        break;
++                    }
++#endif
+ #endif
+                     default:
+                         /* Ignore other event types */
+diff --git a/firmware/target/hosted/hiby/tempotecv1/touch-mta.c b/firmware/target/hosted/hiby/tempotecv1/touch-mta.c
+new file mode 100644
+index 0000000..f98938d
+--- /dev/null
++++ b/firmware/target/hosted/hiby/tempotecv1/touch-mta.c
+@@ -0,0 +1,82 @@
++/***************************************************************************
++ *             __________               __   ___.
++ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
++ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
++ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
++ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
++ *                     \/            \/     \/    \/            \/
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
++ * KIND, either express or implied.
++ *
++ ****************************************************************************/
++#include <linux/input.h>
++#include "touch-mta.h"
++
++static void start_contact(struct touch_mta *m)
++{
++    m->cx = m->cy = -1;
++}
++
++static void start_frame(struct touch_mta *m)
++{
++    m->in_frame = 0;
++    m->contacts = 0;
++    start_contact(m);
++}
++
++void touch_mta_init(struct touch_mta *m)
++{
++    m->down = 0;
++    m->x = m->y = 0;
++    start_frame(m);
++}
++
++int touch_mta_event(struct touch_mta *m, int type, int code, int value)
++{
++    if (type == EV_ABS) {
++        if (code == ABS_MT_POSITION_X)
++            m->cx = value;
++        else if (code == ABS_MT_POSITION_Y)
++            m->cy = value;
++        else if (code == ABS_MT_TRACKING_ID && value == -1)
++            start_contact(m);   /* lifted: whatever came before is void */
++        return 0;
++    }
++
++    if (type != EV_SYN)
++        return 0;
++
++    if (code == SYN_MT_REPORT) {
++        m->in_frame = 1;
++        /* valid: has a position, and is not the (0,0) ghost */
++        if (m->cx >= 0 && m->cy >= 0 && (m->cx != 0 || m->cy != 0)) {
++            if (m->contacts++ == 0) {
++                m->fx = m->cx;
++                m->fy = m->cy;
++            }
++        }
++        start_contact(m);
++        return 0;
++    }
++
++    if (code == SYN_REPORT) {
++        /* a key device's frame, or a protocol B one: not ours */
++        if (!m->in_frame)
++            return 0;
++        m->down = m->contacts > 0;
++        if (m->down) {
++            m->x = m->fx;
++            m->y = m->fy;
++        }
++        start_frame(m);
++        return 1;
++    }
++
++    return 0;
++}
+diff --git a/firmware/target/hosted/hiby/tempotecv1/touch-mta.h b/firmware/target/hosted/hiby/tempotecv1/touch-mta.h
+new file mode 100644
+index 0000000..6ef25f0
+--- /dev/null
++++ b/firmware/target/hosted/hiby/tempotecv1/touch-mta.h
+@@ -0,0 +1,45 @@
++/***************************************************************************
++ *             __________               __   ___.
++ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
++ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
++ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
++ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
++ *                     \/            \/     \/    \/            \/
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
++ * KIND, either express or implied.
++ *
++ ****************************************************************************/
++#ifndef _TOUCH_MTA_H_
++#define _TOUCH_MTA_H_
++
++/* Reader for multi-touch protocol A, as sent by the V1's hyn_ts. Each
++ * contact ends with SYN_MT_REPORT and each frame with SYN_REPORT; a frame
++ * with no contact means no finger is down (there is no tracking id -1).
++ * A contact at exactly (0,0) is dropped: hyn_ts reports one each time the
++ * screen comes back on and never lifts it.
++ * Pure logic, so it can be tested on the host (tests/test_touch_mta.sh). */
++
++struct touch_mta {
++    /* state after the last finished frame */
++    int down;       /* 1 if a finger is down */
++    int x, y;       /* its position (first contact of the frame) */
++    /* frame being read */
++    int in_frame;   /* a SYN_MT_REPORT was seen since the last SYN_REPORT */
++    int contacts;   /* valid contacts in this frame */
++    int cx, cy;     /* position of the contact being read, -1 if none */
++    int fx, fy;     /* first valid contact of this frame */
++};
++
++void touch_mta_init(struct touch_mta *m);
++
++/* Feed one evdev event. Returns 1 when it ended a touch frame, after
++ * which down/x/y hold the new state; 0 otherwise. */
++int touch_mta_event(struct touch_mta *m, int type, int code, int value);
++
++#endif /* _TOUCH_MTA_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

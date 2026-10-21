@@ -1,0 +1,445 @@
+From a8f5ebfd5e9b7cc8ae0584d8f66418738c11b9a5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Wed, 21 Oct 2026 18:00:00 +0700
+Subject: [PATCH] tempotecv1: hold power to turn the screen off, hold
+ longer to power off
+
+Hold power 1 s: screen off; 3 s: power off (also while charging). A short
+press is reported on release, so Back and Menu work as before. Power with
+another key is passed through, so keylock still works.
+
+fb0/blank does not turn the V1's backlight off (backlight_pwm0 stays lit),
+so the hosted backlight driver also writes PWM 0 when off and restores the
+last brightness when on.
+
+V1 defaults: backlight timeout 30 s, selective backlight on for volume,
+play, seek, skip and unmapped keys, first keypress only wakes. Selective
+backlight also applies in the file browser and lists.
+---
+ apps/action.c                                 |   7 +-
+ apps/settings_list.c                          |  21 +++-
+ firmware/SOURCES                              |   1 +
+ firmware/export/config/tempotecv1.h           |   9 ++
+ firmware/target/hosted/backlight-unix.c       |  19 ++++
+ firmware/target/hosted/button-devinput.c      |  42 ++++++-
+ .../hosted/hiby/tempotecv1/power-hold.c       | 103 ++++++++++++++++++
+ .../hosted/hiby/tempotecv1/power-hold.h       |  57 ++++++++++
+ 8 files changed, 253 insertions(+), 6 deletions(-)
+ create mode 100644 firmware/target/hosted/hiby/tempotecv1/power-hold.c
+ create mode 100644 firmware/target/hosted/hiby/tempotecv1/power-hold.h
+
+diff --git a/apps/action.c b/apps/action.c
+index 396191e..7c22cc9 100644
+--- a/apps/action.c
++++ b/apps/action.c
+@@ -1067,7 +1067,12 @@ static inline int do_backlight(action_last_t *last, action_cur_t *cur, int actio
+ #endif
+     /* skip if backlight on | incorrect context | SEL_ACTION_NOEXT + ext pwr */
+     if (bl_is_off && (cur->context == CONTEXT_FM || cur->context == CONTEXT_WPS ||
+-       cur->context == CONTEXT_MAINMENU))
++       cur->context == CONTEXT_MAINMENU
++#ifdef TEMPOTEC_V1
++       /* screen turned off in the file browser or a list: volume stays dark */
++       || cur->context == CONTEXT_TREE || cur->context == CONTEXT_LIST
++#endif
++       ))
+     {
+         filtered = is_action_filtered(action, last->backlight_mask, cur->context);
+         bl_activate = !is_action_discarded(cur, filtered, &last->bl_filter_tick);
+diff --git a/apps/settings_list.c b/apps/settings_list.c
+index 1039cff..04eec3e 100644
+--- a/apps/settings_list.c
++++ b/apps/settings_list.c
+@@ -468,9 +468,24 @@ static const char graphic_numeric[] = "graphic,numeric";
+ #ifdef HAVE_BACKLIGHT
+ #ifdef SIMULATOR
+ #define DEFAULT_BACKLIGHT_TIMEOUT 0
++#elif defined(TEMPOTEC_V1)
++#define DEFAULT_BACKLIGHT_TIMEOUT 30
+ #else
+ #define DEFAULT_BACKLIGHT_TIMEOUT 15
+ #endif
++
++#ifdef TEMPOTEC_V1
++/* Carried in a bag with the screen off: playback keys leave it dark, any
++ * other key only wakes it. */
++#define DEFAULT_BL_SELECTIVE       true
++/* SEL_ACTION_VOL|PLAY|SEEK|SKIP|NOUNMAPPED from action.h */
++#define DEFAULT_BL_SELECTIVE_MASK  0x01F
++#define DEFAULT_BL_FILTER_FIRST    true
++#else
++#define DEFAULT_BL_SELECTIVE       false
++#define DEFAULT_BL_SELECTIVE_MASK  0
++#define DEFAULT_BL_FILTER_FIRST    false
++#endif
+ #endif /* HAVE_BACKLIGHT */
+ 
+ #if defined(HAVE_USB_CHARGING_ENABLE)
+@@ -1502,7 +1517,7 @@ const struct settings_list settings[] = {
+ 
+ #ifdef HAVE_BACKLIGHT
+     OFFON_SETTING(0, bl_filter_first_keypress,
+-                  LANG_BACKLIGHT_FILTER_FIRST_KEYPRESS, false,
++                  LANG_BACKLIGHT_FILTER_FIRST_KEYPRESS, DEFAULT_BL_FILTER_FIRST,
+                   "backlight filters first keypress", NULL),
+ #ifdef HAVE_REMOTE_LCD
+     OFFON_SETTING(0, remote_bl_filter_first_keypress,
+@@ -1528,12 +1543,12 @@ const struct settings_list settings[] = {
+                   false, "caption backlight", NULL),
+ 
+     OFFON_SETTING(F_BANFROMQS, bl_selective_actions,
+-                  LANG_ACTION_ENABLED, false,
++                  LANG_ACTION_ENABLED, DEFAULT_BL_SELECTIVE,
+                   "No Backlight On Selected Actions", NULL),
+ 
+     INT_SETTING(F_BANFROMQS, bl_selective_actions_mask,
+                 LANG_BACKLIGHT_SELECTIVE,
+-                0, "Selective Backlight Actions", UNIT_INT,
++                DEFAULT_BL_SELECTIVE_MASK, "Selective Backlight Actions", UNIT_INT,
+                 0, 2048,2, NULL, NULL, NULL),
+ #ifdef HAVE_REMOTE_LCD
+     OFFON_SETTING(0, remote_caption_backlight, LANG_CAPTION_BACKLIGHT,
+diff --git a/firmware/SOURCES b/firmware/SOURCES
+index 5545044..02c6247 100644
+--- a/firmware/SOURCES
++++ b/firmware/SOURCES
+@@ -195,6 +195,7 @@ target/hosted/hiby/r1/powermgmt-r1.c
+ target/hosted/hiby/debug-hiby.c
+ #ifndef BOOTLOADER
+ target/hosted/hiby/tempotecv1/led-tempotecv1.c
++target/hosted/hiby/tempotecv1/power-hold.c
+ target/hosted/hiby/hibylinux_codec.c
+ #endif
+ #endif
+diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
+index c848077..e6a4ff5 100644
+--- a/firmware/export/config/tempotecv1.h
++++ b/firmware/export/config/tempotecv1.h
+@@ -38,6 +38,9 @@
+ #define NO_BUTTON_LR
+ 
+ #ifndef BOOTLOADER
++/* Hold power 1 s: screen off; 3 s: power off; short press on release
++ * (target/hosted/hiby/tempotecv1/power-hold.c) */
++#define HAVE_POWER_HOLD_SCREEN_OFF
+ #define HAVE_BUTTON_DATA
+ #define HAVE_TOUCHSCREEN
+ /* No HAVE_KBD_POINT_MODE: its tap-to-type layout needs a 480x640 screen.
+@@ -76,6 +79,12 @@
+ 
+ /* Special backlight paths */
+ #define BACKLIGHT_HIBY
++/* fb0/blank does not turn the V1's backlight off: backlight_pwm0 stays at
++ * its brightness with blank 1 or 4 (checked 2026-12-05). Write PWM 0. */
++#define BACKLIGHT_OFF_ZEROES_PWM
++
++/* Holding power must work with the cable in too */
++#define HAVE_POWEROFF_WHILE_CHARGING
+ 
+ #define MIN_BRIGHTNESS_SETTING      1
+ #define BRIGHTNESS_STEP             5
+diff --git a/firmware/target/hosted/backlight-unix.c b/firmware/target/hosted/backlight-unix.c
+index a1b4194..f6c8e08 100644
+--- a/firmware/target/hosted/backlight-unix.c
++++ b/firmware/target/hosted/backlight-unix.c
+@@ -69,6 +69,17 @@ bool backlight_hw_init(void)
+ 
+ static int last_bl = -1;
+ 
++#ifdef BACKLIGHT_OFF_ZEROES_PWM
++/* Blanking the framebuffer leaves the PWM lit, so off also writes 0 and on
++ * puts back the last brightness that was set. */
++static int bl_brightness = DEFAULT_BRIGHTNESS_SETTING;
++#define BL_PWM_OFF()  sysfs_set_int(sysfs_bl_brightness, 0)
++#define BL_PWM_ON()   sysfs_set_int(sysfs_bl_brightness, bl_brightness)
++#else
++#define BL_PWM_OFF()  do { } while (0)
++#define BL_PWM_ON()   do { } while (0)
++#endif
++
+ /* Ref: https://www.kernel.org/doc/html/latest/gpu/backlight.html#c.backlight_properties */
+ #define BACKLIGHT_POWER_ON 0
+ #define BACKLIGHT_POWER_REDUCED 1
+@@ -82,12 +93,14 @@ void backlight_hw_on(void)
+ #endif
+         last_bl = BACKLIGHT_POWER_ON;
+         sysfs_set_int(sysfs_bl_power, last_bl);
++        BL_PWM_ON();
+     }
+ }
+ 
+ void backlight_hw_off(void)
+ {
+     if (last_bl != BACKLIGHT_POWER_REDUCED) {
++        BL_PWM_OFF();
+         last_bl = BACKLIGHT_POWER_REDUCED;
+         sysfs_set_int(sysfs_bl_power, last_bl);
+ #ifdef HAVE_LCD_ENABLE
+@@ -104,6 +117,11 @@ void backlight_hw_brightness(int brightness)
+     if (brightness < MIN_BRIGHTNESS_SETTING)
+         brightness = MIN_BRIGHTNESS_SETTING;
+ 
++#ifdef BACKLIGHT_OFF_ZEROES_PWM
++    bl_brightness = brightness;
++    if (last_bl != BACKLIGHT_POWER_ON && last_bl != -1)
++        return; /* stays dark; backlight_hw_on() applies it */
++#endif
+     sysfs_set_int(sysfs_bl_brightness, brightness);
+ }
+ 
+@@ -116,6 +134,7 @@ void lcd_awake(void)
+ void lcd_sleep(void)
+ {
+     if (last_bl != BACKLIGHT_POWER_OFF) {
++        BL_PWM_OFF();
+         last_bl = BACKLIGHT_POWER_OFF;
+         sysfs_set_int(sysfs_bl_power, last_bl);
+ #ifdef HAVE_LCD_ENABLE
+diff --git a/firmware/target/hosted/button-devinput.c b/firmware/target/hosted/button-devinput.c
+index 1c5e2ab..91cf7a9 100644
+--- a/firmware/target/hosted/button-devinput.c
++++ b/firmware/target/hosted/button-devinput.c
+@@ -41,6 +41,35 @@
+ #endif
+ #endif /* HAVE_SCROLLWHEEL */
+ 
++#ifdef HAVE_POWER_HOLD_SCREEN_OFF
++#include "backlight.h"
++#include "powermgmt.h"
++#include "tempotecv1/power-hold.h"   /* -I target/hosted/hiby */
++static struct power_hold power_hold;
++static int power_hold_last = 0;
++
++/* Hold power: screen off, then power off (tempotecv1/power-hold.c).
++ * While the screen is off, each new key press re-arms the "ignore
++ * backlight_on" flag, so button_tick()'s backlight_on() does not light the
++ * screen before the action system decides (selective backlight; the flag
++ * otherwise expires 5 s after the last action). */
++static int power_hold_apply(int buttons)
++{
++    int keys = power_hold_filter(&power_hold, buttons, current_tick);
++
++    if (power_hold.event == POWER_HOLD_SCREEN_OFF)
++        backlight_off();
++    else if (power_hold.event == POWER_HOLD_POWER_OFF)
++        sys_poweroff();
++
++    if ((keys & ~power_hold_last & BUTTON_MAIN) && !is_backlight_on(true))
++        backlight_on_ignore(true, 5*HZ);
++    power_hold_last = keys;
++
++    return keys;
++}
++#endif /* HAVE_POWER_HOLD_SCREEN_OFF */
++
+ /* TODO:  HAVE_SCROLLWHEEL is a hack.  Instead of posting the exact number
+    of clicks, instead do it similar to the ipod clickwheel and post
+    the wheel angular velocity (degrees per second)
+@@ -76,6 +105,9 @@ void button_add_input_device(int i)
+ 
+ void button_init_device(void)
+ {
++#ifdef HAVE_POWER_HOLD_SCREEN_OFF
++    power_hold_init(&power_hold);
++#endif
+     for(int i = 0; i < NR_POLL_DESC; i++)
+     {
+         poll_fds[i].fd = -1;
+@@ -315,14 +347,20 @@ int button_read_device(BDATA)
+     }
+ #endif /* HAVE_SCROLLWHEEL */
+ 
++#ifdef HAVE_POWER_HOLD_SCREEN_OFF
++    int keys = power_hold_apply(button_bitmap);
++#else
++    int keys = button_bitmap;
++#endif
++
+ #ifdef HAVE_TOUCHSCREEN
+     int touch = touchscreen_to_pixels(_last_x, _last_y, data);
+ 
+     if(_last_touch_state == TOUCHSCREEN_STATE_DOWN)
+     {
+-        return button_bitmap | touch;
++        return keys | touch;
+     }
+ #endif
+ 
+-    return button_bitmap;
++    return keys;
+ }
+diff --git a/firmware/target/hosted/hiby/tempotecv1/power-hold.c b/firmware/target/hosted/hiby/tempotecv1/power-hold.c
+new file mode 100644
+index 0000000..ecbea18
+--- /dev/null
++++ b/firmware/target/hosted/hiby/tempotecv1/power-hold.c
+@@ -0,0 +1,103 @@
++/***************************************************************************
++ *             __________               __   ___.
++ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
++ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
++ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
++ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
++ *                     \/            \/     \/    \/            \/
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
++ * KIND, either express or implied.
++ *
++ ****************************************************************************/
++#include "power-hold.h"
++
++/* While power is down on its own it is hidden from button_tick(), so a hold
++ * produces no press, repeat or release events (nothing to wake the screen or
++ * trigger Back). If it comes up before POWER_HOLD_OFF_TICKS, the press is
++ * reported for one read and then released, which the keymap sees as a short
++ * press (Back and Menu are on the release anyway). If another key goes down
++ * first, power is reported as a normal held key so combos still work. */
++enum {
++    PH_IDLE = 0,
++    PH_HELD,    /* power down alone, hidden, under POWER_HOLD_OFF_TICKS */
++    PH_PULSE,   /* short press reported last read; report the release */
++    PH_DARK,    /* screen turned off; hidden until release */
++    PH_DONE,    /* power off sent; hidden until release */
++    PH_COMBO,   /* power with another key; reported as is until release */
++};
++
++void power_hold_init(struct power_hold *ph)
++{
++    ph->state = PH_IDLE;
++    ph->down = 0;
++    ph->event = POWER_HOLD_NONE;
++}
++
++int power_hold_filter(struct power_hold *ph, int buttons, long tick)
++{
++    const int power = buttons & POWER_HOLD_BUTTON;
++    const int others = buttons & ~POWER_HOLD_BUTTON;
++    /* unsigned so a tick wrap gives the right difference */
++    const unsigned long held = (unsigned long)tick - ph->down;
++
++    ph->event = POWER_HOLD_NONE;
++
++    switch (ph->state)
++    {
++    case PH_PULSE:
++        /* report the release even if power is already down again */
++        ph->state = PH_IDLE;
++        return others;
++
++    case PH_HELD:
++        if (!power) {
++            ph->state = PH_PULSE;
++            return others | POWER_HOLD_BUTTON;
++        }
++        if (others & POWER_HOLD_KEYS) {
++            ph->state = PH_COMBO;
++            return buttons;
++        }
++        if (held >= POWER_HOLD_OFF_TICKS) {
++            ph->state = PH_DARK;
++            ph->event = POWER_HOLD_SCREEN_OFF;
++        }
++        return others;
++
++    case PH_DARK:
++        if (!power) {
++            ph->state = PH_IDLE;
++        } else if (held >= POWER_HOLD_POWEROFF_TICKS) {
++            ph->state = PH_DONE;
++            ph->event = POWER_HOLD_POWER_OFF;
++        }
++        return others;
++
++    case PH_DONE:
++        if (!power)
++            ph->state = PH_IDLE;
++        return others;
++
++    case PH_COMBO:
++        if (!power)
++            ph->state = PH_IDLE;
++        return buttons;
++
++    default: /* PH_IDLE */
++        if (!power)
++            return buttons;
++        if (others & POWER_HOLD_KEYS) {
++            ph->state = PH_COMBO;
++            return buttons;
++        }
++        ph->state = PH_HELD;
++        ph->down = (unsigned long)tick;
++        return others;
++    }
++}
+diff --git a/firmware/target/hosted/hiby/tempotecv1/power-hold.h b/firmware/target/hosted/hiby/tempotecv1/power-hold.h
+new file mode 100644
+index 0000000..c99646b
+--- /dev/null
++++ b/firmware/target/hosted/hiby/tempotecv1/power-hold.h
+@@ -0,0 +1,57 @@
++/***************************************************************************
++ *             __________               __   ___.
++ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
++ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
++ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
++ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
++ *                     \/            \/     \/    \/            \/
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
++ * KIND, either express or implied.
++ *
++ ****************************************************************************/
++#ifndef _POWER_HOLD_H_
++#define _POWER_HOLD_H_
++
++/* Power button on the TempoTec V1: a short press is reported on release,
++ * holding it turns the screen off, holding longer powers off.
++ * Pure logic, so it can be tested on the host (tests/test_power_hold.sh). */
++
++#ifdef POWER_HOLD_TEST
++#define POWER_HOLD_BUTTON          0x01
++#define POWER_HOLD_KEYS            0x3e   /* the other five keys */
++#define POWER_HOLD_OFF_TICKS       100    /* 1 s at HZ 100 */
++#define POWER_HOLD_POWEROFF_TICKS  300    /* 3 s */
++#else
++#include "button-target.h"
++#include "kernel.h"
++#define POWER_HOLD_BUTTON          BUTTON_POWER
++#define POWER_HOLD_KEYS            (BUTTON_MAIN & ~BUTTON_POWER)
++#define POWER_HOLD_OFF_TICKS       (HZ)
++#define POWER_HOLD_POWEROFF_TICKS  (3*HZ)
++#endif
++
++enum power_hold_event {
++    POWER_HOLD_NONE = 0,
++    POWER_HOLD_SCREEN_OFF,  /* power held POWER_HOLD_OFF_TICKS */
++    POWER_HOLD_POWER_OFF,   /* power held POWER_HOLD_POWEROFF_TICKS */
++};
++
++struct power_hold {
++    int state;
++    unsigned long down;     /* tick power went down */
++    int event;              /* set by each power_hold_filter() call */
++};
++
++void power_hold_init(struct power_hold *ph);
++
++/* Takes the raw key bitmap read at `tick`, returns the bitmap to report.
++ * Sets ph->event; each event fires at most once per press. */
++int power_hold_filter(struct power_hold *ph, int buttons, long tick);
++
++#endif /* _POWER_HOLD_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

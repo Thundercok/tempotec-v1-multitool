@@ -1,0 +1,34 @@
+# Mono, status bar for the TempoTec V1 (240x320). Shown on every screen
+# except Now Playing (v1-mono.wps draws its own). Written for this repo,
+# 2026-12-08. Fonts: 18-Fixed (font 1, the list font, covers CJK and
+# Vietnamese) for names; 12-Adobe-Helvetica-Bold (from rockbox.zip) for
+# the clock and battery. No bitmaps, so nothing else is loaded.
+#
+# No %wi: the built-in status bar is not drawn under this one.
+%Fl(2,12-Adobe-Helvetica-Bold.fnt)
+#
+# Strip, with a line under it
+%V(0,0,240,22,1)
+%Vf(EDEDED)
+%Vb(121212)
+%dr(0,21,240,1,2A2A2A)
+#
+# Screen title (folder or menu name), scrolling if it is long
+%V(4,2,146,18,1)
+%Vf(EDEDED)
+%Vb(121212)
+%s%?Lt<%Lt|Rockbox>
+#
+# Clock and battery
+%V(150,5,86,14,2)
+%Vf(8C8C8C)
+%Vb(121212)
+%ar%cH:%cM  %bl%%
+#
+# Lists and menus go below the strip. The label must be "-": Rockbox
+# looks up the UI viewport by that default label unless the skin turns
+# a named one on with %VI(name). The title is not repeated there
+# because %Lt is used above.
+%Vi(-,0,23,240,297,1)
+%Vf(EDEDED)
+%Vb(000000)

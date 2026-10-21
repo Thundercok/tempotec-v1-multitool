@@ -23,8 +23,12 @@ coprocessor). The radio features are closer to Flipper Zero.
 Phase 1 reached its exit criterion on 2026-12-01: the V1 runs our
 `enable-adb` build of firmware 1.3 and gives a root shell over ADB, and all
 seven NAND partitions are backed up off-device with their hashes in
-[docs/recovery.md](docs/recovery.md). Still to test: switching back to USB
-storage with `adboff`.
+[docs/recovery.md](docs/recovery.md).
+
+Since 2026-12-04 the V1 runs Rockbox in place of HiBy's player, with ADB
+kept ([rockbox/README.md](rockbox/README.md), [docs/rockbox.md](docs/rockbox.md)).
+Firmware updates are now started over ADB, because the HiBy update menu is
+gone ([docs/recovery.md](docs/recovery.md), "Updating without the player").
 
 | Phase | Goal | State |
 |---|---|---|
@@ -63,3 +67,5 @@ Firmware findings: [docs/firmware.md](docs/firmware.md).
   observed, and keep confirmed facts apart from guesses.
 - Only transmit (Sub-GHz, IR) or clone cards on hardware you own or have
   permission to test.
+- Always prioritize performance (low RAM, fast boot, minimal UI overhead) over
+  visual flair on the 55 MB V1.
