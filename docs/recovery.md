@@ -254,7 +254,8 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 | `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` (2026-12-01) |
 | `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`), ran 2026-12-01 to 2026-12-04. A copy is on the card as `hiby-usbmode-v1.upt.bak` | `4b389fb01c152646e0b5717368e95769` (2026-12-01) |
 | `v1.3/mod-rockbox/v1.upt` (`enable-adb` + `--rockbox`, launcher that mounts the card), ran 2026-12-04 | `7c453f4e6705d27836fb5ffeaba73d1e` (2026-12-04) |
-| `v1.3/mod-rockbox-fixes/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0004), **running since 2026-12-07** | `f0f7a112e480e3217b973d20761728b4` (2026-12-07) |
+| `v1.3/mod-rockbox-fixes/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0004), ran 2026-12-07 to 2026-12-08 | `f0f7a112e480e3217b973d20761728b4` (2026-12-07) |
+| `v1.3/mod-rockbox-async/v1.upt` (`enable-adb` + `fast-boot` + `--rockbox`, patches 0001 to 0005), **running since 2026-12-08 13:32** | `e78f43454ebd18455d02c9bcb66576c8` (2026-12-08) |
 
 ## Updating without the player (Rockbox build), 2026-12-04
 
