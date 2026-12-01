@@ -48,6 +48,7 @@ python3 -I tools/upt_pack.py work/firmware/v1.3/v1.upt work/firmware/v1.3/mod/v1
                                    # rebuild a .upt with patches (needs brew squashfs, xorriso)
 ANDROID_SERIAL=ingenic_2233 tools/dump_mtd.sh work/dump/$(date +%Y%m%d)
                                    # back up every NAND partition over ADB (read-only)
+tools/v1_disk.sh on | off | status # the microSD on the Mac over USB, ADB stays up
 ```
 
 Firmware findings: [docs/firmware.md](docs/firmware.md).
