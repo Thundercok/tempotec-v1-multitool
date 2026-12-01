@@ -21,7 +21,9 @@
   - [x] Flash `v1.3/mod-stock/v1.upt` (unpatched repack): accepted, boots (the 1.2 build failed on this 1.3 unit)
   - [x] Flash `v1.3/mod/v1.upt` (`enable-adb`), then `adb shell`: root shell (2026-12-01)
   - [x] Dump every MTD partition, record `/proc/mtd` and hashes (`tools/dump_mtd.sh`, hashes in `recovery.md`)
-  - [ ] `adboff` / `adbon`: confirm USB storage and ADB switch back and forth
+  - [x] `adboff` / `adbon` tested: `adboff` gives storage but double-mounts the card, `adbon` failed, and ADB stopped starting at boot (`recovery.md`, Step 4)
+  - [ ] Flash `v1.3/mod-usbmode/v1.upt` and switch Storage ↔ Dock from the player's "USB device mode" menu
+  - [ ] Read `/usr/data/adbtest.log` and find the persistent USB mode setting
 
 Exit criterion: a root shell, plus a full flash dump saved off-device with its hash recorded.
 
