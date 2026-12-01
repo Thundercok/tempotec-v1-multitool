@@ -1,0 +1,268 @@
+From cc174a57c1709c022defab9224dd4c8b7a7484a5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
+Date: Wed, 2 Dec 2026 01:02:25 +0700
+Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
+ (tempotecv1)
+
+The V1 shares the R1's SoC (Ingenic X1600), key codes and input driver
+names, battery driver and ALSA codec controls, so it reuses the R1 target
+tree. It differs in the screen (ST7789 240x320), the mount points
+(/usr/data/mnt), the USB vendor id (22E1) and in having no LED driver.
+memory=6 because the V1 has ~27 MiB free with HiBy running.
+---
+ apps/plugins/SOURCES.app_build      |  2 +-
+ apps/plugins/SUBDIRS.app_build      |  2 +-
+ firmware/SOURCES                    | 15 ++++-
+ firmware/export/config.h            |  2 +
+ firmware/export/config/tempotecv1.h | 96 +++++++++++++++++++++++++++++
+ firmware/usb.c                      |  4 +-
+ tools/configure                     | 28 +++++++++
+ 7 files changed, 143 insertions(+), 6 deletions(-)
+ create mode 100644 firmware/export/config/tempotecv1.h
+
+diff --git a/apps/plugins/SOURCES.app_build b/apps/plugins/SOURCES.app_build
+index dab93c0..1f45fcb 100644
+--- a/apps/plugins/SOURCES.app_build
++++ b/apps/plugins/SOURCES.app_build
+@@ -1,4 +1,4 @@
+-#if !defined(HAVE_TOUCHSCREEN) || defined(DX50) || defined(DX90) || defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(HIDIZS_AP80MAX)
++#if !defined(HAVE_TOUCHSCREEN) || defined(DX50) || defined(DX90) || defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(TEMPOTEC_V1) || defined(HIDIZS_AP80MAX)
+ /* In devices running RockBox as an application, but having a keypad */
+ #include "SOURCES"
+ #else
+diff --git a/apps/plugins/SUBDIRS.app_build b/apps/plugins/SUBDIRS.app_build
+index d4c3820..28cbd25 100644
+--- a/apps/plugins/SUBDIRS.app_build
++++ b/apps/plugins/SUBDIRS.app_build
+@@ -1,4 +1,4 @@
+-#if !defined(HAVE_TOUCHSCREEN) || defined(DX50) || defined(DX90) || defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(HIDIZS_AP80MAX)
++#if !defined(HAVE_TOUCHSCREEN) || defined(DX50) || defined(DX90) || defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(TEMPOTEC_V1) || defined(HIDIZS_AP80MAX)
+ /* This is for devices having a keypad, running RockBox as an application */
+ #include "SUBDIRS"
+ 
+diff --git a/firmware/SOURCES b/firmware/SOURCES
+index c42e691..185f6a8 100644
+--- a/firmware/SOURCES
++++ b/firmware/SOURCES
+@@ -187,6 +187,17 @@ target/hosted/hiby/hibylinux_codec.c
+ #endif
+ #endif
+ 
++#if defined(TEMPOTEC_V1) && !defined(SIMULATOR)
++/* Same keys, battery and codec driver as the R1; no LED driver yet */
++target/hosted/hiby/usb-hiby-gadget.c
++target/hosted/hiby/r1/button-r1.c
++target/hosted/hiby/r1/powermgmt-r1.c
++target/hosted/hiby/debug-hiby.c
++#ifndef BOOTLOADER
++target/hosted/hiby/hibylinux_codec.c
++#endif
++#endif
++
+ #if defined(HIDIZS_AP80MAX) && !defined(SIMULATOR)
+ target/hosted/hiby/usb-hiby-gadget.c
+ target/hosted/hiby/ap80max/button-ap80max.c
+@@ -198,7 +209,7 @@ target/hosted/hiby/hibylinux_codec.c
+ #endif
+ #endif
+ 
+-#if (defined(HIBY_R1) || defined(HIBY_R3PROII) || defined(HIDIZS_AP80MAX)) && !defined(SIMULATOR)
++#if (defined(HIBY_R1) || defined(TEMPOTEC_V1) || defined(HIBY_R3PROII) || defined(HIDIZS_AP80MAX)) && !defined(SIMULATOR)
+ target/hosted/hiby/usb-dac-hiby.c
+ #endif
+ 
+@@ -233,7 +244,7 @@ target/hosted/xduoo/xduoolinux_codec.c
+ target/hosted/button-devinput.c
+ #endif
+ 
+-#if defined(HIBY_LINUX) && !defined(HIBY_R3PROII) && !defined(HIBY_R1) && !defined(HIDIZS_AP80MAX) && !defined(SIMULATOR)
++#if defined(HIBY_LINUX) && !defined(HIBY_R3PROII) && !defined(HIBY_R1) && !defined(TEMPOTEC_V1) && !defined(HIDIZS_AP80MAX) && !defined(SIMULATOR)
+ target/hosted/usb-hiby.c
+ #endif
+ 
+diff --git a/firmware/export/config.h b/firmware/export/config.h
+index 52a4970..5b92998 100644
+--- a/firmware/export/config.h
++++ b/firmware/export/config.h
+@@ -645,6 +645,8 @@ Lyre prototype 1 */
+ #include "config/hibyr3proii.h"
+ #elif defined(HIBY_R1)
+ #include "config/hibyr1.h"
++#elif defined(TEMPOTEC_V1)
++#include "config/tempotecv1.h"
+ #elif defined(HIDIZS_AP80MAX)
+ #include "config/hidizsap80max.h"
+ #elif defined(SONY_PSP)
+diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
+new file mode 100644
+index 0000000..c74ee3c
+--- /dev/null
++++ b/firmware/export/config/tempotecv1.h
+@@ -0,0 +1,96 @@
++/*
++ * This config file is for the TempoTec Variations V1 (hosted on HiBy OS).
++ * Same SoC (Ingenic X1600), RAM, keys and codec driver as the HiBy R1, so it
++ * reuses the R1 target tree (target/hosted/hiby/r1).
++ */
++
++/* For Rolo and boot loader */
++#define MODEL_NUMBER 134
++#define MODEL_NAME   "TEMPOTEC V1"
++
++#define PIVOT_ROOT "/usr/data/mnt/sd_0"
++#define MULTIDRIVE_DIR "/usr/data/mnt/usb"
++
++/* LCD dimensions */
++/* ST7789, 240x320. Panel diagonal not measured; 2.0" assumed: 400 / 2 = 200 */
++#define LCD_WIDTH 240
++#define LCD_HEIGHT 320
++#define LCD_DPI 200
++
++#define HAVE_LCD_SLEEP
++#define LCD_SLEEP_TIMEOUT (2*HZ)
++
++#define LCD_DEPTH  16   /* 65536 colours */
++#define LCD_PIXELFORMAT RGB565 /* rgb565 */
++
++#define CPU_FREQ           1008000000
++
++#ifndef SIMULATOR
++/* The V1 LED driver (leds_sgm31324) is not wired up yet */
++#endif
++
++/* define this if you have access to the quickscreen */
++#define HAVE_QUICKSCREEN
++#define HAVE_HOTKEY
++
++#define HAVE_HEADPHONE_DETECTION
++#define NO_BUTTON_LR
++
++#ifndef BOOTLOADER
++#define HAVE_BUTTON_DATA
++#define HAVE_TOUCHSCREEN
++/* Finger-sized keys, tapped directly, instead of a navigated cursor */
++#define HAVE_KBD_POINT_MODE
++#endif
++
++#ifndef CONFIG_BACKLIGHT_FADING
++#undef CONFIG_BACKLIGHT_FADING
++#endif
++
++/* KeyPad configuration for plugins */
++#define CONFIG_KEYPAD HIBY_R3PROII_PAD
++
++/* define this if the target has volume keys which can be used in the lists */
++#define HAVE_VOLUME_IN_LIST
++
++/* Battery */
++#define BATTERY_TYPES_COUNT  1
++
++/* Audio codec */
++#define HAVE_HIBY_LINUX_CODEC
++
++/* We don't have hardware controls */
++#define HAVE_SW_TONE_CONTROLS
++
++/* HW codec is flexible */
++#define HW_SAMPR_CAPS SAMPR_CAP_ALL_192
++
++/* Battery */
++#define CONFIG_BATTERY_MEASURE (VOLTAGE_MEASURE|PERCENTAGE_MEASURE|TIME_MEASURE)
++
++#define BATTERY_CAPACITY_DEFAULT 100 /* default battery capacity */
++#define BATTERY_CAPACITY_MIN 100  /* min. capacity selectable */
++#define BATTERY_CAPACITY_MAX 100 /* max. capacity selectable */
++#define BATTERY_CAPACITY_INC 0   /* capacity increment */
++
++/* Special backlight paths */
++#define BACKLIGHT_HIBY
++
++#define MIN_BRIGHTNESS_SETTING      1
++#define MAX_BRIGHTNESS_SETTING      100
++#define BRIGHTNESS_STEP             5
++#define DEFAULT_BRIGHTNESS_SETTING  100
++
++/* ROLO */
++#define BOOTFILE_EXT "v1"
++#define BOOTFILE     "rockbox." BOOTFILE_EXT
++
++/* USB */
++#define HAVE_USB_ADB
++#define HAVE_HOST_USB_AUDIO
++#define HAVE_USB_POWER
++#define USB_VID_STR "22E1"
++#define USB_PID_STR "0101"
++
++/* Generic HiBy stuff */
++#include "hibylinux.h"
+diff --git a/firmware/usb.c b/firmware/usb.c
+index fe1dc03..619f342 100644
+--- a/firmware/usb.c
++++ b/firmware/usb.c
+@@ -50,7 +50,7 @@
+ #include "gui/skin_engine/skin_engine.h"
+ #endif
+ 
+-#if defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(HIDIZS_AP80MAX)
++#if defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(TEMPOTEC_V1) || defined(HIDIZS_AP80MAX)
+ #include "usb-hiby-gadget.h"
+ #endif
+ #if defined(DX50) || defined(DX90)
+@@ -91,7 +91,7 @@ void usb_set_mode(int mode)
+     usb_mode = mode;
+ #if defined(DX50) || defined(DX90)
+     ibasso_set_usb_mode(mode);
+-#elif defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(HIDIZS_AP80MAX)
++#elif defined(HIBY_R3PROII) || defined(HIBY_R1) || defined(TEMPOTEC_V1) || defined(HIDIZS_AP80MAX)
+     hiby_set_usb_mode(mode);
+ #endif
+ }
+diff --git a/tools/configure b/tools/configure
+index 976721a..5663032 100755
+--- a/tools/configure
++++ b/tools/configure
+@@ -1776,6 +1776,8 @@ cat <<EOF
+  ==Echo project==                                304) R1 baremetal (WIP)
+  270) Echo R1 (WIP)        ==Nintendo==          ==Hidizs==
+                            290) 3DS (WIP)        302) AP80 Pro Max (WIP)
++                                                 ==TempoTec==
++                                                 305) Variations V1 (hosted)
+ EOF
+ 
+   buildfor=`input`;
+@@ -4174,6 +4176,32 @@ fi
+     sysfont="20-Terminus"
+     ;;
+ 
++    305|tempotecv1)
++    target_id=134
++    application=yes
++    app_type="hibyos"
++    modelname="tempotecv1"
++    target="TEMPOTEC_V1"
++    # The V1 has 56 MiB with ~27 MiB free while HiBy runs. The hosted audio
++    # buffer is a static (MEMORYSIZE-1) MiB array, so keep it small.
++    memory=6
++    mipsellinuxcc
++    tool="cp "
++    boottool="cp "
++    bmp2rb_mono="$rootdir/tools/bmp2rb -f 0"
++    bmp2rb_native="$rootdir/tools/bmp2rb -f 4"
++    output="rockbox.v1"
++    bootoutput="bootloader.v1"
++    appextra=""
++    plugins="yes"
++    # Reuses the R1's target tree (button-target.h etc.)
++    t_cpu="hosted"
++    t_manufacturer="hiby"
++    t_model="r1"
++    sysfontbl="12-Terminus"
++    sysfont="14-Terminus"
++    ;;
++
+     302|hidizsap80max)
+     target_id=125
+     application=yes
+-- 
+2.50.1 (Apple Git-155)
+
