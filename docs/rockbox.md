@@ -70,3 +70,21 @@ Rockbox is GPLv2 or later. Reading it to learn how the hardware behaves, and
 using the same ALSA control names, is fine. Copying its code (for example
 `pcm-alsa.c` or `alsa-controls.c`) makes our app GPLv2+. This repo has no
 license yet, so decide before copying any code.
+
+## HiBy baseline for the gate, 2026-12-02
+
+Measured over ADB with `tools/v1_rockbox.sh measure` on firmware 1.3 with
+`enable-adb`, `hiby_player` (comm `system_main_thr`) running since boot.
+CPU is busybox `top`'s %CPU for the player, sampled once a second.
+
+| State | RSS (peak) | Threads | CPU mean / max | MemAvailable |
+|---|---|---|---|---|
+| Idle in a menu, nothing playing (10 s) | 14.8 MB (16.3 MB) | 31 | 4.3 % / 6 % | 22.4 MB |
+| Playing a FLAC, no input (30 s) | 14.1 MB | 31 | 4.7 % / 7 % | 22.4 MB |
+| Playing, scrolling a long list with Next (30 s) | 13.5 MB | 31 | 9.0 % / 80 % | 22.4 MB |
+
+Idle and playing cost about the same, so most of HiBy's CPU is its own
+background work, not decoding. Scrolling spikes to 80 % of a core. The V1's
+kernel has no `/proc/asound`, so playback could not be confirmed from ALSA.
+Rockbox passes the gate if it is below these with the same FLAC and the
+same kind of scrolling, and all six keys work.
