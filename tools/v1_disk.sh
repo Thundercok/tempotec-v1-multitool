@@ -4,7 +4,7 @@
 # updates) and drives it.
 #
 #   tools/v1_disk.sh on       export the card; it mounts on the Mac
-#   tools/v1_disk.sh off      eject on the Mac, then give the card back to the V1
+#   tools/v1_disk.sh off      eject on the Mac, give the card back, reboot the V1
 #   tools/v1_disk.sh status
 #
 # Needs the enable-adb firmware. Set ANDROID_SERIAL if more than one adb device.
@@ -17,7 +17,7 @@ MEDIA="File-Stor Gadget"   # Linux f_mass_storage's default product name
 sh_() { adb shell "$1" </dev/null | tr -d '\r'; }
 
 wait_adb() {
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 90); do
     adb get-state </dev/null 2>/dev/null | grep -q device && return 0
     sleep 1
   done
@@ -61,7 +61,10 @@ case "${1:-}" in
       [ -z "$(v1_disk)" ] || { echo "could not eject $d, not giving the card back"; exit 1; }
     fi
     wait_adb && sh_ "$DST off"
-    sleep 4; wait_adb; sh_ "cat /tmp/v1-usbdisk.log"
+    # `off` reboots the V1 when `on` stopped the player (see v1-usbdisk), and
+    # the reboot clears /tmp, so report with `status` once ADB is back.
+    echo "waiting for the V1 (it reboots if the player was stopped)..."
+    sleep 8; wait_adb && sleep 5 && sh_ "$DST status"
     ;;
   status)
     wait_adb && install && sh_ "$DST status"
