@@ -101,6 +101,36 @@ and the vendor's `adbon`/`adboff` treat ADB and storage as exclusive. With
 `S90adb` at boot, expect USB storage and USB DAC not to work until `adboff`.
 Details and the flash plan: [recovery.md](recovery.md).
 
+## Firmware 1.3 (the version on this unit)
+
+Not on TempoTec's download page (it lists 1.2 as newest); 1.3 shipped as an
+OTA. Copy taken 2026-12-01 from the Sonix repo
+(`sonix-packer/firmware-input/v1.zip.part1` + `.part2`), kept in `work/firmware/v1.3/`.
+
+| File | Size | Hash |
+|---|---|---|
+| `v1.zip.part1` / `.part2` | 18,191,074 B each | sha256 `cae3f02b…cdbf15` / `9129833f…6735d` (match Sonix's README) |
+| `v1.upt` | 39,925,760 B | md5 `91fd8a5f4772c2c4a0e4456a77bda8bc`, sha256 `ee35ecbf2635463671aa14ffb492880ff8430699987c8c19d0991a3fbdc97530` |
+| `xImage` | 3,731,520 B | md5 `15eb90c0c6dac97c910ef1525b1e1543` (new kernel) |
+| `rootfs.squashfs` | 35,778,560 B | md5 `2b46783fb4f2b0b12d3a677a16246cfc` |
+
+The hashes come from a third party, so they only show the download is intact.
+Independent check: the container format, `ota_config.in`, `ota_update.in`
+layout, `etc/ota_bin/`, the ADB scripts, `bootmode.sh`, `inittab`, `rcS` and
+the init.d list are all identical to 1.2, and `config.json` says `"version":"1.3"`.
+
+Differences from 1.2 that matter here:
+- **New `ota_v0/ota_compatibility.in`**: `compatibility=tempotec_v1_x1600_auto`.
+  Nothing in the rootfs reads it, so the reader is probably the recovery OS
+  (see `recovery.md`). `upt_pack.py` now copies every such extra `ota_v0/` file
+  from the stock package unchanged.
+- Rootfs extraction: `unsquashfs -d` on APFS stops early (1015 of 3315 files).
+  Use `7z x`.
+
+`upt_pack.py` on 1.3: an unpatched rebuild gives an ISO whose 83 files are all
+byte-identical to stock 1.3. `enable-adb` changes only `T90adb` → `S90adb` in
+the rootfs, and the kernel is unchanged.
+
 ## Corrections to hardware.md
 
 - The SoC is **X1600** (kernel module `x1600_tempotec_v1_sound_card`).
