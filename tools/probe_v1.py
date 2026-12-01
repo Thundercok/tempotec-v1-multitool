@@ -64,8 +64,13 @@ def classify(dev: UsbDevice) -> str | None:
     Modes: "player" (normal HiBy OS, mass storage) or "bootrom"
     (Ingenic USB boot, i.e. the recovery path we need before flashing).
     """
-    # TODO(human): decide how to recognise the V1 in each mode.
-    raise NotImplementedError
+    if (dev.vid, dev.pid) == (V1_VID, V1_PID):
+        return "player"
+    # Any PID under Ingenic's VID: the X1600E boot-ROM PID is still unknown,
+    # so missing the recovery device would cost more than a false positive.
+    if dev.vid == INGENIC_BOOTROM_VID:
+        return "bootrom"
+    return None
 
 
 def usb_disks() -> list[dict]:
