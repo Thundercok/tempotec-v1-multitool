@@ -85,6 +85,46 @@ sometimes very slow (worn, or busy with internal garbage collection), and the
 V1's USB drops may be host timeouts during such phases. Cause not settled. Use
 a card reader for firmware files, and always read back the md5 after a remount.
 
+### Card reset during `adb push` of `.rockbox/`, 2026-12-02
+
+`tools/v1_rockbox.sh push` (as it was then) copied the Rockbox data folder
+(a few thousand small files) to `/usr/data/mnt/sd_0/.rockbox` over ADB. Partway through, the
+kernel log showed 221 × `error -1 sending status command`, then `Problem
+switching card into high-speed mode`, a card reset, `FAT-fs:
+fat_get_cluster: invalid cluster chain`, and the volume was remounted
+read-only.
+
+On the Mac, `fsck_msdos -n` found every error inside `/.rockbox`: subfolders
+pointing at free or garbage clusters, hundreds of garbage entries in
+`/.rockbox/wps`, and one cross-linked cluster. Then fsck crashed (`trace
+trap`) before checking the rest. Repair, without letting anything walk the
+garbage tree:
+
+1. `tools/fat_drop_entry.py /dev/rdisk4s1 .rockbox --write BACKUP` set the
+   first byte of the root entry's two records (long name `.rockbox`, short
+   name `ROCKBO~1`) to `0xE5`. The original sector is kept in the backup.
+2. `fsck_msdos -n` then reported only 242 orphaned clusters (7.6 MB), and
+   Phase 2 found no errors anywhere else.
+3. `fsck_msdos -y` freed those 242 clusters. A re-check was clean: 2398
+   entries, 738666 free clusters.
+4. After remounting, `v1.upt` still matched its stored md5.
+
+Decoding the music with `ffmpeg -err_detect crccheck+bitstream` (stopped
+after 417 of 2174 files) found **10 damaged FLAC files**, all copied to the
+card on 2026-11-24. The damage reads back the same every time. In `Toby Fox -
+Snowy.flac`, 7 frames are broken. Two of them sit in blocks of exactly 32 KiB
+of zeros, both sector-aligned and both starting 17408 bytes (34 sectors)
+into a cluster. An encoder does not produce that. A flash controller that
+has lost the mapping for a block, and returns zeros for it, does. List of
+files in `work/logs/20261202_card_decode_check.txt` (not in git).
+
+So the likely cause of all three problems (the USB storage failures, this
+reset, and the once very slow writes in a USB 3 reader) is **the card
+failing**, not the V1's SD host. Likely, not confirmed: no second card has
+been tried yet. Don't write to this card again. Run Rockbox from a new card,
+and copy `.rockbox/` to it from a card reader (`tools/v1_rockbox.sh card`).
+If the new card also fails in the V1, the cause is the V1.
+
 ### microSD contents written by HiBy OS
 
 - `.temp/most_played.db`: SQLite 3, written by SQLite 3.12.2. This version
