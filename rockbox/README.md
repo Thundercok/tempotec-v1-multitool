@@ -13,6 +13,11 @@ Plan: `docs/superpowers/plans/2026-12-02-rockbox-v1.md`.
 | Pinned commit | `bd3aa6088d37de29b13a7e9ef85e52a6a222fba3` (2026-12-01) |
 | Toolchain | `mipsel-rockbox-linux-gnu`, gcc 9.5.0, glibc 2.27, alsa-lib 1.0.26, in the colima VM at `/opt/rockbox` |
 
+`rockboxdev.sh --target=y` ends with libraries "needed only for bluetooth
+support" (libffi, zlib, glib, expat, dbus). glib 2.46.2 fails to configure on
+Ubuntu 24.04 (no `gtkdocize`); Rockbox's HiBy code does not use any of them, so
+the toolchain is usable once gcc, glibc and alsa-lib are installed (2026-12-02).
+
 ```bash
 rockbox/apply.sh                     # clone if needed, reset to the pin, apply patches/
 rockbox/toolchain.sh                 # build the toolchain in the colima VM (30-60 min, once)
