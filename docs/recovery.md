@@ -1,0 +1,145 @@
+# Recovery and safe flashing
+
+Written 2026-12-01 from firmware 1.2's scripts (`work/firmware/v1.2/rootfs`)
+and the Sonix README. Nothing here has been tested on the device yet. Each
+claim says where it comes from.
+
+## What an SD-card update can and cannot touch
+
+From `/etc/ota_bin/local_ota_update.sh` and `ota_local_method.sh`:
+
+- The updater writes only the images listed in `ota_update.in` (`kernel`,
+  `rootfs`, optionally `rtos`), each into the **inactive** slot's MTD
+  partition (`flash_erase` + `nandwrite`).
+- The bootloader, the `userdata` UBIFS (`/usr/data`) and the `ota` partition's
+  contents are not part of a `.upt`, so an update cannot overwrite u-boot.
+- The slot pointer is written **last**, only after every image has passed its
+  MD5 checks and been written (`local_set_next_boot_device`, then
+  `touch /tmp/ota_boot_set`). An update that fails or loses power halfway
+  leaves the pointer on the old, intact slot.
+
+### Slots
+
+| Partition | Slot A | Slot B |
+|---|---|---|
+| kernel | `kernel` | `kernel2` |
+| rootfs | `rootfs` | `rootfs2` |
+
+The `ota` MTD partition (`/dev/mtd5` in `bootmode.sh`) holds a 256-byte,
+space-padded string: `ota:kernel2` selects B, anything else selects A. Read it
+with `nanddump` (`mtd_read_str ota` in `ota_utils.sh`).
+
+The slots are symmetric A/B, not "main + recovery". Each update writes the
+other slot and flips the pointer, so after one update the previous firmware is
+still intact in the other slot.
+
+### The player's "Recovery" entry
+
+`hiby_player` contains `/usr/bin/bootmode.sh Recovery`, which writes the fixed
+string `ota:kernel2` (any other argument writes `ota:kernel`). This is not a
+toggle. It brings back the previous firmware only if that firmware happens to
+be in slot B. **Record the slot before each flash** so you know which one holds what.
+
+`/usr/bin/recovery_all.sh` (run by `S39_recovery.recovery` when
+`/data/recovery_all` exists) is a **factory data reset** of `/usr/data`, not a
+firmware restore.
+
+### Unknown
+
+- **Bootloader fallback.** Nothing in the rootfs records a successful boot or
+  counts attempts, and u-boot is not in the `.upt`. Assume there is **no**
+  automatic fallback: a slot whose kernel panics will boot-loop.
+- The MTD partition table comes from u-boot's `mtdparts=` command line, so the
+  full map (u-boot, slots, `ota`, `userdata`, others) can only be read on the
+  device (`cat /proc/mtd`).
+- Whether u-boot has a button combo for slot B or for USB boot.
+
+## USB modes: ADB vs storage vs USB DAC
+
+There is one device controller (`/sys/class/udc/13500000.otg*`), and only one
+configfs gadget can be bound to it at a time.
+
+| Mode | Gadget | Who sets it up |
+|---|---|---|
+| ADB | `adb_demo`, `18d1:d002`, FunctionFS | `S440adb` (via `T90adb`); `adbd` binds the UDC through `/sbin/usb_adb_enable.sh` |
+| USB storage | `android0`, mass storage, LUN = `/dev/mmcblk0` | `hiby_player` (`usb_storage_init.sh`, then writes `UDC` itself) |
+| USB DAC | `android0`, `uac_sa` | `hiby_player` → `uac_device_config.sh start` |
+
+Conflicts, read from the scripts:
+
+- `S440adb start` and `uac_device_config.sh start` both exit with an error if
+  `/sys/kernel/config/usb_gadget` already exists. Whichever starts first wins.
+- With `S90adb` at boot, ADB starts before `hiby_player` (`S92`). The player's
+  later write of `13500000.otg_new` to `android0/UDC` should fail with EBUSY,
+  so **USB storage and USB DAC are expected not to work while ADB is up**.
+- The vendor's own switches, `/usr/bin/adbon` and `/usr/bin/adboff`, treat the
+  two as exclusive. `adbon` stops storage and starts ADB, and `adboff` does the
+  reverse. `hiby_player` also contains `adb.dlg` / `vg_dialog_adb`, so a hidden
+  stock ADB toggle may exist (not found yet).
+- `/usr/data/disableadb` stops `S440adb` from starting. It is on the
+  `userdata` partition, so it survives firmware updates.
+
+What this means for the `enable-adb` build: losing USB storage does not cut
+off recovery, because the microSD card can always be written from a computer
+with a card reader.
+
+## Recovery ladder
+
+From cheapest to most invasive:
+
+1. **SD update to stock.** Pull the microSD, copy the vendor `v1.upt` and
+   `v1_md5.txt` to the card root with a card reader, put the card back, and run
+   the player's firmware update. The new firmware lands in the other slot. This
+   works as long as the player UI starts. Sonix documents the same restore path.
+2. **ADB shell** (on the `enable-adb` build): `adboff` brings back USB storage.
+   Flip slots with
+   `flash_erase /dev/mtd5 0 1; printf "%-256s" ota:kernel | nandwrite -s 0 -p /dev/mtd5 -`
+   (or `ota:kernel2`). **Check that `mtd5` is named `ota` in `/proc/mtd` first.**
+3. **Player "Recovery" entry**: selects slot B (see above). Its location in the
+   UI has not been found yet.
+4. **Serial console**: `/etc/inittab` respawns `-/bin/sh` on the console, a
+   root shell with no login. Use it the same way as ADB. It needs the UART pads
+   (`hardware.md`, open question 1) and a kernel that boots. A u-boot prompt on
+   the same UART could also change `mtdparts`/boot arguments.
+5. **Ingenic boot-ROM USB boot** (`a108:*`, `tools/probe_v1.py` reports it as
+   `bootrom`): the last resort if u-boot itself is broken. It needs a way to force
+   boot-ROM mode (unknown on the V1) and a NAND dump to write back. The SD
+   updater never writes u-boot, so this should only be needed after a mistake
+   made from a shell.
+
+## Flash plan
+
+Before starting:
+- A microSD card reader works on the Mac, and the vendor `v1.upt` + `v1_md5.txt`
+  (md5 `d3301d39…`) are at hand.
+- Battery above 50 %, and the cable is not unplugged during the update.
+
+| Step | Image | Check |
+|---|---|---|
+| 1 | `work/firmware/v1.2/mod-stock/v1.upt`: unpatched repack, rootfs byte-identical to stock | The update is accepted and the player boots as before. This tests `upt_pack.py`'s container on real hardware with no functional change |
+| 2 | `work/firmware/v1.2/mod/v1.upt`: `enable-adb` | `python3 tools/probe_v1.py` shows `18d1:d002` and `adb devices` lists the V1. USB storage is expected to be missing |
+| 3 | On the device, over `adb shell` | Save `cat /proc/mtd`, the `ota` string, `uname -a` and `dmesg` to `docs/`. `nanddump` every MTD partition to the SD card, copy the dumps into `work/dump/`, record their sha256 here |
+| 4 | `adboff`, then `adbon` | USB storage comes back, then ADB comes back |
+| 5 | (optional) vendor `v1.upt` | Returns to stock, proving rung 1 |
+
+After step 3 a full flash backup exists, which closes the main gap above
+(nothing to write back over boot-ROM USB).
+
+Copy each image to the SD root as **`v1.upt`** (the player mounts
+`<sd>/<name>.upt`) together with its `v1_md5.txt`. Remove or rename any
+other `.upt` first. `upt_pack.py` builds are not byte-reproducible at the ISO
+level (xorriso timestamps), so check the md5 against that build's
+`v1_md5.txt`, not against an older note.
+
+| Build | md5 (2026-12-01) |
+|---|---|
+| `mod-stock/v1.upt` | `18c0e90ef8d918155ab950593533ad39` |
+| `mod/v1.upt` (`enable-adb`) | `ae03170742a7199121f601de7548b582` |
+
+## Leads
+
+- Sonix mentions an official **V1 firmware 1.3**. This repo has analysed 1.2.
+  Check whether 1.3 changes the updater or the ADB scripts before switching.
+- Sonix runs ADB together with its own USB sharing ("Live USB" over WebUSB). Its
+  gadget setup shows one way to combine ADB and storage in a single composite
+  gadget (`storage,adb` also appears in `hiby_player`).

@@ -20,12 +20,14 @@ coprocessor). The radio features are closer to Flipper Zero.
 
 ## Status
 
-Phase 0: identifying the hardware. Nothing on the device has been modified.
+Phase 1: an ADB-enabled firmware is built and checked offline, and the recovery
+plan is written ([docs/recovery.md](docs/recovery.md)). Nothing on the device
+has been modified yet.
 
 | Phase | Goal | State |
 |---|---|---|
-| 0 | Identify hardware and firmware format | in progress |
-| 1 | Get a shell (UART or modified firmware) | not started |
+| 0 | Identify hardware and firmware format | firmware done, board not opened |
+| 1 | Get a shell (UART or modified firmware) | ready to flash |
 | 2 | Confirm USB host or find an internal UART for the coprocessor | not started |
 | 3 | Build the ESP32-S3 radio board and protocol | not started |
 | 4 | UI app on the V1 | not started |
