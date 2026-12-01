@@ -1,4 +1,4 @@
-From dff65c12088110498f551c4357eb25464c72149c Mon Sep 17 00:00:00 2001
+From 4162bb3cc629e04c372532f033203963b910e18a Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
 Date: Wed, 2 Dec 2026 01:02:25 +0700
 Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
@@ -95,7 +95,7 @@ index 52a4970..5b92998 100644
  #elif defined(SONY_PSP)
 diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
 new file mode 100644
-index 0000000..9e09f83
+index 0000000..fe1d9b5
 --- /dev/null
 +++ b/firmware/export/config/tempotecv1.h
 @@ -0,0 +1,101 @@
@@ -140,8 +140,8 @@ index 0000000..9e09f83
 +#ifndef BOOTLOADER
 +#define HAVE_BUTTON_DATA
 +#define HAVE_TOUCHSCREEN
-+/* Finger-sized keys, tapped directly, instead of a navigated cursor */
-+#define HAVE_KBD_POINT_MODE
++/* No HAVE_KBD_POINT_MODE: its tap-to-type layout needs a 480x640 screen.
++ * The V1 uses the button-driven keyboard. */
 +#endif
 +
 +#ifndef CONFIG_BACKLIGHT_FADING
