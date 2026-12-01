@@ -40,6 +40,8 @@ python3 tools/probe_v1.py          # find the V1 on USB (macOS), print what it e
 python3 tools/probe_v1.py --json   # same, as JSON for logging into docs/
 python3 -I tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
                                    # reassemble kernel + rootfs from a .upt, verifying MD5s
+python3 -I tools/upt_pack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/mod/v1.upt --patch enable-adb
+                                   # rebuild a .upt with patches (needs brew squashfs, xorriso)
 ```
 
 Firmware findings: [docs/firmware.md](docs/firmware.md).

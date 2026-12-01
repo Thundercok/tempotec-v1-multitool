@@ -69,6 +69,36 @@ repackaged by recomputing the MD5s. Sonix (community firmware) relies on this.
   `S39_recovery.recovery`, `S40network`, `S43wifi_bcm_init_config`,
   `S50sys_server`, `S80_bt_init`, `S92_03_start_music_player`.
 
+## On-device updater (`/etc/ota_bin/`)
+
+- `hiby_player` mounts `<sd>/<name>.upt` (kernel has iso9660) and runs
+  `local_ota_update.sh <mount dir>`.
+- Version check is commented out (`# exit 2`), so reflashing version 0 is accepted.
+- Requires `ota_v0/ota_v0.ok`. Then, for each image, walks the hash chain
+  (`<name>.<NNNN>.<pre_md5>`, comparing against line N of the MD5 list) and writes
+  through `flash_erase` + `nandwrite` (raw NAND, MTD).
+- **A/B slots**: `kernel`/`rootfs` and `kernel2`/`rootfs2`. The update goes to
+  the inactive slot, and `mtd_write_str ota ota:<slot>` flips the active slot
+  afterwards. Pack the kernel and the rootfs together.
+- `/etc/ota_info`: `ota_version=0`, `ota_site=/data/autoupdate/autoupdate` (network OTA).
+
+## Repacking (`tools/upt_pack.py`)
+
+- `unsquashfs -pf` dumps the rootfs as a pseudo file (owners, modes, setuid,
+  data) and `mksquashfs -pf` rebuilds it without root. With the stock
+  parameters (`-comp lzo -b 131072 -no-tailends -mkfs-time 1774522236`, xattr
+  flag left at default) the rebuilt 1.2 rootfs is **byte-identical** to stock.
+- An unpatched repack's ISO has the same 83 entries with identical contents as
+  stock (ISO bytes differ: xorriso vs genisoimage). Volume `CDROM`, system `LINUX`,
+  Rock Ridge + Joliet as in stock.
+- Patch `enable-adb` renames `etc/init.d/T90adb` → `S90adb`. Verified 2026-12-01:
+  kernel identical, rootfs listing differs only in that name, file content
+  unchanged. Output rootfs md5 `2c4daa80ca33b467ba211e4b8a5644de`.
+
+ADB caveat (unverified on device): without `android_usb` in the kernel,
+`S440adb` builds a configfs/FunctionFS gadget (`18d1:d002`). The single UDC is
+also used by `hiby_player` for USB storage and USB audio, so the two may conflict.
+
 ## Corrections to hardware.md
 
 - The SoC is **X1600** (kernel module `x1600_tempotec_v1_sound_card`).
