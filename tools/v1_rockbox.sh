@@ -7,6 +7,8 @@
 #                                      copy .rockbox/ and the theme to the card,
 #                                      inserted in this Mac's reader at MOUNT
 #                                      (LITE=1: without plugins)
+#   tools/v1_rockbox.sh theme [BUILD]  stop Rockbox, copy only the theme config
+#                                      and its fonts to the card over ADB
 #   tools/v1_rockbox.sh run            stop HiBy, start Rockbox in the background
 #   tools/v1_rockbox.sh stop           stop Rockbox and reboot (HiBy comes back)
 #   tools/v1_rockbox.sh measure LABEL [SECONDS]
@@ -29,8 +31,42 @@ LOG=$root/work/logs/$(date +%Y%m%d)_rockbox_vs_hiby.txt
 sh_() { adb shell "$1" </dev/null | tr -d '\r'; }
 
 need_build() {
-  [ -f "$1/rockbox.v1" ] && [ -f "$1/rockbox.zip" ] ||
-    { echo "no rockbox.v1/rockbox.zip in $1 (rockbox/build.sh)" >&2; exit 1; }
+  [ -f "$1/rockbox.v1" ] && [ -f "$1/rockbox.zip" ] && [ -d "$1/extra-fonts" ] ||
+    { echo "no rockbox.v1/rockbox.zip/extra-fonts in $1 (rockbox/build.sh)" >&2; exit 1; }
+}
+
+# The theme and the fonts it names, in DIR/.rockbox.
+stage_theme() {
+  mkdir -p "$2/.rockbox/fonts"
+  cp "$root/rockbox/theme/v1-lite.cfg" "$2/.rockbox/config.cfg"
+  cp "$1"/extra-fonts/*.fnt "$2/.rockbox/fonts/"
+}
+
+# Stop Rockbox and copy only the theme files that changed.
+theme() {
+  build=${1:-$root/work/rockbox/build-v1}
+  need_build "$build"
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  stage_theme "$build" "$stage"
+  # kill -9 so Rockbox cannot save over the new config on the way out. Then
+  # drop config.cfg.new: a Rockbox that saved before it died leaves one, and
+  # the next start renames it over config.cfg (apps/settings.c settings_load).
+  sh_ "pidof rockbox >/dev/null && { kill -9 \$(pidof rockbox); sleep 1; }; rm -f $CARD/.rockbox/config.cfg.new"
+  want=$(cd "$stage/.rockbox" && find . -type f -exec md5 -r {} + | sort -k2)
+  have() {
+    echo "$want" | while read -r _ f; do
+      sh_ "md5sum $CARD/.rockbox/${f#./} 2>/dev/null" | awk -v f="$f" '{print $1, f}'
+    done
+  }
+  # The card is failing (docs/hardware.md): write only files that changed.
+  { diff <(echo "$want") <(have) || true; } | sed -n 's/^< [^ ]* //p' | while read -r f; do
+    echo "push $f"
+    adb push "$stage/.rockbox/$f" "$CARD/.rockbox/${f#./}" </dev/null >/dev/null
+  done
+  sh_ "sync"
+  [ "$want" = "$(have)" ] && echo "theme copied and verified" ||
+    { echo "mismatch after copy:"; diff <(echo "$want") <(have); exit 1; }
 }
 
 # Only the program goes over ADB: it lives in internal flash, not on the card.
@@ -55,7 +91,7 @@ card() {
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   unzip -q "$build/rockbox.zip" -d "$stage"
-  cp "$root/rockbox/theme/v1-lite.cfg" "$stage/.rockbox/config.cfg"
+  stage_theme "$build" "$stage"
   # LITE=1: leave out the plugins (25 MB of the 33 MB), the debug symbols and
   # the second copy of the program (it runs from flash). Enough to play and
   # measure, with less written to a doubtful card.
@@ -124,8 +160,9 @@ measure() {
 case "${1:-}" in
   push) push "${2:-}" ;;
   card) [ -n "${2:-}" ] || { echo "card needs the card's mount point" >&2; exit 1; }; card "$2" "${3:-}" ;;
+  theme) theme "${2:-}" ;;
   run) run ;;
   stop) stop ;;
   measure) [ -n "${2:-}" ] || { echo "measure needs a label" >&2; exit 1; }; measure "$2" "${3:-30}" ;;
-  *) sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '5,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
