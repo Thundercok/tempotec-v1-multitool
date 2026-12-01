@@ -1,4 +1,4 @@
-From 4162bb3cc629e04c372532f033203963b910e18a Mon Sep 17 00:00:00 2001
+From e8ded0ddd1fb6c2f034c5e7198e3301cf67cab45 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?H=C3=A0i=20D=C3=B3n?= <cathuys69@gmail.com>
 Date: Wed, 2 Dec 2026 01:02:25 +0700
 Subject: [PATCH] Add the TempoTec Variations V1 as a hosted HiBy OS target
@@ -12,12 +12,13 @@ memory=6 because the V1 has ~27 MiB free with HiBy running.
 ---
  apps/plugins/SOURCES.app_build      |   2 +-
  apps/plugins/SUBDIRS.app_build      |   2 +-
- firmware/SOURCES                    |  15 ++++-
+ firmware/SOURCES                    |  15 +++-
  firmware/export/config.h            |   2 +
- firmware/export/config/tempotecv1.h | 101 ++++++++++++++++++++++++++++
+ firmware/export/config/tempotecv1.h | 103 ++++++++++++++++++++++++++++
+ firmware/export/usb.h               |   2 +-
  firmware/usb.c                      |   4 +-
  tools/configure                     |  28 ++++++++
- 7 files changed, 148 insertions(+), 6 deletions(-)
+ 8 files changed, 151 insertions(+), 7 deletions(-)
  create mode 100644 firmware/export/config/tempotecv1.h
 
 diff --git a/apps/plugins/SOURCES.app_build b/apps/plugins/SOURCES.app_build
@@ -95,10 +96,10 @@ index 52a4970..5b92998 100644
  #elif defined(SONY_PSP)
 diff --git a/firmware/export/config/tempotecv1.h b/firmware/export/config/tempotecv1.h
 new file mode 100644
-index 0000000..fe1d9b5
+index 0000000..c389dc4
 --- /dev/null
 +++ b/firmware/export/config/tempotecv1.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,103 @@
 +/*
 + * This config file is for the TempoTec Variations V1 (hosted on HiBy OS).
 + * Same SoC (Ingenic X1600), RAM, keys and codec driver as the HiBy R1, so it
@@ -178,15 +179,17 @@ index 0000000..fe1d9b5
 +#define BACKLIGHT_HIBY
 +
 +#define MIN_BRIGHTNESS_SETTING      1
-+#define MAX_BRIGHTNESS_SETTING      100
 +#define BRIGHTNESS_STEP             5
-+#define DEFAULT_BRIGHTNESS_SETTING  100
 +
 +/* ROLO */
 +#define BOOTFILE_EXT "v1"
 +#define BOOTFILE     "rockbox." BOOTFILE_EXT
 +
 +/* USB */
++/* Default to ADB, not mass storage: the hosted build exports the card while
++ * the V1 still has it mounted (disk_unmount_all() does not unmount it), so
++ * the host and the V1 would both write the same FAT. */
++#define USBMODE_DEFAULT USB_MODE_ADB
 +#define HAVE_USB_ADB
 +#define HAVE_HOST_USB_AUDIO
 +#define HAVE_USB_POWER
@@ -200,6 +203,19 @@ index 0000000..fe1d9b5
 +#define DEFAULT_BRIGHTNESS_SETTING  30
 +
 +#include "hibylinux.h"
+diff --git a/firmware/export/usb.h b/firmware/export/usb.h
+index 1bf1e28..ef9c56f 100644
+--- a/firmware/export/usb.h
++++ b/firmware/export/usb.h
+@@ -148,7 +148,7 @@ enum
+ 
+ #if defined(BOOTLOADER)
+ #define USBMODE_DEFAULT USB_MODE_MASS_STORAGE
+-#else
++#elif !defined(USBMODE_DEFAULT) /* a target config may choose its own */
+ #define USBMODE_DEFAULT USB_MODE_MASS_STORAGE
+ #endif
+ 
 diff --git a/firmware/usb.c b/firmware/usb.c
 index fe1dc03..619f342 100644
 --- a/firmware/usb.c
