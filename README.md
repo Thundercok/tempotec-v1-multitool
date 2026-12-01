@@ -2,16 +2,17 @@
 
 Turning a TempoTec Variations V1 (HiBy OS digital audio player) into a pocket
 research tool: the V1 runs the touchscreen UI and stores captures on its
-microSD card, and an external ESP32-S3 board does the radio work (Sub-GHz,
-NFC, 125 kHz RFID, IR, Wi-Fi).
+microSD card (and has its own 2.4 GHz Wi-Fi), and an external ESP32-S3 board
+does the radio work (Sub-GHz, NFC, 125 kHz RFID, IR).
 
 The layout follows Flipper One (a Linux host plus a microcontroller
 coprocessor). The radio features are closer to Flipper Zero.
 
 ```
 ┌──────────── TempoTec V1 ────────────┐   USB OTG or   ┌──── ESP32-S3 board ────┐
-│ HiBy OS (Linux, Ingenic X1600E?)    │  internal UART │ CC1101  (Sub-GHz)      │
-│ LVGL/SDL app on /dev/fb0            │ ◄────────────► │ PN532   (13.56 MHz)    │
+│ HiBy OS (Linux 4.4, Ingenic X1600)  │  HID / Wi-Fi / │ CC1101  (Sub-GHz)      │
+│ LVGL/SDL app on /dev/fb0            │  internal UART │ PN532   (13.56 MHz)    │
+│                                     │ ◄────────────► │                        │
 │ captures + logs on microSD          │  line protocol │ RDM6300 (125 kHz)      │
 └─────────────────────────────────────┘                │ IR LED / receiver      │
                                                        └────────────────────────┘
@@ -37,7 +38,11 @@ questions: [docs/hardware.md](docs/hardware.md).
 ```bash
 python3 tools/probe_v1.py          # find the V1 on USB (macOS), print what it exposes
 python3 tools/probe_v1.py --json   # same, as JSON for logging into docs/
+python3 -I tools/upt_unpack.py work/firmware/v1.2/v1.upt work/firmware/v1.2/images
+                                   # reassemble kernel + rootfs from a .upt, verifying MD5s
 ```
+
+Firmware findings: [docs/firmware.md](docs/firmware.md).
 
 ## Rules for this repo
 
