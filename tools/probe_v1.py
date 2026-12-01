@@ -14,6 +14,9 @@ from dataclasses import asdict, dataclass, field
 
 V1_VID, V1_PID = 0x22E1, 0x0101  # observed 2026-12-01, normal (player) mode
 INGENIC_BOOTROM_VID = 0xA108  # Ingenic boot-ROM USB boot mode (any Ingenic SoC)
+# enable-adb firmware: S440adb's gadget. 18d1:d002 is Google's generic ADB ID,
+# so also require the product string S440adb sets, or any Android phone matches.
+ADB_VID, ADB_PID, ADB_PRODUCT = 0x18D1, 0xD002, "composite-adb"
 
 
 @dataclass
@@ -61,11 +64,13 @@ def list_usb_devices() -> list[UsbDevice]:
 def classify(dev: UsbDevice) -> str | None:
     """Return the V1's mode for this USB device, or None if it isn't a V1.
 
-    Modes: "player" (normal HiBy OS, mass storage) or "bootrom"
-    (Ingenic USB boot, i.e. the recovery path we need before flashing).
+    Modes: "player" (normal HiBy OS, mass storage), "adb" (enable-adb
+    firmware, USB storage off until `adboff`) or "bootrom" (Ingenic USB boot).
     """
     if (dev.vid, dev.pid) == (V1_VID, V1_PID):
         return "player"
+    if (dev.vid, dev.pid, dev.name) == (ADB_VID, ADB_PID, ADB_PRODUCT):
+        return "adb"
     # Any PID under Ingenic's VID: the X1600E boot-ROM PID is still unknown,
     # so missing the recovery device would cost more than a false positive.
     if dev.vid == INGENIC_BOOTROM_VID:
