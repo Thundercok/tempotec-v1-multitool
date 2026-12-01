@@ -205,7 +205,7 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
 |---|---|
 | `v1.3/mod-stock/v1.upt` (unpatched, all 83 ISO files identical to stock 1.3) | `6176be1e8b70b50bef85be8182f7329c` |
 | `v1.3/mod/v1.upt` (`enable-adb`) | `00390691bc04d97251b5a8c3d1c153fa` |
-| `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`) | `4b389fb01c152646e0b5717368e95769` |
+| `v1.3/mod-usbmode/v1.upt` (`enable-adb` + `usb-mode-menu`), **running since 2026-12-01** | `4b389fb01c152646e0b5717368e95769` |
 
 ## Attempt log
 
@@ -236,8 +236,13 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   `mmcblk0p1` mounted rw at `/usr/data/mnt/sd_0`, so the card is mounted on
   two hosts at once. The player's own Storage mode (`V1 U-DISK`) unmounts
   first and exports `mmcblk0p1`.
-- `adbon` 30 s later did not bring ADB back. Its log is in
-  `/usr/data/adbtest.log` (not read yet).
+- `adbon` 30 s later did not bring ADB back. From its trace
+  (`work/logs/20261201_adboff_adbon.log`): `usb_dev_mass_storage.sh stop
+  /dev/mmcblk0` did not find the function it had created (`mass_storage.2`,
+  file `/dev/mmcblk0`), fell back to deleting `mass_storage.0` (the
+  player's), deleted `.1`, saw `.2` still there and **rebound the UDC to
+  storage**. Then `S440adb start` exited with "usb configfs already mounted".
+  So `adbon` only works when `adboff` was the last thing to touch configfs.
 - After that, every boot came up in the player's Storage mode
   (`22e1:0101`, now with strings `TempoTec`/`V1`/`TempoTec V1`), with or
   without the cable at boot, so it is not a boot race. Something persistent
@@ -245,7 +250,12 @@ are now made from 1.3 (`work/firmware/v1.3/`, see `firmware.md`):
   reapplies at boot by calling `adboff`. Not confirmed, because there was no
   shell left to look.
 - Way back without a shell: flash `v1.3/mod-usbmode/v1.upt` (`enable-adb` +
-  `usb-mode-menu`) and pick "Dock" in the menu it reveals.
+  `usb-mode-menu`) and pick "Dock" in the menu it reveals. **Done
+  2026-12-01**: the update was accepted, System settings shows "USB device
+  mode", and with Dock the V1 enumerates as `18d1:d002` again
+  (`set_functions.json` on the device reads `{"usb_mode":1}`). No file in
+  `/usr/data` contains `usb_mode` as text, so where the player saves the mode
+  is still unknown.
 
 ## Leads
 
