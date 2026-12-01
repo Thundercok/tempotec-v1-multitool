@@ -6,6 +6,7 @@
 #   tools/v1_rockbox.sh card MOUNT [BUILD]
 #                                      copy .rockbox/ and the theme to the card,
 #                                      inserted in this Mac's reader at MOUNT
+#                                      (LITE=1: without plugins)
 #   tools/v1_rockbox.sh run            stop HiBy, start Rockbox in the background
 #   tools/v1_rockbox.sh stop           stop Rockbox and reboot (HiBy comes back)
 #   tools/v1_rockbox.sh measure LABEL [SECONDS]
@@ -55,6 +56,10 @@ card() {
   trap 'rm -rf "$stage"' EXIT
   unzip -q "$build/rockbox.zip" -d "$stage"
   cp "$root/rockbox/theme/v1-lite.cfg" "$stage/.rockbox/config.cfg"
+  # LITE=1: leave out the plugins (25 MB of the 33 MB), the debug symbols and
+  # the second copy of the program (it runs from flash). Enough to play and
+  # measure, with less written to a doubtful card.
+  [ "${LITE:-}" = 1 ] && rm -rf "$stage/.rockbox/rocks" "$stage/.rockbox/debug" "$stage/.rockbox/rockbox.v1"
   # -X: no ._ AppleDouble files for extended attributes on FAT.
   cp -RX "$stage/.rockbox" "$mnt/"
   sync
@@ -119,5 +124,5 @@ case "${1:-}" in
   run) run ;;
   stop) stop ;;
   measure) [ -n "${2:-}" ] || { echo "measure needs a label" >&2; exit 1; }; measure "$2" "${3:-30}" ;;
-  *) sed -n '5,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
