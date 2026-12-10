@@ -10,11 +10,12 @@ CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
 # 64-bit file offsets: stat and fopen fail on files over 2 GiB otherwise
 # (32-bit V1; a 2.5 GB FLAC was missing from the library).
-CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
+CPPFLAGS += -Isrc -Ithird_party -I../link -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/backlight.c src/index.c src/ui.c
+       src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/backlight.c \
+       src/index.c src/v1_display.c src/v1_dac.c src/tools_ui.c ../link/link.c src/ui.c
 
 .PHONY: test device clean render
 
