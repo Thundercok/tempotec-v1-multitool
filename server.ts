@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { playerSim, VALID_SIM_ACTIONS } from './tools/simManager.ts';
+import { playerSim, VALID_SIM_ACTIONS, VALID_UAC2_RATES } from './tools/simManager.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -199,7 +199,7 @@ async function startServer() {
 
   app.post('/api/sim/rebuild', async (_req, res) => {
     try {
-      const st = await playerSim.rebuildAndStart(false);
+      const st = await playerSim.rebuildAndStart(false, true);
       res.json(st);
     } catch {
       res.status(500).json({ error: 'Failed to rebuild V1 C player' });
@@ -208,10 +208,108 @@ async function startServer() {
 
   app.post('/api/sim/reset', async (_req, res) => {
     try {
-      const st = await playerSim.rebuildAndStart(true);
+      const st = await playerSim.rebuildAndStart(true, false);
       res.json(st);
     } catch {
       res.status(500).json({ error: 'Failed to reset V1 C player state' });
+    }
+  });
+
+  app.post('/api/sim/splash', async (_req, res) => {
+    try {
+      const st = await playerSim.toggleSplash();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to toggle startup screen' });
+    }
+  });
+
+  app.post('/api/sim/charge', async (req, res) => {
+    const body = req.body as { charging?: unknown } | undefined;
+    const explicit = typeof body?.charging === 'boolean' ? body.charging : undefined;
+    try {
+      const st = await playerSim.toggleCharging(explicit);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to toggle charging indicator' });
+    }
+  });
+
+  app.post('/api/sim/dac', async (req, res) => {
+    const body = req.body as {
+      open?: unknown;
+      stream?: unknown;
+      toggle?: unknown;
+      rate?: unknown;
+      volSteps?: unknown;
+      filter?: unknown;
+      gain?: unknown;
+    } | undefined;
+
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid USB DAC control payload' });
+      return;
+    }
+
+    const opts: {
+      open?: boolean;
+      stream?: boolean;
+      toggle?: boolean;
+      rate?: number;
+      volSteps?: number;
+      filter?: number;
+      gain?: number;
+    } = {};
+
+    if (typeof body.open === 'boolean') opts.open = body.open;
+    if (typeof body.stream === 'boolean') opts.stream = body.stream;
+    if (typeof body.toggle === 'boolean') opts.toggle = body.toggle;
+
+    if (body.rate !== undefined) {
+      if (typeof body.rate !== 'number' || !VALID_UAC2_RATES.has(body.rate)) {
+        res.status(400).json({ error: 'Unsupported PCM sample rate (expected 44.1kHz-384kHz)' });
+        return;
+      }
+      opts.rate = body.rate;
+    }
+
+    if (body.volSteps !== undefined) {
+      if (
+        typeof body.volSteps !== 'number' ||
+        !Number.isInteger(body.volSteps) ||
+        body.volSteps < 0 ||
+        body.volSteps > 192
+      ) {
+        res.status(400).json({ error: 'CS43131 hardware volume steps must be an integer 0..192' });
+        return;
+      }
+      opts.volSteps = body.volSteps;
+    }
+
+    if (body.filter !== undefined) {
+      if (body.filter !== 0 && body.filter !== 1 && body.filter !== 2) {
+        res.status(400).json({ error: 'Invalid CS43131 filter index (expected 0..2)' });
+        return;
+      }
+      opts.filter = body.filter;
+    }
+
+    if (body.gain !== undefined) {
+      if (body.gain !== 0 && body.gain !== 1) {
+        res.status(400).json({ error: 'Invalid amp gain value (expected 0 or 1)' });
+        return;
+      }
+      opts.gain = body.gain;
+    }
+
+    try {
+      const st = await playerSim.dacControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to update USB DAC state' });
     }
   });
 

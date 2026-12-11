@@ -50,6 +50,53 @@ int main(void)
     assert(nops == 9);
     assert(v1_dac_init_dual_i2c(V1_DAC_FILT_NOS, 0x30u, 0) == 0);
 
+    /* 2b. UAC2 Asynchronous USB DAC suite (44.1kHz..384kHz + CS43131 HW passthrough vol) */
+    size_t nrates = 0;
+    const uint32_t *rates = v1_uac2_supported_rates(&nrates);
+    assert(nrates == V1_UAC2_NUM_RATES && rates[0] == 44100u && rates[7] == 384000u);
+    assert(v1_uac2_rate_valid(44100u) == 1);
+    assert(v1_uac2_rate_valid(384000u) == 1);
+    assert(v1_uac2_rate_valid(40000u) == 0);
+    assert(v1_uac2_next_sample_rate(384000u, 1) == 44100u);
+    assert(v1_uac2_next_sample_rate(44100u, -1) == 384000u);
+    assert(v1_uac2_calc_async_feedback(44100u) == 361267u);
+    assert(v1_uac2_calc_async_feedback(48000u) == 393216u);
+    assert(v1_uac2_calc_async_feedback(384000u) == 3145728u);
+    assert(v1_uac2_volume_db_x10(0u) == 0);
+    assert(v1_uac2_volume_db_x10(48u) == -240);
+    assert(v1_uac2_volume_db_x10(192u) == -960);
+    assert(v1_uac2_volume_db_x10(250u) == -960);
+
+    v1_uac2_state_t uac2;
+    v1_uac2_init(&uac2);
+    assert(uac2.mode == V1_UAC2_OFF);
+    assert(uac2.sample_rate_hz == 44100u);
+    assert(uac2.hw_vol_steps == 48u);
+    assert(uac2.passthrough_vol == 1);
+
+    assert(v1_uac2_set_mode(&uac2, 1, 0) == 0);
+    assert(uac2.mode == V1_UAC2_STREAMING && uac2.host_connected == 1);
+    assert(v1_uac2_set_sample_rate(&uac2, 384000u, 0) == 0);
+    assert(uac2.sample_rate_hz == 384000u && uac2.last_clk_reg == 0x33u && uac2.last_sig_reg == 0x0Cu);
+    assert(v1_uac2_set_sample_rate(&uac2, 40000u, 0) == -1);
+    assert(v1_uac2_set_hw_volume(&uac2, 24u, 0) == 0);
+    assert(uac2.hw_vol_steps == 24u && v1_uac2_volume_db_x10(uac2.hw_vol_steps) == -120);
+    assert(v1_uac2_set_hw_volume(&uac2, 192u, 0) == 0);
+    assert(uac2.mode == V1_UAC2_MUTED);
+    assert(v1_uac2_set_hw_volume(&uac2, 36u, 0) == 0);
+    assert(uac2.mode == V1_UAC2_STREAMING);
+    assert(v1_uac2_set_filter(&uac2, V1_DAC_FILT_NOS, 0) == 0 && uac2.last_filt_reg == 0x0Eu);
+    assert(v1_uac2_set_gain(&uac2, 1, 0) == 0 && uac2.gain_high == 1 && uac2.last_hp_ctl_reg == 0x02u);
+
+    v1_dac_reg_op_t vol_ops[2];
+    assert(v1_uac2_build_volume_ops(36u, vol_ops) == 2u);
+    assert(vol_ops[0].reg == CS43131_REG_PCM_VOL_A && vol_ops[0].val == 36u);
+    assert(vol_ops[1].reg == CS43131_REG_PCM_VOL_B && vol_ops[1].val == 36u);
+
+    v1_uac2_tick(&uac2, 25u);
+    assert(uac2.packet_count == 200u);
+    assert(v1_uac2_set_mode(&uac2, 0, 0) == 0 && uac2.mode == V1_UAC2_OFF);
+
     /* 3. Wi-Fi screens under Settings (host: no radio, list injected) */
     assert(gfx_open_memory(240, 320) == 0);
     char lbl[32];

@@ -4,6 +4,7 @@
 #define PLAYER_UI_H
 
 #include "input.h"
+#include "v1_dac.h"
 
 void ui_splash(const char *status);  /* start screen; draws, does not present */
 void ui_init(const char *root);      /* reads settings and the last folder; opens Home */
@@ -12,6 +13,15 @@ void ui_action(action_t a);
  * Held Next/Prev in the browser speed up, and wrap only on a press. */
 void ui_set_repeat(int n);
 void ui_set_lock(int on);            /* key lock with the screen off (tests) */
+void ui_set_battery(int pct, int charging); /* simulated battery & charging state (host sim/tests) */
+const char *ui_device_name(void);    /* active device name (default: "THUNDERCOCK") */
+void ui_dac_open(void);              /* opens the USB DAC screen directly */
+int ui_dac_set_streaming(int on);    /* toggles UAC2 async streaming */
+int ui_dac_set_rate(uint32_t hz);    /* switches PCM rate (44.1kHz..384kHz) */
+int ui_dac_set_hw_vol(int steps);    /* sets dual CS43131 HW passthrough attenuation (0..192) */
+int ui_dac_set_filter(int filter);   /* sets CS43131 filter (0 Fast, 1 Slow, 2 NOS) */
+int ui_dac_set_gain(int high_gain);  /* sets CS43131 HP gain (0 Low 1.0V, 1 High 2.0V) */
+void ui_dac_get_state(v1_uac2_state_t *out); /* copies current UAC2 state */
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */
