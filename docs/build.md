@@ -1,15 +1,39 @@
 # Player build and deployment
 
 This document records the build path that is actually present in the
-repository. It distinguishes known commands from details that still need to
-be captured from the development machine. A successful host test is not proof
-that a device binary is ABI-compatible with the V1.
+repository. It distinguishes observed environment details from items that
+still need to be captured. A successful host test is not proof that a device
+binary is ABI-compatible with the V1.
 
 ## Target
 
 The V1 reports Linux 4.4.94, MIPS32r2 o32, and glibc 2.22. The player uses
 ALSA on-device and host-side stubs for tests. A target binary must not require
 glibc symbols newer than 2.22.
+
+## Observed build environment
+
+Captured from the development Mac on 2026-12-12:
+
+| Component | Observed value |
+|---|---|
+| macOS | 26.5.2 (build 25F84) |
+| Colima | 0.10.1 |
+| Colima runtime | Docker |
+| Docker client / server | 29.5.2 / 29.2.1 |
+| Colima VM | Ubuntu 24.04.4 LTS (Noble) |
+| VM kernel / architecture | Linux 6.8.0-100-generic / aarch64 |
+| VM resources | 4 CPUs, 4 GiB RAM, 100 GiB disk |
+| Cross-compiler | GCC 9.5.0 |
+| Compiler target | `mipsel-rockbox-linux-gnu` |
+| Compiler sysroot | `/opt/rockbox/mipsel-rockbox-linux-gnu/sysroot` |
+
+Compiler path observed:
+`/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc`.
+
+These facts identify the current VM and compiler, but do not establish the
+provenance or ABI compatibility of the sysroot and libraries. In particular,
+the VM's Ubuntu version is not the target userspace version.
 
 ## Source and build commands
 
@@ -43,8 +67,8 @@ It builds `mipsel-rockbox-linux-gnu-gcc` 9.5.0 with glibc 2.27 and ALSA
 That script belongs to the archived Rockbox workflow and requires an
 untracked Rockbox source checkout at `work/rockbox`. It is not, by itself,
 a clean bootstrap for the standalone player. The installed compiler and
-sysroot may already exist in the Colima VM; their exact current state has
-not yet been recorded.
+sysroot have now been located, but their exact build configuration and
+contents still need to be recorded.
 
 **Important ABI check:** the V1 has glibc 2.22, while the legacy toolchain
 notes glibc 2.27. Do not infer compatibility from the compiler name or
@@ -53,28 +77,11 @@ before deploying it. The archived
 `archive/rockbox/check_glibc.sh` checks a binary against GLIBC_2.22 using
 `readelf`; it can be reused if the toolchain environment is available.
 
-## Capture the actual environment
-
-Run these commands on the Mac and inside the Colima VM, then add the output
-to the build record. Do not publish local usernames, home-directory paths,
-or other machine-specific secrets.
-
-On macOS:
-
-```sh
-sw_vers
-uname -a
-colima version
-colima list
-```
+## Verify the toolchain and binary
 
 Inside the Colima VM:
 
 ```sh
-uname -a
-cat /etc/os-release
-cc --version | head -1
-make --version | head -1
 /opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc --version | head -1
 /opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc -dumpmachine
 /opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc -print-sysroot
@@ -122,13 +129,12 @@ update for a firmware update, or vice versa.
 
 ## What is not yet reproducible from the repository alone
 
-- Exact Colima version, VM image, Linux distribution, and VM resource limits
-  used for the successful device build.
-- Exact compiler build configuration, sysroot contents, and ALSA headers and
-  libraries used by the current player binary.
-- The precise source revision and provenance of the installed cross-toolchain.
+- Exact compiler build configuration and provenance of the installed
+  cross-toolchain.
+- Sysroot contents, including the actual glibc headers/runtime and ALSA
+  headers and libraries used for the current player binary.
 - A clean toolchain bootstrap independent of the archived Rockbox checkout.
 - A recorded ELF report and SHA-256 for the currently flashed player binary.
 
-These are open evidence gaps, not assumed facts. Capture them from the
-development machine before calling the build fully reproducible.
+These are open evidence gaps, not assumed facts. Capture them before calling
+the build fully reproducible.
