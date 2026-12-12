@@ -330,7 +330,7 @@ KEEP=1 sh tests/run_ui.sh    # keep the screens and print their folder
 make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1   # in colima
 ```
 
-Device build needs glibc 2.7 at most (the V1 has 2.22). Checked 2026-12-08.
+The V1 has glibc 2.22. Check the built ELF's required GLIBC symbol versions and reject anything newer than GLIBC_2.22; see [build and deployment](../docs/build.md).
 
 ## Run on the V1
 
