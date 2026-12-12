@@ -29,8 +29,10 @@ See [recovery.md](recovery.md), [hardware.md](hardware.md), and
 
 - [ ] Keep verified firmware images, partition dumps, and hashes in at least
   two safe locations outside the device.
-- [ ] Write down the exact build environment, cross-compiler, libc target,
-  build command, and deploy/restart procedure.
+- [x] Document the known build commands, target ABI, deployment boundary,
+  and outstanding reproducibility gaps in [build.md](build.md).
+- [ ] Capture the exact Colima VM, cross-compiler/sysroot, ALSA build inputs,
+  and ELF symbol-version report from the development machine.
 - [ ] Record the currently flashed firmware and player build identifiers.
 - [ ] Keep recovery instructions current whenever the launcher or firmware
   image changes.
