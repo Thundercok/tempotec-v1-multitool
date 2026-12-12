@@ -134,9 +134,176 @@ async function getToolchainInfo() {
     compiler: firstLine,
     hostArch: process.arch,
     platform: process.platform,
-    standards: ['c99', 'c11'],
+    standards: ['gnu99', 'c99', 'c11'],
     optLevels: ['O0', 'O2', 'Os'],
-    mipsTarget: 'mipsel-linux-gnu-gcc -march=mips32r2 -mtune=xburst -msoft-float -Os -std=c99',
+    mipsTarget:
+      'mipsel-rockbox-linux-gnu-gcc -O2 -Wall -Wextra -std=gnu99 -DPLAYER_DEVICE -DPLAYER_ALSA -D_FILE_OFFSET_BITS=64',
+    targetSpecs: {
+      soc: 'Ingenic X1600 · MIPS32r2 o32 (little-endian)',
+      os: 'Buildroot Linux 4.4.94 · glibc 2.22 max',
+      memory: '64 MB configured · 56,936 kB Linux · ~27.1 MiB free',
+      flash: 'mtd2 rootfs SquashFS (RO) · mtd6 /usr/data UBIFS (RW)',
+      display: 'ST7789 240×320 RGB565 · 8080 8-bit (/dev/fb0, 240×640)',
+      audio: 'Dual CS43131 (0x30/0x33, /dev/i2c-3) · ALSA sa_sound_hbc3000',
+      usb: 'ConfigFS adb_demo (18d1:d002) · MSC V1 U-DISK (22e1:0101) · UAC2 uac_sa',
+      input: '6 keys (4 ADC ch0 + GPIO PC31/PC28) · CST8xx /dev/input/event1',
+    },
+  };
+}
+
+const REAL_PLAYER_CHECK_C = `/*
+ * player_check.c — Host verification harness for real TempoTec V1 player/src drivers
+ * Target device: Ingenic X1600 (MIPS32r2 o32), Linux 4.4.94, glibc 2.22
+ *   Display: ST7789 240x320 RGB565 on 8080 8-bit bus (/dev/fb0, 240x640 virtual)
+ *   DAC:     Dual CS43131 at 0x30 (L) / 0x33 (R) on /dev/i2c-3
+ *   Light:   /sys/class/backlight/backlight_pwm0/brightness (1..101)
+ */
+#include "backlight.h"
+#include "v1_dac.h"
+#include "v1_display.h"
+
+#include <stdio.h>
+
+int main(void)
+{
+    backlight_init();
+    backlight_level(64);
+    backlight_set(1);
+
+    if (v1_display_open(NULL) != 0)
+        return 1;
+
+    uint16_t *back = v1_display_back_buffer();
+    back[0] = 0xFEA0u; /* Persona 4 yellow RGB565 accent check */
+
+    v1_disp_rect_t dirty = { 0, 0, V1_DISP_W - 1, 63 };
+    v1_dma_desc_t desc;
+    if (v1_display_build_dma_desc(&dirty, 1u, &desc) != 0)
+        return 2;
+    if (v1_display_swap_dma(&dirty) != 0)
+        return 3;
+
+    v1_display_stats_t disp_stats;
+    v1_display_get_stats(&disp_stats);
+
+    v1_dac_probe_t probe;
+    if (v1_dac_probe_dual(&probe) != 0)
+        return 4;
+
+    /* Safety contract: keep allow_raw_write = 0 so live kernel codec_cs43198_dual is never touched */
+    v1_uac2_state_t uac;
+    v1_uac2_init(&uac);
+    if (v1_uac2_set_mode(&uac, 1, 0) != 0)
+        return 5;
+    if (v1_uac2_set_sample_rate(&uac, 384000u, 0) != 0)
+        return 6;
+    if (v1_uac2_set_hw_volume(&uac, 48u, 0) != 0)
+        return 7;
+    if (v1_uac2_set_filter(&uac, V1_DAC_FILT_NOS, 0) != 0)
+        return 8;
+    if (v1_uac2_set_gain(&uac, 1, 0) != 0)
+        return 9;
+    v1_uac2_tick(&uac, 100u);
+
+    printf("TempoTec V1 real player/src driver check OK\\n");
+    printf("  Display: %dx%d RGB565 | swaps=%u partial=%u last_bytes=%u\\n",
+           V1_DISP_W, V1_DISP_H,
+           (unsigned)disp_stats.swap_count,
+           (unsigned)disp_stats.partial_count,
+           (unsigned)disp_stats.last_bytes);
+    printf("  CS43131: L=0x%02X (%02X%02X%02X) R=0x%02X (%02X%02X%02X)\\n",
+           (unsigned)probe.left.addr,
+           (unsigned)probe.left.devid[0], (unsigned)probe.left.devid[1], (unsigned)probe.left.devid[2],
+           (unsigned)probe.right.addr,
+           (unsigned)probe.right.devid[0], (unsigned)probe.right.devid[1], (unsigned)probe.right.devid[2]);
+    printf("  UAC2:    %u Hz | vol=%.1f dB | clk=0x%02X sig=0x%02X | packets=%u\\n",
+           (unsigned)uac.sample_rate_hz,
+           (double)v1_uac2_volume_db_x10(uac.hw_vol_steps) / 10.0,
+           (unsigned)uac.last_clk_reg,
+           (unsigned)uac.last_sig_reg,
+           (unsigned)uac.packet_count);
+
+    v1_display_close();
+    backlight_close();
+    return 0;
+}
+`;
+
+async function loadRealPlayerPreset() {
+  const playerRoot = path.resolve(process.cwd(), 'player');
+  const specs: Array<{
+    name: string;
+    relPath: string;
+    language: 'c' | 'h' | 'makefile';
+    description: string;
+  }> = [
+    {
+      name: 'v1_dac.h',
+      relPath: 'src/v1_dac.h',
+      language: 'h',
+      description: 'Dual CS43131 I2C + UAC2 ABI (player/src)',
+    },
+    {
+      name: 'v1_dac.c',
+      relPath: 'src/v1_dac.c',
+      language: 'c',
+      description: 'Dual CS43131 + UAC2 driver (player/src)',
+    },
+    {
+      name: 'v1_display.h',
+      relPath: 'src/v1_display.h',
+      language: 'h',
+      description: 'ST7789 8080/fb0 display ABI (player/src)',
+    },
+    {
+      name: 'v1_display.c',
+      relPath: 'src/v1_display.c',
+      language: 'c',
+      description: 'ST7789 ping-pong fb0 driver (player/src)',
+    },
+    {
+      name: 'backlight.h',
+      relPath: 'src/backlight.h',
+      language: 'h',
+      description: 'PWM backlight sysfs ABI (player/src)',
+    },
+    {
+      name: 'backlight.c',
+      relPath: 'src/backlight.c',
+      language: 'c',
+      description: 'PWM backlight_pwm0 driver (player/src)',
+    },
+    {
+      name: 'Makefile',
+      relPath: 'Makefile',
+      language: 'makefile',
+      description: 'Real player/Makefile (host + Colima MIPS32r2)',
+    },
+  ];
+
+  const loaded = await Promise.all(
+    specs.map(async (spec) => ({
+      name: spec.name,
+      language: spec.language,
+      description: spec.description,
+      content: await fs.readFile(path.join(playerRoot, spec.relPath), 'utf8'),
+    })),
+  );
+
+  return {
+    id: 'real-player-src',
+    label: 'Real V1 Player Drivers (player/src)',
+    description:
+      'Live sources from player/src/ (v1_dac, v1_display, backlight) + player/Makefile with host self-check',
+    files: [
+      {
+        name: 'player_check.c',
+        language: 'c' as const,
+        description: 'Host check harness exercising real player/src drivers',
+        content: REAL_PLAYER_CHECK_C,
+      },
+      ...loaded,
+    ],
   };
 }
 
@@ -151,6 +318,16 @@ async function startServer() {
       res.json(info);
     } catch {
       res.status(500).json({ error: 'Failed to inspect GCC toolchain' });
+    }
+  });
+
+  app.get('/api/player-sources', async (_req, res) => {
+    try {
+      const preset = await loadRealPlayerPreset();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(preset);
+    } catch {
+      res.status(500).json({ error: 'Failed to read real player/src driver sources' });
     }
   });
 
@@ -313,6 +490,38 @@ async function startServer() {
     }
   });
 
+  app.post('/api/sim/usb', async (req, res) => {
+    const body = req.body as { action?: unknown; readOnly?: unknown } | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid USB storage control payload' });
+      return;
+    }
+
+    const opts: { action?: 'connect' | 'eject' | 'toggle'; readOnly?: boolean } = {};
+    if (body.action !== undefined) {
+      if (body.action !== 'connect' && body.action !== 'eject' && body.action !== 'toggle') {
+        res.status(400).json({ error: 'Invalid USB storage action (expected connect, eject, or toggle)' });
+        return;
+      }
+      opts.action = body.action;
+    }
+    if (body.readOnly !== undefined) {
+      if (typeof body.readOnly !== 'boolean') {
+        res.status(400).json({ error: 'readOnly must be a boolean' });
+        return;
+      }
+      opts.readOnly = body.readOnly;
+    }
+
+    try {
+      const st = await playerSim.usbControl(opts);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(st);
+    } catch {
+      res.status(500).json({ error: 'Failed to update USB mass storage state' });
+    }
+  });
+
   app.post('/api/compile', async (req, res) => {
     const body = req.body as {
       files?: Record<string, unknown>;
@@ -328,7 +537,7 @@ async function startServer() {
       return;
     }
 
-    const std = body.std === 'c11' ? 'c11' : 'c99';
+    const std = body.std === 'c11' ? 'c11' : body.std === 'c99' ? 'c99' : 'gnu99';
     const optLevel =
       body.optLevel === 'O0' || body.optLevel === 'Os' || body.optLevel === 'O2'
         ? body.optLevel
@@ -396,6 +605,7 @@ async function startServer() {
         '-Wextra',
         ...(strictWarnings ? ['-Werror', '-Wshadow'] : []),
         '-fno-strict-aliasing',
+        '-D_FILE_OFFSET_BITS=64',
         '-I.',
       ];
 
@@ -417,6 +627,15 @@ async function startServer() {
           assembly = await fs.readFile(path.join(tmpDir, 'out.s'), 'utf8');
         }
 
+        const targetProfile = {
+          hostArch: process.arch,
+          targetArch: 'MIPS32r2 o32 (Ingenic X1600)',
+          targetOs: 'Linux 4.4.94 · glibc 2.22 max',
+          defines: ['_FILE_OFFSET_BITS=64'],
+          deviceDefines: ['PLAYER_DEVICE', 'PLAYER_ALSA', '_FILE_OFFSET_BITS=64'],
+          deviceLibs: ['-lasound', '-lpthread', '-lm'],
+        };
+
         res.json({
           ok: compileRes.exitCode === 0,
           exitCode: compileRes.exitCode,
@@ -428,6 +647,7 @@ async function startServer() {
           sections: [],
           totalSection: null,
           assembly,
+          targetProfile,
         });
         return;
       }
@@ -458,8 +678,8 @@ async function startServer() {
         sections = parseSizeOutput(sizeObjRes.stdout);
 
         if (mode === 'link') {
-          const linkArgs = [...objFiles, '-o', 'v1_firmware.elf'];
-          displayCommand = `gcc ${commonFlags.join(' ')} ${cFiles.join(' ')} -o v1_firmware.elf`;
+          const linkArgs = [...objFiles, '-lpthread', '-lm', '-o', 'v1_firmware.elf'];
+          displayCommand = `gcc ${commonFlags.join(' ')} ${cFiles.join(' ')} -lpthread -lm -o v1_firmware.elf`;
           const linkRes = await runTool(GCC_BIN, linkArgs, tmpDir);
           if (linkRes.stdout) combinedStdout += linkRes.stdout;
           if (linkRes.stderr) combinedStderr += linkRes.stderr;
@@ -509,6 +729,14 @@ async function startServer() {
         sections,
         totalSection,
         assembly,
+        targetProfile: {
+          hostArch: process.arch,
+          targetArch: 'MIPS32r2 o32 (Ingenic X1600)',
+          targetOs: 'Linux 4.4.94 · glibc 2.22 max',
+          defines: ['_FILE_OFFSET_BITS=64'],
+          deviceDefines: ['PLAYER_DEVICE', 'PLAYER_ALSA', '_FILE_OFFSET_BITS=64'],
+          deviceLibs: ['-lasound', '-lpthread', '-lm'],
+        },
       });
     } catch {
       res.status(500).json({ error: 'Internal compiler error while running GCC.' });

@@ -22,6 +22,11 @@ int ui_dac_set_hw_vol(int steps);    /* sets dual CS43131 HW passthrough attenua
 int ui_dac_set_filter(int filter);   /* sets CS43131 filter (0 Fast, 1 Slow, 2 NOS) */
 int ui_dac_set_gain(int high_gain);  /* sets CS43131 HP gain (0 Low 1.0V, 1 High 2.0V) */
 void ui_dac_get_state(v1_uac2_state_t *out); /* copies current UAC2 state */
+void ui_usb_open(void);              /* starts USB mass storage (v1-usbdisk on) */
+void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
+int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
+int ui_usb_get_ro(void);             /* 0=Read/Write (ro=0), 1=Read-Only (ro=1) */
+int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persisted) */
 const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */

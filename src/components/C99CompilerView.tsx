@@ -10,7 +10,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { COMPILER_PRESETS, type FirmwareFile } from '../firmware/v1FirmwareTemplates';
+import {
+  COMPILER_PRESETS,
+  type CompilerPreset,
+  type FirmwareFile,
+} from '../firmware/v1FirmwareTemplates';
 import {
   buildMipsCrossCommand,
   buildShellBundle,
@@ -19,6 +23,7 @@ import {
   filterAssemblyOutput,
   formatBytes,
   groupDiagnosticsByFile,
+  V1_DEFAULT_TARGET_SPECS,
   type CompileDiagnostic,
   type CompileResponse,
   type ToolchainInfo,
@@ -26,7 +31,7 @@ import {
 
 type OutputTab = 'output' | 'size' | 'asm' | 'mips';
 type CompileMode = 'link' | 'compile' | 'asm';
-type CStd = 'c99' | 'c11';
+type CStd = 'gnu99' | 'c99' | 'c11';
 type OptLevel = 'O0' | 'O2' | 'Os';
 
 interface C99CompilerViewProps {
@@ -52,13 +57,14 @@ export function C99CompilerView({
   compileNonce,
   onCompilingChange,
 }: C99CompilerViewProps) {
+  const [presets, setPresets] = useState<CompilerPreset[]>(COMPILER_PRESETS);
   const [presetId, setPresetId] = useState<string>(COMPILER_PRESETS[0].id);
   const [files, setFiles] = useState<FirmwareFile[]>(() =>
     COMPILER_PRESETS[0].files.map((f) => ({ ...f })),
   );
   const [activeFileName, setActiveFileName] = useState<string>(COMPILER_PRESETS[0].files[0].name);
 
-  const [std, setStd] = useState<CStd>('c99');
+  const [std, setStd] = useState<CStd>('gnu99');
   const [optLevel, setOptLevel] = useState<OptLevel>('O2');
   const [strictWarnings, setStrictWarnings] = useState<boolean>(true);
   const [mode, setMode] = useState<CompileMode>('link');
@@ -75,6 +81,7 @@ export function C99CompilerView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const handledNonceRef = useRef<number>(compileNonce);
+  const hasInitializedRef = useRef<boolean>(false);
 
   const activeFile = useMemo(
     () => files.find((f) => f.name === activeFileName) ?? files[0],
@@ -174,12 +181,44 @@ export function C99CompilerView({
     [files, mode, activeFileName, std, optLevel, strictWarnings, onCompilingChange],
   );
 
-  const didInitialCompile = useRef(false);
+  const runCompileRef = useRef(runCompile);
+  runCompileRef.current = runCompile;
+
   useEffect(() => {
-    if (didInitialCompile.current) return;
-    didInitialCompile.current = true;
-    void runCompile();
-  }, [runCompile]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const resp = await fetch('/api/player-sources');
+        if (resp.ok) {
+          const livePreset = (await resp.json()) as CompilerPreset;
+          if (!cancelled && livePreset && Array.isArray(livePreset.files) && livePreset.files.length > 0) {
+            const cloned = livePreset.files.map((f) => ({ ...f }));
+            setPresets([livePreset, ...COMPILER_PRESETS]);
+            setPresetId(livePreset.id);
+            setFiles(cloned);
+            setActiveFileName(cloned[0].name);
+            hasInitializedRef.current = true;
+            void runCompileRef.current(cloned);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to bundled hardware reference preset
+      }
+      if (!cancelled) {
+        hasInitializedRef.current = true;
+        void runCompileRef.current();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasInitializedRef.current) return;
+    void runCompileRef.current();
+  }, [std, optLevel, strictWarnings, mode]);
 
   useEffect(() => {
     if (compileNonce !== handledNonceRef.current) {
@@ -200,7 +239,7 @@ export function C99CompilerView({
   }, [runCompile]);
 
   const handleLoadPreset = (id: string) => {
-    const preset = COMPILER_PRESETS.find((p) => p.id === id);
+    const preset = presets.find((p) => p.id === id);
     if (!preset) return;
     const cloned = preset.files.map((f) => ({ ...f }));
     setPresetId(id);
@@ -308,17 +347,23 @@ export function C99CompilerView({
   );
 
   const mipsCrossCmd = useMemo(
-    () => buildMipsCrossCommand(files, std, optLevel),
-    [files, std, optLevel],
+    () => buildMipsCrossCommand(files, std, optLevel, strictWarnings),
+    [files, std, optLevel, strictWarnings],
   );
 
-  const dockerCrossCmd = `docker run --rm -v "$PWD:/src" -w /src dockcross/linux-mipsel-lts bash -c '${mipsCrossCmd}'`;
+  const targetSpecs = toolchain?.targetSpecs ?? V1_DEFAULT_TARGET_SPECS;
+  const colimaMakeCmd =
+    'make -C player device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1';
+  const abiVerifyCmd =
+    'file player/build/player.v1 && readelf -h player/build/player.v1 && readelf -V -W player/build/player.v1';
+  const adbDeployCmd =
+    'adb push player/build/player.v1 /usr/data/player/bin/player\nadb shell chmod 755 /usr/data/player/bin/player\nadb shell start-stop-daemon -S -b -x /usr/data/player/start.sh';
   const ramUsage = computeStaticRamUsage(result?.totalSection ?? null);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#0B0E14]">
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-black">
       {/* Workspace Toolbar */}
-      <div className="shrink-0 border-b border-[#1E2738] bg-[#0F131D] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 border-b border-[#1A2232] bg-[#06090F] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <label className="sr-only" htmlFor="preset-select">
             Project Preset
@@ -327,9 +372,9 @@ export function C99CompilerView({
             id="preset-select"
             value={presetId}
             onChange={(e) => handleLoadPreset(e.target.value)}
-            className="h-8 rounded-md bg-[#161D2D] border border-[#243044] px-2.5 text-xs text-[#F1F5F9]"
+            className="h-8 rounded-md bg-[#0C121D] border border-[#243044] px-2.5 text-xs text-[#F1F5F9]"
           >
-            {COMPILER_PRESETS.map((p) => (
+            {presets.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
@@ -340,8 +385,9 @@ export function C99CompilerView({
             aria-label="C Standard"
             value={std}
             onChange={(e) => setStd(e.target.value as CStd)}
-            className="h-8 rounded-md bg-[#161D2D] border border-[#243044] px-2 text-xs font-code text-[#CBD5E1]"
+            className="h-8 rounded-md bg-[#0C121D] border border-[#243044] px-2 text-xs font-code text-[#CBD5E1]"
           >
+            <option value="gnu99">-std=gnu99</option>
             <option value="c99">-std=c99</option>
             <option value="c11">-std=c11</option>
           </select>
@@ -350,7 +396,7 @@ export function C99CompilerView({
             aria-label="Optimization Level"
             value={optLevel}
             onChange={(e) => setOptLevel(e.target.value as OptLevel)}
-            className="h-8 rounded-md bg-[#161D2D] border border-[#243044] px-2 text-xs font-code text-[#CBD5E1]"
+            className="h-8 rounded-md bg-[#0C121D] border border-[#243044] px-2 text-xs font-code text-[#CBD5E1]"
           >
             <option value="O0">-O0</option>
             <option value="O2">-O2</option>
@@ -361,7 +407,7 @@ export function C99CompilerView({
             aria-label="Build Mode"
             value={mode}
             onChange={(e) => setMode(e.target.value as CompileMode)}
-            className="h-8 rounded-md bg-[#161D2D] border border-[#243044] px-2 text-xs text-[#CBD5E1]"
+            className="h-8 rounded-md bg-[#0C121D] border border-[#243044] px-2 text-xs text-[#CBD5E1]"
           >
             <option value="link">Link ELF</option>
             <option value="compile">Objects (-c)</option>
@@ -374,8 +420,8 @@ export function C99CompilerView({
             aria-pressed={strictWarnings}
             className={`h-8 px-2.5 rounded-md text-xs font-code border transition-colors whitespace-nowrap shrink-0 ${
               strictWarnings
-                ? 'bg-[#172554] border-[#2563EB] text-[#93C5FD]'
-                : 'bg-[#161D2D] border-[#243044] text-[#94A3B8] hover:text-white'
+                ? 'bg-[#1D1804] border-[#FFD400]/70 text-[#FFD400]'
+                : 'bg-[#0C121D] border-[#243044] text-[#94A3B8] hover:text-white'
             }`}
           >
             -Werror
@@ -402,8 +448,8 @@ export function C99CompilerView({
       {/* Main Split: Files · Editor · Output */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Source Files Sidebar */}
-        <aside className="lg:w-56 shrink-0 border-b lg:border-b-0 lg:border-r border-[#1E2738] bg-[#0E121B] flex flex-col min-h-0 max-h-44 lg:max-h-none">
-          <div className="px-3 py-2.5 border-b border-[#1E2738] flex items-center justify-between">
+        <aside className="lg:w-56 shrink-0 border-b lg:border-b-0 lg:border-r border-[#1A2232] bg-[#05070B] flex flex-col min-h-0 max-h-44 lg:max-h-none">
+          <div className="px-3 py-2.5 border-b border-[#1A2232] flex items-center justify-between">
             <span className="text-xs font-semibold text-[#94A3B8]">
               Files ({files.length})
             </span>
@@ -431,7 +477,7 @@ export function C99CompilerView({
           </div>
 
           {addingFile && (
-            <form onSubmit={handleCreateFile} className="p-2.5 border-b border-[#1E2738] bg-[#111622] space-y-2">
+            <form onSubmit={handleCreateFile} className="p-2.5 border-b border-[#1A2232] bg-[#0A0F18] space-y-2">
               <input
                 type="text"
                 autoFocus
@@ -442,7 +488,7 @@ export function C99CompilerView({
                   setNewFileName(e.target.value);
                   setNewFileError('');
                 }}
-                className="w-full rounded bg-[#0B0E14] border border-[#243044] px-2 py-1 text-xs font-code text-white"
+                className="w-full rounded bg-black border border-[#243044] px-2 py-1 text-xs font-code text-white"
               />
               {newFileError && <p className="text-[11px] text-[#FCA5A5]">{newFileError}</p>}
               <div className="flex gap-1.5">
@@ -470,18 +516,18 @@ export function C99CompilerView({
               return (
                 <div
                   key={file.name}
-                  className={`group flex items-center justify-between rounded-md transition-colors ${
+                  className={`group flex items-center justify-between rounded-md transition-colors border-l-2 ${
                     isActive
-                      ? 'bg-[#172136] text-white'
-                      : 'text-[#94A3B8] hover:bg-[#141A28] hover:text-[#E2E8F0]'
+                      ? 'bg-[#101C34] border-[#FFD400] text-white'
+                      : 'border-transparent text-[#94A3B8] hover:bg-[#0D131F] hover:text-[#E2E8F0]'
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => setActiveFileName(file.name)}
-                    className="flex-1 flex items-center gap-2 px-2.5 py-1.5 text-left text-xs min-w-0"
+                    className="flex-1 flex items-center gap-2 px-2 py-1.5 text-left text-xs min-w-0"
                   >
-                    <span className="font-code text-[10px] text-[#60A5FA] w-4 shrink-0">
+                    <span className={`font-code text-[10px] w-4 shrink-0 ${isActive ? 'text-[#FFD400]' : 'text-[#60A5FA]'}`}>
                       {file.language === 'h' ? 'H' : file.language === 'makefile' ? 'MK' : 'C'}
                     </span>
                     <span className="truncate font-code">{file.name}</span>
@@ -513,10 +559,12 @@ export function C99CompilerView({
             })}
           </div>
 
-          <div className="hidden lg:block border-t border-[#1E2738] px-3 py-3 text-[11px] text-[#64748B] space-y-1">
-            <div className="font-medium text-[#94A3B8]">Ingenic X1600E · MIPS32r2</div>
-            <div>64 MB RAM · ST7789 · Dual CS43131</div>
-            <div>Ctrl+Enter to compile</div>
+          <div className="hidden lg:block border-t border-[#1A2232] px-3 py-3 text-[11px] text-[#64748B] space-y-1">
+            <div className="font-medium text-[#CBD5E1]">Ingenic X1600 · MIPS32r2 o32</div>
+            <div>Linux 4.4.94 · glibc 2.22</div>
+            <div>64 MB RAM (~27 MB free)</div>
+            <div>ST7789 8080-8bit · CS43131 i2c-3</div>
+            <div className="text-[#FFD400]/80 pt-0.5">Ctrl+Enter to compile</div>
           </div>
         </aside>
 
@@ -593,15 +641,15 @@ export function C99CompilerView({
         </section>
 
         {/* Output / ELF / Assembly / MIPS Panel */}
-        <section className="h-[340px] lg:h-full lg:w-[440px] xl:w-[500px] shrink-0 flex flex-col min-h-0 bg-[#0F131D]">
-          <div className="px-3 border-b border-[#1E2738] flex items-center justify-between gap-2">
+        <section className="h-[340px] lg:h-full lg:w-[440px] xl:w-[500px] shrink-0 flex flex-col min-h-0 bg-[#06090F]">
+          <div className="px-3 border-b border-[#1A2232] flex items-center justify-between gap-2">
             <div role="tablist" aria-label="Compiler output views" className="flex items-center gap-1">
               {(
                 [
                   ['output', 'Output'],
                   ['size', 'ELF / RAM'],
                   ['asm', 'Assembly'],
-                  ['mips', 'MIPS32'],
+                  ['mips', 'MIPS32 / ABI'],
                 ] as const
               ).map(([tabId, label]) => (
                 <button
@@ -612,7 +660,7 @@ export function C99CompilerView({
                   onClick={() => setActiveTab(tabId)}
                   className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === tabId
-                      ? 'border-[#3B82F6] text-white'
+                      ? 'border-[#FFD400] text-[#FFD400]'
                       : 'border-transparent text-[#94A3B8] hover:text-[#E2E8F0]'
                   }`}
                 >
@@ -646,9 +694,31 @@ export function C99CompilerView({
                   <p className="text-[#94A3B8]">Running GCC verification…</p>
                 ) : (
                   <>
+                    <div
+                      data-testid="compiler-target-summary"
+                      className="p-2.5 rounded-lg bg-[#0A0E17] border border-[#1A2233] space-y-1 text-[11px] font-code"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#94A3B8]">Host Check</span>
+                        <span className="text-[#CBD5E1] text-right">
+                          gcc ({result.targetProfile?.hostArch ?? toolchain?.hostArch ?? 'x64'}) · -std={std} -{optLevel} -D_FILE_OFFSET_BITS=64
+                          {strictWarnings ? ' -Werror -Wshadow' : ''} · -lpthread -lm
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#151D2B]">
+                        <span className="text-[#94A3B8]">V1 Target</span>
+                        <span className="text-[#FFD400] text-right">
+                          {result.targetProfile?.targetArch ?? 'Ingenic X1600 MIPS32r2 o32'} · {result.targetProfile?.targetOs ?? 'Linux 4.4.94 / glibc 2.22'}
+                        </span>
+                      </div>
+                    </div>
+
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-medium text-[#94A3B8]">Command</div>
-                      <code className="block p-3 rounded-lg bg-[#0B0E14] border border-[#1A2233] font-code text-[11px] text-[#93C5FD] break-all">
+                      <code
+                        data-testid="compiler-command-output"
+                        className="block p-3 rounded-lg bg-[#0B0E14] border border-[#1A2233] font-code text-[11px] text-[#93C5FD] break-all"
+                      >
                         $ {result.command}
                       </code>
                     </div>
@@ -732,20 +802,24 @@ export function C99CompilerView({
                     </div>
 
                     <div className="space-y-2">
-                      <div className="flex justify-between text-xs">
+                      <div className="flex justify-between text-xs gap-2">
                         <span className="text-[#CBD5E1] font-medium">
                           Static RAM (.data + .bss)
                         </span>
-                        <span className="font-code text-[#4ADE80]">
-                          {formatBytes(ramUsage.bytes)} / 64 MiB ({ramUsage.percent.toFixed(3)}%)
+                        <span className="font-code text-[#4ADE80] text-right">
+                          {formatBytes(ramUsage.bytes)} / ~27.1 MiB free ({ramUsage.availPercent.toFixed(2)}%)
                         </span>
                       </div>
-                      <div className="h-2 rounded-full bg-[#0B0E14] border border-[#1E2738] overflow-hidden">
+                      <div className="h-2 rounded-full bg-black border border-[#1E2738] overflow-hidden">
                         <div
-                          className="h-full bg-[#2563EB]"
+                          className="h-full bg-[#FFD400]"
                           style={{ width: `${ramUsage.barWidthPct}%` }}
                         />
                       </div>
+                      <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+                        Host ({toolchain?.hostArch ?? 'x64'}) ELF size estimate only (64 MB configured, ~55.6 MiB Linux MemTotal, ~27.1 MiB available). Run{' '}
+                        <code className="font-code text-[#FFD400]">readelf -V -W</code> on the MIPS32r2 build to verify target size &amp; <code className="font-code text-[#93C5FD]">GLIBC_2.22</code> ABI.
+                      </p>
                     </div>
 
                     <div className="overflow-x-auto rounded-lg border border-[#1E2738]">
@@ -819,8 +893,11 @@ export function C99CompilerView({
                     gcc -S
                   </button>
                 </div>
+                <p className="text-[11px] text-[#94A3B8] shrink-0">
+                  Host (<span className="font-code text-[#CBD5E1]">{toolchain?.hostArch ?? 'x64'}</span>) Intel-syntax disassembly — host verification only (use <span className="font-code text-[#FFD400]">mipsel-rockbox-linux-gnu-objdump -d</span> for MIPS32r2 ISA).
+                </p>
                 <pre className="flex-1 overflow-auto rounded-lg bg-[#0B0E14] border border-[#1A2233] p-3 font-code text-[11px] leading-[18px] text-[#CBD5E1] whitespace-pre">
-                  {filteredAssembly || 'Compile to inspect Intel-syntax disassembly.'}
+                  {filteredAssembly || 'Click "gcc -S" or choose Assembly (-S) to inspect host Intel-syntax disassembly.'}
                 </pre>
               </div>
             )}
@@ -828,23 +905,59 @@ export function C99CompilerView({
             {activeTab === 'mips' && (
               <div className="space-y-4">
                 <p className="text-xs text-[#94A3B8] leading-relaxed">
-                  Host verification runs native{' '}
+                  Host verification compiles with native{' '}
                   <code className="font-code text-[#93C5FD]">
                     gcc ({toolchain?.hostArch ?? 'x64'})
                   </code>
-                  . Cross-compile for the Ingenic X1600E MIPS32r2 target using the commands below.
+                  . Target device binaries for the Ingenic X1600 (MIPS32r2 o32, Linux 4.4.94, glibc 2.22) must be built with{' '}
+                  <code className="font-code text-[#FFD400]">mipsel-rockbox-linux-gnu-gcc</code> and deployed to writable{' '}
+                  <code className="font-code text-[#CBD5E1]">/usr/data</code> (<code className="font-code text-[#94A3B8]">/usr</code> is read-only SquashFS).
                 </p>
+
+                {/* Audited TempoTec Variations V1 Hardware Target Map */}
+                <div className="rounded-lg border border-[#1E2738] bg-[#0B0E14] overflow-hidden">
+                  <div className="px-3 py-2 border-b border-[#1A2233] bg-[#0F1420] flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-white">
+                      TempoTec Variations V1 Target Map
+                    </span>
+                    <span className="font-code text-[10px] text-[#FFD400]">
+                      docs/hardware.md
+                    </span>
+                  </div>
+                  <dl
+                    data-testid="v1-target-spec-table"
+                    className="divide-y divide-[#151D2B] px-3 text-[11px]"
+                  >
+                    {(
+                      [
+                        ['SoC / ISA', targetSpecs.soc],
+                        ['OS / ABI', targetSpecs.os],
+                        ['Memory', targetSpecs.memory],
+                        ['Flash / Deploy', targetSpecs.flash],
+                        ['Display', targetSpecs.display],
+                        ['Audio / DAC', targetSpecs.audio],
+                        ['USB Gadget', targetSpecs.usb],
+                        ['Input', targetSpecs.input],
+                      ] as const
+                    ).map(([label, value]) => (
+                      <div key={label} className="py-1.5 flex items-start justify-between gap-3">
+                        <dt className="text-[#94A3B8] shrink-0">{label}</dt>
+                        <dd className="font-code text-[#E2E8F0] text-right">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+
+                <div className="rounded-lg border border-[#FFD400]/30 bg-[#141004] px-3 py-2 text-[11px] text-[#FDE68A] leading-relaxed">
+                  ABI guard: V1 ships <span className="font-code font-semibold">glibc 2.22</span>. Any <span className="font-code">GLIBC_2.27+</span> symbol (such as <span className="font-code">powf</span>) fails at launch — always check <span className="font-code">readelf -V -W</span> before pushing.
+                </div>
 
                 {(
                   [
-                    ['mips', 'Direct MIPS32r2 Cross-Compile', mipsCrossCmd, 'text-[#4ADE80]'],
-                    ['docker', 'Docker Cross-Build', dockerCrossCmd, 'text-[#93C5FD]'],
-                    [
-                      'adb',
-                      'Push Player over ADB (No Reflash)',
-                      'adb push player/build/player.v1 /usr/data/player/bin/player\nadb shell start-stop-daemon -S -b -x /usr/data/player/start.sh',
-                      'text-[#FBBF24]',
-                    ],
+                    ['colima', 'Colima V1 Player Build (player/Makefile)', colimaMakeCmd, 'text-[#4ADE80]'],
+                    ['mips', 'Direct Cross-Compile (Current Files)', mipsCrossCmd, 'text-[#93C5FD]'],
+                    ['abi', 'Verify MIPS32r2 ELF & GLIBC <= 2.22 ABI', abiVerifyCmd, 'text-[#FFD400]'],
+                    ['adb', 'Deploy to /usr/data over ADB (No Reflash)', adbDeployCmd, 'text-[#FBBF24]'],
                   ] as const
                 ).map(([id, title, cmd, color]) => (
                   <div key={id} className="space-y-1.5">
@@ -864,7 +977,7 @@ export function C99CompilerView({
                       </button>
                     </div>
                     <pre
-                      className={`p-3 rounded-lg bg-[#0B0E14] border border-[#1A2233] font-code text-[11px] whitespace-pre-wrap break-all ${color}`}
+                      className={`p-3 rounded-lg bg-black border border-[#1A2233] font-code text-[11px] whitespace-pre-wrap break-all ${color}`}
                     >
                       {cmd}
                     </pre>

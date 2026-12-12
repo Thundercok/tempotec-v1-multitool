@@ -6,6 +6,7 @@ import {
   BatteryCharging,
   Camera,
   Cpu,
+  HardDrive,
   MoreHorizontal,
   Play,
   Power,
@@ -14,6 +15,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  Wrench,
 } from 'lucide-react';
 import {
   decodeRgb565ToRgba,
@@ -25,7 +27,9 @@ import {
   formatHexByte,
   formatPcmRateLabel,
   formatScreenLabel,
+  formatUsbStorageState,
   resolveMuteToggleSteps,
+  resolveUsbGadgetBusState,
   UAC2_PCM_RATES,
   type SimAction,
   type SimStatus,
@@ -67,6 +71,22 @@ function resolveChassisLed(status: SimStatus | null): ChassisLedState {
       label: 'Booting',
       coreColor: '#FBBF24',
       haloColor: 'rgba(251, 191, 36, 0.55)',
+    };
+  }
+  if (status.usb_state === 2) {
+    return {
+      active: true,
+      label: status.usb_ro ? 'MSC · RO' : 'MSC · RW',
+      coreColor: '#38BDF8',
+      haloColor: 'rgba(56, 189, 248, 0.65)',
+    };
+  }
+  if (status.usb_state === 1 || status.usb_state === 3) {
+    return {
+      active: true,
+      label: 'MSC · Sync',
+      coreColor: '#38BDF8',
+      haloColor: 'rgba(56, 189, 248, 0.5)',
     };
   }
   if (status.dac_mode === 2) {
@@ -396,6 +416,27 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
     [fetchFrame],
   );
 
+  const sendUsb = useCallback(
+    async (payload: { action?: 'connect' | 'eject' | 'toggle'; readOnly?: boolean }) => {
+      actionEpochRef.current += 1;
+      try {
+        const resp = await fetch('/api/sim/usb', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) return;
+        const st = (await resp.json()) as SimStatus;
+        setStatus(st);
+        setErrorMsg(null);
+        await fetchFrame(st.bl_on, true);
+      } catch {
+        setErrorMsg('Failed to update USB mass storage gadget.');
+      }
+    },
+    [fetchFrame],
+  );
+
   const handleScreenshot = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -426,10 +467,17 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const dacPackets = status?.dac_packets ?? 0;
   const dacClkReg = status?.dac_clk_reg ?? 0x02;
   const dacSigReg = status?.dac_sig_reg ?? 0x0c;
-  const dacAudioActive = Boolean(status?.running && (status?.state === 1 || dacStreaming));
+  const usbState = status?.usb_state ?? 0;
+  const usbMounted = usbState === 2;
+  const usbBusy = usbState === 1 || usbState === 3;
+  const usbActive = usbState !== 0;
+  const usbRo = Boolean(status?.usb_ro);
+  const usbScreenActive = status?.screen === 'usb';
+  const usbBus = resolveUsbGadgetBusState(status);
+  const dacAudioActive = Boolean(status?.running && !usbActive && (status?.state === 1 || dacStreaming));
   const isCharging = Boolean(status?.charging);
   const battPct = status?.batt_pct ?? 84;
-  const goldHighlight = Boolean(activeKey || dacScreenActive || dacLive);
+  const goldHighlight = Boolean(activeKey || dacScreenActive || dacLive || usbScreenActive || usbActive);
 
   useEffect(() => {
     if (serverDacVolSteps < 192) {
@@ -997,7 +1045,9 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
             <div className="py-2 flex items-center justify-between gap-4">
               <dt className="text-[#94A3B8]">Screen</dt>
               <dd
-                className={`font-medium truncate ${dacScreenActive ? 'text-[#FFD400]' : 'text-[#F1F5F9]'}`}
+                className={`font-medium truncate ${
+                  dacScreenActive || usbScreenActive ? 'text-[#FFD400]' : 'text-[#F1F5F9]'
+                }`}
                 data-testid="sim-screen-label"
               >
                 {formatScreenLabel(status?.screen)}
@@ -1014,16 +1064,29 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
             </div>
             <div className="py-2 flex items-center justify-between gap-4">
               <dt className="text-[#94A3B8]">Engine · Volume</dt>
-              <dd className={`font-code ${dacLive ? 'text-[#FFD400] font-semibold' : 'text-[#F1F5F9]'}`}>
-                {dacLive
-                  ? `${dacMuted ? 'UAC2 Muted' : 'UAC2 Async'} · ${formatAttenDb(dacVolSteps)}`
-                  : `${formatEngineState(status?.state)} · ${status?.vol ?? 0}/20`}
+              <dd
+                data-testid="host-runtime-engine"
+                className={`font-code ${
+                  usbActive
+                    ? 'text-[#38BDF8] font-semibold'
+                    : dacLive
+                      ? 'text-[#FFD400] font-semibold'
+                      : 'text-[#F1F5F9]'
+                }`}
+              >
+                {usbActive
+                  ? `USB Mass Storage (${usbRo ? 'RO' : 'RW'})`
+                  : dacLive
+                    ? `${dacMuted ? 'UAC2 Muted' : 'UAC2 Async'} · ${formatAttenDb(dacVolSteps)}`
+                    : `${formatEngineState(status?.state)} · ${status?.vol ?? 0}/20`}
               </dd>
             </div>
             <div className="py-2 flex items-center justify-between gap-4">
               <dt className="text-[#94A3B8]">Position</dt>
               <dd className="font-code text-[#CBD5E1]">
-                {dacLive ? (
+                {usbActive ? (
+                  <>V1 U-DISK · /dev/mmcblk0</>
+                ) : dacLive ? (
                   <>
                     {formatPcmRateLabel(dacRate)} · Async Lock
                   </>
@@ -1049,47 +1112,183 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
             </div>
           </dl>
 
-          {/* Interactive UAC2 Async USB DAC Suite (drives real C99 v1_dac.c engine) */}
-          <div
-            data-testid="usb-dac-suite"
-            className={`pt-4 border-t border-[#1E2738] space-y-3 ${
-              dacLive ? 'relative' : ''
-            }`}
+          {/* Dedicated Hardware Tools Section: USB Mass Storage (MSC) & USB DAC (UAC2) */}
+          <section
+            aria-label="V1 Hardware Tools"
+            data-testid="v1-tools-section"
+            className="pt-4 border-t border-[#1E2738] space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <Usb
-                  className={`w-4 h-4 shrink-0 ${dacLive ? 'text-[#FFD400] drop-shadow-[0_0_8px_rgba(255,212,0,0.75)]' : 'text-[#38BDF8]'}`}
-                  aria-hidden="true"
-                />
-                <h3 className="text-xs font-bold uppercase tracking-[0.1em] text-white truncate">
-                  USB DAC · UAC2
+                <Wrench className="w-3.5 h-3.5 text-[#FFD400] shrink-0" aria-hidden="true" />
+                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-white truncate">
+                  Tools · USB &amp; Hardware
                 </h3>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void sendDac({ open: true })}
-                  aria-label="Open USB DAC screen on LCD"
-                  className="px-2 py-1 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/65 text-[11px] font-medium text-[#CBD5E1] hover:text-white transition-colors"
-                >
-                  Open LCD
-                </button>
-                <button
-                  type="button"
-                  data-testid="uac2-stream-toggle"
-                  aria-pressed={dacLive}
-                  onClick={() => void sendDac({ toggle: true, open: true })}
-                  className={`px-2.5 py-1 rounded border text-[11px] font-bold tracking-wide transition-all ${
-                    dacLive
-                      ? 'border-[#FFD400] bg-[#211A03] text-[#FFD400] shadow-[0_0_16px_rgba(255,212,0,0.42)]'
-                      : 'border-[#FFD400]/55 bg-[#0C152B] hover:bg-[#132245] text-white hover:border-[#FFD400]'
+              <span
+                data-testid="tools-udc-badge"
+                className={`font-code text-[10px] font-semibold px-2 py-0.5 border whitespace-nowrap shrink-0 ${
+                  usbBus.mode === 'msc'
+                    ? 'border-[#38BDF8]/70 bg-[#071826] text-[#38BDF8]'
+                    : usbBus.mode === 'uac2'
+                      ? 'border-[#FFD400]/75 bg-[#1D1703] text-[#FFD400]'
+                      : 'border-[#1E293B] bg-[#0B0E14] text-[#94A3B8]'
+                }`}
+              >
+                {usbBus.mode === 'msc'
+                  ? 'UDC: MSC'
+                  : usbBus.mode === 'uac2'
+                    ? 'UDC: UAC2'
+                    : usbBus.mode === 'adb'
+                      ? 'UDC: ADB'
+                      : 'UDC: OFF'}
+              </span>
+            </div>
+
+            {/* USB Mass Storage (MSC · V1 U-DISK via configfs lun.0) */}
+            <div
+              data-testid="usb-storage-tool"
+              className={`p-3 rounded-lg border space-y-2.5 transition-all ${
+                usbActive
+                  ? 'bg-[#05101A] border-[#38BDF8]/70 shadow-[0_0_16px_rgba(56,189,248,0.16)]'
+                  : 'bg-[#070A10] border-[#1A2233]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <HardDrive
+                    className={`w-4 h-4 shrink-0 ${
+                      usbActive ? 'text-[#38BDF8]' : 'text-[#94A3B8]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-bold uppercase tracking-[0.08em] text-white truncate">
+                    USB Storage · MSC
+                  </span>
+                </div>
+                <span
+                  data-testid="usb-storage-state-badge"
+                  className={`font-code text-[10px] font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
+                    usbMounted
+                      ? 'border-[#38BDF8] bg-[#092133] text-[#38BDF8]'
+                      : usbBusy
+                        ? 'border-[#FFD400]/70 bg-[#1D1703] text-[#FFD400]'
+                        : 'border-[#1E293B] bg-[#0B0E14] text-[#94A3B8]'
                   }`}
                 >
-                  {dacStreaming ? 'UAC2 LIVE' : dacMuted ? 'MUTED' : 'Start UAC2'}
-                </button>
+                  {formatUsbStorageState(usbState, status?.usb_ro)}
+                </span>
               </div>
+
+              <div className="flex items-center justify-between text-[10px] font-code text-[#94A3B8]">
+                <span>22e1:0101 · V1 U-DISK</span>
+                <span data-testid="usb-lun-ro-readout">
+                  /dev/mmcblk0 · lun.0/ro={usbRo ? 1 : 0}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="USB storage access mode"
+                  className="grid grid-cols-2 gap-1 flex-1"
+                >
+                  <button
+                    type="button"
+                    data-testid="usb-ro-btn"
+                    aria-pressed={usbRo}
+                    onClick={() => void sendUsb({ readOnly: true })}
+                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap ${
+                      usbRo
+                        ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                        : 'border-[#1C2537] bg-[#06090F] text-[#94A3B8] hover:border-[#FFD400]/55 hover:text-white'
+                    }`}
+                  >
+                    Read-Only (ro=1)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="usb-rw-btn"
+                    aria-pressed={!usbRo}
+                    onClick={() => void sendUsb({ readOnly: false })}
+                    className={`h-7 px-2 rounded border font-code text-[10px] font-semibold transition-all whitespace-nowrap ${
+                      !usbRo
+                        ? 'border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                        : 'border-[#1C2537] bg-[#06090F] text-[#94A3B8] hover:border-[#FFD400]/55 hover:text-white'
+                    }`}
+                  >
+                    Read/Write (ro=0)
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="usb-storage-toggle"
+                aria-pressed={usbActive}
+                disabled={usbBusy}
+                onClick={() => void sendUsb({ action: usbActive ? 'eject' : 'connect' })}
+                className={`w-full h-8 rounded border text-[11px] font-bold tracking-wide transition-all disabled:opacity-60 ${
+                  usbActive
+                    ? 'border-[#38BDF8] bg-[#0A2538] text-[#38BDF8] hover:bg-[#0D3048] shadow-[0_0_14px_rgba(56,189,248,0.28)]'
+                    : 'border-[#FFD400]/60 bg-[#0C152B] hover:bg-[#132245] text-white hover:border-[#FFD400]'
+                }`}
+              >
+                {usbState === 1
+                  ? 'Connecting microSD…'
+                  : usbState === 2
+                    ? 'Eject USB Storage'
+                    : usbState === 3
+                      ? 'Ejecting & Remounting…'
+                      : 'Mount USB Storage'}
+              </button>
+
+              <p className="text-[10px] text-[#64748B] leading-snug">
+                Single UDC: mounting MSC halts local playback &amp; releases UAC2 until ejected.
+              </p>
             </div>
+
+            {/* Interactive UAC2 Async USB DAC Suite (drives real C99 v1_dac.c engine) */}
+            <div
+              data-testid="usb-dac-suite"
+              className={`pt-3 border-t border-[#151D2B] space-y-3 ${
+                dacLive ? 'relative' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Usb
+                    className={`w-4 h-4 shrink-0 ${dacLive ? 'text-[#FFD400] drop-shadow-[0_0_8px_rgba(255,212,0,0.75)]' : 'text-[#38BDF8]'}`}
+                    aria-hidden="true"
+                  />
+                  <h4 className="text-xs font-bold uppercase tracking-[0.08em] text-white truncate">
+                    USB DAC · UAC2
+                  </h4>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void sendDac({ open: true })}
+                    aria-label="Open USB DAC screen on LCD"
+                    className="px-2 py-1 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/65 text-[11px] font-medium text-[#CBD5E1] hover:text-white transition-colors"
+                  >
+                    Open LCD
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="uac2-stream-toggle"
+                    aria-pressed={dacLive}
+                    onClick={() => void sendDac({ toggle: true, open: true })}
+                    className={`px-2.5 py-1 rounded border text-[11px] font-bold tracking-wide transition-all ${
+                      dacLive
+                        ? 'border-[#FFD400] bg-[#211A03] text-[#FFD400] shadow-[0_0_16px_rgba(255,212,0,0.42)]'
+                        : 'border-[#FFD400]/55 bg-[#0C152B] hover:bg-[#132245] text-white hover:border-[#FFD400]'
+                    }`}
+                  >
+                    {dacStreaming ? 'UAC2 LIVE' : dacMuted ? 'MUTED' : 'Start UAC2'}
+                  </button>
+                </div>
+              </div>
 
             {/* Live UAC2 Async Isochronous Telemetry */}
             <div
@@ -1265,7 +1464,8 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                 </div>
               </div>
             </div>
-          </div>
+            </div>
+          </section>
 
           {/* Hardware Status LED Indicators */}
           <div className="pt-4 border-t border-[#1E2738] space-y-2">
@@ -1274,7 +1474,52 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
             </h3>
             <dl className="divide-y divide-[#1A2233] text-xs">
               <div className="py-2 flex items-center justify-between gap-3">
-                <dt className="text-[#94A3B8]">AXP2101 USB-C Charger</dt>
+                <dt className="text-[#94A3B8]">USB-C UDC Gadget</dt>
+                <dd
+                  className="font-code flex items-center gap-2 text-[#E2E8F0]"
+                  data-testid="usb-gadget-status"
+                >
+                  <span className="relative inline-flex h-2.5 w-2.5 items-center justify-center">
+                    {usbBus.mode !== 'offline' && (
+                      <span
+                        aria-hidden="true"
+                        className={`v1-led-halo absolute inset-[-2px] rounded-full ${
+                          usbBus.mode === 'msc'
+                            ? 'bg-[#38BDF8]/55'
+                            : usbBus.mode === 'uac2'
+                              ? 'bg-[#FFD400]/65'
+                              : 'bg-[#3B82F6]/35'
+                        }`}
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={`relative block h-2 w-2 rounded-full ${
+                        usbBus.mode === 'msc'
+                          ? 'bg-[#38BDF8] v1-led-pulse'
+                          : usbBus.mode === 'uac2'
+                            ? 'bg-[#FFD400] v1-led-pulse'
+                            : usbBus.mode === 'adb'
+                              ? 'bg-[#3B82F6]'
+                              : 'bg-[#334155]'
+                      }`}
+                    />
+                  </span>
+                  <span
+                    className={
+                      usbBus.mode === 'msc'
+                        ? 'text-[#38BDF8] font-semibold'
+                        : usbBus.mode === 'uac2'
+                          ? 'text-[#FFD400] font-semibold'
+                          : ''
+                    }
+                  >
+                    {usbBus.label}
+                  </span>
+                </dd>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-3">
+                <dt className="text-[#94A3B8]">AXP2101 / CW2015 Charger</dt>
                 <dd
                   className="font-code flex items-center gap-2 text-[#E2E8F0]"
                   data-testid="charger-status-text"
@@ -1315,13 +1560,21 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                       style={{ backgroundColor: chassisLed.coreColor }}
                     />
                   </span>
-                  <span className={dacStreaming ? 'text-[#FFD400] font-semibold' : ''}>
+                  <span
+                    className={
+                      dacStreaming
+                        ? 'text-[#FFD400] font-semibold'
+                        : usbActive
+                          ? 'text-[#38BDF8] font-semibold'
+                          : ''
+                    }
+                  >
                     {chassisLed.label}
                   </span>
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-3">
-                <dt className="text-[#94A3B8]">ST7789 Backlight PWM</dt>
+                <dt className="text-[#94A3B8]">ST7789 8080-8bit Backlight</dt>
                 <dd className="font-code flex items-center gap-2 text-[#E2E8F0]">
                   <span className="relative inline-flex h-2.5 w-2.5 items-center justify-center">
                     {backlightActive && (
@@ -1342,9 +1595,12 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
               </div>
               <div className="py-2 flex items-center justify-between gap-3">
                 <dt className="text-[#94A3B8]">Dual CS43131 Audio Rail</dt>
-                <dd className="font-code flex items-center gap-2 text-[#E2E8F0]">
+                <dd
+                  className="font-code flex items-center gap-2 text-[#E2E8F0]"
+                  data-testid="audio-rail-status"
+                >
                   <span className="relative inline-flex h-2.5 w-2.5 items-center justify-center">
-                    {(dacAudioActive || dacScreenActive || dacLive) && (
+                    {(dacAudioActive || dacScreenActive || dacLive) && !usbActive && (
                       <span
                         aria-hidden="true"
                         className={`v1-led-halo absolute inset-[-2px] rounded-full ${
@@ -1355,24 +1611,36 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                     <span
                       aria-hidden="true"
                       className={`relative block h-2 w-2 rounded-full ${
-                        dacLive || dacScreenActive
-                          ? 'bg-[#FFD400] v1-led-pulse'
-                          : dacAudioActive
-                            ? 'bg-[#22C55E] v1-led-pulse'
-                            : 'bg-[#334155]'
+                        usbActive
+                          ? 'bg-[#334155]'
+                          : dacLive || dacScreenActive
+                            ? 'bg-[#FFD400] v1-led-pulse'
+                            : dacAudioActive
+                              ? 'bg-[#22C55E] v1-led-pulse'
+                              : 'bg-[#334155]'
                       }`}
                     />
                   </span>
-                  <span className={dacLive || dacScreenActive ? 'text-[#FFD400] font-semibold' : ''}>
-                    {dacStreaming
-                      ? `UAC2 · ${formatPcmRateLabel(dacRate, true)}`
-                      : dacMuted
-                        ? 'UAC2 · Muted'
-                        : dacScreenActive
-                          ? 'USB DAC · Standby'
-                          : dacAudioActive
-                            ? 'Streaming'
-                            : 'Idle'}
+                  <span
+                    className={
+                      usbActive
+                        ? 'text-[#64748B]'
+                        : dacLive || dacScreenActive
+                          ? 'text-[#FFD400] font-semibold'
+                          : ''
+                    }
+                  >
+                    {usbActive
+                      ? 'Suspended (MSC)'
+                      : dacStreaming
+                        ? `UAC2 · ${formatPcmRateLabel(dacRate, true)}`
+                        : dacMuted
+                          ? 'UAC2 · Muted'
+                          : dacScreenActive
+                            ? 'USB DAC · Standby'
+                            : dacAudioActive
+                              ? 'Streaming'
+                              : 'Idle'}
                   </span>
                 </dd>
               </div>
