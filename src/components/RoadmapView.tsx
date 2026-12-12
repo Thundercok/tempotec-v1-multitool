@@ -20,7 +20,7 @@ const LIVE_MODULES = [
     name: 'player/src/v1_display.c',
     area: 'ST7789 Display',
     state: 'Active',
-    notes: 'Double-buffered RGB565 framebuffer with SPI DMA partial-window descriptor builder.',
+    notes: '240×320 RGB565 double-buffered /dev/fb0 (240×640 virtual, 8080 8-bit bus lcd_st7789_8080_8bit) with partial dirty-window descriptor builder.',
   },
   {
     name: 'player/src/v1_dac.c',
@@ -32,7 +32,7 @@ const LIVE_MODULES = [
     name: 'player/src/ui.c + engine.c',
     area: 'Core Player',
     state: 'Active',
-    notes: 'FLAC and MP3 gapless ALSA playback, background tag index, Vietnamese UTF-8, queue, USB storage, key lock, and Thundercock device identity.',
+    notes: 'FLAC and MP3 gapless ALSA playback, background tag index, Vietnamese UTF-8, queue, Tools (USB DAC, USB storage, Wi-Fi), key lock, and Thundercock device identity.',
   },
 ];
 

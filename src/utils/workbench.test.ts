@@ -15,8 +15,10 @@ import {
   formatHexByte,
   formatPcmRateLabel,
   formatScreenLabel,
+  formatUsbStorageState,
   groupDiagnosticsByFile,
   resolveMuteToggleSteps,
+  resolveUsbGadgetBusState,
   UAC2_PCM_RATES,
 } from './workbench';
 
@@ -88,6 +90,7 @@ describe('workbench utilities', () => {
     });
     assert.equal(usage.bytes, 157696);
     assert.ok(usage.percent > 0.23 && usage.percent < 0.24);
+    assert.ok(usage.availPercent > 0.56 && usage.availPercent < 0.58);
     assert.ok(usage.barWidthPct >= 1.5);
   });
 
@@ -103,13 +106,39 @@ describe('workbench utilities', () => {
     assert.deepEqual(grouped.get('main.c'), { errors: 1, warnings: 1 });
   });
 
+  it('formats USB storage states and resolves consistent single-UDC gadget bus state', () => {
+    assert.equal(formatUsbStorageState(0, 0), 'Standby · RW');
+    assert.equal(formatUsbStorageState(0, 1), 'Standby · RO');
+    assert.equal(formatUsbStorageState(1, 1), 'Connecting (RO)…');
+    assert.equal(formatUsbStorageState(2, 1), 'Mounted · RO');
+    assert.equal(formatUsbStorageState(2, 0), 'Mounted · RW');
+    assert.equal(formatUsbStorageState(3, 0), 'Ejecting…');
+
+    const msc = resolveUsbGadgetBusState({ running: true, usb_state: 2, usb_ro: 1, dac_mode: 0, dac_rate: 44100 });
+    assert.equal(msc.mode, 'msc');
+    assert.equal(msc.label, 'MSC · V1 U-DISK (RO)');
+
+    const uac = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000 });
+    assert.equal(uac.mode, 'uac2');
+    assert.equal(uac.label, 'UAC2 · 384k');
+
+    const adb = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 0, dac_rate: 44100 });
+    assert.equal(adb.mode, 'adb');
+    assert.match(adb.label, /18d1:d002/);
+  });
+
   it('generates MIPS32r2 cross-compile command and unpack script', () => {
     const files = [
       { name: 'v1_hw.h', language: 'h' as const, description: 'hdr', content: '#pragma once' },
       { name: 'main.c', language: 'c' as const, description: 'src', content: 'int main(void){return 0;}' },
     ];
-    const cmd = buildMipsCrossCommand(files, 'c99', 'Os');
-    assert.match(cmd, /-std=c99 -Os -march=mips32r2.*main\.c/);
+    const cmd = buildMipsCrossCommand(files, 'gnu99', 'O2', true);
+    assert.match(
+      cmd,
+      /mipsel-rockbox-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -Werror -Wshadow -fno-strict-aliasing -DPLAYER_DEVICE -DPLAYER_ALSA -D_FILE_OFFSET_BITS=64 main\.c -lasound -lpthread -lm -o build\/player\.v1/,
+    );
+    const relaxed = buildMipsCrossCommand(files, 'c99', 'Os', false);
+    assert.doesNotMatch(relaxed, /-Werror/);
     const bundle = buildShellBundle(files);
     assert.match(bundle, /cat <<'EOF_MAIN_C' > "main\.c"/);
   });
