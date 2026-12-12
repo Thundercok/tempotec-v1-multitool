@@ -9,11 +9,14 @@ import {
   stepSpectrumDecay,
 } from '../utils/audioSpectrum20';
 
+import { formatPcmRateLabel } from '../utils/workbench';
+
 interface AudioSpectrumCanvasProps {
   engineState: number; // 0 stopped, 1 playing, 2 paused
   volume: number; // 0..20
   elapsedMs: number;
   sampleRateHz: number;
+  dacActive?: boolean;
 }
 
 export function AudioSpectrumCanvas({
@@ -21,6 +24,7 @@ export function AudioSpectrumCanvas({
   volume,
   elapsedMs,
   sampleRateHz,
+  dacActive = false,
 }: AudioSpectrumCanvasProps) {
   const [testSignal, setTestSignal] = useState<boolean>(true);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -96,7 +100,7 @@ export function AudioSpectrumCanvas({
         const plotH = height - padTop - padBottom;
 
         ctx.clearRect(0, 0, width, height);
-        ctx.fillStyle = '#090C12';
+        ctx.fillStyle = '#05070B';
         ctx.fillRect(0, 0, width, height);
 
         // Subtle horizontal dB reference lines
@@ -178,10 +182,15 @@ export function AudioSpectrumCanvas({
     <div className="pt-3 border-t border-[#1E2738] space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold text-[#CBD5E1]">20-Band Audio Spectrum</h3>
-          <p className="font-code text-[10px] text-[#64748B] truncate">
+          <h3 className="text-xs font-semibold text-[#E2E8F0]">20-Band Audio Spectrum</h3>
+          <p
+            data-testid="audio-spectrum-subtitle"
+            className={`font-code text-[10px] truncate ${
+              livePlaying && dacActive ? 'text-[#FFD400]' : 'text-[#64748B]'
+            }`}
+          >
             {livePlaying
-              ? `Live PCM · ${sampleRateHz ? `${(sampleRateHz / 1000).toFixed(1)} kHz` : '44.1 kHz'}`
+              ? `${dacActive ? 'UAC2 PCM' : 'Live PCM'} · ${formatPcmRateLabel(sampleRateHz || 44100)}`
               : testSignal
                 ? 'Demo tone · Peak-decay hold'
                 : 'Idle · Play a track or enable tone'}
@@ -189,12 +198,16 @@ export function AudioSpectrumCanvas({
         </div>
         <button
           type="button"
-          onClick={() => setTestSignal((v) => !v)}
-          aria-pressed={testSignal}
+          onClick={() => {
+            if (!livePlaying) setTestSignal((v) => !v);
+          }}
+          aria-pressed={livePlaying ? true : testSignal}
           className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-            testSignal && !livePlaying
-              ? 'bg-[#172554] border-[#2563EB] text-[#93C5FD]'
-              : 'bg-[#111622] hover:bg-[#192134] border-[#1E2738] text-[#94A3B8] hover:text-white'
+            livePlaying
+              ? 'bg-[#1C1603] border-[#FFD400]/75 text-[#FFD400] shadow-[0_0_10px_rgba(255,212,0,0.22)] cursor-default'
+              : testSignal
+                ? 'bg-[#0C193A] border-[#2563EB] text-[#93C5FD]'
+                : 'bg-[#070A10] hover:bg-[#111622] border-[#1A2232] text-[#94A3B8] hover:text-white'
           }`}
         >
           {livePlaying ? 'Live' : testSignal ? 'Tone On' : 'Tone Off'}
@@ -203,7 +216,7 @@ export function AudioSpectrumCanvas({
 
       <div
         ref={containerRef}
-        className="w-full rounded-lg border border-[#1E2738] bg-[#090C12] overflow-hidden"
+        className="w-full rounded-lg border border-[#1A2232] bg-[#05070B] overflow-hidden"
       >
         <canvas
           ref={canvasRef}
