@@ -13,6 +13,7 @@ import {
   Usb,
   Volume1,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   decodeRgb565ToRgba,
@@ -21,8 +22,10 @@ import {
   formatDacFilterLabel,
   formatDurationMs,
   formatEngineState,
+  formatHexByte,
   formatPcmRateLabel,
   formatScreenLabel,
+  resolveMuteToggleSteps,
   UAC2_PCM_RATES,
   type SimAction,
   type SimStatus,
@@ -113,6 +116,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [chassisImgFailed, setChassisImgFailed] = useState<boolean>(false);
   const [activeKey, setActiveKey] = useState<SimAction | null>(null);
+  const [dragVolSteps, setDragVolSteps] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastFrameRef = useRef<number>(-1);
@@ -124,6 +128,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const handledRebuildNonceRef = useRef<number>(rebuildNonce);
   const pollInFlightRef = useRef<boolean>(false);
   const actionEpochRef = useRef<number>(0);
+  const lastUnmutedStepsRef = useRef<number>(48);
 
   const paintCanvas = useCallback((bytes: Uint8Array, blOn: number) => {
     const ctx = canvasRef.current?.getContext('2d');
@@ -412,15 +417,31 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
   const dacMuted = status?.dac_mode === 3;
   const dacLive = dacStreaming || dacMuted;
   const dacRate = status?.dac_rate ?? 44100;
-  const dacVolSteps = status?.dac_vol_steps ?? 48;
+  const serverDacVolSteps = status?.dac_vol_steps ?? 48;
+  const dacVolSteps = dragVolSteps ?? serverDacVolSteps;
+  const dacVolMuted = dacVolSteps >= 192;
   const dacFilter = status?.dac_filter ?? 0;
   const dacGain = status?.dac_gain ?? 0;
   const dacFbQ16 = status?.dac_fb_q16 ?? 361267;
   const dacPackets = status?.dac_packets ?? 0;
+  const dacClkReg = status?.dac_clk_reg ?? 0x02;
+  const dacSigReg = status?.dac_sig_reg ?? 0x0c;
   const dacAudioActive = Boolean(status?.running && (status?.state === 1 || dacStreaming));
   const isCharging = Boolean(status?.charging);
   const battPct = status?.batt_pct ?? 84;
   const goldHighlight = Boolean(activeKey || dacScreenActive || dacLive);
+
+  useEffect(() => {
+    if (serverDacVolSteps < 192) {
+      lastUnmutedStepsRef.current = serverDacVolSteps;
+    }
+  }, [serverDacVolSteps]);
+
+  const handleToggleDacMute = () => {
+    const nextSteps = resolveMuteToggleSteps(dacVolSteps, lastUnmutedStepsRef.current);
+    setDragVolSteps(null);
+    void sendDac({ volSteps: nextSteps });
+  };
 
   const spectrumEngineState = dacStreaming ? 1 : (status?.state ?? 0);
   const spectrumRateHz = dacLive ? dacRate : (status?.rate ?? 44100);
@@ -934,6 +955,7 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
               volume={spectrumVolume}
               elapsedMs={dacLive ? dacPackets * 12 : (status?.elapsed ?? 0)}
               sampleRateHz={spectrumRateHz}
+              dacActive={dacStreaming}
             />
           </div>
         </div>
@@ -1097,6 +1119,14 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   {dacLive ? `${dacPackets.toLocaleString()} µF` : 'Standby'}
                 </span>
               </div>
+              <div className="flex items-center justify-between text-[10px] font-code text-[#64748B] pt-1 border-t border-[#151C2A]">
+                <span data-testid="uac2-clk-sig-regs">
+                  CLK {formatHexByte(dacClkReg, 0x02)} · SIG {formatHexByte(dacSigReg, 0x0c)}
+                </span>
+                <span>
+                  {dacRate % 44100 === 0 ? '22.5792 MHz' : '24.5760 MHz'}
+                </span>
+              </div>
             </div>
 
             {/* 44.1 kHz – 384 kHz PCM Sample Rate Selector */}
@@ -1144,12 +1174,30 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   {formatAttenDb(dacVolSteps)}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="uac2-mute-toggle"
+                  aria-label={dacVolMuted ? 'Unmute CS43131 hardware volume' : 'Mute CS43131 hardware volume'}
+                  aria-pressed={dacVolMuted}
+                  onClick={handleToggleDacMute}
+                  className={`flex items-center gap-1 px-2 h-7 rounded border font-code text-[11px] font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    dacVolMuted
+                      ? 'border-[#FFD400] bg-[#211A03] text-[#FFD400] shadow-[0_0_12px_rgba(255,212,0,0.34)]'
+                      : 'border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/70 text-[#E2E8F0] hover:text-[#FFD400]'
+                  }`}
+                >
+                  <VolumeX className="w-3 h-3" aria-hidden="true" />
+                  <span>{dacVolMuted ? 'Unmute' : 'Mute'}</span>
+                </button>
                 <button
                   type="button"
                   aria-label="Decrease CS43131 volume by 0.5 dB"
-                  onClick={() => void sendDac({ volSteps: Math.min(192, dacVolSteps + 1) })}
-                  className="px-2 h-7 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/70 font-code text-[11px] font-semibold text-[#E2E8F0] hover:text-[#FFD400]"
+                  onClick={() => {
+                    setDragVolSteps(null);
+                    void sendDac({ volSteps: Math.min(192, dacVolSteps + 1) });
+                  }}
+                  className="px-2 h-7 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/70 font-code text-[11px] font-semibold text-[#E2E8F0] hover:text-[#FFD400] shrink-0"
                 >
                   −0.5
                 </button>
@@ -1162,16 +1210,22 @@ export function V1LiveScreen({ rebuildNonce, onBusyChange }: V1LiveScreenProps) 
                   value={192 - dacVolSteps}
                   onChange={(e) => {
                     const nextSteps = 192 - Number(e.target.value);
+                    setDragVolSteps(nextSteps);
                     void sendDac({ volSteps: nextSteps });
                   }}
+                  onPointerUp={() => setDragVolSteps(null)}
+                  onBlur={() => setDragVolSteps(null)}
                   aria-label="Dual CS43131 hardware passthrough volume"
-                  className="flex-1 accent-[#FFD400] cursor-pointer h-1.5"
+                  className="flex-1 min-w-[60px] accent-[#FFD400] cursor-pointer h-1.5"
                 />
                 <button
                   type="button"
                   aria-label="Increase CS43131 volume by 0.5 dB"
-                  onClick={() => void sendDac({ volSteps: Math.max(0, dacVolSteps - 1) })}
-                  className="px-2 h-7 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/70 font-code text-[11px] font-semibold text-[#E2E8F0] hover:text-[#FFD400]"
+                  onClick={() => {
+                    setDragVolSteps(null);
+                    void sendDac({ volSteps: Math.max(0, dacVolSteps - 1) });
+                  }}
+                  className="px-2 h-7 rounded border border-[#1E293B] bg-[#070A10] hover:border-[#FFD400]/70 font-code text-[11px] font-semibold text-[#E2E8F0] hover:text-[#FFD400] shrink-0"
                 >
                   +0.5
                 </button>
