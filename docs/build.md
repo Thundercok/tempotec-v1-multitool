@@ -27,13 +27,24 @@ Captured from the development Mac on 2026-12-12:
 | Cross-compiler | GCC 9.5.0 |
 | Compiler target | `mipsel-rockbox-linux-gnu` |
 | Compiler sysroot | `/opt/rockbox/mipsel-rockbox-linux-gnu/sysroot` |
+| Sysroot dynamic loader | `ld-2.27.so` (glibc 2.27) |
+| ALSA development files | Headers and shared libraries present; version not yet established |
 
 Compiler path observed:
 `/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc`.
 
-These facts identify the current VM and compiler, but do not establish the
-provenance or ABI compatibility of the sysroot and libraries. In particular,
-the VM's Ubuntu version is not the target userspace version.
+The compiler is configured with the sysroot above. The sysroot contains
+`libc.so.6`, `ld-2.27.so`, ALSA headers, and `libasound.so.2`. The loader
+name establishes that this sysroot is built around glibc 2.27, newer than
+the V1's reported glibc 2.22.
+
+**Do not deploy a binary linked against this sysroot to the V1 yet.** A
+successful link does not make a binary compatible with an older target
+userspace. We still need the actual ELF version requirements and a compatible
+build sysroot/toolchain.
+
+The Colima VM's Ubuntu version is the host environment, not the target
+userspace version.
 
 ## Source and build commands
 
@@ -67,25 +78,39 @@ It builds `mipsel-rockbox-linux-gnu-gcc` 9.5.0 with glibc 2.27 and ALSA
 That script belongs to the archived Rockbox workflow and requires an
 untracked Rockbox source checkout at `work/rockbox`. It is not, by itself,
 a clean bootstrap for the standalone player. The installed compiler and
-sysroot have now been located, but their exact build configuration and
-contents still need to be recorded.
+sysroot have been located, but their exact build configuration and library
+provenance still need to be recorded.
 
-**Important ABI check:** the V1 has glibc 2.22, while the legacy toolchain
-notes glibc 2.27. Do not infer compatibility from the compiler name or
-successful linking. Inspect the resulting ELF's required symbol versions
-before deploying it. The archived
+The current sysroot's glibc 2.27 is newer than the V1's glibc 2.22. Do not
+infer compatibility from the compiler name or successful linking. Inspect
+the resulting ELF's required symbol versions, but treat any binary linked
+against this sysroot as unsuitable for deployment until a compatible build
+environment has been established. The archived
 `archive/rockbox/check_glibc.sh` checks a binary against GLIBC_2.22 using
-`readelf`; it can be reused if the toolchain environment is available.
+`readelf`; it does not make an incompatible sysroot safe.
 
 ## Verify the toolchain and binary
 
 Inside the Colima VM:
 
 ```sh
-/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc --version | head -1
-/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc -dumpmachine
-/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc -print-sysroot
-/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc -print-search-dirs
+CC=/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc
+SYSROOT=$($CC -print-sysroot)
+
+$CC --version | head -1
+$CC -dumpmachine
+$CC -print-sysroot
+$CC -print-search-dirs
+ls -l "$SYSROOT/lib/ld-"* "$SYSROOT/lib/libc.so.6"
+```
+
+To investigate library versions and the compiler's actual link inputs:
+
+```sh
+find "$SYSROOT" -maxdepth 5 \\
+  \\( -name "libc.so*" -o -name "libasound.so*" \\
+     -o -name "asoundlib.h" -o -name "ld-*.so*" \\) \\
+  -print | sort
 ```
 
 For a built device binary:
@@ -99,8 +124,9 @@ readelf -V -W player/build/player.v1
 ```
 
 Check the ELF interpreter and required GLIBC symbol versions. The maximum
-allowed version for this device is GLIBC_2.22. Do not copy a binary that
-requires a newer version to the player.
+allowed version for this device is GLIBC_2.22. An ELF check is necessary,
+but the preferred fix is to build against a sysroot compatible with the
+device rather than relying on accidental symbol compatibility.
 
 ## Deployment
 
@@ -129,10 +155,11 @@ update for a firmware update, or vice versa.
 
 ## What is not yet reproducible from the repository alone
 
+- A compatible glibc 2.22 (or older-compatible) target sysroot and its
+  provenance.
+- Exact ALSA library/header version and build inputs in the installed sysroot.
 - Exact compiler build configuration and provenance of the installed
   cross-toolchain.
-- Sysroot contents, including the actual glibc headers/runtime and ALSA
-  headers and libraries used for the current player binary.
 - A clean toolchain bootstrap independent of the archived Rockbox checkout.
 - A recorded ELF report and SHA-256 for the currently flashed player binary.
 
