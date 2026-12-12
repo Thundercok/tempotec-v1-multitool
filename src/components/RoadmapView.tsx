@@ -39,24 +39,24 @@ const LIVE_MODULES = [
 const OVERHAUL_PHASES: RoadmapPhase[] = [
   {
     index: '01',
-    title: 'LAN Device Scanner',
-    status: 'Next',
-    summary: 'Non-blocking /24 subnet discovery advanced inside the tick loop with compact OUI vendor lookup.',
+    title: 'P0 · Reproducible Build & GLIBC 2.22 ABI',
+    status: 'Active',
+    summary: 'Preserve the device and close the reproducibility gaps documented in docs/build.md before shipping new binaries.',
     details: [
-      'Subnet read from wlan0 ioctl; UDP port 9 sweep + /proc/net/arp MAC harvest',
-      'Concurrent TCP probes (up to 32 sockets, 300 ms) plus mDNS/NetBIOS hostname lookup',
-      'Device detail screen with IP, MAC, vendor, open services, and Wake action',
+      'Keep all 7 NAND partition backups and SHA-256 hashes in at least two off-device locations',
+      'Capture exact Colima VM, MIPS32r2 cross-compiler/sysroot, and ALSA inputs from the build host',
+      'Verify every ELF via readelf -V -W to enforce <= GLIBC_2.22 compatibility (host tests alone do not prove ABI)',
     ],
   },
   {
     index: '02',
-    title: 'Network Toolkit',
-    status: 'Planned',
-    summary: 'Home screen Tools entry grouping Wake-on-LAN, ICMP ping graph, DNS lookup, and new-device alerts.',
+    title: 'P1 · Audio-Path Validation & Reliability',
+    status: 'Next',
+    summary: 'Validate the full path from FLAC/MP3 files to headphone output with objective measurements before making playback claims.',
     details: [
-      'Wake-on-LAN magic packets saved to /usr/data/player/wol',
-      'Live 60-point ICMP latency graph with min/avg/max and packet loss',
-      'Non-blocking UDP DNS A-record query using the Search letter strip',
+      'Long-session FLAC/MP3 runs checking gapless transitions, underruns, RSS/CPU, and reboot persistence',
+      'Trace exact ALSA format, sample-rate routing, ReplayGain headroom, and CS43131 register state',
+      'Test glyph fallback within 64 MB RAM and keep music library files strictly read-only',
     ],
   },
   {
@@ -72,13 +72,13 @@ const OVERHAUL_PHASES: RoadmapPhase[] = [
   },
   {
     index: '04',
-    title: 'Monochrome & Theme Engine',
+    title: 'P2 · Pocket Linux Research Toolbox',
     status: 'Planned',
-    summary: 'Unify ui.c and wifi_ui.c palettes into palette.h and pair themes with dirty-rect redraw speedups.',
+    summary: 'Small, fast, read-only inspection tools built on existing Linux 4.4 sysfs/procfs interfaces—no external ESP32 or radio hardware required.',
     details: [
-      'High-contrast Mono palette with inverted selection bar and symbol-based status',
-      'Wire v1_display.c dirty-rect double buffering to skip full 76,800-pixel repaints',
-      'Strict CPU budget: stay at or below 17% CPU during list scrolling',
+      'System & hardware inspector: kernel build, CPU/RSS, AXP2101 battery, mounts, and loaded modules',
+      'Network diagnostics: Wi-Fi scan, interface/route checks, DNS lookup, and readable dmesg/syslog viewer',
+      'Diagnostic snapshot export over microSD or ADB; external radio/link/ experiments stay out of core builds',
     ],
   },
   {
@@ -97,8 +97,8 @@ const OVERHAUL_PHASES: RoadmapPhase[] = [
 const QUICK_COMMANDS = [
   {
     id: 'check',
-    label: 'Host C Build & Driver Checks',
-    cmd: 'make -C player check && make -C link test',
+    label: 'Host C Tests & Driver Checks (not a MIPS ABI proof)',
+    cmd: 'make -C player clean && make -C player check',
   },
   {
     id: 'device',
@@ -106,9 +106,14 @@ const QUICK_COMMANDS = [
     cmd: 'make -C player device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1',
   },
   {
+    id: 'abi',
+    label: 'Verify ELF & Required GLIBC <= 2.22 Symbol Versions',
+    cmd: 'file player/build/player.v1 && readelf -V -W player/build/player.v1',
+  },
+  {
     id: 'deploy',
-    label: 'Push & Restart Player over ADB',
-    cmd: "adb push player/build/player.v1 /usr/data/player/bin/player && adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'",
+    label: 'Push & Restart Player over ADB (check running process first)',
+    cmd: "adb push player/build/player.v1 /usr/data/player/bin/player && adb shell 'chmod 755 /usr/data/player/bin/player && start-stop-daemon -S -b -x /usr/data/player/start.sh'",
   },
 ];
 
@@ -128,19 +133,18 @@ export function RoadmapView() {
         {/* Header */}
         <section className="space-y-3 border-b border-[#1A2232] pb-8">
           <p className="font-code text-xs text-[#FFD400]">
-            THUNDERCOCK · Ingenic X1600E · 64 MB RAM (~27 MB free) · 240×320 RGB565 · 5 side keys
+            THUNDERCOCK · Ingenic X1600E · MIPS32r2 o32 · Linux 4.4.94 · glibc 2.22 · 64 MB RAM
           </p>
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white max-w-2xl [text-wrap:balance]">
-            Build on Existing Systems Inside V1 Limits
+            TempoTec V1 Pocket Linux Lab
           </h1>
           <p className="text-sm text-[#94A3B8] max-w-2xl leading-relaxed">
-            No speculative or bloated features. Every change extends the existing C player primitives
-            (<code className="font-code text-[#CBD5E1]">ui.c</code>,{' '}
+            Software-first roadmap: preserve the hardware, validate the local C player (
+            <code className="font-code text-[#CBD5E1]">ui.c</code>,{' '}
             <code className="font-code text-[#CBD5E1]">v1_dac.c</code>,{' '}
             <code className="font-code text-[#CBD5E1]">wifi_ui.c</code>,{' '}
-            <code className="font-code text-[#CBD5E1]">audio.c</code>) and deploys to{' '}
-            <code className="font-code text-[#CBD5E1]">/usr/data/player/bin/player</code> over ADB
-            without reflashing.
+            <code className="font-code text-[#CBD5E1]">audio.c</code>), and build small read-only
+            Linux research tools without extra external hardware or reflashing.
           </p>
         </section>
 
@@ -183,16 +187,19 @@ export function RoadmapView() {
           </div>
         </section>
 
-        {/* Overhaul Plan & Backlog */}
+        {/* Roadmap & Backlog */}
         <section className="space-y-4">
           <div className="flex items-baseline justify-between gap-4">
-            <h2 className="text-base font-semibold text-white">Overhaul Plan &amp; Backlog</h2>
-            <span className="text-xs text-[#64748B]">Synced from docs/overhaul-plan.md</span>
+            <h2 className="text-base font-semibold text-white">Roadmap &amp; Backlog</h2>
+            <span className="text-xs text-[#64748B]">Synced from docs/roadmap.md &amp; docs/build.md</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {OVERHAUL_PHASES.map((phase) => {
-              const isGold = phase.status === 'Implemented' || phase.status === 'Backlog';
+              const isGold =
+                phase.status === 'Implemented' ||
+                phase.status === 'Backlog' ||
+                phase.status === 'Active';
               return (
                 <article
                   key={phase.index}
@@ -229,8 +236,8 @@ export function RoadmapView() {
 
         {/* Build & Deploy Commands */}
         <section className="space-y-4 pb-6">
-          <h2 className="text-base font-semibold text-white">Build &amp; Device Commands</h2>
-          <div className="divide-y divide-[#1E2738] rounded-xl border border-[#1E2738] bg-[#111622]">
+          <h2 className="text-base font-semibold text-white">Build, ABI &amp; Device Commands</h2>
+          <div className="divide-y divide-[#1A2232] rounded-xl border border-[#1A2232] bg-[#070A10]">
             {QUICK_COMMANDS.map((item) => (
               <div key={item.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0 space-y-1">
@@ -242,7 +249,7 @@ export function RoadmapView() {
                 <button
                   type="button"
                   onClick={() => copyCommand(item.id, item.cmd)}
-                  className="self-start sm:self-center flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#161D2D] hover:bg-[#1E273D] border border-[#243044] text-xs text-[#CBD5E1] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  className="self-start sm:self-center flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#0D1320] hover:bg-[#151E32] border border-[#1E2A40] hover:border-[#FFD400]/55 text-xs text-[#CBD5E1] hover:text-white transition-colors whitespace-nowrap shrink-0"
                 >
                   {copiedId === item.id ? (
                     <Check className="w-3.5 h-3.5 text-[#22C55E]" aria-hidden="true" />
