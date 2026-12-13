@@ -1,0 +1,11 @@
+# Equalizer APO config, hand edited
+Device: all
+Channel: all
+Preamp: -2 dB
+Filter 1: OFF PK Fc 50 Hz Gain 9 dB Q 1
+Filter 2: ON LP Fc 18000 Hz
+Filter 3: ON PK Fc 250 Hz Gain -2.5 dB BW Oct 1.0
+Filter: ON HS Fc 8000 Hz Gain 1.5 dB
+Filter 5: ON PK Fc abc Hz Gain 1 dB Q 1
+Filter 6: ON PK Fc 60 Hz Gain 1 dB
+Filter 7: ON NO Fc 3000 Hz

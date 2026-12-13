@@ -134,7 +134,7 @@ void audio_close(void)
 
 static unsigned cur_rate;
 static pthread_mutex_t peak_mu = PTHREAD_MUTEX_INITIALIZER;
-static int peak;
+static int peak, peak_ch[2];
 
 int audio_open(unsigned rate, unsigned channels)
 {
@@ -145,13 +145,16 @@ int audio_open(unsigned rate, unsigned channels)
 
 int audio_write(const int16_t *buf, unsigned frames)
 {
-    int p = 0;
+    int p = 0, pc[2] = {0, 0};
     for (unsigned i = 0; i < frames * 2; i++) {
         int v = buf[i] < 0 ? -buf[i] : buf[i];
         p = v > p ? v : p;
+        pc[i & 1] = v > pc[i & 1] ? v : pc[i & 1];
     }
     pthread_mutex_lock(&peak_mu);
     peak = p > peak ? p : peak;
+    for (int c = 0; c < 2; c++)
+        peak_ch[c] = pc[c] > peak_ch[c] ? pc[c] : peak_ch[c];
     pthread_mutex_unlock(&peak_mu);
     /* Pace to real time so host tests behave like the device. */
     if (cur_rate) {
@@ -170,6 +173,15 @@ int audio_host_peak(void)
     pthread_mutex_lock(&peak_mu);
     int p = peak;
     peak = 0;
+    pthread_mutex_unlock(&peak_mu);
+    return p;
+}
+
+int audio_host_peak_ch(int ch)
+{
+    pthread_mutex_lock(&peak_mu);
+    int p = peak_ch[ch & 1];
+    peak_ch[ch & 1] = 0;
     pthread_mutex_unlock(&peak_mu);
     return p;
 }

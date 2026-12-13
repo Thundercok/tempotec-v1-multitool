@@ -13,6 +13,8 @@
 #include "backlight.h"
 #include "cover.h"
 #include "engine.h"
+#include "autoeq.h"
+#include "crossfeed.h"
 #include "eq.h"
 #include "gfx.h"
 #include "index.h"
@@ -24,6 +26,7 @@
 #include "tags.h"
 #include "ui_theme.h"
 #include "v1_dac.h"
+#include "vis.h"
 #include "wifi_ui.h"
 
 #define SCREEN_W 240
@@ -36,7 +39,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS } mode_t_;
-typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ } page_t;
+typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
 #define BAR_H 20     /* count bar under header */
@@ -137,17 +140,27 @@ static long jump_until_ms;
 #define MARQ_GAP 36
 #define MARQ_LOOPS 3
 #define ANIM_FRAME_MS 33   /* redraw rate while something moves */
-#define SPEC_FRAME_MS 110  /* gentle ~9 Hz pure-integer spectrum cadence on LCD */
-#define SPEC_BANDS 20
+#define SPEC_FRAME_MS 110  /* spectrum and meters redraw, ~9 Hz */
+#define SPEC_BANDS VIS_BANDS
+#define SPEC_FLOOR_DB10 (-720) /* bottom of the bars, tenths of dBFS */
+#define SPEC_FALL_DB_S 24  /* bars fall this fast; they rise at once */
+#define SPEC_HOLD_MS 500   /* peak caps wait this long, then fall at half speed */
+#define MET_FLOOR_DB10 (-480) /* left end of the meters */
+#define MET_FALL_DB_S 20
+#define MET_HOLD_MS 1500   /* peak hold and OVER */
 enum { MQ_ROW, MQ_NOW, MQ_HOME, MQ_MINI, MQ_N };
 static struct { char key[LIB_PATH]; long since; } marq[MQ_N];
 static int marq_moving;              /* a title moved in the last draw */
 static long marq_wake;               /* a title starts moving then (0: none) */
 static long drawn_at;                /* now_cache of the last draw */
-static int spec_cur[SPEC_BANDS];     /* 0..100 smoothed band levels */
-static int spec_peak[SPEC_BANDS];    /* 0..100 floating peak-hold ticks */
-static long spec_at;                 /* timestamp of last spectrum step */
-static unsigned spec_seed;           /* deterministic hash of current track */
+static int spec_cur[SPEC_BANDS];     /* 0..100 band levels as drawn */
+static int spec_peak[SPEC_BANDS];    /* 0..100 peak caps */
+static long spec_peak_at[SPEC_BANDS];
+static long spec_at;                 /* now_cache of the last step */
+static int16_t spec_buf[VIS_N];      /* the ring's copy, for the FFT */
+/* Meters, tenths of dBFS: RMS and peak hold as drawn, per channel. */
+static int met_rms[2] = {-1000, -1000}, met_hold[2] = {-1000, -1000};
+static long met_hold_at[2], met_over_until[2];
 
 /* Lists slide by one row when they scroll by one. */
 #define SLIDE_MS 110
@@ -199,7 +212,7 @@ static const int fade_ms_of[] = {0, 300, 600, 1000, 2000};
 /* Now Playing shows the lyrics (an .lrc beside the track, or the tags) in
  * place of the spectrum. */
 /* What the Now Playing stage shows. */
-enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, N_VIEWS };
+enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, VIEW_METER, N_VIEWS };
 static int opt_view;
 #define COVER_BOX 122                /* the stage is 124 high with its outline */
 static char cov_dir[LIB_PATH];      /* folder whose cover was asked for */
@@ -227,9 +240,23 @@ static const char *const eq_type_names[EQ_N_TYPES] = {"Peak", "Low shelf", "High
 static const char *const eq_type_short[EQ_N_TYPES] = {"Peak", "Low", "High"};
 #define EQ_ROW_ON 0
 #define EQ_ROW_PRESET 1
-#define EQ_ROW_PREAMP 2
-#define EQ_ROW_BAND 3
+#define EQ_ROW_AUTOEQ 2
+#define EQ_ROW_PREAMP 3
+#define EQ_ROW_BAND 4
 #define N_EQ_ROWS (EQ_ROW_BAND + EQ_BANDS)
+
+/* AutoEQ (Equalizer > AutoEQ): ParametricEQ.txt files in EQ/ on the card,
+ * fitted onto the five bands. aeq_cur is the last one loaded, kept in the
+ * "autoeq" setting; the row shows its name while the bands are still its. */
+static char aeq_files[AEQ_FILES][LIB_PATH];
+static int aeq_n;
+static char aeq_cur_name[LIB_NAME];
+static eq_params_t aeq_cur;
+static int aeq_has_cur;
+
+/* Crossfeed level (Playback > Crossfeed), XF_LEVELS values, Off by default. */
+static int opt_xfeed;
+static const char *const xfeed_names[XF_LEVELS] = {"Off", "Low", "Medium", "High"};
 
 /* Volume at power on: 0 keeps the last one, else a fixed volume step. */
 static int opt_bootvol;
@@ -2589,7 +2616,10 @@ static const char *menu_label(mitem_t m)
     case M_AB:
         return ab_a < 0 ? "A-B repeat: set A" : ab_b < 0 ? "A-B repeat: set B" : "A-B repeat off";
     case M_VIEW:
-        return opt_view == VIEW_SPECTRUM ? "Show lyrics" : opt_view == VIEW_LYRICS ? "Show cover" : "Show spectrum";
+        return opt_view == VIEW_SPECTRUM ? "Show lyrics"
+               : opt_view == VIEW_LYRICS ? "Show cover"
+               : opt_view == VIEW_COVER  ? "Show meters"
+                                         : "Show spectrum";
     default: return "Clear queue";
     }
 }
@@ -2944,12 +2974,13 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-#define N_PLAYBACK_ROWS 14
+#define N_PLAYBACK_ROWS 15
 #define ROW_FADE 9
 #define ROW_BALANCE 10
 #define ROW_BOOTVOL 11
 #define ROW_RESUME 12
-#define ROW_EQ 13
+#define ROW_XFEED 13
+#define ROW_EQ 14
 #define SET_VIS 7          /* rows on screen; more scroll */
 
 static int set_count(void)
@@ -2957,6 +2988,7 @@ static int set_count(void)
     return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS
            : page == PAGE_KEYS   ? N_KEYS + 1
            : page == PAGE_EQ     ? N_EQ_ROWS
+           : page == PAGE_AUTOEQ ? (aeq_n ? aeq_n : 1)
                                  : 9;
 }
 
@@ -3022,6 +3054,107 @@ static void eq_next_preset(void)
     }
     eq_cfg.on = 1;
     eq_changed(1);
+}
+
+/* The bands are still the loaded profile's (the switch aside). */
+static int aeq_in_use(void)
+{
+    if (!aeq_has_cur || !eq_cfg.on || eq_cfg.preamp_hd != aeq_cur.preamp_hd)
+        return 0;
+    return memcmp(eq_cfg.band, aeq_cur.band, sizeof eq_cfg.band) == 0;
+}
+
+static void aeq_save_cur(void)
+{
+    char t[256 + LIB_NAME];
+    int n = snprintf(t, sizeof t, "%s\n", aeq_cur_name);
+    if (n > 0 && (unsigned)n < sizeof t && eq_format(&aeq_cur, t + n, sizeof t - (unsigned)n) == 0)
+        settings_write("autoeq", t);
+}
+
+static void aeq_load_cur(void)
+{
+    char path[1024], text[256 + LIB_NAME];
+    aeq_has_cur = 0;
+    settings_path(path, sizeof path, "autoeq");
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    char *nl = strchr(text, '\n');
+    if (!nl || nl == text)
+        return;
+    *nl = '\0';
+    if (eq_parse(nl + 1, &aeq_cur) != 0)
+        return;
+    size_t len = (size_t)(nl - text);
+    if (len >= sizeof aeq_cur_name)
+        len = sizeof aeq_cur_name - 1;
+    memcpy(aeq_cur_name, text, len);
+    aeq_cur_name[len] = '\0';
+    aeq_has_cur = 1;
+}
+
+/* Play on the AutoEQ row: the list of profiles on the card. */
+static void aeq_open(void)
+{
+    char folder[LIB_PATH];
+    aeq_n = aeq_find(root, aeq_files, AEQ_FILES, folder, sizeof folder);
+    page = PAGE_AUTOEQ;
+    set_cursor = set_top = 0;
+    if (aeq_has_cur) {
+        for (int i = 0; i < aeq_n; i++) {
+            char nm[LIB_NAME];
+            aeq_name(aeq_files[i], nm, sizeof nm);
+            if (strcmp(nm, aeq_cur_name) == 0) {
+                set_cursor = i;
+                break;
+            }
+        }
+    }
+}
+
+/* Play on a profile: read, fit onto the bands, play and save them. */
+static void aeq_pick(int i)
+{
+    static aeq_profile_t prof;   /* 1.5 KB; static, not on the stack */
+    eq_params_t p;
+    aeq_report_t r;
+    if (i < 0 || i >= aeq_n)
+        return;
+    int rc = aeq_load(aeq_files[i], &prof);
+    if (rc == -2) {
+        show_toast("Profile too big (16 KB max)");
+        return;
+    }
+    if (rc != 0 || aeq_fit(&prof, &p, &r) != 0) {
+        show_toast("No EQ filters in that file");
+        return;
+    }
+    eq_cfg = p;
+    eq_cfg.on = 1;
+    eq_changed(1);
+    aeq_cur = eq_cfg;
+    aeq_name(aeq_files[i], aeq_cur_name, sizeof aeq_cur_name);
+    aeq_has_cur = 1;
+    aeq_save_cur();
+    char msg[64];
+    int skipped = prof.unsupported + prof.bad + prof.dropped;
+    int n;
+    if (r.folded)
+        n = snprintf(msg, sizeof msg, "%d filters in 5 bands, %.1f dB rms", prof.n, r.rms_db);
+    else
+        n = snprintf(msg, sizeof msg, "Loaded: %d filter%s", r.used, r.used == 1 ? "" : "s");
+    if (r.clamped && n > 0 && (unsigned)n < sizeof msg)
+        n += snprintf(msg + n, sizeof msg - (unsigned)n, ", clamped");
+    if (skipped && n > 0 && (unsigned)n < sizeof msg)
+        snprintf(msg + n, sizeof msg - (unsigned)n, " (%d skipped)", skipped);
+    show_toast(msg);
+    page = PAGE_EQ;
+    set_cursor = EQ_ROW_AUTOEQ;
+    set_top = 0;
 }
 
 static void eq_freq_text(char *out, unsigned size, int f)
@@ -3162,6 +3295,11 @@ static void set_change(void)
             opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
             settings_save_int("bootvol", opt_bootvol);
             break;
+        case ROW_XFEED:
+            opt_xfeed = (opt_xfeed + 1) % XF_LEVELS;
+            settings_save_int("crossfeed", opt_xfeed);
+            engine_set_crossfeed(opt_xfeed);
+            break;
         case ROW_EQ:
             page = PAGE_EQ;
             set_cursor = set_top = eq_edit = 0;
@@ -3177,10 +3315,14 @@ static void set_change(void)
             eq_changed(1);
         } else if (set_cursor == EQ_ROW_PRESET) {
             eq_next_preset();
+        } else if (set_cursor == EQ_ROW_AUTOEQ) {
+            aeq_open();
         } else {
             eq_edit = set_cursor;
             eq_field = EQF_GAIN;
         }
+    } else if (page == PAGE_AUTOEQ) {
+        aeq_pick(set_cursor);
     } else if (page == PAGE_KEYS) {
         if (set_cursor < N_KEYS) {
             key_map[set_cursor] = (key_map[set_cursor] + 1) % N_KEYS;
@@ -3265,6 +3407,10 @@ static void settings_action(action_t a)
         } else if (page == PAGE_EQ) {
             page = PAGE_PLAYBACK;
             set_cursor = ROW_EQ;
+            set_top = 0;
+        } else if (page == PAGE_AUTOEQ) {
+            page = PAGE_EQ;
+            set_cursor = EQ_ROW_AUTOEQ;
             set_top = 0;
         } else {
             mode = MODE_HOME;
@@ -3587,6 +3733,11 @@ void ui_init(const char *r)
     eq_load_file("eq", &eq_cfg);
     eq_has_custom = eq_load_file("eq_custom", &eq_custom) == 0;
     eq_changed(0);
+    aeq_load_cur();
+    opt_xfeed = settings_load_int("crossfeed", 0);
+    if (opt_xfeed < 0 || opt_xfeed >= XF_LEVELS)
+        opt_xfeed = 0;
+    engine_set_crossfeed(opt_xfeed);
     opt_bootvol = settings_load_int("bootvol", 0);
     if (opt_bootvol < 0 || opt_bootvol >= N_BOOTVOL)
         opt_bootvol = 0;
@@ -4022,7 +4173,8 @@ static int slide_offset(long now_ms)
 static int spec_active(void)
 {
     return screen_on && cur_path[0] && engine_state() == ENG_PLAYING &&
-           ((mode == MODE_NOW && opt_view == VIEW_SPECTRUM) || mode == MODE_HOME);
+           ((mode == MODE_NOW && (opt_view == VIEW_SPECTRUM || opt_view == VIEW_METER)) ||
+            mode == MODE_HOME);
 }
 
 static int animating(void)
@@ -4515,70 +4667,100 @@ static void icon_dac(int x, int y, uint32_t c)
     gfx_rect(x + 7, y + 4, 2, 4, c);
 }
 
-/* Pure-integer 20-band musical spectrum synthesizer with floating peak-hold
- * decay. Driven deterministically by current track hash and playback time,
- * zero floating-point math, zero heap allocation, zero audio-thread locks. */
+/* The spectrum and the meters from what the engine wrote (vis.c): read at
+ * most every 60 ms. Bars rise at once and fall SPEC_FALL_DB_S; caps hold
+ * SPEC_HOLD_MS. Not playing: bars and meters go to the floor. */
+static int spec_level(int db10)
+{
+    if (db10 <= SPEC_FLOOR_DB10)
+        return 0;
+    if (db10 >= 0)
+        return 100;
+    return (db10 - SPEC_FLOOR_DB10) * 100 / -SPEC_FLOOR_DB10;
+}
+
 static void spec_step(void)
 {
-    static const unsigned char wave32[32] = {
-        50, 60, 69, 78, 85, 91, 96, 99, 100, 99, 96, 91, 85, 78, 69, 60,
-        50, 40, 31, 22, 15,  9,  4,  1,   0,  1,  4,  9, 15, 22, 31, 40
-    };
-    static const unsigned char curve20[SPEC_BANDS] = {
-        44, 52, 56, 50, 74, 68, 56, 54, 48, 50,
-        52, 58, 66, 76, 70, 52, 48, 42, 36, 30
-    };
-    static char last_path[LIB_PATH];
-    if (strcmp(last_path, cur_path) != 0) {
-        snprintf(last_path, sizeof last_path, "%s", cur_path);
-        unsigned h = 2166136261u;
-        for (const unsigned char *p = (const unsigned char *)cur_path; *p; p++)
-            h = (h ^ *p) * 16777619u;
-        spec_seed = h;
-        spec_at = 0;
-    }
-
-    eng_state_t st = engine_state();
-    if (st != ENG_PLAYING) {
-        for (int b = 0; b < SPEC_BANDS; b++) {
-            int rest = 12 + (curve20[b] / 6);
-            spec_cur[b] = rest;
-            spec_peak[b] = rest + 4;
+    if (spec_at && now_cache - spec_at < 60 && now_cache >= spec_at)
+        return;
+    long dt = spec_at && now_cache > spec_at ? now_cache - spec_at : 0;
+    spec_at = now_cache;
+    vis_meter_t m;
+    vis_meters(&m);                       /* always read, so it starts afresh */
+    if (engine_state() != ENG_PLAYING) {
+        for (int b = 0; b < SPEC_BANDS; b++)
+            spec_cur[b] = spec_peak[b] = 0;
+        for (int c = 0; c < 2; c++) {
+            met_rms[c] = met_hold[c] = -1000;
+            met_over_until[c] = 0;
         }
         return;
     }
 
-    if (spec_at && now_cache - spec_at < 60)
-        return;
-    spec_at = now_cache;
-
-    unsigned t = (unsigned)(engine_elapsed_ms() / 65ULL) + (unsigned)(now_cache / 110L);
-    unsigned beat = wave32[(t * 2 + (spec_seed & 15)) & 31];
-    unsigned pulse = (t & 7) == 0 ? 18 : ((t & 3) == 0 ? 9 : 0);
-
-    for (int b = 0; b < SPEC_BANDS; b++) {
-        unsigned p1 = (t + (unsigned)b * 5u + (spec_seed >> (b & 7))) & 31u;
-        unsigned p2 = (t * 3u + (unsigned)b * 11u + (spec_seed >> 9)) & 31u;
-        unsigned p3 = (t * 5u + (unsigned)b * 7u + (spec_seed >> 17)) & 31u;
-        int mod = ((int)wave32[p1] * 3 + (int)wave32[p2] * 2 + (int)wave32[p3]) / 6;
-        int kick = (b >= 3 && b <= 6) ? (int)(beat / 5 + pulse) : 0;
-        int mid = (b >= 11 && b <= 14) ? (int)(wave32[(t * 2 + (unsigned)b) & 31] / 4) : 0;
-        int tgt = (curve20[b] * (58 + mod)) / 128 + kick + mid;
-        if (tgt < 10)
-            tgt = 10;
-        if (tgt > 96)
-            tgt = 96;
-        if (spec_cur[b] == 0)
-            spec_cur[b] = tgt;
-        else
-            spec_cur[b] = (spec_cur[b] * 2 + tgt * 3) / 5;
-        if (spec_cur[b] >= spec_peak[b])
-            spec_peak[b] = spec_cur[b] + 2;
-        else if (spec_peak[b] > spec_cur[b] + 2)
-            spec_peak[b] -= 2;
-        if (spec_peak[b] > 98)
-            spec_peak[b] = 98;
+    int db[SPEC_BANDS];
+    unsigned rate;
+    if (vis_snapshot(spec_buf, &rate) >= VIS_N / 4 && rate) {
+        vis_spectrum(spec_buf, rate, db);
+    } else {
+        for (int b = 0; b < SPEC_BANDS; b++)
+            db[b] = VIS_DB_NONE;
     }
+    int fall = dt ? (int)(dt * SPEC_FALL_DB_S * 100 / (-SPEC_FLOOR_DB10 / 10) / 1000) : 100;
+    if (dt && fall < 1)
+        fall = 1;
+    for (int b = 0; b < SPEC_BANDS; b++) {
+        int t = spec_level(db[b]);
+        spec_cur[b] = t >= spec_cur[b] ? t : spec_cur[b] - fall < t ? t : spec_cur[b] - fall;
+        if (spec_cur[b] >= spec_peak[b]) {
+            spec_peak[b] = spec_cur[b];
+            spec_peak_at[b] = now_cache;
+        } else if (now_cache - spec_peak_at[b] > SPEC_HOLD_MS) {
+            spec_peak[b] -= (fall + 1) / 2;
+            if (spec_peak[b] < spec_cur[b])
+                spec_peak[b] = spec_cur[b];
+        }
+    }
+
+    int mfall = dt ? (int)(dt * MET_FALL_DB_S / 100) : 1000;   /* tenths of dB */
+    for (int c = 0; c < 2; c++) {
+        int rms = -1000, pk = -1000;
+        if (m.frames) {
+            double ms = (double)m.sumsq[c] / m.frames / (32768.0 * 32768.0);
+            double p = m.peak[c] / 32768.0;
+            rms = vis_db10(ms);
+            pk = vis_db10(p * p);
+        }
+        if (rms < -1000)
+            rms = -1000;
+        if (pk < -1000)
+            pk = -1000;
+        met_rms[c] = rms >= met_rms[c] ? rms : met_rms[c] - mfall < rms ? rms : met_rms[c] - mfall;
+        if (pk >= met_hold[c]) {
+            met_hold[c] = pk;
+            met_hold_at[c] = now_cache;
+        } else if (now_cache - met_hold_at[c] > MET_HOLD_MS) {
+            met_hold[c] -= mfall;
+            if (met_hold[c] < pk)
+                met_hold[c] = pk;
+        }
+        if (m.over[c])
+            met_over_until[c] = now_cache + MET_HOLD_MS;
+    }
+}
+
+int ui_spec_level(int band)
+{
+    return band >= 0 && band < SPEC_BANDS ? spec_cur[band] : -1;
+}
+
+int ui_meter_db10(int ch, int peak)
+{
+    return peak ? met_hold[ch & 1] : met_rms[ch & 1];
+}
+
+int ui_meter_over(int ch)
+{
+    return met_over_until[ch & 1] > now_cache;
 }
 
 /* Battery: crisp monochrome outline & fill; surgical P4 gold bolt + fill when charging. */
@@ -5380,7 +5562,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
                                         "At sleep end", "Auto power off", "Stop if no key",
                                         "ReplayGain", "Max volume", "Fade",
                                         "Balance", "Volume at start", "Resume position",
-                                        "Equalizer"};
+                                        "Crossfeed", "Equalizer"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -5416,6 +5598,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
                 snprintf(val, size, "%s", b);
         } else if (i == ROW_BOOTVOL)
             snprintf(val, size, "%s", bootvol_names[opt_bootvol]);
+        else if (i == ROW_XFEED)
+            snprintf(val, size, "%s", xfeed_names[opt_xfeed]);
         else if (i == ROW_EQ)
             snprintf(val, size, "%s", eq_name());
         else
@@ -5431,6 +5615,18 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
             *label = "Preset";
             int p = eq_preset_of(&eq_cfg);
             snprintf(val, size, "%s", p < 0 ? "Custom" : eq_presets[p].name);
+        } else if (i == EQ_ROW_AUTOEQ) {
+            *label = "AutoEQ";
+            if (aeq_in_use()) {
+                /* The name, cut so the label keeps its room. */
+                unsigned len = (unsigned)strlen(aeq_cur_name);
+                if (len > 16)
+                    snprintf(val, size, "%.14s..", aeq_cur_name);
+                else
+                    snprintf(val, size, "%s", aeq_cur_name);
+            } else {
+                snprintf(val, size, "Pick file");
+            }
         } else if (i == EQ_ROW_PREAMP) {
             char g[16];
             *label = "Preamp";
@@ -5455,6 +5651,17 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
                 *label = band_label[i - EQ_ROW_BAND];
                 snprintf(val, size, "%s %s %s", eq_type_short[b->type], f, g);
             }
+        }
+    } else if (page == PAGE_AUTOEQ) {
+        static char name[LIB_NAME];
+        if (!aeq_n) {
+            *label = "No profiles";
+            *editable = 0;
+            snprintf(val, size, "-");
+        } else {
+            aeq_name(aeq_files[i], name, sizeof name);
+            *label = name;
+            snprintf(val, size, "%s", aeq_in_use() && strcmp(name, aeq_cur_name) == 0 ? "In use" : "Load");
         }
     } else if (page == PAGE_KEYS) {
         if (i < N_KEYS) {
@@ -5522,6 +5729,7 @@ static void draw_settings(void)
     draw_header(page == PAGE_PLAYBACK ? "PLAYBACK"
                 : page == PAGE_KEYS   ? "BUTTONS"
                 : page == PAGE_EQ     ? "EQUALIZER"
+                : page == PAGE_AUTOEQ ? "AUTOEQ"
                                       : "SETTINGS");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
@@ -5575,6 +5783,10 @@ static void draw_settings(void)
     else if (page == PAGE_KEYS)
         text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
                  "NOW PLAYING ONLY. MENUS KEEP THE KEYS", C_DIM, 212);
+    else if (page == PAGE_AUTOEQ)
+        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
+                 aeq_n ? "PLAY LOADS IT INTO THE 5 BANDS" : "PUT PARAMETRICEQ.TXT FILES IN EQ/",
+                 C_DIM, 212);
     else if (page == PAGE_EQ)
         text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
                  eq_edit >= EQ_ROW_BAND        ? "NEXT / PREV CHANGE, PLAY NEXT FIELD"
@@ -5730,6 +5942,66 @@ static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
     text_mid(&font_g7, tx, sy + sh - 20, 13, line, C_DIM, tw);
 }
 
+/* dB text for the meters: "-3.2", "-INF" below -99. */
+static void met_text(char *out, unsigned size, int db10)
+{
+    if (db10 <= -990) {
+        snprintf(out, size, "-INF");
+        return;
+    }
+    int a = db10 < 0 ? -db10 : db10;
+    snprintf(out, size, "%s%d.%d", db10 < 0 ? "-" : "", a / 10, a % 10);
+}
+
+static int met_x(int db10, int x0, int w)
+{
+    if (db10 <= MET_FLOOR_DB10)
+        return x0;
+    if (db10 >= 0)
+        return x0 + w;
+    return x0 + (db10 - MET_FLOOR_DB10) * w / -MET_FLOOR_DB10;
+}
+
+/* Meters view: L and R, RMS as the bar, peak hold as the white tick, both
+ * in dBFS from -48 to 0; OVER for 1.5 s after the output hit the rail. */
+static void draw_meters(int sx, int sy, int sw, int strip_h)
+{
+    static const int ticks[] = {-480, -360, -240, -120, -60, 0};
+    static const char *const tick_names[] = {"-48", "-36", "-24", "-12", "-6", "0"};
+    int mx = sx + 22, mw = sw - 32;
+    for (int c = 0; c < 2; c++) {
+        int by = sy + strip_h + 10 + c * 34, bh = 12;
+        text_mid(&font_g9, sx + 7, by - 1, bh + 2, c ? "R" : "L", C_SOFT, 12);
+        gfx_rect(mx, by, mw, bh, C_TRACK);
+        for (int t = 1; t < 5; t++)
+            gfx_rect(met_x(ticks[t], mx, mw), by, 1, bh, C_GRID);
+        int rx = met_x(met_rms[c], mx, mw);
+        int x12 = met_x(-120, mx, mw);
+        if (rx > mx)
+            gfx_rect(mx, by, (rx < x12 ? rx : x12) - mx, bh, C_BLUE);
+        if (rx > x12)
+            gfx_rect(x12, by, rx - x12, bh, C_CYAN);
+        if (met_hold[c] > MET_FLOOR_DB10) {
+            int px = met_x(met_hold[c], mx, mw);
+            gfx_rect(px > mx + mw - 2 ? mx + mw - 2 : px, by - 2, 2, bh + 4, ui_meter_over(c) ? C_GOLD : C_FG);
+        }
+        char pk[16], rm[16], line[48];
+        met_text(pk, sizeof pk, met_hold[c]);
+        met_text(rm, sizeof rm, met_rms[c]);
+        snprintf(line, sizeof line, "PEAK %s  RMS %s", pk, rm);
+        text_mid(&font_g7, mx, by + bh + 2, 13, line, C_MUTED, mw - 40);
+        if (ui_meter_over(c))
+            text_mid_right(&font_g7, mx + mw, by + bh + 2, 13, "OVER", C_GOLD);
+    }
+    int ly = sy + strip_h + 10 + 2 * 34 + 2;
+    for (int t = 0; t < 6; t++) {
+        int tx = met_x(ticks[t], mx, mw);
+        int w = t == 5 ? 10 : 20;
+        int x = t == 0 ? tx : t == 5 ? tx - w : tx - w / 2;
+        text_mid_center(&font_g7, x, w, ly, 12, tick_names[t], C_DIM);
+    }
+}
+
 static void draw_now(void)
 {
     gfx_clear(C_BG);
@@ -5798,6 +6070,8 @@ static void draw_now(void)
         snprintf(line, sizeof line, "A-B REPEAT");
     else if (ab_a >= 0)
         snprintf(line, sizeof line, "A SET · HOLD FOR B");
+    else if (opt_view == VIEW_METER)
+        snprintf(line, sizeof line, "dBFS · PEAK / RMS");
     else if (kbps >= 32)
         snprintf(line, sizeof line, "BARS 20B · %lluK", kbps);
     else
@@ -5805,6 +6079,9 @@ static void draw_now(void)
     text_mid_right(&font_g7, sx + sw - 7, sy + 1, strip_h, line, C_MUTED);
     gfx_rect(sx + 1, sy + strip_h + 1, sw - 2, 1, C_HAIR);
 
+    if (opt_view == VIEW_METER) {
+        draw_meters(sx, sy, sw, strip_h);
+    } else {
     /* Subtle horizontal & vertical measurement gridlines */
     int plot_y = sy + 24;
     int plot_h = 80;
@@ -5831,12 +6108,11 @@ static void draw_now(void)
         gfx_rect(bx, plot_b - ph, 7, 2, C_FG);
     }
 
-    /* Frequency scale axis labels (63, 250, 1k, 4k, 16k) */
-    text_mid_center(&font_g7, bx0,       28, plot_b + 3, 14, "63",  C_DIM);
-    text_mid_center(&font_g7, bx0 + 36,  34, plot_b + 3, 14, "250", C_DIM);
-    text_mid_center(&font_g7, bx0 + 84,  28, plot_b + 3, 14, "1k",  C_DIM);
-    text_mid_center(&font_g7, bx0 + 128, 28, plot_b + 3, 14, "4k",  C_DIM);
-    text_mid_center(&font_g7, bx0 + 168, 30, plot_b + 3, 14, "16k", C_DIM);
+    /* Axis labels under the bands centred on 63, 250, 1k, 4k, 16k Hz. */
+    static const char *const axis[5] = {"63", "250", "1k", "4k", "16k"};
+    for (int a = 0; a < 5; a++)
+        text_mid_center(&font_g7, bx0 + (2 + 4 * a) * 10 + 3 - 15, 30, plot_b + 3, 14, axis[a], C_DIM);
+    }
     }
 
     outline(sx, sy, sw, sh, C_BORDER);

@@ -73,9 +73,19 @@ int eq_parse(const char *text, eq_params_t *p);
  * is exactly flat (0 dB), else 0. */
 int eq_design(const eq_band_t *b, unsigned rate, double c[5]);
 
+/* The same cookbook design from exact values (an AutoEQ filter before it is
+ * rounded to the menu's steps): type EQ_*, Hz, dB, Q. Returns 1 when flat. */
+int eq_design_exact(int type, double freq, double gain_db, double q, unsigned rate, double c[5]);
+/* |H(e^jw)|^2 of one designed band, w in 0..pi. */
+double eq_mag2(const double c[5], double w);
+
 /* 1 when the whole EQ (preamp included) lifts some frequency more than
  * 0.05 dB above 0 dB at `rate`: a full-scale track may clip. The menu warns. */
 int eq_boosts(const eq_params_t *p, unsigned rate);
+
+/* The bands' largest lift in dB at `rate` (0 when nothing lifts), on the
+ * same frequencies eq_boosts looks at; the preamp and `on` are left out. */
+double eq_max_db(const eq_params_t *p, unsigned rate);
 
 /* Filter state for one stream. Plain data: a static or a member, nothing to
  * free, no allocation. */
@@ -110,5 +120,6 @@ void eq_process(eq_t *e, int16_t *buf, unsigned frames);
 double eq_exp(double x);
 double eq_sin(double x);   /* 0 <= x <= pi */
 double eq_cos(double x);   /* 0 <= x <= pi */
+double eq_ln(double x);    /* x > 0 */
 
 #endif

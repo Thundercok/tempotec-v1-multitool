@@ -13,7 +13,85 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not yet confirmed:** sound over a long session heard by the owner,
   card hot swap, CPU and RAM against HiBy.
 - **Not in this version:** headphone-unplug pause (see
-  `docs/hardware.md`), visualiser, filters.
+  `docs/hardware.md`), filters.
+
+## 2026-12-13 (7): AutoEQ import, crossfeed, real spectrum and meters
+
+Item 10 of `docs/ux-gaps.md` (APO import and crossfeed parts) and a real
+visualiser in place of the drawn one. Host-tested only; not tried on the V1.
+
+- **AutoEQ import.** Equalizer > AutoEQ (new row under Preset; the EQ page
+  now has 9 rows) lists the `.txt` files in a folder named `EQ` or `AutoEQ`
+  (any case) at the top of the card, up to two folder levels under it,
+  sorted by name; " ParametricEQ" and ".txt" are left off the names. Play on
+  one fits it onto the 5 bands, turns the EQ on, saves it, and goes back to
+  the EQ page; the AutoEQ row then shows its name until a band or the
+  preamp is changed. A toast says what happened ("7 filters in 5 bands,
+  0.4 dB rms", "clamped", "(N skipped)", or why the file was refused).
+  The last profile loaded is kept in the setting `autoeq` (name and bands).
+- File format (`src/autoeq.c`): AutoEQ / Equalizer APO `ParametricEQ.txt`:
+  `Preamp: -6.4 dB` and `Filter N: ON PK|LSC|HSC Fc <Hz> Gain <dB> Q <q>`;
+  also LS/HS/LSQ/HSQ/PEQ, `BW Oct n`, comma decimals, CRLF, a BOM, `#`
+  comments; OFF filters and other types (LP, HP, notch...) are skipped and
+  counted. A file over 16 KB or with no usable filter is refused. At most 32
+  filters are read.
+- Fitting: the file's response is computed exactly (sum of its biquads at
+  96 points from 20 Hz to 20 kHz at 48 kHz). Up to 5 filters map 1:1
+  (frequency to the nearest Hz, gain to 0.5 dB, Q to 0.01; values outside the
+  EQ's range are clamped and the toast says so). More than 5: the 5 filters
+  whose response, with gains re-tuned in 0.5 dB steps, is closest to the
+  whole file in RMS dB are kept (every subset tried when there are 14 or
+  fewer filters, then swaps; greedy above that). The preamp is the lower of
+  the file's and what keeps the fitted response under 0 dB at 44.1 and
+  96 kHz, so no boost warning after a load. Sample file of 10 filters: 0.63
+  dB rms, 2.3 dB worst error; real headphone profiles were not tried.
+- **Crossfeed.** Playback > Crossfeed (above Equalizer; Playback now has 15
+  rows): Off (default), Low, Medium, High. Each channel gets the other
+  one low-passed at 700 Hz (one pole; its phase delays the crossed sound
+  about 0.3 ms), level so that below 700 Hz the far ear hears a one-sided
+  sound 12 / 9 / 6 dB down; above it the direct sound comes back to full
+  level. Sound in both channels (L = R) passes bit-exact; Off leaves the
+  samples untouched. Q15 gains, Q12 samples, 64-bit products, clipped to
+  S16. Runs after the EQ, before the fade. Changes fade over 20 ms (a change
+  of level fades out, then in). Setting `crossfeed`.
+- **Spectrum.** The 20 bars on Now Playing (and the 5 on the Home card) now
+  show the music: the engine hands each chunk it writes (after EQ,
+  crossfeed, fade) to `src/vis.c` without waiting (trylock; a chunk is
+  skipped if the UI holds the lock). It keeps the last 2048 samples of
+  (L+R)/2, averaged down to 44.1/48 kHz from higher rates. About 9 times a
+  second the UI takes a Hann-windowed 2048-point integer FFT (Q15 twiddles,
+  64-bit products, no scaling) and sums the power in 20 half-octave bands
+  centred on 31 Hz to 22.6 kHz (1 kHz x 2^((k-10)/2)), in dBFS (a full-scale
+  sine reads 0 dB). Bars span -72 to 0 dB, rise at once, fall 24 dB/s; caps
+  hold 0.5 s. The axis labels now sit under the 63/250/1k/4k/16k bands.
+  Paused or stopped: the bars drop.
+- **Meters.** A fourth view: Show lyrics / cover / meters / spectrum (`np_view`
+  3). L and R bars from -48 to 0 dBFS: true RMS (a sine reads 3 dB under its
+  peak) as the bar, peak held 1.5 s as the white tick, numbers under each,
+  OVER in gold for 1.5 s after 3 samples in a row at full scale. With DAC
+  volume (the V1) the samples are before the volume, so the meters show the
+  digital level, not loudness.
+- Memory: all static, no allocation after start: profile list 64 KB, FFT
+  and ring about 32 KB.
+- Host tests (2026-12-13): `tests/test_autoeq` (parser, fit, folder search;
+  sample profiles in `tests/autoeq/`, written for the tests), 
+  `tests/test_crossfeed` (bypass, mono bit-exact, separation per level at
+  44.1 to 192 kHz, delay, fades without steps, no wrap at full scale),
+  `tests/test_vis` (band centres, FFT against a DFT, dBFS calibration,
+  noise power, ring, meters), and new UI render checks (AutoEQ list and
+  load, Crossfeed High on a left-only track puts the right at about half the
+  left, meters and spectrum on a playing sine). Full `make test` and
+  `make check` pass; the three tests and the UI render also pass under
+  ASan and UBSan. Screens `58-autoeq-empty` to `63-spectrum-live`.
+- **Not tried on the V1 yet** (same sysroot blocker). To check there:
+  CPU of crossfeed (2 one-pole filters and 4 multiplies per frame) and of the
+  spectrum (about 11k integer butterflies plus 20 soft-float logs per frame,
+  9 frames a second while Now Playing or Home is on screen and playing;
+  host 30-160 us per frame says nothing about MIPS); the AutoEQ fit time,
+  which is double math on a CPU without FPU and blocks the UI while it runs
+  (host 0.2-0.4 ms for 10 filters; it could take far longer on the V1);
+  clicks when crossfeed changes during playback; whether the bars and meters
+  keep up with the sound (ALSA buffering adds a delay the host does not have).
 
 ## 2026-12-13 (6): parametric EQ
 

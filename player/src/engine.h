@@ -60,6 +60,11 @@ int engine_balance(void);
 void engine_set_eq(const eq_params_t *p);
 /* Tests: 1 while the EQ changes the samples (0: bypassed, bit-exact). */
 int engine_eq_active(void);
+/* Crossfeed level 0..XF_LEVELS-1 (0 off, the default); applied after the EQ
+ * from the next chunk, with a short fade. */
+void engine_set_crossfeed(int level);
+/* Tests: 1 while crossfeed changes the samples. */
+int engine_xf_active(void);
 /* Tests: the fade level now (0..FADE_ONE), and 1 while a pause still fades out. */
 int engine_fade_level(void);
 int engine_fading_out(void);
