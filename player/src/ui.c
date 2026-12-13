@@ -37,8 +37,7 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS } page_t;
 #define LIST_Y (HDR_H + BAR_H)
 #define ROW_H 46     /* two-line rows */
 #define MINI_H 36    /* mini Now Playing bar at the bottom of lists */
-#define SET_ROW_H 34 /* playback settings rows */
-#define SET_ROW_H_FULL 28 /* the 8-row settings page; clears the mini bar */
+#define SET_ROW_H_FULL 28 /* settings rows (7 a page); clears the mini bar */
 #define VOL_SHOW_MS 1500
 #define TOAST_MS 1600
 #define BATT_POLL_MS 30000
@@ -178,6 +177,15 @@ static const char *const autooff_names[] = {"Off", "10 min", "20 min", "30 min",
 #define AUTOOFF_WARN_MS 30000
 static long active_ms;              /* last time something played */
 static int powering_off;
+
+/* Stop if idle: music still playing on battery with no key for this long
+ * (left playing, it ran the battery down). The same 30 s warning as auto
+ * power off, any key cancels; then position and queue are saved and the V1
+ * powers off (Home shows RESUME at the next start). Never while charging. */
+static int opt_playidle = 2;
+static const int playidle_min[] = {0, 60, 120, 180, 240};
+static const char *const playidle_names[] = {"Off", "1 h", "2 h", "3 h", "4 h"};
+#define N_PLAYIDLE 5
 
 /* USB storage: the card goes to the computer over the cable (v1-usbdisk adds
  * a disk to the ADB gadget), and comes back when the computer ejects it. */
@@ -2391,7 +2399,7 @@ static void menu_action(action_t a)
 
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? 6 : 7;
+    return 7;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2423,6 +2431,10 @@ static void set_change(void)
             settings_save_int("autooff", opt_autooff);
             break;
         case 4:
+            opt_playidle = (opt_playidle + 1) % N_PLAYIDLE;
+            settings_save_int("playidle", opt_playidle);
+            break;
+        case 5:
             opt_rg = (opt_rg + 1) % 3;
             settings_save_int("replaygain", opt_rg);
             engine_set_replaygain(opt_rg);
@@ -2659,6 +2671,24 @@ static void usb_tick(long now_ms)
     dirty = 1;
 }
 
+/* The last AUTOOFF_WARN_MS before a power off: the screen on and a
+ * count-down. Returns 1 while time is left, 0 when it is time. */
+static int poweroff_countdown(long now_ms, long left, const char *what)
+{
+    if (!screen_on) {
+        screen_on = 1;
+        backlight_set(1);
+    }
+    if (left <= 0)
+        return 0;
+    snprintf(toast, sizeof toast, "%s in %ld s - any key", what, (left + 999) / 1000);
+    toast_until = now_ms + 1100;
+    dirty = 1;
+    return 1;
+}
+
+static void poweroff_now(long now_ms);
+
 static void autooff_tick(long now_ms)
 {
     if (engine_state() == ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
@@ -2670,16 +2700,24 @@ static void autooff_tick(long now_ms)
     long left = since + autooff_min[opt_autooff] * 60000L - now_ms;
     if (left > AUTOOFF_WARN_MS)
         return;
-    if (!screen_on) {
-        screen_on = 1;
-        backlight_set(1);
-    }
-    if (left > 0) {
-        snprintf(toast, sizeof toast, "Power off in %ld s - any key", (left + 999) / 1000);
-        toast_until = now_ms + 1100;
-        dirty = 1;
+    if (!poweroff_countdown(now_ms, left, "Power off"))
+        poweroff_now(now_ms);
+}
+
+static void playidle_tick(long now_ms)
+{
+    if (engine_state() != ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
+        !opt_playidle || powering_off)
         return;
-    }
+    long left = last_key_ms + playidle_min[opt_playidle] * 60000L - now_ms;
+    if (left > AUTOOFF_WARN_MS)
+        return;
+    if (!poweroff_countdown(now_ms, left, "No key: off"))
+        poweroff_now(now_ms);
+}
+
+static void poweroff_now(long now_ms)
+{
     if (powering_off)
         return;
     powering_off = 1;
@@ -2690,7 +2728,14 @@ static void autooff_tick(long now_ms)
     engine_halt();
     sync();
     dirty = 1;
-    run_tool(env_or("PLAYER_POWEROFF", "/sbin/poweroff"), "");
+    if (run_tool(env_or("PLAYER_POWEROFF", "/sbin/poweroff"), "") != 0) {
+        /* Keys stay dead while powering_off is set: give them back, and let
+         * auto power off count again from now. */
+        powering_off = 0;
+        active_ms = now_ms;
+        snprintf(toast, sizeof toast, "Power off failed");
+        toast_until = now_ms + TOAST_MS;
+    }
 }
 
 int ui_powering_off(void)
@@ -2716,6 +2761,9 @@ void ui_init(const char *r)
     opt_autooff = settings_load_int("autooff", 0);
     if (opt_autooff < 0 || opt_autooff >= N_AUTOOFF)
         opt_autooff = 0;
+    opt_playidle = settings_load_int("playidle", 2);
+    if (opt_playidle < 0 || opt_playidle >= N_PLAYIDLE)
+        opt_playidle = 2;
     opt_timeout = settings_load_int("timeout", 1);
     if (opt_timeout < 0 || opt_timeout >= N_TIMEOUT)
         opt_timeout = 1;
@@ -3196,6 +3244,7 @@ void ui_tick(long now_ms)
     }
     usb_tick(now_ms);
     autooff_tick(now_ms);
+    playidle_tick(now_ms);
     if (cur_path[0] && !counted && engine_state() == ENG_PLAYING) {
         unsigned long long need = PLAY_COUNT_MS, len = engine_length_ms();
         if (len && len / 2 < need)
@@ -4360,7 +4409,7 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     *editable = 1;
     if (page == PAGE_PLAYBACK) {
         static const char *const l[] = {"Shuffle", "Repeat", "Sleep timer", "Auto power off",
-                                        "ReplayGain", "Resume position"};
+                                        "Stop if no key", "ReplayGain", "Resume position"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -4376,6 +4425,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         } else if (i == 3)
             snprintf(val, size, "%s", autooff_names[opt_autooff]);
         else if (i == 4)
+            snprintf(val, size, "%s", playidle_names[opt_playidle]);
+        else if (i == 5)
             snprintf(val, size, "%s", rg_names[opt_rg]);
         else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
@@ -4417,7 +4468,7 @@ static void draw_settings(void)
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
     int n = set_count();
-    int rh = page == PAGE_PLAYBACK ? SET_ROW_H : SET_ROW_H_FULL;
+    int rh = SET_ROW_H_FULL;
     for (int i = 0; i < n; i++) {
         const char *label;
         char val[64];

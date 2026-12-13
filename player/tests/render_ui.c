@@ -304,6 +304,7 @@ int main(int argc, char **argv)
     ui_action(ACT_BACK);                      /* the Settings group */
     ui_action(ACT_BACK);                      /* Home, cursor on Settings */
     check(strcmp(ui_screen(), "home") == 0, "Back from a group opens Home");
+    ui_action(ACT_NEXT);                      /* the Tools card */
     ui_action(ACT_NEXT);                      /* wraps to the Now Playing card */
     ui_action(ACT_NEXT);                      /* Library */
     ui_action(ACT_PLAYPAUSE);
@@ -684,7 +685,7 @@ int main(int argc, char **argv)
         check(engine_gain_cb() == -654, "ReplayGain: the track gain by default");
         ui_home(9);                           /* Playback */
         ui_action(ACT_PLAYPAUSE);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
             ui_action(ACT_NEXT);              /* ReplayGain */
         ui_action(ACT_PLAYPAUSE);             /* Track -> Album */
         check(settings_load_int("replaygain", 1) == 2 && engine_gain_cb() == -800,
@@ -697,6 +698,54 @@ int main(int argc, char **argv)
         engine_halt();
         sleep_ms(100);                        /* the engine thread stops */
     }
+    /* Stop if no key (2 h by default): music left playing on battery with
+     * no key. This fake poweroff fails, so the keys must come back. */
+    tf = fopen(poff, "w");
+    fprintf(tf, "#!/bin/sh\ntouch '%s'\nexit 1\n", marker);
+    fclose(tf);
+    ui_set_battery(60, 0);
+    ui_home(9);                               /* Playback */
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_NEXT);                  /* Stop if no key */
+    ui_draw();
+    shot(out, "33b-playidle");
+    ui_action(ACT_PLAYPAUSE);                 /* 2 h -> 3 h */
+    check(settings_load_int("playidle", 0) == 3, "stop if no key: 3 h saved");
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_PLAYPAUSE);             /* 4 h, Off, 1 h, 2 h */
+    check(settings_load_int("playidle", 0) == 2, "stop if no key: back to 2 h");
+    ui_action(ACT_BACK);
+    char song[1024];
+    snprintf(song, sizeof song, "%s/Album One/01 Sine.flac", root);
+    engine_play(song);
+    sleep_ms(200);
+    long p = t + 60000, h2 = 2 * 3600000L;
+    ui_mark(p);
+    ui_tick(p + h2 - 20000);
+    check(!ui_powering_off() && access(marker, F_OK) != 0 && engine_state() == ENG_PLAYING,
+          "no key for 2 h, 20 s before: a warning only");
+    ui_draw();
+    shot(out, "33c-playidle-warn");
+    ui_mark(p + h2 - 10000);                  /* a key cancels */
+    ui_tick(p + h2 + 1000);
+    check(!ui_powering_off() && engine_state() == ENG_PLAYING, "a key starts the 2 h again");
+    ui_set_battery(60, 1);
+    ui_tick(p + 2 * h2 + 1000);
+    check(access(marker, F_OK) != 0 && engine_state() == ENG_PLAYING,
+          "on the charger: keeps playing");
+    ui_set_battery(60, 0);
+    ui_tick(p + 2 * h2 + 2000);
+    check(access(marker, F_OK) == 0 && engine_state() != ENG_PLAYING,
+          "no key for 2 h on battery: stops and powers off");
+    check(!ui_powering_off(), "a failed power off gives the keys back");
+    sleep_ms(100);                            /* the engine thread stops */
+    unlink(marker);
+    tf = fopen(poff, "w");
+    fprintf(tf, "#!/bin/sh\ntouch '%s'\n", marker);
+    fclose(tf);
+    t = p + 3 * h2;
+
     /* Auto power off: 10 min after the last key with nothing playing. */
     ui_home(9);                               /* Playback */
     ui_action(ACT_PLAYPAUSE);
