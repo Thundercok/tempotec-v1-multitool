@@ -29,7 +29,16 @@ for v in 3 4; do
         -metadata "REPLAYGAIN_ALBUM_GAIN=+1.25 dB" "$tmp/rg$v.mp3"
 done
 
+# A positive track gain (quiet master) and a negative album gain.
+ffmpeg -v error -i "$tmp/s.wav" -c:a flac -metadata title="RG" -metadata artist="Test" \
+    -metadata "REPLAYGAIN_TRACK_GAIN=+3.50 dB" -metadata "REPLAYGAIN_ALBUM_GAIN=-1.20 dB" "$tmp/rgpos.flac"
+ffmpeg -v error -i "$tmp/s.wav" -c:a libmp3lame -id3v2_version 4 -metadata title="RG" \
+    -metadata artist="Test" -metadata "REPLAYGAIN_TRACK_GAIN=3.50 dB" \
+    -metadata "REPLAYGAIN_ALBUM_GAIN=-1.20 dB" "$tmp/rgpos.mp3"
+
 status=0
+RG="350 -120" ./tests/test_tags "$tmp/rgpos.flac" "RG" "Test" || status=1
+RG="350 -120" ./tests/test_tags "$tmp/rgpos.mp3" "RG" "Test" || status=1
 RG="-654 125" ./tests/test_tags "$tmp/rg.flac" "RG" "Test" || status=1
 RG="-654 125" ./tests/test_tags "$tmp/rg3.mp3" "RG" "Test" || status=1
 RG="-654 125" ./tests/test_tags "$tmp/rg4.mp3" "RG" "Test" || status=1

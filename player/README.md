@@ -15,6 +15,36 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13: stop if no key (music left playing)
+
+- The owner forgets to stop the music and it eats about half the battery.
+  Auto power off never helped there: it counts only with nothing playing.
+- Playback > Stop if no key: Off, 1, 2 (default), 3, 4 h. Music playing,
+  on battery, no key for that long: the screen wakes with "No key: off in
+  N s - any key" for the last 30 s, then the position and queue are saved,
+  `sync`, `/sbin/poweroff` (the auto power off path). Not while charging,
+  not in USB storage. Any key, volume included, starts the time again.
+- If the poweroff command fails, the keys come back with "Power off
+  failed" (before, the player ignored every key after a failed poweroff).
+- Playback settings now have seven rows, 28 px each, like Settings.
+- Host test fixed: the Queue checks still pressed Next once from the
+  Settings card to reach Now Playing; the Tools card sits in between.
+  Five checks failed since the Tools card; CI runs `make check`, which
+  does not run them.
+- ReplayGain: host tags test now has a positive track gain (+3.50 dB) and
+  a negative album gain, FLAC and ID3v2.4; both parse. From the code, not
+  measured: with the DAC volume (`audio.c`, `audio_set_volume`) a positive
+  gain only lowers the attenuation and stops at 0 dB, so it cannot clip;
+  at full volume it does nothing. Without the DAC control (host, or if the
+  control is missing) the engine scales the samples and hard-clips.
+- `make elf-report` (`tools/elf_report.sh`): the ELF check from
+  `docs/build.md` in one command; host-tested (`tests/run_elf.sh`).
+- Host tests (2026-12-13): UI render 130 checks pass (118 of 123 before), tags 11, decode 2, ELF 4, drivers OK.
+- **Not tried on the V1 yet.** Needs a device build (sysroot blocker,
+  `docs/build.md`), then: Stop if no key at 1 h on battery (status faked
+  as Discharging, as for auto power off), warning, cancel by a key, power
+  off, RESUME at the next start.
+
 ## 2026-12-09: restarts during playback, DAC setup
 
 - **Cause (likely, not proven):** the DAC's `Output Port Switch` boots at 0.
