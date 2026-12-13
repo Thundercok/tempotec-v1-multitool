@@ -31,6 +31,7 @@ const char *ui_dir(void);            /* folder on screen (for tests) */
 const char *ui_cursor_name(void);    /* entry under the cursor: file, artist, album or title (tests) */
 int ui_powering_off(void);           /* 1 once auto power off has started */
 const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
+const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */
 void ui_browse(const char *folder);  /* opens a folder in the library (tests) */

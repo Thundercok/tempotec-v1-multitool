@@ -15,6 +15,51 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13 (6): parametric EQ
+
+Item 10 of `docs/ux-gaps.md` (the PEQ part). Host-tested only; not tried on the V1.
+
+- Playback > Equalizer (the last row; Playback now has 14 rows) opens its
+  page: the switch, Preset, Preamp, Band 1 to 5. Presets: Flat, Bass,
+  Treble, V-shape, Vocal, Warm; a changed band shows Custom, and the Preset
+  row comes back to the Custom bands after Warm. Picking a preset or editing
+  a value turns the EQ on.
+- Each band: Low shelf, Peak or High shelf; 20 Hz to 20 kHz on the 31
+  ISO third-octave steps; ±12 dB in 0.5 dB steps; Q 0.3 to 6 (shelves up to
+  2). Preamp 0 to -12 dB. Play on a band edits gain, then frequency, Q,
+  type; Next / Prev change the value; Play after the type or Back keeps it.
+  A gold footer warns when the response rises above 0 dB anywhere
+  (checked at 44.1 and 96 kHz) and suggests a lower preamp.
+- Saved in the settings folder as `eq` (and `eq_custom` for the Custom
+  bands), plain text, clamped on load.
+- DSP (`src/eq.c`): RBJ cookbook biquads in integer math, no libm
+  (coefficients from its own exp/sin/cos in double, once per change).
+  Samples Q8 in int32; b0 in Q28, the other four coefficients in Q30,
+  Direct Form I with second-order error feedback; each stage clamped to
+  16x full scale; one rounding to S16 with saturation at the end. Runs on
+  the S16 output before the fade, after decode; DAC volume and balance are
+  untouched. Off, or all bands 0 dB with preamp 0, leaves the samples
+  bit-exact (the loop is skipped); 0 dB bands are skipped. Coefficients
+  change on a new setting or a new sample rate; the filter state is kept on
+  a gapless change and cleared on seek, open and rate change. No heap:
+  256-frame blocks on the stack.
+- Accuracy (host): |H| of the fixed-point coefficients within 0.004 dB of
+  the exact design at 44.1/48 kHz and 0.07 dB at 88.2 to 192 kHz; output
+  within 0.75 LSB of double-precision math on the same coefficients.
+- Host tests (2026-12-13): `tests/test_eq` (math, design, stability of
+  every band in the tables at 44.1 to 192 kHz, bit-exact bypass, preamp,
+  presets measured against |H|, clipping, split calls, silence after a
+  burst, settings text), and 24 new UI render checks (preamp -6 dB halves
+  the output peak through the engine). Full `make test` passes; `test_eq`
+  and the UI render also pass under ASan and UBSan. Screens `55-eq`,
+  `56-eq-band-edit`, `57-eq-boost-warning`.
+- **Not tried on the V1 yet** (same sysroot blocker). To check there: CPU
+  load of 5 bands at 44.1/48 kHz and at the highest rate the V1 plays (the
+  loop is 5 signed 32x32->64 multiplies per band per channel sample; the host
+  benchmark in `test_eq` says nothing about MIPS); clicks when a value
+  changes during playback (coefficients switch at a block edge, the state
+  is kept); whether the 16-bit output wants dither (none is added).
+
 ## 2026-12-13 (5): album covers on Now Playing
 
 Item 6 of `docs/ux-gaps.md`. Host-tested only; not tried on the V1.

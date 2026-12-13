@@ -57,6 +57,7 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Lyrics | Now Playing > Show lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
 | Playlists | Lists > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
 | Genres, album artist | Library > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
+| Equalizer | Playback > Equalizer: 5-band PEQ (shelves, peaks), preamp, 6 presets + Custom; integer biquads, bit-exact when off (2026-12-13, not tried on the V1) |
 | Card rescan fix | A rescan after USB storage now runs; before, only the first scan ran (2026-12-13, host test only) |
 | Album covers | Now Playing > Show cover: `cover.jpg` from the album folder, own baseline JPEG decoder (2026-12-13, host tests only, not tried on the V1; progressive JPEG and embedded pictures not shown) |
 | Lyrics and covers fetcher | `fetch/v1fetch.py` on the computer: `.lrc` from LRCLIB, `cover.jpg` from the Cover Art Archive (2026-12-13, offline tests only, not run against the real services) |

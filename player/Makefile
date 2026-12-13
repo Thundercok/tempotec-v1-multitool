@@ -1,6 +1,6 @@
 # V1 standalone player.
 #
-#   make test            host unit tests (decoder) and the UI render check
+#   make test            host unit tests (decoder, EQ...) and the UI render check
 #   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
 #   make elf-report      ELF report of $(OUT); fails above GLIBC_2.22
 #
@@ -15,7 +15,7 @@ CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/library.c src/engine.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
+       src/audio.c src/library.c src/engine.c src/eq.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/ui.c
 
 .PHONY: test test-drivers check device elf-report clean render
@@ -26,6 +26,9 @@ tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
 
 tests/render_ui: tests/render_ui.c $(CORE)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/render_ui.c $(CORE) -lm -lpthread
+
+tests/test_eq: tests/test_eq.c src/eq.c src/eq.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_eq.c src/eq.c -lm
 
 tests/test_tags: tests/test_tags.c src/tags.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tags.c src/tags.c
@@ -45,13 +48,15 @@ tests/test_drivers_tools: tests/test_drivers_tools.c src/v1_display.c src/v1_dac
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools
+check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools
+	./tests/test_eq
 	./tests/test_lyrics
 	./tests/test_jpeg
 	./tests/test_playlist
 	./tests/test_drivers_tools
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools
+test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools
+	./tests/test_eq
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	./tests/test_lyrics
@@ -74,4 +79,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_drivers_tools build/player build/player.v1
+	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools build/player build/player.v1
