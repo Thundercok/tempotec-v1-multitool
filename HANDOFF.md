@@ -50,6 +50,10 @@ C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
 | Next folder | Playback: Off/On; at a folder's end (repeat off) the next folder with music, gapless (2026-12-13, not tried on the V1) |
 | A-B repeat | Now Playing > Play hold; cleared on a new track (2026-12-13, not tried on the V1) |
 | Max volume | Playback: Off/-6 to -24 dB (2026-12-13, not tried on the V1) |
+| Fade | Playback: Off/0.3 to 2 s on play, pause, resume, skip (2026-12-13, not tried on the V1) |
+| Balance | Playback: ±10 dB in 0.5 dB steps via DAC Left/Right volume (2026-12-13, not tried on the V1) |
+| Volume at start | Playback: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
+| Buttons | Settings: remap the 5 keys in Now Playing (2026-12-13, not tried on the V1) |
 
 Seen on the V1 with the owner's 256 GB exFAT card (2026-12-09): 2810 tracks,
 card read 25 ms, Home 251 ms after start, RSS about 2.4 MB. On 2026-12-10:

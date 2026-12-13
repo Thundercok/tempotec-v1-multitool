@@ -10,6 +10,8 @@
 #include "tags.h"
 
 #define CHUNK 1024   /* frames per decode call */
+/* A skip or a stop fades out at most this long, so keys do not feel slow. */
+#define FADE_OUT_SKIP_MS 300
 
 enum { REQ_NONE, REQ_OPEN, REQ_HALT, REQ_SEEK };
 
@@ -32,6 +34,11 @@ static char next_path[LIB_PATH];   /* track to play after this one */
 static int next_set;
 static int advanced;               /* 1 after the engine moved to next_path */
 static int tone_mode;              /* PLAYER_TONE=1: test tone instead of files */
+static int fade_ms;                /* fade length, 0: off */
+static int bal_hd;                 /* balance, half-dB; above 0 the left is lowered */
+static int tail;                   /* paused, but still fading out */
+static int fade_cmd;               /* 1: fade in from here, -1: fade out */
+static int fade_pub = FADE_ONE;    /* fade_gain as of the last chunk (tests) */
 static unsigned long long tone_phase;
 
 /* Owned by the engine thread only. The next track is opened ahead of time so
@@ -39,6 +46,8 @@ static unsigned long long tone_phase;
 static int rg_mode;                /* 0 off, 1 track, 2 album */
 typedef struct { int track, album, has_track, has_album; } rg_t;
 static rg_t cur_rg, next_rg;       /* ReplayGain tags of the track and the next */
+static int fade_gain = FADE_ONE;   /* level now, Q16 */
+static int fade_target = FADE_ONE;
 
 static rg_t rg_of(const char *path)
 {
@@ -133,20 +142,56 @@ static int advance_to_next(void)
     return 1;
 }
 
+void fade_ramp(int16_t *buf, unsigned frames, int *gain, int target, int step)
+{
+    int g = *gain;
+    if (g == target && g == FADE_ONE)
+        return;
+    if (step < 1)
+        step = 1;
+    for (unsigned i = 0; i < frames; i++) {
+        if (g < target)
+            g = g + step > target ? target : g + step;
+        else if (g > target)
+            g = g - step < target ? target : g - step;
+        /* Squared: sounds even, where a straight ramp seems to drop at the end. */
+        long long k = (long long)g * g >> 16;
+        buf[i * 2] = (int16_t)(buf[i * 2] * k >> 16);
+        buf[i * 2 + 1] = (int16_t)(buf[i * 2 + 1] * k >> 16);
+    }
+    *gain = g;
+}
+
+/* Q16 change per frame for a fade of `ms` at `r` Hz. */
+static int fade_step(int ms, unsigned r)
+{
+    unsigned long long frames = (unsigned long long)ms * (r ? r : 44100) / 1000;
+    return frames ? (int)(FADE_ONE / frames) + 1 : FADE_ONE;
+}
+
 static void *run(void *arg)
 {
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!quit && req == REQ_NONE && st != ENG_PLAYING)
+        while (!quit && req == REQ_NONE && st != ENG_PLAYING && !tail)
             pthread_cond_wait(&cv, &mu);
         if (quit) {
             pthread_mutex_unlock(&mu);
             break;
         }
 
-        if (req == REQ_HALT) {
+        /* A new track or a stop while sound is out: fade out first, and take
+         * the request once it is silent. */
+        int fading_req = (req == REQ_OPEN || req == REQ_HALT) && fade_ms &&
+                         (dec || tone_mode) && (st == ENG_PLAYING || tail) && fade_gain > 0;
+        if (fading_req)
+            fade_target = 0;
+
+        if (!fading_req && req == REQ_HALT) {
             req = REQ_NONE;
+            tail = 0;
+            fade_cmd = 0;
             st = ENG_STOPPED;
             pos_frames = length_frames = 0;
             rate = 0;
@@ -171,7 +216,7 @@ static void *run(void *arg)
             continue;
         }
 
-        if (req == REQ_OPEN) {
+        if (!fading_req && req == REQ_OPEN) {
             char path[LIB_PATH];
             memcpy(path, pending, sizeof path);
             unsigned long long start_ms = pending_ms;
@@ -192,6 +237,10 @@ static void *run(void *arg)
 
             pthread_mutex_lock(&mu);
             cur_rg = rg;
+            tail = 0;
+            fade_cmd = 0;
+            fade_gain = fade_ms ? 0 : FADE_ONE;   /* fade in */
+            fade_target = FADE_ONE;
             if (ok) {
                 rate = tone_mode ? 44100 : dec_rate(dec);
                 length_frames = tone_mode ? 0 : dec_length_frames(dec);
@@ -205,20 +254,39 @@ static void *run(void *arg)
             continue;
         }
 
-        /* Playing, and no request: decode and output one chunk. */
+        /* Playing (or fading out), no request to take: decode and output one chunk. */
         int vol = volume;
         int gain = gain_now();
+        int bal = bal_hd;
+        int fstep = fade_step(fading_req && fade_ms > FADE_OUT_SKIP_MS ? FADE_OUT_SKIP_MS
+                                                                      : fade_ms, rate);
+        if (fade_cmd && fading_req) {
+            fade_cmd = 0;               /* the request decides: silence */
+        } else if (fade_cmd) {
+            fade_target = fade_cmd > 0 ? FADE_ONE : 0;
+            if (!fade_ms)
+                fade_gain = fade_target;
+            fade_cmd = 0;
+        }
+        int stopping = fading_req || (tail && st != ENG_PLAYING);
         pthread_mutex_unlock(&mu);
         /* DAC volume when available; samples stay untouched (full quality).
          * ReplayGain goes there too, in 0.5 dB steps. */
         int gain_hd = (gain >= 0 ? gain + 25 : gain - 25) / 50;
-        float soft = 1.0f;
-        if (audio_set_volume(vol, VOL_MAX, gain_hd))
+        float soft = 1.0f, soft_l = 1.0f, soft_r = 1.0f;
+        if (audio_set_volume(vol, VOL_MAX, gain_hd, bal)) {
             vol = VOL_MAX;
-        else
+        } else {
             /* 0.5 dB steps by hand: powf needs a newer glibc than the V1's. */
             for (int k = gain_hd < 0 ? -gain_hd : gain_hd; k > 0; k--)
                 soft *= gain_hd < 0 ? 0.94406088f : 1.05925373f;
+            for (int k = bal < 0 ? -bal : bal; k > 0; k--) {
+                if (bal > 0)
+                    soft_l *= 0.94406088f;
+                else
+                    soft_r *= 0.94406088f;
+            }
+        }
 
         if (tone_mode) {
             /* Test mode (PLAYER_TONE=1): a 440 Hz square wave, no file, no decoder. */
@@ -227,6 +295,7 @@ static void *run(void *arg)
                 out_buf[i * 2] = (int16_t)(v * vol / VOL_MAX);
                 out_buf[i * 2 + 1] = out_buf[i * 2];
             }
+            fade_ramp(out_buf, CHUNK, &fade_gain, fade_target, fstep);
             if (audio_open(44100, 2) != 0 || audio_write(out_buf, CHUNK) != 0) {
                 pthread_mutex_lock(&mu);
                 st = ENG_STOPPED;
@@ -236,6 +305,9 @@ static void *run(void *arg)
             }
             pthread_mutex_lock(&mu);
             pos_frames += CHUNK;
+            if (fade_gain == 0 && fade_target == 0)
+                tail = 0;
+            fade_pub = fade_gain;
             pthread_mutex_unlock(&mu);
             continue;
         }
@@ -250,6 +322,14 @@ static void *run(void *arg)
 
         preopen_next();
         long n = dec_read(dec, in_buf, CHUNK);
+        if (n <= 0 && stopping) {
+            /* The track ended inside the fade: it is silent already. */
+            fade_gain = 0;
+            pthread_mutex_lock(&mu);
+            tail = 0;
+            pthread_mutex_unlock(&mu);
+            continue;
+        }
         if (n <= 0) {
             if (advance_to_next())
                 continue;             /* keeps playing, no gap */
@@ -263,7 +343,7 @@ static void *run(void *arg)
 
         /* Mono is played on both sides; volume is a linear step count. */
         unsigned ch = dec_channels(dec);
-        if (soft == 1.0f) {
+        if (soft == 1.0f && soft_l == 1.0f && soft_r == 1.0f) {
             for (long i = 0; i < n; i++) {
                 int l = in_buf[i * ch];
                 int r = ch == 2 ? in_buf[i * 2 + 1] : l;
@@ -272,15 +352,16 @@ static void *run(void *arg)
             }
         } else {
             /* No DAC volume: ReplayGain on the samples, clipped. */
-            float k = soft * vol / VOL_MAX;
+            float kl = soft * soft_l * vol / VOL_MAX, kr = soft * soft_r * vol / VOL_MAX;
             for (long i = 0; i < n; i++) {
-                float l = in_buf[i * ch] * k;
-                float r = ch == 2 ? in_buf[i * 2 + 1] * k : l;
+                float l = in_buf[i * ch] * kl;
+                float r = (ch == 2 ? in_buf[i * 2 + 1] : in_buf[i * ch]) * kr;
                 out_buf[i * 2] = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
                 out_buf[i * 2 + 1] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
             }
         }
 
+        fade_ramp(out_buf, (unsigned)n, &fade_gain, fade_target, fstep);
         if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
             close_dec();
             pthread_mutex_lock(&mu);
@@ -292,6 +373,9 @@ static void *run(void *arg)
 
         pthread_mutex_lock(&mu);
         pos_frames += (unsigned long long)n;
+        if (fade_gain == 0 && fade_target == 0)
+            tail = 0;
+        fade_pub = fade_gain;
         pthread_mutex_unlock(&mu);
     }
     close_dec();
@@ -341,10 +425,17 @@ int engine_play_at(const char *path, unsigned long long ms)
 void engine_toggle_pause(void)
 {
     pthread_mutex_lock(&mu);
-    if (st == ENG_PLAYING)
+    if (st == ENG_PLAYING) {
         st = ENG_PAUSED;
-    else if (st == ENG_PAUSED)
+        if (fade_ms) {
+            tail = 1;          /* keeps the sound going until it is silent */
+            fade_cmd = -1;
+        }
+    } else if (st == ENG_PAUSED) {
         st = ENG_PLAYING;
+        tail = 0;
+        fade_cmd = 1;          /* from where the fade out got to */
+    }
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&mu);
 }
@@ -457,4 +548,42 @@ int engine_finished(void)
     finished = 0;
     pthread_mutex_unlock(&mu);
     return f;
+}
+
+void engine_set_fade(int ms)
+{
+    pthread_mutex_lock(&mu);
+    fade_ms = ms < 0 ? 0 : ms;
+    pthread_mutex_unlock(&mu);
+}
+
+void engine_set_balance(int hd)
+{
+    pthread_mutex_lock(&mu);
+    bal_hd = hd < -BAL_MAX_HD ? -BAL_MAX_HD : hd > BAL_MAX_HD ? BAL_MAX_HD : hd;
+    pthread_mutex_unlock(&mu);
+}
+
+int engine_balance(void)
+{
+    pthread_mutex_lock(&mu);
+    int b = bal_hd;
+    pthread_mutex_unlock(&mu);
+    return b;
+}
+
+int engine_fade_level(void)
+{
+    pthread_mutex_lock(&mu);
+    int g = fade_pub;
+    pthread_mutex_unlock(&mu);
+    return g;
+}
+
+int engine_fading_out(void)
+{
+    pthread_mutex_lock(&mu);
+    int t = tail;
+    pthread_mutex_unlock(&mu);
+    return t;
 }

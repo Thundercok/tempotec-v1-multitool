@@ -3,7 +3,11 @@
 #ifndef PLAYER_ENGINE_H
 #define PLAYER_ENGINE_H
 
+#include <stdint.h>
+
 #define VOL_MAX 20
+#define FADE_ONE 65536     /* full level of a fade, Q16 */
+#define BAL_MAX_HD 20      /* balance limit: 10 dB, in half-dB steps */
 
 typedef enum {
     ENG_STOPPED = 0,
@@ -41,5 +45,19 @@ int engine_advanced(void);
 
 /* Returns 1 once after a track ends or cannot be opened, then 0. */
 int engine_finished(void);
+
+/* Fade on play, pause, resume, a new track and stop; gapless track changes
+ * are not faded. 0 turns it off (the old hard start and stop). */
+void engine_set_fade(int ms);
+/* Balance in half-dB steps, -BAL_MAX_HD..BAL_MAX_HD: above 0 turns the left
+ * down (sound moves right), below 0 the right. */
+void engine_set_balance(int hd);
+int engine_balance(void);
+/* Tests: the fade level now (0..FADE_ONE), and 1 while a pause still fades out. */
+int engine_fade_level(void);
+int engine_fading_out(void);
+/* Ramps interleaved stereo S16 `buf` from *gain toward `target` by `step`
+ * per frame (Q16, squared curve) and leaves the new level in *gain. */
+void fade_ramp(int16_t *buf, unsigned frames, int *gain, int target, int step);
 
 #endif

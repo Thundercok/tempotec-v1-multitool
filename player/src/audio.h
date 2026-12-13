@@ -17,7 +17,9 @@ void audio_init(void);
  * took it (the caller then leaves the samples alone), 0 if the caller must
  * scale the samples itself. */
 /* gain_hd: ReplayGain in half-dB steps (negative: quieter), added to the
- * DAC attenuation; a boost only works below full volume. */
-int audio_set_volume(int step, int max, int gain_hd);
+ * DAC attenuation; a boost only works below full volume. bal_hd: balance in
+ * half-dB steps; above 0 the left is turned down by that much, below 0 the
+ * right (separate Left/Right Playback Volume controls). */
+int audio_set_volume(int step, int max, int gain_hd, int bal_hd);
 
 #endif
