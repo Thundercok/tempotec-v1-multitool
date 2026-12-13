@@ -30,11 +30,11 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 
 | # | HiBy has | Sonix claims | We have | Effort | Note |
 |---|---|---|---|---|---|
-| 1 | Sleep shutdown: powers off at the set time | Sleep timer pauses (audiobooks); auto power off 30 s to 6 h | Sleep timer only pauses, and is forgotten after it fires | small | Same battery problem as "Stop if no key"; reuse `poweroff_now()`. Sonix does not say whether its auto power off fires while music plays |
+| 1 | Sleep shutdown: powers off at the set time | Sleep timer pauses (audiobooks); auto power off 30 s to 6 h | Done on host 2026-12-13: At sleep end, Power off (default) or Pause | small | Same battery problem as "Stop if no key"; reuse `poweroff_now()`. Sonix does not say whether its auto power off fires while music plays |
 | 2 | Fade in and out | Fade 1 to 12 s at track changes | Hard start and stop | small | Ramp the samples or the DAC attenuation on play, pause and skip |
-| 3 | Play through folders / albums | Album and folder chaining | A folder's list ends at its last file | small | Next folder in library order when the list ends |
-| 4 | Maximum volume limit, default volume at power on, balance | Balance ±20 dB in 0.5 dB steps; volume kept per output; line out | Volume only | small | Balance through the separate Left/Right DAC volume controls (from `audio.c`; not tried) |
-| 5 | A-B repeat | Not listed | None | small | Seek back to A at B; Now Playing menu. A lead over Sonix |
+| 3 | Play through folders / albums | Album and folder chaining | Done on host 2026-12-13: Next folder (Files lists only; album lists not yet) | small | Next folder in library order when the list ends |
+| 4 | Maximum volume limit, default volume at power on, balance | Balance ±20 dB in 0.5 dB steps; volume kept per output; line out | Max volume done on host 2026-12-13; default volume and balance not yet | small | Balance through the separate Left/Right DAC volume controls (from `audio.c`; not tried) |
+| 5 | A-B repeat | Not listed | Done on host 2026-12-13 (Now Playing menu) | small | Seek back to A at B; Now Playing menu. A lead over Sonix |
 | 6 | Cover art, embedded or external, on Now Playing | Cover art, Cover Flow, four Now Playing layouts, art screensaver | None | medium | Needs a JPEG/PNG decoder in `third_party` (a download, ask first); decode once, downscale, cache |
 | 7 | Playlists | Make, rename, reorder; save and load extended `.m3u` on the card | Queue and favourites only | medium | Read `.m3u` from the card; the card stays read-only |
 | 8 | Browse by genre and album artist | Album artist; A to Z strip; sort ignores case, accents, "The"; CUE sheets | Artists, Albums | medium | `tags.c` would read GENRE and ALBUMARTIST; index format changes |
@@ -61,3 +61,4 @@ a 64 MB, 5-key device, and none fixes a daily playback problem.
   Sonix ships each change as a new `.upt`.
 
 Each item needs a host test and a try on the V1 before it is called done.
+"Done on host" means coded and host-tested only.

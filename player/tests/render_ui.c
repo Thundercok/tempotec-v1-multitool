@@ -685,7 +685,7 @@ int main(int argc, char **argv)
         check(engine_gain_cb() == -654, "ReplayGain: the track gain by default");
         ui_home(9);                           /* Playback */
         ui_action(ACT_PLAYPAUSE);
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 7; i++)
             ui_action(ACT_NEXT);              /* ReplayGain */
         ui_action(ACT_PLAYPAUSE);             /* Track -> Album */
         check(settings_load_int("replaygain", 1) == 2 && engine_gain_cb() == -800,
@@ -698,6 +698,124 @@ int main(int argc, char **argv)
         engine_halt();
         sleep_ms(100);                        /* the engine thread stops */
     }
+    /* Next folder: at the end of Album One (repeat off, shuffle off) the
+     * player goes on to Album Two, gapless. */
+    ui_home(9);                               /* Playback */
+    ui_action(ACT_PLAYPAUSE);
+    if (settings_load_int("shuffle", 0))
+        ui_action(ACT_PLAYPAUSE);             /* Shuffle off */
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* Next folder */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("chain", 0) == 1 && settings_load_int("shuffle", 1) == 0,
+          "next folder on saved (shuffle off)");
+    for (int i = 0; i < 7; i++)
+        ui_action(ACT_NEXT);                  /* row 9: the list scrolls */
+    ui_draw();
+    shot(out, "35-playback-scrolled");
+    ui_action(ACT_BACK);
+    char one[1024], two_dir[1024];
+    snprintf(one, sizeof one, "%s/Album One", root);
+    snprintf(two_dir, sizeof two_dir, "%s/Album Two", root);
+    ui_browse(one);
+    ui_action(ACT_NEXT);                      /* 02 Tone.mp3, the last file */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(300);
+    check(engine_state() == ENG_PLAYING && strstr(ui_now_path(), "02 Tone.mp3") != NULL,
+          "plays the last file of Album One");
+    if (ui_queue_len() > 0) {                 /* the queue would play first */
+        ui_action(ACT_PLAY_HOLD);
+        ui_action(ACT_NEXT);
+        ui_action(ACT_NEXT);                  /* Clear queue */
+        ui_action(ACT_PLAYPAUSE);
+    }
+    check(ui_queue_len() == 0, "queue empty for the next-folder check");
+    (void)engine_advanced();                  /* an old switch, if any */
+    engine_seek(engine_length_ms() > 1500 ? engine_length_ms() - 1500 : 0);
+    int cadv = 0;
+    for (int i = 0; i < 60 && !cadv; i++) {
+        sleep_ms(100);
+        cadv = engine_advanced();
+    }
+    if (cadv)
+        ui_track_advanced();
+    check(cadv && strstr(ui_now_path(), "/Album Two/") != NULL &&
+          ui_playlist_len() == 3 && engine_state() == ENG_PLAYING,
+          "the end of Album One goes on to Album Two, gapless");
+    ui_draw();
+    shot(out, "36-next-folder");
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* Next folder off again */
+    check(settings_load_int("chain", 1) == 0, "next folder off saved");
+    ui_action(ACT_BACK);
+
+    /* A-B repeat from the Now Playing menu, on the 5 s 01 Sine.flac. */
+    ui_browse(one);
+    ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
+    sleep_ms(300);
+    check(strcmp(ui_screen(), "now") == 0 && strstr(ui_now_path(), "01 Sine") != NULL,
+          "Now Playing for A-B");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PREV);                      /* A-B repeat: set A */
+    ui_action(ACT_PLAYPAUSE);
+    unsigned long long a_ms = engine_elapsed_ms();
+    sleep_ms(1300);
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PREV);                      /* A-B repeat: set B */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(100);
+    check(engine_elapsed_ms() < a_ms + 600, "setting B jumps back to A");
+    ui_draw();
+    shot(out, "37-ab-repeat");
+    unsigned long long maxel = 0;
+    int wrapped = 0, prevel = (int)engine_elapsed_ms();
+    for (int i = 0; i < 40; i++) {
+        sleep_ms(100);
+        ui_tick(950000);
+        int el = (int)engine_elapsed_ms();
+        if (el < prevel)
+            wrapped++;
+        prevel = el;
+        if ((unsigned long long)el > maxel)
+            maxel = el;
+    }
+    check(wrapped >= 2 && maxel < a_ms + 1300 + 600, "A-B: plays A to B again and again");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PREV);                      /* A-B repeat off */
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(1500);
+    ui_tick(951000);
+    check(engine_elapsed_ms() > a_ms + 1300, "A-B off: plays on past B");
+
+    /* Max volume -6 dB: Vol+ stops at 18 of 20, and the cap is saved. */
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 8; i++)
+        ui_action(ACT_NEXT);                  /* Max volume */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("maxvol", 0) == 1, "max volume -6 dB saved");
+    int vol_before = engine_volume();
+    for (int i = 0; i < 25; i++)
+        ui_action(ACT_VOL_UP);
+    check(engine_volume() == VOL_MAX - 2, "Vol+ stops at the max volume");
+    ui_draw();
+    shot(out, "38-maxvol");
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_PLAYPAUSE);             /* -12, -18, -24 dB, Off */
+    check(settings_load_int("maxvol", 1) == 0 && engine_volume() == VOL_MAX - 8,
+          "a lower cap turns the volume down; Off saved");
+    while (engine_volume() > vol_before)
+        ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_BACK);
+    engine_halt();
+    sleep_ms(100);
+
     /* Stop if no key (2 h by default): music left playing on battery with
      * no key. This fake poweroff fails, so the keys must come back. */
     tf = fopen(poff, "w");
@@ -706,7 +824,7 @@ int main(int argc, char **argv)
     ui_set_battery(60, 0);
     ui_home(9);                               /* Playback */
     ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         ui_action(ACT_NEXT);                  /* Stop if no key */
     ui_draw();
     shot(out, "33b-playidle");
@@ -741,6 +859,52 @@ int main(int argc, char **argv)
     check(!ui_powering_off(), "a failed power off gives the keys back");
     sleep_ms(100);                            /* the engine thread stops */
     unlink(marker);
+
+    /* Sleep timer 15 min, "At sleep end: Power off" (the default): pauses,
+     * warns 30 s, then powers off, even on the charger. A key in the 30 s
+     * keeps it on, paused. */
+    long q = p + 2 * h2 + 10000;
+    check(settings_load_int("sleepoff", 1) == 1, "at sleep end: power off by default");
+    engine_play(song);
+    sleep_ms(200);
+    ui_set_battery(60, 1);
+    ui_mark(q);                               /* the screen on, so keys act */
+    ui_tick(q);
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);                  /* Sleep timer */
+    ui_action(ACT_PLAYPAUSE);                 /* 15 min */
+    ui_action(ACT_BACK);
+    ui_tick(q + 15 * 60000);
+    sleep_ms(100);
+    check(engine_state() == ENG_PAUSED && access(marker, F_OK) != 0,
+          "sleep timer ends: paused, a warning first");
+    ui_mark(q + 15 * 60000 + 5000);           /* a key */
+    ui_tick(q + 15 * 60000 + 40000);
+    check(access(marker, F_OK) != 0 && !ui_powering_off(), "a key at sleep end keeps it on");
+    q += 20 * 60000;
+    engine_toggle_pause();
+    sleep_ms(100);
+    ui_mark(q);                               /* the screen on, so keys act */
+    ui_tick(q);
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* 15 min again */
+    ui_action(ACT_BACK);
+    ui_tick(q + 15 * 60000);
+    ui_tick(q + 15 * 60000 + 20000);
+    check(access(marker, F_OK) != 0, "20 s after the sleep end: still the warning");
+    ui_draw();
+    shot(out, "39-sleep-off-warn");
+    ui_tick(q + 15 * 60000 + 31000);
+    check(access(marker, F_OK) == 0, "30 s after the sleep end: powers off (on the charger too)");
+    check(!ui_powering_off(), "the failed power off gives the keys back");
+    ui_set_battery(60, 0);
+    sleep_ms(100);
+    unlink(marker);
     tf = fopen(poff, "w");
     fprintf(tf, "#!/bin/sh\ntouch '%s'\n", marker);
     fclose(tf);
@@ -749,7 +913,7 @@ int main(int argc, char **argv)
     /* Auto power off: 10 min after the last key with nothing playing. */
     ui_home(9);                               /* Playback */
     ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         ui_action(ACT_NEXT);                  /* Auto power off */
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("autooff", 0) == 1, "auto power off 10 min saved");

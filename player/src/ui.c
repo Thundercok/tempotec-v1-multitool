@@ -90,14 +90,14 @@ static int nq, q_cursor, q_top;
 static int from_queue;               /* the loaded track came from the queue */
 static int q_dirty;                  /* changed since it was last saved */
 static mode_t_ q_back = MODE_HOME;   /* where Back leaves the queue to */
-enum { NX_NONE, NX_SAME, NX_QUEUE, NX_LIST };
+enum { NX_NONE, NX_SAME, NX_QUEUE, NX_LIST, NX_FOLDER };
 static int next_kind;                /* what the engine will move to next */
 static char next_ui_path[LIB_PATH];
 
 /* Play hold opens a small menu of what can be done with the entry. */
 typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
                M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
-               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO } mitem_t;
+               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO, M_AB } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static int menu_confirm;             /* the menu asks "delete?" */
 static mode_t_ menu_mode;            /* the screen the menu opened on */
@@ -110,7 +110,7 @@ static int nfav, fav_cursor, fav_top;
 static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static page_t page;
-static int home_cursor, set_cursor;
+static int home_cursor, set_cursor, set_top;
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
 static long last_key_ms;            /* time of the last key */
@@ -163,6 +163,29 @@ static const int bright_values[] = {8, 18, 30, 45, 70, 101};
 static const int sleep_min[] = {0, 15, 30, 45, 60, 90};
 #define N_SLEEP 6
 static long sleep_until;            /* 0: no sleep timer */
+/* When the sleep timer ends: pause, or pause and power off after the same
+ * 30 s warning as auto power off (any key cancels; even on the charger, since
+ * the timer was set by hand). */
+static int opt_sleepoff = 1;
+static long sleep_ended;            /* when the timer ended; 0: no count-down */
+
+/* Next folder: at the end of a folder's files (repeat off), go on to the
+ * next folder with music, in Files order, depth first. */
+static int opt_chain;
+static lib_entry_t chain_ents[LIB_MAX];
+static char chain_from[LIB_PATH];   /* the folder the cached answer is for */
+static int chain_ok;
+static char chain_dir[LIB_PATH], chain_first[LIB_NAME];
+#define CHAIN_MAX_SCANS 256
+
+/* Max volume: a cap below VOL_MAX, in 6 dB steps (2 volume steps). */
+static int opt_maxvol;
+static const char *const maxvol_names[] = {"Off", "-6 dB", "-12 dB", "-18 dB", "-24 dB"};
+#define N_MAXVOL 5
+#define AB_MIN_MS 1000
+
+/* A-B repeat in the current track (ms); -1: not set. Cleared on a new track. */
+static long long ab_a = -1, ab_b = -1;
 
 /* Auto power off: after this long with nothing playing and no key, and only
  * on battery (never while charging, so a cable or ADB session keeps the V1
@@ -620,6 +643,7 @@ static void track_info(const char *path)
 {
     snprintf(cur_path, sizeof cur_path, "%s", path);
     counted = 0;
+    ab_a = ab_b = -1;
     tags_read(path, &cur_tags);       /* empty strings if no tags */
     struct stat sb;
     cur_size = stat(path, &sb) == 0 ? (unsigned long long)sb.st_size : 0;
@@ -693,6 +717,94 @@ static void q_load(void)
     fclose(f);
 }
 
+/* The folder after `from` in Files order, depth first (its subfolders, then
+ * the next folder beside it, then beside its parent...), that holds music.
+ * Returns 0 with the folder in `out` and its first file in `first`. */
+static int next_music_folder(const char *from, char *out, unsigned size, char *first,
+                             unsigned fsize)
+{
+    char cur[LIB_PATH], next[LIB_PATH];
+    size_t rl = strlen(root);
+    if (strncmp(from, root, rl) != 0 || (from[rl] != '/' && from[rl] != '\0'))
+        return -1;
+    snprintf(cur, sizeof cur, "%s", from);
+    int scans = 0, descend = 1;
+    while (scans < CHAIN_MAX_SCANS) {
+        int found = 0;
+        if (descend) {
+            int n = lib_scan(cur, chain_ents, LIB_MAX);
+            scans++;
+            if (n > 0 && chain_ents[0].is_dir &&
+                lib_join(next, sizeof next, cur, chain_ents[0].name) == 0)
+                found = 1;
+        }
+        while (!found && scans < CHAIN_MAX_SCANS) {
+            if (strlen(cur) <= rl)
+                return -1;                    /* past the last folder of the card */
+            char *slash = strrchr(cur, '/');
+            if (!slash || (size_t)(slash - cur) < rl)
+                return -1;
+            char name[LIB_NAME];
+            snprintf(name, sizeof name, "%s", slash + 1);
+            *slash = '\0';                    /* cur is now the parent */
+            int n = lib_scan(cur, chain_ents, LIB_MAX);
+            scans++;
+            for (int i = 0; i + 1 < n && chain_ents[i].is_dir; i++) {
+                if (strcmp(chain_ents[i].name, name) == 0) {
+                    if (chain_ents[i + 1].is_dir &&
+                        lib_join(next, sizeof next, cur, chain_ents[i + 1].name) == 0)
+                        found = 1;
+                    break;
+                }
+            }
+        }
+        if (!found)
+            return -1;
+        int n = lib_scan(next, chain_ents, LIB_MAX);
+        scans++;
+        for (int i = 0; i < n; i++) {
+            if (!chain_ents[i].is_dir) {
+                snprintf(out, size, "%s", next);
+                snprintf(first, fsize, "%s", chain_ents[i].name);
+                return 0;
+            }
+        }
+        snprintf(cur, sizeof cur, "%s", next);
+        descend = 1;
+    }
+    return -1;
+}
+
+/* The next folder for the folder playing now, kept until that changes (the
+ * Now Playing screen asks on every draw). */
+static int chain_next(void)
+{
+    if (strcmp(chain_from, pdir) != 0) {
+        snprintf(chain_from, sizeof chain_from, "%s", pdir);
+        chain_ok = next_music_folder(pdir, chain_dir, sizeof chain_dir, chain_first,
+                                     sizeof chain_first) == 0;
+    }
+    return chain_ok;
+}
+
+/* Makes `folder` the play list, at its file `first`. */
+static void enter_folder(const char *folder, const char *first)
+{
+    int n = lib_scan(folder, chain_ents, LIB_MAX), at = 0;
+    psrc = SRC_FOLDER;
+    nplist = 0;
+    for (int i = 0; i < n; i++) {
+        if (chain_ents[i].is_dir)
+            continue;
+        if (strcmp(chain_ents[i].name, first) == 0)
+            at = nplist;
+        plist[nplist++] = chain_ents[i];
+    }
+    snprintf(pdir, sizeof pdir, "%s", folder);
+    build_order(at, &pidx);
+    from_queue = 0;
+}
+
 /* What plays after the current track: on its own at the end (at_end) or
  * on Next. Repeat one only applies at the end; then the queue; then the
  * list, wrapping when repeat is on. */
@@ -712,6 +824,9 @@ static int decide_next(int at_end, char *path, unsigned size, int *pos)
         *pos = p;
         return NX_LIST;
     }
+    if (p < 0 && opt_chain && psrc == SRC_FOLDER && pdir[0] && chain_next() &&
+        lib_join(path, size, chain_dir, chain_first) == 0)
+        return NX_FOLDER;
     return NX_NONE;
 }
 
@@ -785,6 +900,10 @@ static int play_next_of(int kind, const char *path, int pos)
         from_queue = 0;
         start_track(path, 0);
         return 1;
+    case NX_FOLDER:
+        enter_folder(chain_dir, chain_first);
+        start_track(path, 0);
+        return 1;
     default:
         return 0;
     }
@@ -807,13 +926,18 @@ static void save_position(void)
         settings_save_int("lastpos", (int)(engine_elapsed_ms() / 1000));
 }
 
+static int vol_cap(void)
+{
+    return VOL_MAX - 2 * opt_maxvol;
+}
+
 static void set_volume(int delta)
 {
     int v = engine_volume() + delta;
     if (v < 0)
         v = 0;
-    if (v > VOL_MAX)
-        v = VOL_MAX;
+    if (v > vol_cap())
+        v = vol_cap();
     engine_set_volume(v);
     settings_save_volume(v);
     vol_until_ms = last_key_ms + VOL_SHOW_MS;   /* ui_mark ran just before */
@@ -1802,7 +1926,7 @@ static void open_tile(int t)
     case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
     case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
-    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = 0; break;
+    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = 0; break;
     case 11: open_dac(); return;
     case 12: usb_begin(); return;
     case 13:
@@ -1810,7 +1934,7 @@ static void open_tile(int t)
         wifi_open();
         mode = MODE_WIFI;
         break;
-    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = 0; break;
+    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = 0; break;
     }
     dirty = 1;
 }
@@ -2019,6 +2143,7 @@ static int menu_open(void)
         menu_add(M_SHOW_QUEUE);
         if (nq)
             menu_add(M_CLEAR);
+        menu_add(M_AB);
         menu_add(M_DELETE);
         break;
     case MODE_QUEUE:
@@ -2072,6 +2197,8 @@ static const char *menu_label(mitem_t m)
     case M_DELETE: return "Delete…";
     case M_DEL_YES: return "Move to trash";
     case M_DEL_NO: return "Cancel";
+    case M_AB:
+        return ab_a < 0 ? "A-B repeat: set A" : ab_b < 0 ? "A-B repeat: set B" : "A-B repeat off";
     default: return "Clear queue";
     }
 }
@@ -2225,6 +2352,7 @@ static int trash_move(const char *path)
 
 static void forget_deleted(void)
 {
+    chain_from[0] = '\0';                    /* the next folder may have gone */
     int gone = 0;
     for (int i = 0; i < ndeleted; i++)
         gone += index_forget(deleted[i]);
@@ -2287,6 +2415,25 @@ static void menu_run(mitem_t m)
 {
     char msg[64];
     switch (m) {
+    case M_AB: {
+        long long el = (long long)engine_elapsed_ms();
+        if (ab_a < 0) {
+            ab_a = el;
+            show_toast("A set; Play hold again for B");
+        } else if (ab_b < 0) {
+            if (el < ab_a + AB_MIN_MS) {
+                show_toast("B must be 1 s after A");
+            } else {
+                ab_b = el;
+                engine_seek((unsigned long long)ab_a);
+                show_toast("A-B repeat on");
+            }
+        } else {
+            ab_a = ab_b = -1;
+            show_toast("A-B repeat off");
+        }
+        break;
+    }
     case M_PLAY_NEXT:
         q_insert(0, menu_path);
         show_toast(nq < Q_MAX ? "Plays next" : "Queue is full");
@@ -2397,9 +2544,12 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
+#define N_PLAYBACK_ROWS 10
+#define SET_VIS 7          /* rows on screen; more scroll */
+
 static int set_count(void)
 {
-    return 7;
+    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS : 7;
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -2423,21 +2573,39 @@ static void set_change(void)
             queue_next();
             break;
         case 2:
-            opt_sleep = (opt_sleep + 1) % N_SLEEP;
-            sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
+            opt_chain = !opt_chain;
+            settings_save_int("chain", opt_chain);
+            queue_next();
             break;
         case 3:
+            opt_sleep = (opt_sleep + 1) % N_SLEEP;
+            sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
+            sleep_ended = 0;
+            break;
+        case 4:
+            opt_sleepoff = !opt_sleepoff;
+            settings_save_int("sleepoff", opt_sleepoff);
+            break;
+        case 5:
             opt_autooff = (opt_autooff + 1) % N_AUTOOFF;
             settings_save_int("autooff", opt_autooff);
             break;
-        case 4:
+        case 6:
             opt_playidle = (opt_playidle + 1) % N_PLAYIDLE;
             settings_save_int("playidle", opt_playidle);
             break;
-        case 5:
+        case 7:
             opt_rg = (opt_rg + 1) % 3;
             settings_save_int("replaygain", opt_rg);
             engine_set_replaygain(opt_rg);
+            break;
+        case 8:
+            opt_maxvol = (opt_maxvol + 1) % N_MAXVOL;
+            settings_save_int("maxvol", opt_maxvol);
+            if (engine_volume() > vol_cap()) {
+                engine_set_volume(vol_cap());
+                settings_save_volume(vol_cap());
+            }
             break;
         default:
             opt_resume = !opt_resume;
@@ -2663,6 +2831,7 @@ static void usb_tick(long now_ms)
             }
             reload(keep[0] ? keep : NULL);
         }
+        chain_from[0] = '\0';  /* the computer may have changed the folders */
         index_start(root);     /* read what changed */
         home_cursor = resume_path[0] ? 0 : 1;
         dirty = 1;
@@ -2716,6 +2885,20 @@ static void playidle_tick(long now_ms)
         poweroff_now(now_ms);
 }
 
+static void sleepoff_tick(long now_ms)
+{
+    if (!sleep_ended || powering_off)
+        return;
+    if (last_key_ms > sleep_ended || usb_state != USB_OFF) {
+        sleep_ended = 0;                      /* a key: stay on, paused */
+        return;
+    }
+    if (!poweroff_countdown(now_ms, sleep_ended + AUTOOFF_WARN_MS - now_ms, "Sleep: off")) {
+        sleep_ended = 0;
+        poweroff_now(now_ms);
+    }
+}
+
 static void poweroff_now(long now_ms)
 {
     if (powering_off)
@@ -2764,6 +2947,13 @@ void ui_init(const char *r)
     opt_playidle = settings_load_int("playidle", 2);
     if (opt_playidle < 0 || opt_playidle >= N_PLAYIDLE)
         opt_playidle = 2;
+    opt_chain = settings_load_int("chain", 0) != 0;
+    opt_sleepoff = settings_load_int("sleepoff", 1) != 0;
+    opt_maxvol = settings_load_int("maxvol", 0);
+    if (opt_maxvol < 0 || opt_maxvol >= N_MAXVOL)
+        opt_maxvol = 0;
+    if (engine_volume() > vol_cap())
+        engine_set_volume(vol_cap());     /* a saved volume above the cap */
     opt_timeout = settings_load_int("timeout", 1);
     if (opt_timeout < 0 || opt_timeout >= N_TIMEOUT)
         opt_timeout = 1;
@@ -3089,6 +3279,9 @@ void ui_track_advanced(void)
         pidx = queued;
         from_queue = 0;
         break;
+    case NX_FOLDER:
+        enter_folder(chain_dir, chain_first);
+        break;
     case NX_SAME:
         break;
     default:
@@ -3180,6 +3373,11 @@ int ui_wait_ms(long now_ms)
         if (tw < w)
             w = tw;
     }
+    if (ab_b >= 0 && engine_state() == ENG_PLAYING) {
+        long long d = ab_b - (long long)engine_elapsed_ms();
+        if (d < w)
+            w = d < 5 ? 5 : (int)d;
+    }
     return w;
 }
 
@@ -3240,11 +3438,17 @@ void ui_tick(long now_ms)
             engine_toggle_pause();
             save_position();
         }
+        if (opt_sleepoff && usb_state == USB_OFF)
+            sleep_ended = now_ms;
         dirty = 1;
     }
     usb_tick(now_ms);
     autooff_tick(now_ms);
     playidle_tick(now_ms);
+    sleepoff_tick(now_ms);
+    if (ab_b >= 0 && engine_state() == ENG_PLAYING &&
+        engine_elapsed_ms() >= (unsigned long long)ab_b)
+        engine_seek((unsigned long long)ab_a);
     if (cur_path[0] && !counted && engine_state() == ENG_PLAYING) {
         unsigned long long need = PLAY_COUNT_MS, len = engine_length_ms();
         if (len && len / 2 < need)
@@ -4408,26 +4612,33 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
 {
     *editable = 1;
     if (page == PAGE_PLAYBACK) {
-        static const char *const l[] = {"Shuffle", "Repeat", "Sleep timer", "Auto power off",
-                                        "Stop if no key", "ReplayGain", "Resume position"};
+        static const char *const l[] = {"Shuffle", "Repeat", "Next folder", "Sleep timer",
+                                        "At sleep end", "Auto power off", "Stop if no key",
+                                        "ReplayGain", "Max volume", "Resume position"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
         else if (i == 1)
             snprintf(val, size, "%s", repeat_name());
-        else if (i == 2) {
+        else if (i == 2)
+            snprintf(val, size, "%s", opt_chain ? "On" : "Off");
+        else if (i == 3) {
             if (sleep_until) {
                 long left = (sleep_until - now_cache + 59999) / 60000;
                 snprintf(val, size, "%ld min left", left < 0 ? 0 : left);
             } else {
                 snprintf(val, size, "Off");
             }
-        } else if (i == 3)
-            snprintf(val, size, "%s", autooff_names[opt_autooff]);
-        else if (i == 4)
-            snprintf(val, size, "%s", playidle_names[opt_playidle]);
+        } else if (i == 4)
+            snprintf(val, size, "%s", opt_sleepoff ? "Power off" : "Pause");
         else if (i == 5)
+            snprintf(val, size, "%s", autooff_names[opt_autooff]);
+        else if (i == 6)
+            snprintf(val, size, "%s", playidle_names[opt_playidle]);
+        else if (i == 7)
             snprintf(val, size, "%s", rg_names[opt_rg]);
+        else if (i == 8)
+            snprintf(val, size, "%s", maxvol_names[opt_maxvol]);
         else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
     } else if (i <= 1) {
@@ -4469,12 +4680,25 @@ static void draw_settings(void)
     text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
     int n = set_count();
     int rh = SET_ROW_H_FULL;
-    for (int i = 0; i < n; i++) {
+    int vis = n < SET_VIS ? n : SET_VIS;
+    if (set_cursor < set_top)
+        set_top = set_cursor;
+    if (set_cursor >= set_top + vis)
+        set_top = set_cursor - vis + 1;
+    if (set_top > n - vis)
+        set_top = n - vis;
+    if (set_top < 0)
+        set_top = 0;
+    if (n > vis) {                            /* scroll bar */
+        int th = vis * rh, bh = th * vis / n;
+        gfx_rect(SCREEN_W - 4, LIST_Y + th * set_top / n, 2, bh, C_MUTED);
+    }
+    for (int i = set_top; i < set_top + vis; i++) {
         const char *label;
         char val[64];
         int editable;
         set_row(i, &label, val, sizeof val, &editable);
-        int y = LIST_Y + i * rh;
+        int y = LIST_Y + (i - set_top) * rh;
         int sel = i == set_cursor;
         if (sel)
             ui_focus_bar(8, y + 1, 224, rh - 2);
@@ -4497,7 +4721,7 @@ static void draw_settings(void)
             text_mid(&font_g11, 16, y, rh, label, editable ? C_SOFT : C_MUTED, label_w);
     }
     if (page == PAGE_PLAYBACK)
-        text_mid(&font_g7, 14, LIST_Y + n * rh + 6, 16,
+        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
                  "HOLD NEXT / PREV IN NOW PLAYING TO SEEK", C_DIM, 212);
     if (mini_on())
         draw_mini();
@@ -4572,7 +4796,11 @@ static void draw_now(void)
 
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
-    if (kbps >= 32)
+    if (ab_b >= 0)
+        snprintf(line, sizeof line, "A-B REPEAT");
+    else if (ab_a >= 0)
+        snprintf(line, sizeof line, "A SET · HOLD FOR B");
+    else if (kbps >= 32)
         snprintf(line, sizeof line, "BARS 20B · %lluK", kbps);
     else
         snprintf(line, sizeof line, "BARS 20B · INFO");

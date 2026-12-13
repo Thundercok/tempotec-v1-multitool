@@ -95,6 +95,9 @@ mixing/resampling and hardware configuration, has been demonstrated.
   until the mount and card-reset behaviour are understood.
 - [ ] Try "Stop if no key" on the V1 (added 2026-12-13, host-tested
   only): warning, cancel, power off on battery, RESUME after the restart.
+- [ ] Try on the V1 (added 2026-12-13, host-tested only): sleep timer
+  power off, Next folder across real album folders, A-B repeat timing at B,
+  Max volume, Playback page scrolling.
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
