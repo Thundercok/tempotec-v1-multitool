@@ -1,6 +1,6 @@
 # UX gaps against HiBy and Sonix
 
-Drafted 2026-12-13. Nothing here is built. HiBy features are taken from
+Drafted 2026-12-13. Rows marked "Done on host" were built the same day. HiBy features are taken from
 HiBy's own R1 guide (https://guide.hiby.com/en/docs/products/audio_player/hiby_r1/guide,
 read 2026-12-13); the R1 runs HiBy OS on an X1600-family chip like the V1.
 Our side is read from `player/src` at commit `967523d` plus the 2026-12-13
@@ -31,9 +31,9 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 | # | HiBy has | Sonix claims | We have | Effort | Note |
 |---|---|---|---|---|---|
 | 1 | Sleep shutdown: powers off at the set time | Sleep timer pauses (audiobooks); auto power off 30 s to 6 h | Done on host 2026-12-13: At sleep end, Power off (default) or Pause | small | Same battery problem as "Stop if no key"; reuse `poweroff_now()`. Sonix does not say whether its auto power off fires while music plays |
-| 2 | Fade in and out | Fade 1 to 12 s at track changes | Hard start and stop | small | Ramp the samples or the DAC attenuation on play, pause and skip |
+| 2 | Fade in and out | Fade 1 to 12 s at track changes | Done on host 2026-12-13: Fade Off/0.3 to 2 s (play, pause, resume, skip) | small | Ramp the samples or the DAC attenuation on play, pause and skip |
 | 3 | Play through folders / albums | Album and folder chaining | Done on host 2026-12-13: Next folder (Files lists only; album lists not yet) | small | Next folder in library order when the list ends |
-| 4 | Maximum volume limit, default volume at power on, balance | Balance ±20 dB in 0.5 dB steps; volume kept per output; line out | Max volume done on host 2026-12-13; default volume and balance not yet | small | Balance through the separate Left/Right DAC volume controls (from `audio.c`; not tried) |
+| 4 | Maximum volume limit, default volume at power on, balance | Balance ±20 dB in 0.5 dB steps; volume kept per output; line out | Done on host 2026-12-13: Max volume, Volume at start, Balance ±10 dB | small | Balance through the separate Left/Right DAC volume controls (from `audio.c`; not tried) |
 | 5 | A-B repeat | Not listed | Done on host 2026-12-13 (Now Playing menu) | small | Seek back to A at B; Now Playing menu. A lead over Sonix |
 | 6 | Cover art, embedded or external, on Now Playing | Cover art, Cover Flow, four Now Playing layouts, art screensaver | None | medium | Needs a JPEG/PNG decoder in `third_party` (a download, ask first); decode once, downscale, cache |
 | 7 | Playlists | Make, rename, reorder; save and load extended `.m3u` on the card | Queue and favourites only | medium | Read `.m3u` from the card; the card stays read-only |
@@ -43,7 +43,7 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 | 11 | Theme colour, UI themes, font size | Dark, light and three palettes; six fonts plus your own; boot screens | One look | large | Theme engine idea in `docs/overhaul-plan.md`, not approved. Look is where the owner wants to differ from Sonix |
 | 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | None | unknown | Roadmap: confirm the V1's Bluetooth audio stack first |
 | 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC and MP3 | unknown | Roadmap: after the FLAC/MP3 path is measured |
-| 14 | Button settings | Remap the three media keys and two volume keys | Fixed keys | small | Fits the 5-key V1 well |
+| 14 | Button settings | Remap the three media keys and two volume keys | Done on host 2026-12-13: Settings > Buttons (Now Playing only) | small | Fits the 5-key V1 well |
 | 15 | Battery care | Charge limit 80 to 100 %; show or hide percent | Percent shown | unknown | Needs a charger register or sysfs knob on the V1; not found yet |
 
 ## Sonix only, not planned here

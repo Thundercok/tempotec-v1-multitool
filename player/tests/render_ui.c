@@ -17,6 +17,8 @@
 #include "settings.h"
 #include "ui.h"
 
+#define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
+
 static int fails;
 
 static void check(int ok, const char *what)
@@ -812,6 +814,189 @@ int main(int argc, char **argv)
           "a lower cap turns the volume down; Off saved");
     while (engine_volume() > vol_before)
         ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_BACK);
+    engine_halt();
+    sleep_ms(100);
+
+    /* Fade ramp: up from silence, down to silence, unity left alone. */
+    {
+        int16_t fb[2 * 200];
+        for (int i = 0; i < 400; i++)
+            fb[i] = 32767;
+        int g = 0;
+        fade_ramp(fb, 200, &g, FADE_ONE, FADE_ONE / 100);
+        int mono = 1;
+        for (int i = 1; i < 200; i++)
+            mono &= fb[i * 2] >= fb[i * 2 - 2] && fb[i * 2] == fb[i * 2 + 1];
+        check(fb[0] < 100 && fb[398] == 32767 && g == FADE_ONE && mono,
+              "fade ramp: rises from silence to full, both sides");
+        for (int i = 0; i < 400; i++)
+            fb[i] = -32768;
+        fade_ramp(fb, 200, &g, 0, FADE_ONE / 100);
+        check(g == 0 && fb[398] == 0 && fb[0] < -32000, "fade ramp: falls to silence");
+        for (int i = 0; i < 400; i++)
+            fb[i] = 1234;
+        g = FADE_ONE;
+        fade_ramp(fb, 200, &g, FADE_ONE, 1);
+        check(fb[0] == 1234 && fb[399] == 1234, "fade ramp: full level leaves samples alone");
+    }
+
+    /* Fade 0.6 s: play fades in, pause fades out (state paused at once). */
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 9; i++)
+        ui_action(ACT_NEXT);                  /* Fade */
+    ui_action(ACT_PLAYPAUSE);                 /* 0.3 s */
+    ui_action(ACT_PLAYPAUSE);                 /* 0.6 s */
+    check(settings_load_int("fade", 0) == 2, "fade 0.6 s saved");
+    ui_draw();
+    shot(out, "40-fade");
+    ui_browse(one);
+    ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
+    sleep_ms(200);
+    int lv = engine_fade_level();
+    check(engine_state() == ENG_PLAYING && lv > 0 && lv < FADE_ONE, "play fades in");
+    sleep_ms(800);
+    check(engine_fade_level() == FADE_ONE, "fade in reaches full level");
+    ui_action(ACT_PLAYPAUSE);                 /* pause, on Now Playing */
+    unsigned long long paused_at = engine_elapsed_ms();
+    check(engine_state() == ENG_PAUSED && engine_fading_out(), "pause: paused at once, fading out");
+    sleep_ms(900);
+    unsigned long long after_fade = engine_elapsed_ms();
+    check(!engine_fading_out() && engine_fade_level() == 0 && after_fade > paused_at + 300 &&
+              after_fade < paused_at + 1000,
+          "pause fade ends silent, about 0.6 s on");
+    sleep_ms(300);
+    check(engine_elapsed_ms() == after_fade, "after the fade, the track stands still");
+    ui_action(ACT_PLAYPAUSE);                 /* resume */
+    sleep_ms(200);
+    lv = engine_fade_level();
+    check(engine_state() == ENG_PLAYING && lv > 0 && lv < FADE_ONE, "resume fades in");
+    sleep_ms(800);
+    check(engine_fade_level() == FADE_ONE, "resume reaches full level");
+    ui_set_repeat(0);
+    ui_mark(950000);
+    ui_action(ACT_NEXT);                      /* skip: fades out, then the next track */
+    ui_tick(950000 + SKIP_WAIT_TEST_MS);      /* the key was let go: skip */
+    sleep_ms(600);
+    check(strstr(ui_now_path(), "02 Tone") != NULL && engine_state() == ENG_PLAYING,
+          "a skip with fade on still plays the next track");
+    engine_halt();
+    sleep_ms(500);
+    check(engine_state() == ENG_STOPPED, "stop with fade on: stops after the fade");
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 9; i++)
+        ui_action(ACT_NEXT);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_PLAYPAUSE);             /* 1 s, 2 s, Off */
+    check(settings_load_int("fade", 1) == 0, "fade off saved");
+    ui_action(ACT_BACK);
+
+    /* Balance: Play on the row edits it, Next moves the sound right. */
+    ui_home(9);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 10; i++)
+        ui_action(ACT_NEXT);                  /* Balance */
+    ui_action(ACT_PLAYPAUSE);                 /* edit */
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);
+    check(engine_balance() == 3, "balance: Next turns the left down 0.5 dB a step");
+    ui_draw();
+    shot(out, "41-balance-edit");
+    ui_action(ACT_PLAYPAUSE);                 /* keep */
+    check(settings_load_int("balance", 0) == 3, "balance L -1.5 dB saved");
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 40; i++)
+        ui_action(ACT_PREV);
+    check(engine_balance() == -BAL_MAX_HD, "balance stops at 10 dB");
+    ui_action(ACT_BACK);                      /* Back keeps it too */
+    check(settings_load_int("balance", 0) == -BAL_MAX_HD && strcmp(ui_screen(), "settings") == 0,
+          "Back leaves the edit, keeps the value, stays on the page");
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < BAL_MAX_HD; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(engine_balance() == 0 && settings_load_int("balance", 1) == 0, "balance back to centre");
+
+    /* Volume at start: -24 dB is used at the next start, whatever was saved. */
+    ui_action(ACT_NEXT);                      /* Volume at start */
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_PLAYPAUSE);             /* -12, -18, -24 dB */
+    check(settings_load_int("bootvol", 0) == 3, "volume at start -24 dB saved");
+    ui_action(ACT_BACK);
+    int vol_keep = engine_volume();
+    engine_set_volume(VOL_MAX);
+    ui_init(root);
+    check(engine_volume() == 12, "start at -24 dB (step 12)");
+    settings_save_int("bootvol", 0);
+    engine_set_volume(vol_keep);
+    ui_init(root);
+    check(engine_volume() == vol_keep, "Last used keeps the volume");
+
+    /* Buttons: swap the volume keys in Now Playing; menus keep them. */
+    ui_home(10);
+    ui_action(ACT_PLAYPAUSE);                 /* open Settings */                              /* Settings */
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_NEXT);                  /* Buttons */
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* Vol + key */
+    ui_action(ACT_PLAYPAUSE);                 /* Volume - */
+    ui_action(ACT_NEXT);                      /* Vol - key */
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_PLAYPAUSE);             /* Play, Prev, Next, Volume + */
+    check(settings_load_int("key_volup", 3) == 4 && settings_load_int("key_voldown", 4) == 3,
+          "volume keys swapped and saved");
+    ui_draw();
+    shot(out, "42-buttons");
+    int v0 = engine_volume();
+    ui_action(ACT_VOL_UP);
+    check(engine_volume() == v0 + 1, "a menu keeps the printed volume keys");
+    ui_action(ACT_VOL_DOWN);
+    ui_browse(one);
+    ui_action(ACT_PLAYPAUSE);                 /* Now Playing */
+    sleep_ms(200);
+    v0 = engine_volume();
+    ui_action(ACT_VOL_UP);
+    check(engine_volume() == v0 - 1, "Now Playing: Vol + key turns it down");
+    ui_action(ACT_VOL_DOWN);
+    check(engine_volume() == v0, "Now Playing: Vol - key turns it up");
+    /* Prev key to Play/Pause: a press pauses, a held repeat does nothing. */
+    ui_home(10);
+    ui_action(ACT_PLAYPAUSE);                 /* open Settings */
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);                      /* Prev key */
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_PLAYPAUSE);             /* Next, Vol +, Vol -, Play/Pause */
+    check(settings_load_int("key_prev", 1) == 0, "Prev key does Play/Pause, saved");
+    ui_home(0);
+    ui_action(ACT_PLAYPAUSE);                 /* the Now Playing card */
+    ui_set_repeat(0);
+    ui_action(ACT_PREV);
+    sleep_ms(100);
+    check(engine_state() == ENG_PAUSED, "Prev key pauses in Now Playing");
+    ui_set_repeat(3);
+    ui_action(ACT_PREV);
+    sleep_ms(100);
+    check(engine_state() == ENG_PAUSED, "a held repeat of that key does not toggle");
+    ui_set_repeat(0);
+    ui_home(10);
+    ui_action(ACT_PLAYPAUSE);                 /* open Settings */
+    for (int i = 0; i < 4; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < 5; i++)
+        ui_action(ACT_NEXT);                  /* Reset keys */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("key_prev", 0) == 1 && settings_load_int("key_volup", 0) == 3 &&
+              settings_load_int("key_voldown", 0) == 4,
+          "Reset keys saves the default");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "settings") == 0, "Back from Buttons is Settings");
     ui_action(ACT_BACK);
     engine_halt();
     sleep_ms(100);
