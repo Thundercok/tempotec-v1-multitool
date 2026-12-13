@@ -102,6 +102,10 @@ mixing/resampling and hardware configuration, has been demonstrated.
 - [ ] Try on the V1 (added 2026-12-13, host-tested only): lyrics timing,
   real `.m3u` files, Genres, Artists list, the one-time tag reread on the
   256 GB card, and the card rescan after USB storage.
+- [ ] Run `fetch/v1fetch.py` on the real card (added 2026-12-13, offline
+  tests only): hit rate for lyrics and covers, wrong matches, run time.
+- [ ] Show covers on Now Playing: needs a JPEG decoder in `third_party`
+  (a download: ask first with file, source and size).
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
