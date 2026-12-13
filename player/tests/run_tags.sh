@@ -36,7 +36,42 @@ ffmpeg -v error -i "$tmp/s.wav" -c:a libmp3lame -id3v2_version 4 -metadata title
     -metadata artist="Test" -metadata "REPLAYGAIN_TRACK_GAIN=3.50 dB" \
     -metadata "REPLAYGAIN_ALBUM_GAIN=-1.20 dB" "$tmp/rgpos.mp3"
 
+# Genre, album artist and lyrics. ffmpeg writes MP3 lyrics as TXXX:USLT;
+# the USLT frame (UTF-16, with a descriptor) and a numeric TCON are built by
+# hand, as is an ID3v1 tag with a genre byte.
+ffmpeg -v error -i "$tmp/s.wav" -c:a flac -metadata title=G -metadata artist=A \
+    -metadata album_artist="Various Artists" -metadata genre=Jazz \
+    -metadata "LYRICS=Line one
+Line two" "$tmp/g.flac"
+ffmpeg -v error -i "$tmp/s.wav" -c:a libmp3lame -id3v2_version 3 -metadata title=G \
+    -metadata artist=A -metadata album_artist="Various Artists" -metadata genre=Jazz \
+    -metadata "lyrics=Line one
+Line two" "$tmp/g.mp3"
+python3 - "$tmp/none.mp3" "$tmp/uslt.mp3" "$tmp/gv1.mp3" <<'PY'
+import struct, sys
+audio = open(sys.argv[1], "rb").read()
+def frame(fid, body):
+    return fid + struct.pack(">I", len(body)) + b"\0\0" + body
+text = lambda s: b"\0" + s.encode("latin-1")
+uslt = b"\x01" + b"eng" + "desc".encode("utf-16") + b"\0\0" + "Dòng một\r\nDòng hai".encode("utf-16")
+body = frame(b"TIT2", text("U")) + frame(b"TPE1", text("A")) + frame(b"TCON", text("(17)")) + \
+       frame(b"TXXX", text("LYRICS") + b"\0" + b"stale") + frame(b"USLT", uslt) + b"\0" * 32
+size = len(body)
+ss = bytes([(size >> 21) & 127, (size >> 14) & 127, (size >> 7) & 127, size & 127])
+open(sys.argv[2], "wb").write(b"ID3\3\0\0" + ss + body + audio)
+f = lambda s, n: s.encode("latin-1")[:n].ljust(n, b"\0")
+v1 = b"TAG" + f("V", 30) + f("A", 30) + f("", 30) + f("", 4) + f("", 28) + b"\0\1" + bytes([0])
+open(sys.argv[3], "wb").write(audio + v1)
+PY
+
 status=0
+GENRE=Jazz AARTIST="Various Artists" LYRICS='Line one\nLine two' \
+    ./tests/test_tags "$tmp/g.flac" G A || status=1
+GENRE=Jazz AARTIST="Various Artists" LYRICS='Line one\nLine two' \
+    ./tests/test_tags "$tmp/g.mp3" G A || status=1
+GENRE=Rock AARTIST="" LYRICS='Dòng một\nDòng hai' ./tests/test_tags "$tmp/uslt.mp3" U A || status=1
+GENRE=Blues ./tests/test_tags "$tmp/gv1.mp3" V A 1 || status=1
+GENRE="" AARTIST="" ./tests/test_tags "$tmp/a.flac" "Test Title" "Test Artist" 3 2 || status=1
 RG="350 -120" ./tests/test_tags "$tmp/rgpos.flac" "RG" "Test" || status=1
 RG="350 -120" ./tests/test_tags "$tmp/rgpos.mp3" "RG" "Test" || status=1
 RG="-654 125" ./tests/test_tags "$tmp/rg.flac" "RG" "Test" || status=1
