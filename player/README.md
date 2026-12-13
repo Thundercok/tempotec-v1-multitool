@@ -15,6 +15,35 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13 (2): sleep power off, next folder, A-B repeat, max volume
+
+First four small items of `docs/ux-gaps.md` (HiBy and Sonix have them).
+
+- Playback > At sleep end: Power off (default) or Pause. When the sleep
+  timer ends the music pauses (as before) and, with Power off, the V1 powers
+  off after the same 30 s warning ("Sleep: off in N s - any key"). Unlike
+  Stop if no key, it also runs on the charger: the timer was set by hand.
+  Not in USB storage. A key in the 30 s keeps it on, paused.
+- Playback > Next folder: Off (default) / On. With repeat off, at the end
+  of a folder's files the next folder with music plays, gapless: first the
+  folder's subfolders, then the next folder beside it, then beside its
+  parent, in Files order. Only for a list started in Files. Stops at the
+  last folder of the card; at most 256 folder reads a search, cached per
+  folder (the Now Playing "NEXT" line asks on every draw).
+- Now Playing > Play hold > "A-B repeat: set A", "set B", "A-B repeat
+  off". B jumps back to A (B at least 1 s after A); a new track clears it.
+  The loop wakes at B, so the jump is late by the engine's buffer, not by
+  the 200 ms tick (not measured on the V1).
+- Playback > Max volume: Off, -6, -12, -18, -24 dB (steps 18, 16, 14, 12 of
+  20). Vol+ stops there; a lower cap turns the volume down at once; a saved
+  volume above the cap is lowered at the start.
+- Playback now has 10 rows; the page scrolls 7 at a time with a bar on the
+  right.
+- Host tests (2026-12-13): UI render 148 checks pass, tags 11, decode 2,
+  ELF 4, drivers OK. Screens `35-playback-scrolled`, `36-next-folder`,
+  `37-ab-repeat`, `38-maxvol`, `39-sleep-off-warn`.
+- **Not tried on the V1 yet** (same sysroot blocker).
+
 ## 2026-12-13: stop if no key (music left playing)
 
 - The owner forgets to stop the music and it eats about half the battery.
