@@ -15,6 +15,49 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13 (4): lyrics, .m3u playlists, genres, album artist
+
+Items 7, 8 and 9 of `docs/ux-gaps.md`.
+
+- Lyrics: Now Playing > Play hold > Show lyrics (Show spectrum goes back;
+  the choice is kept). The lyrics take the spectrum's place. A synced
+  `.lrc` keeps the current line bold on the third row, earlier lines dim,
+  later ones grey; long lines wrap. Sources in order: `Song.lrc` beside
+  `Song.flac`, then `Song.LRC`, then the lyrics tag in the file (FLAC
+  LYRICS or UNSYNCEDLYRICS; MP3 USLT, or a TXXX frame named LYRICS,
+  UNSYNCEDLYRICS or USLT, which is how ffmpeg writes them). `[offset:N]`,
+  several times on one line and a UTF-8 BOM are handled; up to
+  600 lines, 64 KB per file. No lyrics shows "No lyrics for this track".
+- Playlists: Lists > Playlists finds `.m3u` / `.m3u8` files up to 3
+  folders deep (hidden folders skipped, at most 256 files), sorted by name.
+  A playlist plays in its own order; Play hold has Play next, Add to queue,
+  Favourite, Shuffle playlist. Windows paths (`..\Album\x.flac`), drive
+  letters and paths from another computer's root are matched against the
+  card; URLs and missing files are skipped and counted ("1 not found").
+  Read-only: nothing is written to the card. Latin-1 lines are converted.
+- Genres: Library > Genres lists the GENRE / TCON tags (ID3v1 genre bytes
+  and "(17)" style numbers become names); untagged tracks are under
+  "Unknown genre". A genre opens its tracks in album order.
+- Album artist: albums are split and labelled by ALBUMARTIST / TPE2, so a
+  compilation with one album artist is one album. Settings > Artists list:
+  Track artist (default, as before) or Album artist.
+- The card index cache is now version 4 (album artist and genre). The first
+  start after the update reads every file's tags again, once.
+- Fix (found by the new tests): a card rescan never ran after the first
+  one, because the first scan's thread was only taken at exit. So after
+  USB storage, files the computer added, removed or put back were not seen
+  until the next power on. A rescan asked for while one runs is now done
+  when it ends.
+- Settings has 9 rows (Artists list is row 6).
+- Host tests (2026-12-13): UI render 201 checks pass (8 runs in a row),
+  tags 16, lyrics and playlist unit tests pass, full `make test` and
+  `make -C link test` pass. Screens `43-genres` to `51-lyrics-none`. The
+  device sources pass a syntax check against stub ALSA headers only.
+- **Not tried on the V1 yet** (same sysroot blocker). To check there: the
+  one-time tag reread time on the 256 GB card; lyrics line timing against
+  the sound; real `.m3u` files from foobar2000 or MusicBee; the rescan
+  after USB storage.
+
 ## 2026-12-13 (3): fade, balance, volume at start, buttons
 
 Items 2, 4 and 14 of `docs/ux-gaps.md`.

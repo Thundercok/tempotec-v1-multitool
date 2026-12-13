@@ -15,7 +15,7 @@ out=$tmp/out
 mkdir -p "$card/Album One" "$card/Album Two" "$out"
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=5:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="A Sine Tone" -metadata artist="Test Band" \
-    "$card/Album One/01 Sine.flac"
+    -metadata genre="Ambient" "$card/Album One/01 Sine.flac"
 ffmpeg -v error -f lavfi -i "sine=frequency=660:duration=5:sample_rate=44100" \
     -ac 2 -f wav "$tmp/tone.wav"
 lame -s 44.1 -b 192 -q 2 --id3v2-only --tt "Tone E660" --ta "Test Band" "$tmp/tone.wav" "$card/Album One/02 Tone.mp3" 2>/dev/null
@@ -24,18 +24,25 @@ ffmpeg -v error -f lavfi -i "sine=frequency=330:duration=5:sample_rate=44100" \
 # One track by three artists, for the artist split.
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=2:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Duet" -metadata artist="Test Band & Guest feat. Third" \
-    -metadata album="Duets" -metadata track=1 "$card/Album Two/Duet.flac"
+    -metadata album="Duets" -metadata track=1 -metadata album_artist="Test Band" \
+    -metadata genre="Pop" "$card/Album Two/Duet.flac"
 # Track 2 of the same album; its file name sorts first, the track number puts it second.
 ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=2:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Second Song" -metadata artist="Test Band" \
-    -metadata album="Duets" -metadata track=2 "$card/Album Two/A Second.flac"
+    -metadata album="Duets" -metadata track=2 -metadata album_artist="Test Band" \
+    -metadata genre="Pop" "$card/Album Two/A Second.flac"
 mkdir -p "$card/Sơn Tùng M-TP"
 ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=5:sample_rate=44100" \
     -ac 2 -c:a flac -metadata title="Nơi này có anh (Acoustic Version)" -metadata artist="Sơn Tùng M-TP" \
-    -metadata album="m-tp M-TP" "$card/Sơn Tùng M-TP/01 Nơi này có anh.flac"
+    -metadata album="m-tp M-TP" -metadata genre="V-Pop" "$card/Sơn Tùng M-TP/01 Nơi này có anh.flac"
 # A decomposed (NFD) name, as macOS writes them.
 cp "$card/Album Two/Long Name Track That Goes On And On.flac" "$card/Sơn Tùng M-TP/$(printf '02 Ca\314\201i gi\314\200 thi\314\200 t.flac')"
 echo "not music" > "$card/readme.txt"
+# Lyrics beside 01 Sine (5 s), and a playlist (neither is a track).
+printf '[ti:A Sine Tone]\r\n[00:00.00]First line\r\n[00:01.50]Second line here\r\n[00:03.00]Third and a much longer line that has to wrap onto the next row\r\n' \
+    > "$card/Album One/01 Sine.lrc"
+printf '#EXTM3U\r\n#EXTINF:5,Test Band - A Sine Tone\r\n..\\Album One\\01 Sine.flac\r\nDuet.flac\r\nmissing.flac\r\n' \
+    > "$card/Album Two/Mix.m3u"
 
 status=0
 # ReplayGain, outside the card so the library counts stay the same.

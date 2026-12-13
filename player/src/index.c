@@ -17,7 +17,7 @@
 #include "tags.h"
 
 #define MAX_DEPTH 12
-#define CACHE_VERSION "#player-index 3"   /* 3: track and disc numbers */
+#define CACHE_VERSION "#player-index 4"   /* 3: track and disc numbers; 4: album artist, genre */
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
@@ -26,11 +26,11 @@ static idx_t *pending;           /* made by the thread, not yet taken */
 static idx_t held;               /* the main thread's */
 static char scan_root[LIB_PATH];
 
-/* ---- one track: the four strings in one block ---- */
+/* ---- one track: the six strings in one block ---- */
 
 static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
-                     const char *album, const char *title, long long size, long mtime,
-                     int track, int disc)
+                     const char *album, const char *title, const char *albumartist,
+                     const char *genre, long long size, long mtime, int track, int disc)
 {
     if (x->n >= IDX_MAX)
         return -1;
@@ -43,7 +43,8 @@ static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
         *cap = nc;
     }
     size_t lp = strlen(path) + 1, la = strlen(artist) + 1, lb = strlen(album) + 1, lt = strlen(title) + 1;
-    char *m = malloc(lp + la + lb + lt);
+    size_t lr = strlen(albumartist) + 1, lg = strlen(genre) + 1;
+    char *m = malloc(lp + la + lb + lt + lr + lg);
     if (!m)
         return -1;
     idx_track_t *t = &x->t[x->n++];
@@ -51,6 +52,8 @@ static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
     t->artist = memcpy(m + lp, artist, la);
     t->album = memcpy(m + lp + la, album, lb);
     t->title = memcpy(m + lp + la + lb, title, lt);
+    t->albumartist = memcpy(m + lp + la + lb + lt, albumartist, lr);
+    t->genre = memcpy(m + lp + la + lb + lt + lr, genre, lg);
     t->size = size;
     t->mtime = mtime;
     t->track = track;
@@ -79,7 +82,8 @@ static const idx_track_t *find(const idx_t *x, const char *path)
     return x->n ? bsearch(&key, x->t, (size_t)x->n, sizeof key, by_path) : NULL;
 }
 
-/* ---- the cache file: size, mtime, path, artist, album, title; tab separated ---- */
+/* ---- the cache file: size, mtime, track, disc, path, artist, album, title,
+ * album artist, genre; tab separated ---- */
 
 static void load_cache(idx_t *x)
 {
@@ -89,7 +93,7 @@ static void load_cache(idx_t *x)
     if (!f)
         return;
     int cap = 0;
-    static char line[LIB_PATH + 4 * TAG_MAX + 64];
+    static char line[LIB_PATH + 6 * TAG_MAX + 64];
     /* An older cache (no version line, tags cut at 96 bytes) is read again. */
     if (!fgets(line, sizeof line, f) || strcmp(line, CACHE_VERSION "\n") != 0) {
         fclose(f);
@@ -97,10 +101,10 @@ static void load_cache(idx_t *x)
     }
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = '\0';
-        char *fld[8];
+        char *fld[10];
         int k = 0;
         char *s = line;
-        while (k < 8) {
+        while (k < 10) {
             fld[k++] = s;
             char *tab = strchr(s, '\t');
             if (!tab)
@@ -108,10 +112,10 @@ static void load_cache(idx_t *x)
             *tab = '\0';
             s = tab + 1;
         }
-        if (k != 8 || !fld[4][0])
+        if (k != 10 || !fld[4][0])
             continue;
-        add_track(x, &cap, fld[4], fld[5], fld[6], fld[7], atoll(fld[0]), atol(fld[1]),
-                  atoi(fld[2]), atoi(fld[3]));
+        add_track(x, &cap, fld[4], fld[5], fld[6], fld[7], fld[8], fld[9], atoll(fld[0]),
+                  atol(fld[1]), atoi(fld[2]), atoi(fld[3]));
     }
     fclose(f);
     qsort(x->t, (size_t)x->n, sizeof x->t[0], by_path);
@@ -128,8 +132,8 @@ static void save_cache(const idx_t *x)
     fprintf(f, "%s\n", CACHE_VERSION);
     for (int i = 0; i < x->n; i++) {
         const idx_track_t *t = &x->t[i];
-        fprintf(f, "%lld\t%ld\t%d\t%d\t%s\t%s\t%s\t%s\n", t->size, t->mtime, t->track,
-                t->disc, t->path, t->artist, t->album, t->title);
+        fprintf(f, "%lld\t%ld\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", t->size, t->mtime, t->track,
+                t->disc, t->path, t->artist, t->album, t->title, t->albumartist, t->genre);
     }
     if (fclose(f) == 0)
         rename(tmp, p);
@@ -192,6 +196,8 @@ static void resolve(const char *path, tags_t *t)
     clean(t->artist);
     clean(t->album);
     clean(t->title);
+    clean(t->albumartist);
+    clean(t->genre);
 }
 
 typedef struct {
@@ -236,8 +242,8 @@ static void walk(scan_t *s, const char *dir, int depth)
          * old ones until it is renamed or the "index" file is deleted. */
         const idx_track_t *c = find(s->cache, path);
         if (c) {
-            add_track(&s->out, &s->cap, path, c->artist, c->album, c->title, c->size, c->mtime,
-                      c->track, c->disc);
+            add_track(&s->out, &s->cap, path, c->artist, c->album, c->title, c->albumartist,
+                      c->genre, c->size, c->mtime, c->track, c->disc);
             continue;
         }
         struct stat st;
@@ -247,8 +253,8 @@ static void walk(scan_t *s, const char *dir, int depth)
         memset(&t, 0, sizeof t);
         tags_read(path, &t);
         resolve(path, &t);
-        add_track(&s->out, &s->cap, path, t.artist, t.album, t.title, (long long)st.st_size,
-                  (long)st.st_mtime, t.track, t.disc);
+        add_track(&s->out, &s->cap, path, t.artist, t.album, t.title, t.albumartist, t.genre,
+                  (long long)st.st_size, (long)st.st_mtime, t.track, t.disc);
         s->changed = 1;
     }
     closedir(d);
@@ -309,16 +315,41 @@ static void *run(void *arg)
     return NULL;
 }
 
+/* A start while a scan runs is kept and done when that scan ends, so
+ * changes made during it (USB storage) are still read. */
+static int again;
+static char again_root[LIB_PATH];
+
+static int scanning(void)
+{
+    pthread_mutex_lock(&mu);
+    int b = busy;
+    pthread_mutex_unlock(&mu);
+    return b;
+}
+
 void index_start(const char *root)
 {
-    if (started)
+    if (started && scanning()) {
+        snprintf(again_root, sizeof again_root, "%s", root);
+        again = 1;
         return;
+    }
+    if (started) {             /* the last scan has ended: take its thread */
+        pthread_join(thread, NULL);
+        started = 0;
+    }
+    again = 0;
     started = 1;
     snprintf(scan_root, sizeof scan_root, "%s", root);
+    pthread_mutex_lock(&mu);
     busy = 1;
     seen = 0;
+    pthread_mutex_unlock(&mu);
     if (pthread_create(&thread, NULL, run, NULL) != 0) {
+        pthread_mutex_lock(&mu);
         busy = 0;
+        pthread_mutex_unlock(&mu);
         started = 0;
     }
 }
@@ -329,6 +360,8 @@ int index_poll(void)
     idx_t *p = pending;
     pending = NULL;
     pthread_mutex_unlock(&mu);
+    if (again && !scanning())
+        index_start(again_root);
     if (!p)
         return 0;
     free_index(&held);
@@ -373,9 +406,11 @@ int index_seen(void)
 
 void index_wait(void)
 {
-    if (started) {
+    while (started) {
         pthread_join(thread, NULL);
         started = 0;   /* a later index_start scans again */
+        if (again)
+            index_start(again_root);
     }
 }
 
