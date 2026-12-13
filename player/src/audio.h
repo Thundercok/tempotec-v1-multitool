@@ -26,6 +26,8 @@ int audio_set_volume(int step, int max, int gain_hd, int bal_hd);
 /* Host build only (tests): the largest |sample| written since the last call,
  * then 0. */
 int audio_host_peak(void);
+/* The same for one channel (0 left, 1 right), kept apart from the above. */
+int audio_host_peak_ch(int ch);
 #endif
 
 #endif

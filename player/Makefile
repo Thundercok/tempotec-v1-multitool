@@ -15,7 +15,7 @@ CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/library.c src/engine.c src/eq.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
+       src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/ui.c
 
 .PHONY: test test-drivers check device elf-report clean render
@@ -29,6 +29,15 @@ tests/render_ui: tests/render_ui.c $(CORE)
 
 tests/test_eq: tests/test_eq.c src/eq.c src/eq.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_eq.c src/eq.c -lm
+
+tests/test_autoeq: tests/test_autoeq.c src/autoeq.c src/eq.c src/autoeq.h src/eq.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_autoeq.c src/autoeq.c src/eq.c -lm
+
+tests/test_crossfeed: tests/test_crossfeed.c src/crossfeed.c src/eq.c src/crossfeed.h src/eq.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_crossfeed.c src/crossfeed.c src/eq.c -lm
+
+tests/test_vis: tests/test_vis.c src/vis.c src/eq.c src/vis.h src/eq.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_vis.c src/vis.c src/eq.c -lm -lpthread
 
 tests/test_tags: tests/test_tags.c src/tags.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_tags.c src/tags.c
@@ -48,15 +57,21 @@ tests/test_drivers_tools: tests/test_drivers_tools.c src/v1_display.c src/v1_dac
 test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
-check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools
+check: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools
 	./tests/test_eq
+	./tests/test_autoeq
+	./tests/test_crossfeed
+	./tests/test_vis
 	./tests/test_lyrics
 	./tests/test_jpeg
 	./tests/test_playlist
 	./tests/test_drivers_tools
 
-test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools
+test: tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools
 	./tests/test_eq
+	./tests/test_autoeq
+	./tests/test_crossfeed
+	./tests/test_vis
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	./tests/test_lyrics
@@ -79,4 +94,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_drivers_tools build/player build/player.v1
+	rm -f tests/test_decode tests/render_ui tests/test_tags tests/test_lyrics tests/test_playlist tests/test_jpeg tests/test_eq tests/test_autoeq tests/test_crossfeed tests/test_vis tests/test_drivers_tools build/player build/player.v1

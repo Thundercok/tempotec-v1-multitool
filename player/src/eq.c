@@ -155,30 +155,39 @@ double eq_cos(double x)
     return sin_series(PI / 2 - x);
 }
 
+/* Natural log, x > 0: x = m 2^k with m in [0.75, 1.5), then
+ * ln m = 2 atanh((m - 1) / (m + 1)). */
+double eq_ln(double x)
+{
+    if (!(x > 0))
+        return -1e300;
+    int k = 0;
+    while (x >= 1.5) {
+        x *= 0.5;
+        k++;
+    }
+    while (x < 0.75) {
+        x *= 2;
+        k--;
+    }
+    double t = (x - 1) / (x + 1), t2 = t * t, term = t, sum = 0;
+    for (int n = 1; n < 60; n += 2) {
+        sum += term / n;
+        term *= t2;
+        if (term < 1e-18 && term > -1e-18)
+            break;
+    }
+    return 2 * sum + k * LN2;
+}
+
 /* ---- Design ---- */
 
-int eq_design(const eq_band_t *b, unsigned rate, double c[5])
+/* RBJ cookbook biquad, normalised (a0 = 1), from cos(w), alpha, A and sqrt(A). */
+static void rbj(int type, double cs, double alpha, double A, double sa, double c[5])
 {
-    c[0] = 1;
-    c[1] = c[2] = c[3] = c[4] = 0;
-    if (b->gain_hd == 0 || rate == 0)
-        return 1;
-    double f = b->freq < 10 ? 10 : b->freq;
-    if (f > 0.45 * rate)
-        f = 0.45 * rate;
-    int q100 = clampi(b->q100, eq_qs[0], eq_qs[EQ_N_QS - 1]);
-    if (b->type != EQ_PEAK && q100 > EQ_SHELF_Q_MAX)
-        q100 = EQ_SHELF_Q_MAX;
-    double gain_hd = clampi(b->gain_hd, -EQ_GAIN_MAX_HD, EQ_GAIN_MAX_HD);
-
-    double w = 2 * PI * f / rate;
-    double sn = eq_sin(w), cs = eq_cos(w);
-    double alpha = sn / (2 * (q100 / 100.0));
-    double A = eq_exp(LN10 * gain_hd / 80);     /* 10^(dB/40), dB = hd / 2 */
-    double sa = eq_exp(LN10 * gain_hd / 160);   /* sqrt(A) */
     double b0, b1, b2, a0, a1, a2;
 
-    if (b->type == EQ_LOW_SHELF) {
+    if (type == EQ_LOW_SHELF) {
         double k = 2 * sa * alpha;
         b0 = A * ((A + 1) - (A - 1) * cs + k);
         b1 = 2 * A * ((A - 1) - (A + 1) * cs);
@@ -186,7 +195,7 @@ int eq_design(const eq_band_t *b, unsigned rate, double c[5])
         a0 = (A + 1) + (A - 1) * cs + k;
         a1 = -2 * ((A - 1) + (A + 1) * cs);
         a2 = (A + 1) + (A - 1) * cs - k;
-    } else if (b->type == EQ_HIGH_SHELF) {
+    } else if (type == EQ_HIGH_SHELF) {
         double k = 2 * sa * alpha;
         b0 = A * ((A + 1) + (A - 1) * cs + k);
         b1 = -2 * A * ((A - 1) + (A + 1) * cs);
@@ -207,11 +216,48 @@ int eq_design(const eq_band_t *b, unsigned rate, double c[5])
     c[2] = b2 / a0;
     c[3] = a1 / a0;
     c[4] = a2 / a0;
+}
+
+int eq_design(const eq_band_t *b, unsigned rate, double c[5])
+{
+    c[0] = 1;
+    c[1] = c[2] = c[3] = c[4] = 0;
+    if (b->gain_hd == 0 || rate == 0)
+        return 1;
+    double f = b->freq < 10 ? 10 : b->freq;
+    if (f > 0.45 * rate)
+        f = 0.45 * rate;
+    int q100 = clampi(b->q100, eq_qs[0], eq_qs[EQ_N_QS - 1]);
+    if (b->type != EQ_PEAK && q100 > EQ_SHELF_Q_MAX)
+        q100 = EQ_SHELF_Q_MAX;
+    double gain_hd = clampi(b->gain_hd, -EQ_GAIN_MAX_HD, EQ_GAIN_MAX_HD);
+
+    double w = 2 * PI * f / rate;
+    double sn = eq_sin(w), cs = eq_cos(w);
+    double alpha = sn / (2 * (q100 / 100.0));
+    double A = eq_exp(LN10 * gain_hd / 80);     /* 10^(dB/40), dB = hd / 2 */
+    double sa = eq_exp(LN10 * gain_hd / 160);   /* sqrt(A) */
+    rbj(b->type, cs, alpha, A, sa, c);
+    return 0;
+}
+
+int eq_design_exact(int type, double freq, double gain_db, double q, unsigned rate, double c[5])
+{
+    c[0] = 1;
+    c[1] = c[2] = c[3] = c[4] = 0;
+    if (gain_db == 0 || rate == 0 || q <= 0)
+        return 1;
+    double f = freq < 10 ? 10 : freq;
+    if (f > 0.45 * rate)
+        f = 0.45 * rate;
+    double w = 2 * PI * f / rate;
+    double alpha = eq_sin(w) / (2 * q);
+    rbj(type, eq_cos(w), alpha, eq_exp(LN10 * gain_db / 40), eq_exp(LN10 * gain_db / 80), c);
     return 0;
 }
 
 /* |H|^2 of one band at w (0..pi). */
-static double band_mag2(const double c[5], double w)
+double eq_mag2(const double c[5], double w)
 {
     double cs = eq_cos(w), sn = eq_sin(w);
     double c2 = 2 * cs * cs - 1, s2 = 2 * sn * cs;
@@ -224,7 +270,7 @@ static double total_mag2(const double c[EQ_BANDS][5], int n, double pre2, double
 {
     double w = 2 * PI * f / rate, m = pre2;
     for (int b = 0; b < n; b++)
-        m *= band_mag2(c[b], w);
+        m *= eq_mag2(c[b], w);
     return m;
 }
 
@@ -248,6 +294,30 @@ int eq_boosts(const eq_params_t *p, unsigned rate)
             return 1;
     }
     return 0;
+}
+
+double eq_max_db(const eq_params_t *p, unsigned rate)
+{
+    if (!rate)
+        return 0;
+    double c[EQ_BANDS][5];
+    int n = 0;
+    for (int b = 0; b < EQ_BANDS; b++)
+        if (!eq_design(&p->band[b], rate, c[n]))
+            n++;
+    double best = 1;
+    for (double f = 10; f < 0.4999 * rate; f *= 1.02) {
+        double m = total_mag2(c, n, 1, f, rate);
+        if (m > best)
+            best = m;
+    }
+    for (int b = 0; b < EQ_BANDS; b++) {
+        double f = p->band[b].freq > 0.45 * rate ? 0.45 * rate : p->band[b].freq;
+        double m = total_mag2(c, n, 1, f, rate);
+        if (m > best)
+            best = m;
+    }
+    return 10 * eq_ln(best) / LN10;
 }
 
 /* ---- Fixed-point filter ---- */
