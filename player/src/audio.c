@@ -129,9 +129,12 @@ void audio_close(void)
 
 #else /* host build */
 
+#include <pthread.h>
 #include <time.h>
 
 static unsigned cur_rate;
+static pthread_mutex_t peak_mu = PTHREAD_MUTEX_INITIALIZER;
+static int peak;
 
 int audio_open(unsigned rate, unsigned channels)
 {
@@ -142,7 +145,14 @@ int audio_open(unsigned rate, unsigned channels)
 
 int audio_write(const int16_t *buf, unsigned frames)
 {
-    (void)buf;
+    int p = 0;
+    for (unsigned i = 0; i < frames * 2; i++) {
+        int v = buf[i] < 0 ? -buf[i] : buf[i];
+        p = v > p ? v : p;
+    }
+    pthread_mutex_lock(&peak_mu);
+    peak = p > peak ? p : peak;
+    pthread_mutex_unlock(&peak_mu);
     /* Pace to real time so host tests behave like the device. */
     if (cur_rate) {
         struct timespec ts;
@@ -154,6 +164,15 @@ int audio_write(const int16_t *buf, unsigned frames)
 }
 
 void audio_close(void) { cur_rate = 0; }
+
+int audio_host_peak(void)
+{
+    pthread_mutex_lock(&peak_mu);
+    int p = peak;
+    peak = 0;
+    pthread_mutex_unlock(&peak_mu);
+    return p;
+}
 
 void audio_init(void) {}
 

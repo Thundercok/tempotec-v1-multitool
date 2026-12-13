@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "eq.h"
+
 #define VOL_MAX 20
 #define FADE_ONE 65536     /* full level of a fade, Q16 */
 #define BAL_MAX_HD 20      /* balance limit: 10 dB, in half-dB steps */
@@ -53,6 +55,11 @@ void engine_set_fade(int ms);
  * down (sound moves right), below 0 the right. */
 void engine_set_balance(int hd);
 int engine_balance(void);
+/* Parametric EQ, copied; the engine thread picks it up at the next chunk and
+ * designs it for the track's rate (again when the rate changes). */
+void engine_set_eq(const eq_params_t *p);
+/* Tests: 1 while the EQ changes the samples (0: bypassed, bit-exact). */
+int engine_eq_active(void);
 /* Tests: the fade level now (0..FADE_ONE), and 1 while a pause still fades out. */
 int engine_fade_level(void);
 int engine_fading_out(void);

@@ -22,4 +22,10 @@ void audio_init(void);
  * right (separate Left/Right Playback Volume controls). */
 int audio_set_volume(int step, int max, int gain_hd, int bal_hd);
 
+#ifndef PLAYER_ALSA
+/* Host build only (tests): the largest |sample| written since the last call,
+ * then 0. */
+int audio_host_peak(void);
+#endif
+
 #endif

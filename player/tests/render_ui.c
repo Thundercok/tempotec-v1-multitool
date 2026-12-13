@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "audio.h"
 #include "backlight.h"
 #include "cover.h"
 #include "engine.h"
@@ -55,6 +56,21 @@ static void shot(const char *dir, const char *name)
     }
     if (ui_wants_draw())
         ui_draw();
+}
+
+/* The saved "eq" settings file, parsed; -1 when missing or unreadable. */
+static int eq_saved(eq_params_t *p)
+{
+    char path[1024], text[512];
+    settings_path(path, sizeof path, "eq");
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    eq_defaults(p);
+    return eq_parse(text, p);
 }
 
 int main(int argc, char **argv)
@@ -935,6 +951,125 @@ int main(int argc, char **argv)
     engine_set_volume(vol_keep);
     ui_init(root);
     check(engine_volume() == vol_keep, "Last used keeps the volume");
+
+    /* Equalizer: Playback > Equalizer (the last row) opens its page. */
+    {
+        eq_params_t ep;
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);                  /* wraps to the last row */
+        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Playback: Equalizer row, Off at first");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Play opens the EQ page on its switch");
+        ui_mark(2100000);                     /* past the A-B test's clock (t = 2000000) */
+        ui_tick(2100000 + 3000);              /* so the A-B toast goes */
+        ui_draw();
+        shot(out, "55-eq");
+        ui_action(ACT_NEXT);                  /* Preset */
+        ui_action(ACT_PLAYPAUSE);             /* Flat -> Bass */
+        check(strcmp(ui_setting_row(), "Preset: Bass") == 0, "Preset: Flat -> Bass");
+        check(eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1, "Bass saved, and picking it turned the EQ on");
+        for (int i = 0; i < EQ_N_PRESETS - 1; i++)
+            ui_action(ACT_PLAYPAUSE);         /* ... Warm, then Flat (no Custom yet) */
+        check(strcmp(ui_setting_row(), "Preset: Flat") == 0, "presets come round to Flat");
+
+        /* Preamp alone: -6 dB halves what reaches the output. */
+        ui_action(ACT_NEXT);                  /* Preamp */
+        ui_action(ACT_PLAYPAUSE);             /* edit */
+        for (int i = 0; i < 12; i++)
+            ui_action(ACT_PREV);
+        check(strcmp(ui_setting_row(), "Preamp: < -6.0 dB >") == 0, "preamp edit: Prev 12 times is -6.0 dB");
+        ui_action(ACT_PLAYPAUSE);             /* keep */
+        check(eq_saved(&ep) == 0 && ep.preamp_hd == -12, "preamp -6 dB saved when the edit ends");
+        ui_browse(one);
+        ui_action(ACT_PLAYPAUSE);             /* 01 Sine.flac */
+        sleep_ms(400);
+        audio_host_peak();
+        sleep_ms(400);
+        int p_eq = audio_host_peak();
+        check(engine_eq_active(), "the engine runs the EQ while playing");
+        eq_params_t off = ep;
+        off.on = 0;
+        engine_set_eq(&off);
+        sleep_ms(200);
+        audio_host_peak();
+        sleep_ms(400);
+        int p_off = audio_host_peak();
+        char what[128];
+        snprintf(what, sizeof what, "preamp -6 dB: output peak %d of %d (0.501 expected)", p_eq, p_off);
+        check(p_off > 1000 && p_eq > 0.49 * p_off && p_eq < 0.51 * p_off, what);
+        check(!engine_eq_active(), "off: the engine bypasses it");
+        engine_set_eq(&ep);
+        engine_halt();
+        sleep_ms(300);
+
+        /* Band 1: gain, frequency, Q, type in turn; Play after the type keeps it. */
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PLAYPAUSE);             /* EQ page */
+        for (int i = 0; i < 3; i++)
+            ui_action(ACT_NEXT);              /* Band 1 */
+        check(strcmp(ui_setting_row(), "Band 1: Low 100 0.0") == 0, "Band 1 row: low shelf 100 Hz, 0 dB");
+        ui_action(ACT_PLAYPAUSE);             /* edit: gain */
+        for (int i = 0; i < 6; i++)
+            ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "Band 1 gain: < +3.0 dB >") == 0, "gain: Next 6 times is +3.0 dB");
+        ui_action(ACT_PLAYPAUSE);             /* freq */
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "Band 1 freq: < 125 Hz >") == 0, "freq: Next is the next 1/3 octave");
+        ui_draw();
+        shot(out, "56-eq-band-edit");
+        ui_action(ACT_PLAYPAUSE);             /* Q */
+        ui_action(ACT_NEXT);
+        check(strcmp(ui_setting_row(), "Band 1 Q: < Q 1.00 >") == 0, "Q: 0.71 -> 1.00");
+        ui_action(ACT_PLAYPAUSE);             /* type */
+        ui_action(ACT_PREV);
+        check(strcmp(ui_setting_row(), "Band 1 type: < Peak >") == 0, "type: Prev from Low shelf is Peak");
+        ui_action(ACT_PLAYPAUSE);             /* past the last field: keep */
+        check(strcmp(ui_setting_row(), "Band 1: Peak 125 +3.0") == 0, "Play after the type ends the edit");
+        check(eq_saved(&ep) == 0 && ep.band[0].type == EQ_PEAK && ep.band[0].freq == 125 &&
+                  ep.band[0].gain_hd == 6 && ep.band[0].q100 == 100 && ep.preamp_hd == -12,
+              "band 1 saved: peak 125 Hz +3 dB Q 1");
+        eq_params_t mine = ep;
+        ui_action(ACT_PREV);
+        ui_action(ACT_PREV);                  /* Preset */
+        check(strcmp(ui_setting_row(), "Preset: Custom") == 0, "an edited band shows Custom");
+
+        /* Preset row leaves Custom for Flat, and comes back to it after Warm. */
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Preset: Flat") == 0, "Custom -> Flat");
+        for (int i = 0; i < EQ_N_PRESETS; i++)
+            ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Preset: Custom") == 0 && eq_saved(&ep) == 0 &&
+                  memcmp(ep.band, mine.band, sizeof ep.band) == 0 && ep.preamp_hd == mine.preamp_hd,
+              "after Warm the Preset row brings the Custom bands back");
+
+        /* Preamp to 0 dB with +3 dB in band 1: the page warns. */
+        ui_action(ACT_NEXT);                  /* Preamp */
+        ui_action(ACT_PLAYPAUSE);
+        for (int i = 0; i < 12; i++)
+            ui_action(ACT_NEXT);
+        ui_action(ACT_PLAYPAUSE);
+        ui_draw();
+        shot(out, "57-eq-boost-warning");
+        check(eq_saved(&ep) == 0 && ep.preamp_hd == 0 && eq_boosts(&ep, 44100), "preamp 0 dB with a boost: warned");
+
+        /* Kept across a restart; then switched off for the checks after this. */
+        ui_init(root);
+        ui_home(9);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);
+        check(strcmp(ui_setting_row(), "Equalizer: Custom") == 0, "after a restart: Equalizer Custom");
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PLAYPAUSE);             /* the switch: off */
+        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0 && eq_saved(&ep) == 0 && !ep.on &&
+                  ep.band[0].gain_hd == 6,
+              "the switch turns it off and keeps the bands");
+        ui_action(ACT_BACK);
+        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Back returns to the Equalizer row");
+        ui_action(ACT_BACK);
+    }
 
     /* Buttons: swap the volume keys in Now Playing; menus keep them. */
     ui_home(10);

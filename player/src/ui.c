@@ -13,6 +13,7 @@
 #include "backlight.h"
 #include "cover.h"
 #include "engine.h"
+#include "eq.h"
 #include "gfx.h"
 #include "index.h"
 #include "jpeg.h"
@@ -35,7 +36,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS } mode_t_;
-typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS } page_t;
+typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
 #define BAR_H 20     /* count bar under header */
@@ -210,6 +211,25 @@ static int drawn_lyr = -2;           /* the lyric line last drawn */
 /* Balance, half-dB (engine_set_balance). Play on its row edits it with
  * Next and Prev; Play or Back keeps it. */
 static int bal_edit;
+
+/* Equalizer (Playback > Equalizer). eq_cfg is what plays; eq_custom keeps
+ * the owner's own bands while presets are tried, so the Preset row can come
+ * back to them. Changes reach the engine at once and are saved when an edit
+ * ends. */
+static eq_params_t eq_cfg, eq_custom;
+static int eq_has_custom;
+static int eq_edit;       /* 0, or the EQ row being edited (preamp, a band) */
+static int eq_field;      /* band edit: EQF_* */
+static int eq_warn;       /* eq_boosts(): a full-scale track may clip */
+enum { EQF_GAIN, EQF_FREQ, EQF_Q, EQF_TYPE, N_EQF };
+static const char *const eq_field_names[N_EQF] = {"gain", "freq", "Q", "type"};
+static const char *const eq_type_names[EQ_N_TYPES] = {"Peak", "Low shelf", "High shelf"};
+static const char *const eq_type_short[EQ_N_TYPES] = {"Peak", "Low", "High"};
+#define EQ_ROW_ON 0
+#define EQ_ROW_PRESET 1
+#define EQ_ROW_PREAMP 2
+#define EQ_ROW_BAND 3
+#define N_EQ_ROWS (EQ_ROW_BAND + EQ_BANDS)
 
 /* Volume at power on: 0 keeps the last one, else a fixed volume step. */
 static int opt_bootvol;
@@ -2264,7 +2284,7 @@ static void open_tile(int t)
     case 6: mode = MODE_TOP; top_cursor = top_top = 0; break;
     case 7: mode = MODE_QUEUE; q_back = MODE_HOME; break;
     case 8: mode = MODE_FAVS; break;
-    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = 0; break;
+    case 9: mode = MODE_SETTINGS; page = PAGE_PLAYBACK; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     case 11: open_dac(); return;
     case 12: usb_begin(); return;
     case 13:
@@ -2272,7 +2292,7 @@ static void open_tile(int t)
         wifi_open();
         mode = MODE_WIFI;
         break;
-    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = 0; break;
+    default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     }
     dirty = 1;
 }
@@ -2924,15 +2944,153 @@ static void menu_action(action_t a)
     dirty = 1;
 }
 
-#define N_PLAYBACK_ROWS 13
+#define N_PLAYBACK_ROWS 14
 #define ROW_FADE 9
 #define ROW_BALANCE 10
 #define ROW_BOOTVOL 11
+#define ROW_RESUME 12
+#define ROW_EQ 13
 #define SET_VIS 7          /* rows on screen; more scroll */
 
 static int set_count(void)
 {
-    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS : page == PAGE_KEYS ? N_KEYS + 1 : 9;
+    return page == PAGE_PLAYBACK ? N_PLAYBACK_ROWS
+           : page == PAGE_KEYS   ? N_KEYS + 1
+           : page == PAGE_EQ     ? N_EQ_ROWS
+                                 : 9;
+}
+
+/* ---- Equalizer ---- */
+
+static int eq_load_file(const char *name, eq_params_t *p)
+{
+    char path[1024], text[512];
+    settings_path(path, sizeof path, name);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    return eq_parse(text, p);
+}
+
+static void eq_save(void)
+{
+    char t[256];
+    if (eq_format(&eq_cfg, t, sizeof t) == 0)
+        settings_write("eq", t);
+    if (eq_has_custom && eq_format(&eq_custom, t, sizeof t) == 0)
+        settings_write("eq_custom", t);
+}
+
+/* After any change: to the engine, the clip warning, the Custom slot. */
+static void eq_changed(int save)
+{
+    eq_clamp(&eq_cfg);
+    engine_set_eq(&eq_cfg);
+    eq_warn = eq_boosts(&eq_cfg, 44100) || eq_boosts(&eq_cfg, 96000);
+    if (eq_preset_of(&eq_cfg) < 0) {
+        eq_custom = eq_cfg;
+        eq_has_custom = 1;
+    }
+    if (save)
+        eq_save();
+    dirty = 1;
+}
+
+/* "Off", the preset's name, or "Custom". */
+static const char *eq_name(void)
+{
+    if (!eq_cfg.on)
+        return "Off";
+    int i = eq_preset_of(&eq_cfg);
+    return i < 0 ? "Custom" : eq_presets[i].name;
+}
+
+/* Play on the Preset row: the next preset, then the owner's Custom bands
+ * (when there are any), then Flat again. Picking one turns the EQ on. */
+static void eq_next_preset(void)
+{
+    int cur = eq_preset_of(&eq_cfg);
+    if (cur >= 0 && cur + 1 < EQ_N_PRESETS) {
+        eq_apply_preset(&eq_cfg, cur + 1);
+    } else if (cur >= 0 && eq_has_custom) {
+        eq_cfg = eq_custom;
+    } else {
+        eq_apply_preset(&eq_cfg, 0);
+    }
+    eq_cfg.on = 1;
+    eq_changed(1);
+}
+
+static void eq_freq_text(char *out, unsigned size, int f)
+{
+    if (f < 1000)
+        snprintf(out, size, "%d", f);
+    else
+        snprintf(out, size, "%gk", f / 1000.0);
+}
+
+static void eq_gain_text(char *out, unsigned size, int hd)
+{
+    int a = hd < 0 ? -hd : hd;
+    snprintf(out, size, "%s%d.%d", hd > 0 ? "+" : hd < 0 ? "-" : "", a / 2, a % 2 ? 5 : 0);
+}
+
+/* The index of the table value nearest v. */
+static int nearest(const int *tab, int n, int v)
+{
+    int best = 0;
+    for (int i = 1; i < n; i++)
+        if (abs(tab[i] - v) < abs(tab[best] - v))
+            best = i;
+    return best;
+}
+
+/* Next (+1) or Prev (-1) while a row is being edited. */
+static void eq_step(int d)
+{
+    if (eq_edit == EQ_ROW_PREAMP) {
+        eq_cfg.preamp_hd += d;
+    } else {
+        eq_band_t *b = &eq_cfg.band[eq_edit - EQ_ROW_BAND];
+        switch (eq_field) {
+        case EQF_GAIN: b->gain_hd += d; break;
+        case EQF_FREQ: {
+            int i = nearest(eq_freqs, EQ_N_FREQS, b->freq) + d;
+            b->freq = eq_freqs[i < 0 ? 0 : i >= EQ_N_FREQS ? EQ_N_FREQS - 1 : i];
+            break;
+        }
+        case EQF_Q: {
+            int i = nearest(eq_qs, EQ_N_QS, b->q100) + d;
+            b->q100 = eq_qs[i < 0 ? 0 : i >= EQ_N_QS ? EQ_N_QS - 1 : i];
+            break;
+        }
+        default: b->type = (b->type + d + EQ_N_TYPES) % EQ_N_TYPES; break;
+        }
+    }
+    eq_cfg.on = 1;            /* an edit with the EQ off would not be heard */
+    eq_changed(0);
+}
+
+/* Keys while an EQ row is edited: Next/Prev change the value; Play moves to
+ * the band's next field and keeps it after the last; Back keeps it. */
+static void eq_edit_action(action_t a)
+{
+    if (a == ACT_NEXT || a == ACT_PREV) {
+        eq_step(a == ACT_NEXT ? 1 : -1);
+        return;
+    }
+    if (a == ACT_PLAYPAUSE && eq_edit >= EQ_ROW_BAND && eq_field + 1 < N_EQF) {
+        eq_field++;
+        dirty = 1;
+        return;
+    }
+    if (a == ACT_PLAYPAUSE || a == ACT_BACK) {
+        eq_edit = 0;
+        eq_changed(1);
+    }
 }
 
 /* Play on a settings row: the next value, saved at once. */
@@ -3004,10 +3162,24 @@ static void set_change(void)
             opt_bootvol = (opt_bootvol + 1) % N_BOOTVOL;
             settings_save_int("bootvol", opt_bootvol);
             break;
+        case ROW_EQ:
+            page = PAGE_EQ;
+            set_cursor = set_top = eq_edit = 0;
+            break;
         default:
             opt_resume = !opt_resume;
             settings_save_int("resume", opt_resume);
             break;
+        }
+    } else if (page == PAGE_EQ) {
+        if (set_cursor == EQ_ROW_ON) {
+            eq_cfg.on = !eq_cfg.on;
+            eq_changed(1);
+        } else if (set_cursor == EQ_ROW_PRESET) {
+            eq_next_preset();
+        } else {
+            eq_edit = set_cursor;
+            eq_field = EQF_GAIN;
         }
     } else if (page == PAGE_KEYS) {
         if (set_cursor < N_KEYS) {
@@ -3059,6 +3231,10 @@ static void balance_step(int d)
 static void settings_action(action_t a)
 {
     int n = set_count();
+    if (page == PAGE_EQ && eq_edit) {
+        eq_edit_action(a);
+        return;
+    }
     if (bal_edit) {
         if (a == ACT_NEXT || a == ACT_PREV) {
             balance_step(a == ACT_NEXT ? 1 : -1);
@@ -3085,6 +3261,10 @@ static void settings_action(action_t a)
         if (page == PAGE_KEYS) {
             page = PAGE_SETTINGS;
             set_cursor = KEYS_ROW_IN_SETTINGS;
+            set_top = 0;
+        } else if (page == PAGE_EQ) {
+            page = PAGE_PLAYBACK;
+            set_cursor = ROW_EQ;
             set_top = 0;
         } else {
             mode = MODE_HOME;
@@ -3403,6 +3583,10 @@ void ui_init(const char *r)
         opt_fade = 0;
     engine_set_fade(fade_ms_of[opt_fade]);
     engine_set_balance(settings_load_int("balance", 0));
+    eq_defaults(&eq_cfg);
+    eq_load_file("eq", &eq_cfg);
+    eq_has_custom = eq_load_file("eq_custom", &eq_custom) == 0;
+    eq_changed(0);
     opt_bootvol = settings_load_int("bootvol", 0);
     if (opt_bootvol < 0 || opt_bootvol >= N_BOOTVOL)
         opt_bootvol = 0;
@@ -5195,7 +5379,8 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
         static const char *const l[] = {"Shuffle", "Repeat", "Next folder", "Sleep timer",
                                         "At sleep end", "Auto power off", "Stop if no key",
                                         "ReplayGain", "Max volume", "Fade",
-                                        "Balance", "Volume at start", "Resume position"};
+                                        "Balance", "Volume at start", "Resume position",
+                                        "Equalizer"};
         *label = l[i];
         if (i == 0)
             snprintf(val, size, "%s", opt_shuffle ? "On" : "Off");
@@ -5231,8 +5416,46 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
                 snprintf(val, size, "%s", b);
         } else if (i == ROW_BOOTVOL)
             snprintf(val, size, "%s", bootvol_names[opt_bootvol]);
+        else if (i == ROW_EQ)
+            snprintf(val, size, "%s", eq_name());
         else
             snprintf(val, size, "%s", opt_resume ? "On" : "Off");
+    } else if (page == PAGE_EQ) {
+        static const char *const band_label[EQ_BANDS] = {"Band 1", "Band 2", "Band 3",
+                                                         "Band 4", "Band 5"};
+        static char edit_label[32];
+        if (i == EQ_ROW_ON) {
+            *label = "Equalizer";
+            snprintf(val, size, "%s", eq_cfg.on ? "On" : "Off");
+        } else if (i == EQ_ROW_PRESET) {
+            *label = "Preset";
+            int p = eq_preset_of(&eq_cfg);
+            snprintf(val, size, "%s", p < 0 ? "Custom" : eq_presets[p].name);
+        } else if (i == EQ_ROW_PREAMP) {
+            char g[16];
+            *label = "Preamp";
+            eq_gain_text(g, sizeof g, eq_cfg.preamp_hd);
+            snprintf(val, size, eq_edit == i ? "< %s dB >" : "%s dB", g);
+        } else {
+            const eq_band_t *b = &eq_cfg.band[i - EQ_ROW_BAND];
+            char f[16], g[16];
+            eq_freq_text(f, sizeof f, b->freq);
+            eq_gain_text(g, sizeof g, b->gain_hd);
+            if (eq_edit == i) {
+                snprintf(edit_label, sizeof edit_label, "%s %s", band_label[i - EQ_ROW_BAND],
+                         eq_field_names[eq_field]);
+                *label = edit_label;
+                switch (eq_field) {
+                case EQF_GAIN: snprintf(val, size, "< %s dB >", g); break;
+                case EQF_FREQ: snprintf(val, size, "< %s Hz >", f); break;
+                case EQF_Q: snprintf(val, size, "< Q %.2f >", b->q100 / 100.0); break;
+                default: snprintf(val, size, "< %s >", eq_type_names[b->type]); break;
+                }
+            } else {
+                *label = band_label[i - EQ_ROW_BAND];
+                snprintf(val, size, "%s %s %s", eq_type_short[b->type], f, g);
+            }
+        }
     } else if (page == PAGE_KEYS) {
         if (i < N_KEYS) {
             *label = key_row_names[i];
@@ -5280,10 +5503,26 @@ static void set_row(int i, const char **label, char *val, unsigned size, int *ed
     }
 }
 
+const char *ui_setting_row(void)
+{
+    static char row[128];
+    const char *label = "";
+    char val[64];
+    int editable;
+    if (mode != MODE_SETTINGS)
+        return "";
+    set_row(set_cursor, &label, val, sizeof val, &editable);
+    snprintf(row, sizeof row, "%s: %s", label, val);
+    return row;
+}
+
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
-    draw_header(page == PAGE_PLAYBACK ? "PLAYBACK" : page == PAGE_KEYS ? "BUTTONS" : "SETTINGS");
+    draw_header(page == PAGE_PLAYBACK ? "PLAYBACK"
+                : page == PAGE_KEYS   ? "BUTTONS"
+                : page == PAGE_EQ     ? "EQUALIZER"
+                                      : "SETTINGS");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "PLAY CHANGES THE VALUE", C_DIM, 212);
@@ -5336,6 +5575,13 @@ static void draw_settings(void)
     else if (page == PAGE_KEYS)
         text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
                  "NOW PLAYING ONLY. MENUS KEEP THE KEYS", C_DIM, 212);
+    else if (page == PAGE_EQ)
+        text_mid(&font_g7, 14, LIST_Y + vis * rh + 6, 16,
+                 eq_edit >= EQ_ROW_BAND        ? "NEXT / PREV CHANGE, PLAY NEXT FIELD"
+                 : eq_edit                     ? "NEXT / PREV CHANGE, PLAY KEEPS IT"
+                 : eq_cfg.on && eq_warn        ? "BOOST ABOVE 0 DB: LOWER THE PREAMP"
+                                               : "PLAY ON A BAND EDITS IT",
+                 eq_cfg.on && eq_warn && !eq_edit ? C_GOLD : C_DIM, 212);
     if (mini_on())
         draw_mini();
 }
