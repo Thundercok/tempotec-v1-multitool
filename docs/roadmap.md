@@ -104,8 +104,13 @@ mixing/resampling and hardware configuration, has been demonstrated.
   256 GB card, and the card rescan after USB storage.
 - [ ] Run `fetch/v1fetch.py` on the real card (added 2026-12-13, offline
   tests only): hit rate for lyrics and covers, wrong matches, run time.
-- [ ] Show covers on Now Playing: needs a JPEG decoder in `third_party`
-  (a download: ask first with file, source and size).
+- [x] Show covers on Now Playing (2026-12-13, host tests only): own
+  baseline JPEG decoder, `cover.jpg` etc. from the album folder.
+- [ ] Try covers on the V1: decode time and memory on the X1600, how many
+  of the card's covers are progressive or PNG (`fetch/v1fetch.py -v`
+  counts progressive ones).
+- [ ] Covers the player can't show yet: embedded FLAC PICTURE / MP3 APIC,
+  PNG, progressive JPEG.
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is

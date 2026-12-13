@@ -11,9 +11,11 @@
 #include <unistd.h>
 
 #include "backlight.h"
+#include "cover.h"
 #include "engine.h"
 #include "gfx.h"
 #include "index.h"
+#include "jpeg.h"
 #include "library.h"
 #include "lyrics.h"
 #include "playlist.h"
@@ -100,7 +102,7 @@ static char next_ui_path[LIB_PATH];
 /* Play hold opens a small menu of what can be done with the entry. */
 typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
                M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
-               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO, M_AB, M_LYRICS } mitem_t;
+               M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO, M_AB, M_VIEW } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static int menu_confirm;             /* the menu asks "delete?" */
 static mode_t_ menu_mode;            /* the screen the menu opened on */
@@ -195,7 +197,12 @@ static const int fade_ms_of[] = {0, 300, 600, 1000, 2000};
 
 /* Now Playing shows the lyrics (an .lrc beside the track, or the tags) in
  * place of the spectrum. */
-static int opt_lyrics;
+/* What the Now Playing stage shows. */
+enum { VIEW_SPECTRUM, VIEW_LYRICS, VIEW_COVER, N_VIEWS };
+static int opt_view;
+#define COVER_BOX 122                /* the stage is 124 high with its outline */
+static char cov_dir[LIB_PATH];      /* folder whose cover was asked for */
+static int cov_wait;                 /* asked, no answer yet */
 static lyrics_t lyr;
 static char lyr_for[LIB_PATH];       /* the track lyr was read for */
 static int drawn_lyr = -2;           /* the lyric line last drawn */
@@ -373,6 +380,28 @@ static void lyr_sync(void)
     snprintf(lyr_for, sizeof lyr_for, "%s", cur_path);
     if (!cur_path[0] || lyrics_load(cur_path, &lyr) <= 0)
         lyr.n = lyr.synced = 0;
+}
+
+/* Asks for the cover of the loaded track. The folder is looked at again on
+ * each track (a cover may have been copied in since); the decoder runs only
+ * when the file changed. A new folder hides the old picture until the
+ * answer comes. */
+static char cov_track[LIB_PATH];
+
+static void cover_sync(void)
+{
+    if (!cur_path[0] || strcmp(cur_path, cov_track) == 0)
+        return;
+    char d[LIB_PATH];
+    snprintf(d, sizeof d, "%s", cur_path);
+    char *sl = strrchr(d, '/');
+    if (sl)
+        *sl = '\0';
+    if (strcmp(d, cov_dir) != 0)
+        cov_wait = 1;
+    snprintf(cov_dir, sizeof cov_dir, "%s", d);
+    snprintf(cov_track, sizeof cov_track, "%s", cur_path);
+    cover_want(cur_path, COVER_BOX, COVER_BOX);
 }
 
 /* The line to show: the synced line now sung (-1 before the first), or for
@@ -2478,7 +2507,7 @@ static int menu_open(void)
         menu_add(M_SHOW_QUEUE);
         if (nq)
             menu_add(M_CLEAR);
-        menu_add(M_LYRICS);
+        menu_add(M_VIEW);
         menu_add(M_AB);
         menu_add(M_DELETE);
         break;
@@ -2539,7 +2568,8 @@ static const char *menu_label(mitem_t m)
     case M_DEL_NO: return "Cancel";
     case M_AB:
         return ab_a < 0 ? "A-B repeat: set A" : ab_b < 0 ? "A-B repeat: set B" : "A-B repeat off";
-    case M_LYRICS: return opt_lyrics ? "Show spectrum" : "Show lyrics";
+    case M_VIEW:
+        return opt_view == VIEW_SPECTRUM ? "Show lyrics" : opt_view == VIEW_LYRICS ? "Show cover" : "Show spectrum";
     default: return "Clear queue";
     }
 }
@@ -2761,9 +2791,9 @@ static void menu_run(mitem_t m)
 {
     char msg[64];
     switch (m) {
-    case M_LYRICS:
-        opt_lyrics = !opt_lyrics;
-        settings_save_int("lyrics", opt_lyrics);
+    case M_VIEW:
+        opt_view = (opt_view + 1) % N_VIEWS;
+        settings_save_int("np_view", opt_view);
         break;
     case M_AB: {
         long long el = (long long)engine_elapsed_ms();
@@ -3363,7 +3393,11 @@ void ui_init(const char *r)
     if (opt_maxvol < 0 || opt_maxvol >= N_MAXVOL)
         opt_maxvol = 0;
     opt_fade = settings_load_int("fade", 0);
-    opt_lyrics = settings_load_int("lyrics", 0) != 0;
+    /* "lyrics" (0 or 1) was the setting before the cover view. */
+    opt_view = settings_load_int("np_view", settings_load_int("lyrics", 0) ? VIEW_LYRICS : VIEW_SPECTRUM);
+    if (opt_view < 0 || opt_view >= N_VIEWS)
+        opt_view = VIEW_SPECTRUM;
+    cover_set_decoder(jpeg_decode_file);
     opt_aa_list = settings_load_int("aa_list", 0) != 0;
     if (opt_fade < 0 || opt_fade >= N_FADE)
         opt_fade = 0;
@@ -3472,6 +3506,9 @@ void ui_init(const char *r)
 
 void ui_shutdown(void)
 {
+    cover_stop();
+    cov_dir[0] = cov_track[0] = '\0';
+    cov_wait = 0;
     save_position();
     if (q_dirty)
         q_save();
@@ -3610,6 +3647,15 @@ void ui_index_wait(void)
     index_wait();
     if (index_poll())
         index_refresh();
+}
+
+int ui_cover_wait(void)
+{
+    cover_sync();
+    cover_wait();
+    cover_poll();
+    cov_wait = 0;
+    return cover_status();
 }
 
 static void ui_action_(action_t a);
@@ -3792,7 +3838,7 @@ static int slide_offset(long now_ms)
 static int spec_active(void)
 {
     return screen_on && cur_path[0] && engine_state() == ENG_PLAYING &&
-           ((mode == MODE_NOW && !opt_lyrics) || mode == MODE_HOME);
+           ((mode == MODE_NOW && opt_view == VIEW_SPECTRUM) || mode == MODE_HOME);
 }
 
 static int animating(void)
@@ -3849,6 +3895,14 @@ void ui_tick(long now_ms)
     if (index_poll()) {
         index_refresh();
         forget_deleted();
+    }
+    if (opt_view == VIEW_COVER && mode == MODE_NOW && screen_on)
+        cover_sync();
+    if (cover_poll())
+        dirty = 1;
+    if (cov_wait && !cover_busy()) {
+        cov_wait = 0;
+        dirty = 1;
     }
     /* While the first index is built, the lists show how far it got. */
     if (!nart && index_busy() && now_ms - idx_drawn_at >= 1000 &&
@@ -3957,7 +4011,7 @@ int ui_wants_draw(void)
         return 1;   /* the clock */
     if (!cur_path[0])
         return 0;
-    if (mode == MODE_NOW && opt_lyrics) {
+    if (mode == MODE_NOW && opt_view == VIEW_LYRICS) {
         lyr_sync();
         if (lyr_line(engine_elapsed_ms(), engine_length_ms()) != drawn_lyr)
             return 1;
@@ -5373,6 +5427,63 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
     }
 }
 
+/* The cover stage: the picture on the left, the album beside it. */
+static void draw_cover(int sx, int sy, int sw, int sh, unsigned long long len)
+{
+    (void)sh;
+    int bx = sx + 1, by = sy + 1, bs = COVER_BOX;
+    const cover_img_t *c = cov_wait ? NULL : cover_current();
+    if (c) {
+        gfx_blit(bx + (bs - c->w) / 2, by + (bs - c->h) / 2, c->w, c->h, c->px);
+    } else if (!cov_wait) {
+        int bad = cover_status() == COVER_BAD;
+        outline(bx + 6, by + 6, bs - 12, bs - 12, C_HAIR);
+        text_mid_center(&font_g9, bx, bs, by + 34, 16, bad ? "Can't show" : "No cover", C_SOFT);
+        text_mid_center(&font_g9, bx, bs, by + 50, 16, bad ? "this cover" : "", C_SOFT);
+        text_mid_center(&font_g7, bx, bs, by + 72, 13, bad ? "Save it as a" : "Put cover.jpg", C_DIM);
+        text_mid_center(&font_g7, bx, bs, by + 85, 13, bad ? "baseline JPEG" : "in the folder", C_DIM);
+    }
+    int tx = bx + bs + 6, tw = sx + sw - 6 - tx;
+    char line[TAG_MAX + 32];
+    if (from_queue || pidx < 0)
+        snprintf(line, sizeof line, "QUEUE");
+    else
+        snprintf(line, sizeof line, "%02d/%02d", pidx + 1, nplist);
+    text_mid(&font_g7, tx, sy + 6, 13, line, C_CYAN, tw);
+    /* The album name over up to three rows. */
+    const char *al = cur_tags.album[0] ? cur_tags.album : "Unknown album";
+    int y = sy + 22;
+    for (int r = 0; r < 3 && *al; r++, y += 15) {
+        int k = gfx_text_fit(&font_g9, al, tw);
+        if (k <= 0)
+            k = (int)strlen(al);
+        if (r == 2 && al[k]) {
+            text_mid(&font_g9, tx, y, 15, al, C_FG, tw);   /* cut with an ellipsis */
+            y += 15;
+            break;
+        }
+        char part[TAG_MAX];
+        snprintf(part, sizeof part, "%.*s", k, al);
+        text_mid(&font_g9, tx, y, 15, part, C_FG, tw);
+        al += k;
+        while (*al == ' ')
+            al++;
+    }
+    const char *aa = cur_tags.albumartist[0] ? cur_tags.albumartist : cur_tags.artist;
+    if (aa[0])
+        text_mid(&font_g7, tx, y + 2, 13, aa, C_MUTED, tw);
+    if (cur_tags.track) {
+        snprintf(line, sizeof line, "TRACK %d", cur_tags.track);
+        text_mid(&font_g7, tx, sy + sh - 34, 13, line, C_DIM, tw);
+    }
+    unsigned long long kbps = (len && cur_size) ? (cur_size * 8 / len) : 0;
+    if (kbps >= 32)
+        snprintf(line, sizeof line, "%s %lluK", cur_codec, kbps);
+    else
+        snprintf(line, sizeof line, "%s", cur_codec);
+    text_mid(&font_g7, tx, sy + sh - 20, 13, line, C_DIM, tw);
+}
+
 static void draw_now(void)
 {
     gfx_clear(C_BG);
@@ -5418,9 +5529,12 @@ static void draw_now(void)
     gfx_rect(sx, sy, sw, sh, C_WELL);
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     char line[TAG_MAX + 64];
-    if (opt_lyrics) {
+    if (opt_view == VIEW_LYRICS) {
         lyr_sync();
         draw_lyrics(sx, sy, sw, sh, el, len);
+    } else if (opt_view == VIEW_COVER) {
+        cover_sync();
+        draw_cover(sx, sy, sw, sh, len);
     } else {
 
     /* Top strip inside spectrum stage */

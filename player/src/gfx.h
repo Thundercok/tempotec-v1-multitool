@@ -23,6 +23,8 @@ int gfx_height(void);
 
 void gfx_clear(uint32_t rgb);
 void gfx_rect(int x, int y, int w, int h, uint32_t rgb);
+/* Copies w x h pixels (0xRRGGBB, row by row) to x, y; clipped to the screen. */
+void gfx_blit(int x, int y, int w, int h, const uint32_t *px);
 /* Filled rectangle with anti-aliased corners of radius r. */
 void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
 /* Filled anti-aliased circle centred on (cx, cy). */

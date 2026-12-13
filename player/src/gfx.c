@@ -189,6 +189,17 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
             buf[(size_t)yy * W + xx] = c;
 }
 
+void gfx_blit(int x, int y, int w, int h, const uint32_t *px)
+{
+    if (!buf || !px)
+        return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
+    for (int yy = y0; yy < y1; yy++)
+        for (int xx = x0; xx < x1; xx++)
+            buf[(size_t)yy * W + xx] = px[(size_t)(yy - y) * w + (xx - x)] & 0xFFFFFF;
+}
+
 void gfx_clear(uint32_t c)
 {
     gfx_rect(0, 0, W, H, c);

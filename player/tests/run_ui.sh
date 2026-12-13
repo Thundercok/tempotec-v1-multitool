@@ -38,6 +38,10 @@ ffmpeg -v error -f lavfi -i "sine=frequency=550:duration=5:sample_rate=44100" \
 # A decomposed (NFD) name, as macOS writes them.
 cp "$card/Album Two/Long Name Track That Goes On And On.flac" "$card/Sơn Tùng M-TP/$(printf '02 Ca\314\201i gi\314\200 thi\314\200 t.flac')"
 echo "not music" > "$card/readme.txt"
+# Covers: a baseline cover.jpg (ffmpeg writes baseline 4:2:0), and a
+# progressive folder.jpg the player refuses. Not tracks: counts stay the same.
+ffmpeg -v error -f lavfi -i "testsrc2=size=300x300:rate=1" -frames:v 1 -q:v 3 "$card/Album One/cover.jpg"
+cp tests/jpeg/progressive.jpg "$card/Sơn Tùng M-TP/folder.jpg"
 # Lyrics beside 01 Sine (5 s), and a playlist (neither is a track).
 printf '[ti:A Sine Tone]\r\n[00:00.00]First line\r\n[00:01.50]Second line here\r\n[00:03.00]Third and a much longer line that has to wrap onto the next row\r\n' \
     > "$card/Album One/01 Sine.lrc"

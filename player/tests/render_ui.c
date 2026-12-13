@@ -9,12 +9,14 @@
 #include <unistd.h>
 
 #include "backlight.h"
+#include "cover.h"
 #include "engine.h"
 #include "gfx.h"
 #include "index.h"
 #include "wifi_ui.h"
 #include "input.h"
 #include "settings.h"
+#include "cover.h"
 #include "ui.h"
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
@@ -1095,7 +1097,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3; i++)
         ui_action(ACT_PREV);                  /* Show lyrics */
     ui_action(ACT_PLAYPAUSE);
-    check(settings_load_int("lyrics", 0) == 1, "Show lyrics saved");
+    check(settings_load_int("np_view", 0) == 1, "Show lyrics saved");
     engine_seek(200);
     sleep_ms(150);
     check(strcmp(ui_lyric_now(), "First line") == 0, "lyrics: the first line at 0.2 s");
@@ -1116,11 +1118,38 @@ int main(int argc, char **argv)
     check(ui_lyric_now()[0] == '\0', "a track with no lyrics has none");
     ui_draw();
     shot(out, "51-lyrics-none");
+
+    /* Cover: Album One has cover.jpg (made by run_ui.sh), Album Two none,
+     * Sơn Tùng M-TP a progressive folder.jpg the decoder refuses. */
+    ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_PREV);                  /* Show cover */
+    ui_action(ACT_PLAYPAUSE);
+    check(settings_load_int("np_view", 0) == 2, "Show cover saved");
+    check(ui_cover_wait() == COVER_OK, "Album One's cover.jpg decodes");
+    ui_draw();
+    shot(out, "52-cover");
+    ui_browse(two_dir);
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    check(ui_cover_wait() == COVER_NONE, "Album Two has no cover");
+    ui_draw();
+    shot(out, "53-cover-none");
+    {
+        char son[1024];
+        snprintf(son, sizeof son, "%s/S\xc6\xa1n T\xc3\xb9ng M-TP", root);
+        ui_browse(son);
+        ui_action(ACT_PLAYPAUSE);
+        sleep_ms(200);
+        check(ui_cover_wait() == COVER_BAD, "a progressive cover shows as unreadable");
+        ui_draw();
+        shot(out, "54-cover-bad");
+    }
     ui_action(ACT_PLAY_HOLD);
     for (int i = 0; i < 3; i++)
         ui_action(ACT_PREV);                  /* Show spectrum */
     ui_action(ACT_PLAYPAUSE);
-    check(settings_load_int("lyrics", 1) == 0, "Show spectrum saved");
+    check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
     engine_halt();
     sleep_ms(100);
 

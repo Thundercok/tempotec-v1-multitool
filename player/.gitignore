@@ -6,3 +6,4 @@ tests/test_drivers_tools
 
 tests/test_lyrics
 tests/test_playlist
+tests/test_jpeg

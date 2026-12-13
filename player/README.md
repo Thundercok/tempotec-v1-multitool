@@ -15,6 +15,42 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), visualiser, filters.
 
+## 2026-12-13 (5): album covers on Now Playing
+
+Item 6 of `docs/ux-gaps.md`. Host-tested only; not tried on the V1.
+
+- Now Playing > Play hold > Show lyrics / Show cover / Show spectrum steps
+  through the three views of the stage; the choice is kept (setting
+  `np_view`; the old `lyrics` setting is read once if `np_view` is absent).
+- The cover view shows the album folder's picture at 122x122 (a picture of
+  another shape is fitted and centred), with the place in the list, album,
+  album artist, track number, codec and bitrate beside it.
+- Cover file: the first of `cover`, `folder`, `front`, `album`, `albumart`,
+  `albumartsmall` with `.jpg` / `.jpeg`, any case, in the track's folder.
+  Dot files (`._cover.jpg` from macOS) are skipped. Only that first file is
+  tried. Embedded pictures (FLAC PICTURE, MP3 APIC) and PNG are not read.
+- No file: "No cover / Put cover.jpg in the folder". A file the decoder
+  refuses: "Can't show this cover / Save it as a baseline JPEG".
+- Decoder: `src/jpeg.c`, written for this repo (no download). Integer only,
+  for the V1's MIPS without FPU: baseline and extended sequential Huffman,
+  8-bit, grey or YCbCr, sampling 4:4:4, 4:2:2, 4:4:0, 4:2:0, restart
+  markers, Adobe RGB. Refused: progressive, arithmetic, lossless, 12-bit,
+  CMYK, files over 8 MB, sides over 4096. It decodes one MCU row at a time
+  and shrinks by 1/2, 1/4 or 1/8 while it decodes (a 1200x1200 cover comes
+  out at 150x150), then `src/cover.c` averages that down to the box.
+- Decoding runs on its own thread; the screen keeps drawing. A second track
+  of the same album reuses the picture. The folder is looked at again on each
+  track, so a cover copied in later shows on the next track.
+- Checks (2026-12-13, host x86-64): `tests/test_jpeg` (in `make check`) with
+  the pictures in `tests/jpeg/` (made by `tests/jpeg/make_fixtures.py`).
+  Against libjpeg (via Pillow 13.0.0) the 4:4:4 and grey pictures decode bit
+  for bit the same; subsampled ones differ by up to 5 levels because libjpeg
+  smooths chroma and this decoder repeats it. Cut and bit-flipped files
+  return without crashing under AddressSanitizer and UBSan; the loader
+  thread is clean under ThreadSanitizer. Render check: screens 52 to 54.
+- Not measured: decode time and memory on the V1. On the host a 1200x1200
+  baseline JPEG takes 18 ms at 1/8; the X1600 will be much slower.
+
 ## 2026-12-13 (4): lyrics, .m3u playlists, genres, album artist
 
 Items 7, 8 and 9 of `docs/ux-gaps.md`.
