@@ -15,6 +15,19 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`), filters.
 
+## 2026-12-14 (2): `--ctl` for the Mac player window
+
+- `seek S`: jump to S seconds (0..9999) into the loaded file; past the end it
+  stops a second before it. Refused when nothing plays, the card is on USB or
+  in USB DAC mode.
+- `art`: writes the track's cover to `/tmp/v1ctl.art` (the embedded picture,
+  else the folder's cover file; at most 4 MiB, bytes as found), `err no
+  cover` when there is none. The host reads it with `adb pull`.
+- State file adds `pos_ms len_ms rate title artist album codec cue qn`
+  (position and length count the whole file, also for a CUE track).
+- Host-tested: `tests/test_remote` and the `remote` block in `render_ui.c`
+  (seek and art on the generated card). Not tried on the V1.
+
 ## 2026-12-14: control from the Mac (`--ctl`)
 
 The running player takes one-line commands on a FIFO, so a host can drive it
@@ -28,7 +41,8 @@ the Mac palette in `host/quickpick`. Host-tested only; not tried on the V1.
   missing or dead FIFO (`O_NONBLOCK` open, `ENXIO` = not running).
 - Commands (`src/remote.h`): `toggle play pause next prev`, `vol + | - | N`,
   `eq off | N` (AutoEQ profile index), `xf off|low|medium|high|0-3`,
-  `rg off|track|album`, `screen on|off|toggle`, `now`, `status`.
+  `rg off|track|album`, `screen on|off|toggle`, `now`, `status`, and since
+  (2) `seek S`, `art`.
 - The screen does not change except for `now`; `next`/`prev` skip tracks
   even in the browser. Playback commands are refused while the card is on
   USB or in USB DAC mode (`vol +/-` then sets the DAC volume), and everything

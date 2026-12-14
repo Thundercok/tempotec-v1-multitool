@@ -16,7 +16,9 @@
 #include "index.h"
 #include "wifi_ui.h"
 #include "input.h"
+#include "remote.h"
 #include "settings.h"
+#include "tags.h"
 #include "toolbox.h"
 #include "ui.h"
 
@@ -872,6 +874,35 @@ int main(int argc, char **argv)
                   rs.vol == engine_volume() && rs.xf == 2 && rs.rg == 2 && rs.screen == 1 &&
                   strcmp(rs.usb, "off") == 0,
               "remote state matches the player");
+        check(rs.len_ms > 3000 && rs.pos_ms >= 0 && rs.pos_ms <= rs.len_ms && rs.rate > 0 &&
+                  strcmp(rs.codec, "MP3") == 0 && rs.cue == 0 && rs.qn == 0,
+              "remote state: position, length, rate, codec, no CUE, empty queue");
+        r = REMOTE("seek 2");
+        sleep_ms(250);
+        unsigned long long el = engine_elapsed_ms();
+        check(r == 0 && el >= 2000 && el < 2900, "remote seek 2: two seconds in");
+        r = REMOTE("seek 9999");
+        sleep_ms(150);
+        el = engine_elapsed_ms();
+        check(r == 0 && engine_length_ms() > 1000 && el + 1600 >= engine_length_ms(),
+              "remote seek past the end: held a second before it");
+        r = REMOTE("seek 1");
+        sleep_ms(150);
+        {
+            char cf[512];
+            unsigned char *emb = NULL;
+            unsigned embn = 0;
+            int has = tags_cover(ui_now_path(), &emb, &embn) == 1 || cover_find(ui_now_path(), cf, sizeof cf);
+            free(emb);
+            unlink(RC_ART_PATH);
+            r = REMOTE("art");
+            struct stat ast;
+            if (has)
+                check(r == 0 && stat(RC_ART_PATH, &ast) == 0 && ast.st_size > 0, "remote art: the cover written");
+            else
+                check(r == -1 && strcmp(rerr, "no cover") == 0 && stat(RC_ART_PATH, &ast) != 0,
+                      "remote art: no cover, refused, nothing written");
+        }
         r = REMOTE("now");
         check(r == 0 && strcmp(ui_screen(), "now") == 0, "remote now opens Now Playing");
         r = REMOTE("xf 9");
