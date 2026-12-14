@@ -142,9 +142,23 @@ Colima VM), with this repository at `b7b45f8`:
 - The unit tests in `make check`, built with this toolchain and run under
   `qemu-mipsel` with the sysroot's `ld-2.22.so` and `libc-2.22.so`: all pass.
 
-Not seen yet: this binary on the V1. qemu is not the X1600, and the V1's
-own `libasound` version is still unknown (the build only asks for
-`ALSA_0.9`).
+Seen on 2026-12-14 on the owner's Mac, in the Colima VM (Ubuntu 24.04 aarch64):
+
+- `build_v1_toolchain.sh`: completed; `mipsel-linux-gnu-gcc (GCC) 9.5.0`.
+- `make device`: rc 0. `player.v1` SHA-256
+  `5f9b08d4ced2c691f95ecc14e5abdf9e2388945c27ef4b65b07413ab85d43af3`.
+  `make elf-report`: same flags, interpreter, needed libraries and glibc
+  versions as above, "ok: nothing newer than GLIBC_2.22".
+- `readelf -A` on the V1's own `/lib/libc-2.22.so`: ISA MIPS32r2,
+  FP ABI hard float (double precision). The toolchain's ABI matches.
+- On the V1, after `adb reboot`: one `player` process running this binary;
+  `player --ctl status` gives `ok=1`; music plays (owner, by ear).
+- Every V1 run prints `/usr/lib/libasound.so.2: no version information
+  available`: the V1's libasound has no symbol versions, the binary asks
+  for `ALSA_0.9`. Playback works regardless.
+
+Still unknown: the V1's own `libasound` version, and whether the X1600
+has an FPU.
 
 ## Verify the toolchain and binary
 
@@ -210,8 +224,12 @@ binary over ADB:
 ```sh
 adb push player/build/player.v1 /usr/data/player/bin/player
 adb shell 'chmod 755 /usr/data/player/bin/player'
-adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'
+adb reboot
 ```
+
+`start-stop-daemon -S -b -x /usr/data/player/start.sh` while a player runs
+starts a second player (seen 2026-12-14); reboot instead and check
+`adb shell pidof player` shows one pid.
 
 The exact stop/restart sequence must be checked against the running process
 before use. The device's vendor launcher and audio DMA allocation have
@@ -230,9 +248,10 @@ update for a firmware update, or vice versa.
 - The ALSA library version on the V1 itself.
 - Exact compiler build configuration and provenance of the Rockbox toolchain
   in the Colima VM (no longer needed for player builds).
-- A run of the glibc 2.22 toolchain build inside the Colima VM (aarch64);
-  so far it has only been built on x86_64.
-- A recorded ELF report and SHA-256 for the currently flashed player binary.
+- ~~A run of the glibc 2.22 toolchain build inside the Colima VM
+  (aarch64).~~ Done 2026-12-14, see "glibc 2.22 toolchain".
+- ~~A recorded ELF report and SHA-256 for the player binary on the V1.~~
+  Recorded 2026-12-14 for the binary pushed that day (`5f9b08d4…`).
 
 These are open evidence gaps, not assumed facts. Capture them before calling
 the build fully reproducible.

@@ -660,11 +660,12 @@ its music root. To try a new build, push it there and restart:
 ```sh
 adb push build/player.v1 /usr/data/player/bin/player
 adb shell 'chmod 755 /usr/data/player/bin/player'
-adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'
+adb reboot
 ```
 
-Stop the running player first. `nohup ... &` from `adb shell` dies when the
-shell closes. `PLAYER_AUTOPLAY=1` starts playback on the first entry (test
+Running `start-stop-daemon -S -b -x /usr/data/player/start.sh` while a
+player runs starts a second one (2026-12-14); reboot instead.
+`nohup ... &` from `adb shell` dies when the shell closes. `PLAYER_AUTOPLAY=1` starts playback on the first entry (test
 hook).
 
 ## Test music on the V1 (2026-12-08)
