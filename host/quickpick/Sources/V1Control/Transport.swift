@@ -22,6 +22,21 @@ public enum TransportError: Error, Equatable, CustomStringConvertible {
 /// (the player refused, or is not running) is a value, not a thrown error.
 public protocol V1Transport: Sendable {
     func send(_ command: CtlCommand) async throws -> CtlReply
+    /// The loaded track's cover (JPEG or PNG bytes), nil when it has none.
+    func fetchArt() async throws -> Data?
+}
+
+/// What `art` leaves on the V1 (player/src/remote.h, RC_ART_PATH).
+public enum CoverArt {
+    public static let devicePath = "/tmp/v1ctl.art"
+    public static let maxBytes = 4 << 20
+
+    /// JPEG or PNG by their first bytes; anything else is not shown.
+    public static func looksLikeImage(_ d: Data) -> Bool {
+        let b = [UInt8](d.prefix(8))
+        if b.count >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF { return true }
+        return b == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    }
 }
 
 public struct ADBConfig: Equatable, Sendable {
@@ -92,6 +107,42 @@ public struct ADBTransport: V1Transport {
         }
         let (status, out, err) = try await ADBTransport.run(adb, args, timeout: config.processTimeout)
         return try ADBTransport.interpret(status: status, stdout: out, stderr: err)
+    }
+
+    /// `adb pull` of the cover file into `localPath`. pull is binary-safe
+    /// on any adbd (exec-out needs a newer one than the V1 may have).
+    public static func artPullArguments(localPath: String, config: ADBConfig) -> [String]? {
+        let pathSafe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-")
+        guard localPath.hasPrefix("/") else { return nil }
+        var args: [String] = []
+        if let s = config.serial, !s.isEmpty {
+            guard s.unicodeScalars.allSatisfy(pathSafe.contains) else { return nil }
+            args += ["-s", s]
+        }
+        return args + ["pull", CoverArt.devicePath, localPath]
+    }
+
+    public func fetchArt() async throws -> Data? {
+        let reply = try await send(.art)
+        guard reply.ok else { return nil }   /* "no cover", "nothing loaded" */
+        guard let adb = config.adbPath ?? ADBTransport.locateADB() else { throw TransportError.adbNotFound }
+        let local = FileManager.default.temporaryDirectory
+            .appendingPathComponent("v1art-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: local) }
+        guard let args = ADBTransport.artPullArguments(localPath: local, config: config) else {
+            throw TransportError.launchFailed("refused to build the adb command")
+        }
+        let (status, out, err) = try await ADBTransport.run(adb, args, timeout: max(config.processTimeout, 15))
+        guard status == 0 else {
+            let msg = (err.isEmpty ? out : err).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw TransportError.noDevice(msg.isEmpty ? "adb pull exit \(status)" : msg)
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: local),
+              let size = attrs[.size] as? NSNumber, size.intValue > 0, size.intValue <= CoverArt.maxBytes,
+              let data = FileManager.default.contents(atPath: local),
+              CoverArt.looksLikeImage(data)
+        else { return nil }
+        return data
     }
 
     /// Old Ingenic adbd does not pass the remote exit code back (shell v1),
@@ -168,13 +219,38 @@ public struct ADBTransport: V1Transport {
 public actor DryRunTransport: V1Transport {
     private var state = DeviceState()
     public private(set) var sent: [CtlCommand] = []
+    private let clock: @Sendable () -> TimeInterval
+    private var lastTick: TimeInterval
 
-    public init(state: DeviceState = DeviceState()) { self.state = state }
+    /// `clock`: seconds; while "playing", the position moves on with it.
+    public init(state: DeviceState = DeviceState(),
+                clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.state = state
+        self.clock = clock
+        self.lastTick = clock()
+    }
+
+    private func tick() {
+        let now = clock()
+        if state.playback == .playing {
+            state.positionMs += Int(max(0, now - lastTick) * 1000)
+            if state.lengthMs > 0 && state.positionMs >= state.lengthMs { state.positionMs = 0 }
+        }
+        lastTick = now
+    }
+
+    public func fetchArt() async throws -> Data? { nil }
 
     public func send(_ command: CtlCommand) async throws -> CtlReply {
         sent.append(command)
+        tick()
         switch command.words.first {
         case "toggle": state.playback = state.playback == .playing ? .paused : .playing
+        case "seek":
+            guard state.playback != .stopped, let sec = Int(command.words[1]) else {
+                return CtlReply(ok: false, error: "nothing playing", state: state)
+            }
+            state.positionMs = state.lengthMs > 0 ? min(sec * 1000, max(0, state.lengthMs - 1000)) : sec * 1000
         case "vol":
             if command.words[1] == "+" { state.volume = min(state.volume + 1, state.volumeMax) }
             else if command.words[1] == "-" { state.volume = max(state.volume - 1, 0) }
