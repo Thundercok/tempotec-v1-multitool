@@ -5,14 +5,15 @@ final class ProtocolTests: XCTestCase {
     func testParseAcceptsPlayerGrammar() {
         for line in ["toggle", "play", "pause", "next", "prev", "now", "status",
                      "vol +", "vol -", "vol 0", "vol 9999", "eq off", "eq 3",
-                     "xf off", "xf high", "xf 2", "rg album", "screen toggle"] {
+                     "xf off", "xf high", "xf 2", "rg album", "screen toggle", "art", "seek 0", "seek 9999"] {
             XCTAssertNotNil(CtlCommand(parsing: line), line)
         }
     }
 
     func testParseRefusesEverythingElse() {
         for line in ["", "jump", "vol", "vol 10000", "vol -5", "vol 1;reboot", "xf 4", "rg loud",
-                     "next now", "eq", "screen dim", "toggle extra", "vol 1 2", "status #12"] {
+                     "next now", "eq", "screen dim", "toggle extra", "vol 1 2", "status #12",
+                     "seek", "seek 10000", "seek -1", "seek 1:30", "art now"] {
             XCTAssertNil(CtlCommand(parsing: line), line)
         }
     }
@@ -24,6 +25,10 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(CtlCommand.eq(profile: 0)?.description, "eq 0")
         XCTAssertEqual(CtlCommand.crossfeed(.medium).description, "xf medium")
         XCTAssertEqual(CtlCommand.replayGain(.track).description, "rg track")
+        XCTAssertEqual(CtlCommand.seek(seconds: 61)?.description, "seek 61")
+        XCTAssertNil(CtlCommand.seek(seconds: -1))
+        XCTAssertNil(CtlCommand.seek(seconds: 10000))
+        XCTAssertEqual(CtlCommand.art.description, "art")
     }
 
     /* The format player/src/remote.c writes (rc_format_state). */
@@ -58,6 +63,43 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(s.replayGain, .track)
         XCTAssertFalse(s.screenOn)
         XCTAssertEqual(s.eqProfiles, ["Prof A", "Prof B"])
+    }
+
+    /* The fields player/src/remote.c added for the player window. */
+    func testTimelineAndTagFields() {
+        let text = Self.sampleState + """
+
+        pos_ms=61234
+        len_ms=245000
+        rate=44100
+        title=Tiếng = Biển
+        artist=Sơn Tùng
+        album=
+        codec=FLAC
+        cue=1
+        qn=3
+        """
+        let s = DeviceState(parsing: text)
+        XCTAssertEqual(s.positionMs, 61234)
+        XCTAssertEqual(s.lengthMs, 245000)
+        XCTAssertEqual(s.sampleRate, 44100)
+        XCTAssertEqual(s.title, "Tiếng = Biển", "only the first '=' splits")
+        XCTAssertEqual(s.displayTitle, "Tiếng = Biển")
+        XCTAssertEqual(s.artist, "Sơn Tùng")
+        XCTAssertEqual(s.album, "")
+        XCTAssertTrue(s.isCue)
+        XCTAssertEqual(s.queueCount, 3)
+        XCTAssertEqual(s.formatLabel, "FLAC · 44.1 kHz")
+        var t = s
+        t.sampleRate = 96000
+        XCTAssertEqual(t.formatLabel, "FLAC · 96 kHz")
+        /* An older player has none of these: the file name stands in. */
+        let old = DeviceState(parsing: Self.sampleState)
+        XCTAssertEqual(old.positionMs, 0)
+        XCTAssertEqual(old.lengthMs, 0)
+        XCTAssertEqual(old.displayTitle, "Artist - Song")
+        XCTAssertEqual(old.formatLabel, "")
+        XCTAssertEqual(DeviceState(parsing: "pos_ms=-5\nlen_ms=x\n").positionMs, 0)
     }
 
     func testReplyParsing() {
@@ -174,5 +216,107 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(r.state?.volume, 50)
         let sentCount = await t.sent.count
         XCTAssertEqual(sentCount, 51)
+    }
+}
+
+final class PlaybackTests: XCTestCase {
+    private func state(_ p: DeviceState.Playback, pos: Int, len: Int) -> DeviceState {
+        var s = DeviceState()
+        s.playback = p
+        s.positionMs = pos
+        s.lengthMs = len
+        return s
+    }
+
+    func testClockRunsWhilePlaying() {
+        var c = PlaybackClock()
+        c.update(with: state(.playing, pos: 10_000, len: 60_000), at: 100)
+        XCTAssertEqual(c.position(at: 100), 10_000)
+        XCTAssertEqual(c.position(at: 102.5), 12_500)
+        XCTAssertEqual(c.position(at: 500), 60_000, "held at the length")
+        XCTAssertEqual(c.fraction(at: 100), 10_000.0 / 60_000.0, accuracy: 1e-9)
+    }
+
+    func testClockStandsWhilePausedOrStopped() {
+        var c = PlaybackClock()
+        c.update(with: state(.paused, pos: 10_000, len: 60_000), at: 100)
+        XCTAssertEqual(c.position(at: 130), 10_000)
+        c.update(with: state(.stopped, pos: 10_000, len: 0), at: 130)
+        XCTAssertEqual(c.position(at: 140), 0)
+        XCTAssertEqual(c.fraction(at: 140), 0)
+    }
+
+    func testSeekIsHeldAgainstOlderAnswers() {
+        var c = PlaybackClock()
+        c.update(with: state(.playing, pos: 10_000, len: 60_000), at: 100)
+        c.seeked(to: 40_000, at: 101)
+        c.update(with: state(.playing, pos: 11_000, len: 60_000), at: 101.5)   /* written before the seek */
+        XCTAssertEqual(c.position(at: 102), 41_000)
+        c.update(with: state(.playing, pos: 41_600, len: 60_000), at: 103)    /* after the hold */
+        XCTAssertEqual(c.position(at: 103), 41_600)
+    }
+
+    func testTimeText() {
+        XCTAssertEqual(TimeText.clock(ms: 0), "0:00")
+        XCTAssertEqual(TimeText.clock(ms: 7_999), "0:07")
+        XCTAssertEqual(TimeText.clock(ms: 205_000), "3:25")
+        XCTAssertEqual(TimeText.clock(ms: 3_729_000), "1:02:09")
+        XCTAssertEqual(TimeText.clock(ms: -5), "0:00")
+        XCTAssertEqual(TimeText.remaining(positionMs: 61_000, lengthMs: 245_000), "-3:04")
+        XCTAssertEqual(TimeText.remaining(positionMs: 300_000, lengthMs: 245_000), "-0:00")
+    }
+
+    func testArtTint() {
+        XCTAssertNil(ArtTint.pick(rgba: []))
+        /* A red square on a white page: the red wins over the white. */
+        var px: [UInt8] = []
+        for i in 0..<16 { px += i < 4 ? [220, 30, 40, 255] : [250, 250, 250, 255] }
+        let t = ArtTint.pick(rgba: px)!
+        XCTAssertTrue(t.hue < 0.05 || t.hue > 0.95, "hue \(t.hue)")
+        XCTAssertGreaterThanOrEqual(t.saturation, 0.30)
+        XCTAssertLessThanOrEqual(t.brightness, 0.75)
+        /* Pure grey still gives a usable colour within the ranges. */
+        let g = ArtTint.pick(rgba: [128, 128, 128, 255])!
+        XCTAssertEqual(g.saturation, 0.30, accuracy: 1e-9)
+        XCTAssertEqual(g.brightness, 0.50, accuracy: 0.01)
+        let hsb = ArtTint.hsbOf(r: 0, g: 0, b: 1)
+        XCTAssertEqual(hsb.hue, 2.0 / 3.0, accuracy: 1e-9)
+    }
+}
+
+final class CoverArtTests: XCTestCase {
+    func testPullArguments() {
+        XCTAssertEqual(ADBTransport.artPullArguments(localPath: "/tmp/x", config: ADBConfig(serial: "ingenic_2233")),
+                       ["-s", "ingenic_2233", "pull", "/tmp/v1ctl.art", "/tmp/x"])
+        XCTAssertEqual(ADBTransport.artPullArguments(localPath: "/tmp/x", config: ADBConfig()),
+                       ["pull", "/tmp/v1ctl.art", "/tmp/x"])
+        XCTAssertNil(ADBTransport.artPullArguments(localPath: "relative", config: ADBConfig()))
+        XCTAssertNil(ADBTransport.artPullArguments(localPath: "/tmp/x", config: ADBConfig(serial: "a b")))
+    }
+
+    func testImageSniffing() {
+        XCTAssertTrue(CoverArt.looksLikeImage(Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10])))
+        XCTAssertTrue(CoverArt.looksLikeImage(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0])))
+        XCTAssertFalse(CoverArt.looksLikeImage(Data("err no cover".utf8)))
+        XCTAssertFalse(CoverArt.looksLikeImage(Data()))
+    }
+
+    func testDryRunSeekAndTime() async throws {
+        final class FakeClock: @unchecked Sendable {
+            var now: TimeInterval = 1000
+        }
+        let clock = FakeClock()
+        var s = DeviceState()
+        s.playback = .playing
+        s.positionMs = 1_000
+        s.lengthMs = 60_000
+        let t = DryRunTransport(state: s, clock: { clock.now })
+        clock.now += 2
+        let r1 = try await t.send(.status)
+        XCTAssertEqual(r1.state?.positionMs, 3_000)
+        let r2 = try await t.send(CtlCommand.seek(seconds: 59)!)
+        XCTAssertEqual(r2.state?.positionMs, 59_000)
+        let art = try await t.fetchArt()
+        XCTAssertNil(art)
     }
 }
