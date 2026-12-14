@@ -134,6 +134,27 @@ int main(void)
     /* an empty script does nothing */
     check(run("", &st) == 0 && nev == 0, "empty script, no events");
 
+    /* dry-run validator counts lines, commands, chords, and total ms */
+    ducky_summary_t sum;
+    check(ducky_validate("REM demo\nDELAY 100\nSTRINGLN hi\n", &sum) == 0 &&
+              sum.lines == 3 && sum.commands == 2 && sum.chords == 3 && sum.total_ms == 100,
+          "ducky_validate counts lines, commands, chords, and delay ms");
+    check(ducky_validate("STRING ok\nBADTOKEN\n", &sum) == -1 && sum.status.line == 2,
+          "ducky_validate reports syntax error line");
+
+    /* deterministic keystroke jitter emits bounded delay events after chords */
+    ducky_opts_t opts = { 25u, 1337u };
+    nev = 0;
+    int jrc = ducky_run_opts("STRING ab", &opts, sink, NULL, &st);
+    int saw_jitter = 0, jitter_ok = 1;
+    for (int i = 0; i < nev; i++) {
+        if (evs[i].kind == DUCKY_EV_DELAY) {
+            saw_jitter = 1;
+            if (evs[i].ms > 25u) jitter_ok = 0;
+        }
+    }
+    check(jrc == 0 && saw_jitter && jitter_ok, "ducky_run_opts emits bounded keystroke jitter");
+
     printf(fails ? "ducky: %d FAILED\n" : "ducky: all checks OK\n", fails);
     return fails ? 1 : 0;
 }

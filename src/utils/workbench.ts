@@ -115,6 +115,222 @@ export interface SimStatus {
   dac_sig_reg?: number;
   usb_state?: number;
   usb_ro?: number;
+  accent?: number;
+  ir_cat?: number;
+  ir_preset?: number;
+  ir_rate?: number;
+  ir_tx_count?: number;
+  ir_last_frames?: number;
+  ir_custom_count?: number;
+  ir_total_count?: number;
+  sig_wave?: number;
+  sig_freq?: number;
+  sig_invert?: number;
+  sig_level?: number;
+  sig_tx_count?: number;
+  vault_idx?: number;
+  vault_qr?: number;
+  vault_code?: number;
+  vault_rem?: number;
+  vault_label?: string;
+  vault_qr_text?: string;
+  usbnet_active?: number;
+  usbnet_http?: number;
+  usbnet_drops?: number;
+  usbnet_diag?: string;
+  hex_idx?: number;
+  hex_count?: number;
+  hex_offset?: number;
+  hex_size?: number;
+  hex_name?: string;
+  hex_sha256?: string;
+  rg_mode?: number;
+  autoeq_count?: number;
+  autoeq_on?: number;
+  autoeq_name?: string;
+  cue_active?: number;
+  cue_tracks?: number;
+  cue_cursor?: number;
+  cue_album?: string;
+  cue_track?: string;
+}
+
+export type IrCategoryId = 0 | 1 | 2;
+
+export const IR_CATEGORY_OPTIONS = [
+  { id: 0 as const, label: 'All', count: 24 },
+  { id: 1 as const, label: 'TV', count: 14 },
+  { id: 2 as const, label: 'Proj', count: 10 },
+] as const;
+
+export interface IrRemotePreset {
+  index: number;
+  name: string;
+  brand: string;
+  category: 1 | 2;
+  protocol: 'NEC' | 'NEC16' | 'SIRC12' | 'RC5';
+  code: string;
+  audioKhz: number;
+  opticalKhz: number;
+}
+
+export const IR_REMOTE_PRESETS: readonly IrRemotePreset[] = [
+  // Common TV IR Hex Presets (14)
+  { index: 0, name: 'LG TV Power', brand: 'LG', category: 1, protocol: 'NEC', code: '04:08', audioKhz: 19, opticalKhz: 38 },
+  { index: 1, name: 'LG TV Mute', brand: 'LG', category: 1, protocol: 'NEC', code: '04:09', audioKhz: 19, opticalKhz: 38 },
+  { index: 2, name: 'LG TV Vol +', brand: 'LG', category: 1, protocol: 'NEC', code: '04:02', audioKhz: 19, opticalKhz: 38 },
+  { index: 3, name: 'LG TV Vol -', brand: 'LG', category: 1, protocol: 'NEC', code: '04:03', audioKhz: 19, opticalKhz: 38 },
+  { index: 4, name: 'LG TV Input', brand: 'LG', category: 1, protocol: 'NEC', code: '04:0B', audioKhz: 19, opticalKhz: 38 },
+  { index: 5, name: 'Samsung Power', brand: 'Samsung', category: 1, protocol: 'NEC16', code: '0707:02', audioKhz: 19, opticalKhz: 38 },
+  { index: 6, name: 'Samsung Mute', brand: 'Samsung', category: 1, protocol: 'NEC16', code: '0707:0F', audioKhz: 19, opticalKhz: 38 },
+  { index: 7, name: 'Samsung Source', brand: 'Samsung', category: 1, protocol: 'NEC16', code: '0707:01', audioKhz: 19, opticalKhz: 38 },
+  { index: 8, name: 'Sony TV Power', brand: 'Sony', category: 1, protocol: 'SIRC12', code: '01:15', audioKhz: 20, opticalKhz: 40 },
+  { index: 9, name: 'Sony TV Mute', brand: 'Sony', category: 1, protocol: 'SIRC12', code: '01:14', audioKhz: 20, opticalKhz: 40 },
+  { index: 10, name: 'Sony TV Input', brand: 'Sony', category: 1, protocol: 'SIRC12', code: '01:25', audioKhz: 20, opticalKhz: 40 },
+  { index: 11, name: 'TCL/Roku Power', brand: 'TCL/Roku', category: 1, protocol: 'NEC16', code: 'C7EA:17', audioKhz: 19, opticalKhz: 38 },
+  { index: 12, name: 'Toshiba Power', brand: 'Toshiba', category: 1, protocol: 'NEC', code: '40:12', audioKhz: 19, opticalKhz: 38 },
+  { index: 13, name: 'Philips Power', brand: 'Philips', category: 1, protocol: 'RC5', code: '00:0C', audioKhz: 18, opticalKhz: 36 },
+  // Common Projector IR Hex Presets (10)
+  { index: 14, name: 'Epson Power', brand: 'Epson', category: 2, protocol: 'NEC16', code: '5583:90', audioKhz: 19, opticalKhz: 38 },
+  { index: 15, name: 'Epson AV Mute', brand: 'Epson', category: 2, protocol: 'NEC16', code: '5583:92', audioKhz: 19, opticalKhz: 38 },
+  { index: 16, name: 'Epson Source', brand: 'Epson', category: 2, protocol: 'NEC16', code: '5583:91', audioKhz: 19, opticalKhz: 38 },
+  { index: 17, name: 'BenQ Power', brand: 'BenQ', category: 2, protocol: 'NEC16', code: '3000:02', audioKhz: 19, opticalKhz: 38 },
+  { index: 18, name: 'BenQ Blank', brand: 'BenQ', category: 2, protocol: 'NEC16', code: '3000:07', audioKhz: 19, opticalKhz: 38 },
+  { index: 19, name: 'BenQ Source', brand: 'BenQ', category: 2, protocol: 'NEC16', code: '3000:04', audioKhz: 19, opticalKhz: 38 },
+  { index: 20, name: 'Optoma Power', brand: 'Optoma', category: 2, protocol: 'NEC16', code: 'CD32:02', audioKhz: 19, opticalKhz: 38 },
+  { index: 21, name: 'Optoma AV Mute', brand: 'Optoma', category: 2, protocol: 'NEC16', code: 'CD32:0B', audioKhz: 19, opticalKhz: 38 },
+  { index: 22, name: 'NEC Proj Power', brand: 'NEC Proj', category: 2, protocol: 'NEC', code: '18:08', audioKhz: 19, opticalKhz: 38 },
+  { index: 23, name: 'Sony VPL Power', brand: 'Sony VPL', category: 2, protocol: 'SIRC12', code: '1A:15', audioKhz: 20, opticalKhz: 40 },
+];
+
+export function filterIrPresets(category: IrCategoryId, query = ''): IrRemotePreset[] {
+  const q = query.trim().toLowerCase();
+  return IR_REMOTE_PRESETS.filter((p) => {
+    if (category !== 0 && p.category !== category) return false;
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.brand.toLowerCase().includes(q) ||
+      p.protocol.toLowerCase().includes(q) ||
+      p.code.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function formatIrCarrierSummary(presetIdx?: number, rateHz?: number): string {
+  const pcmKhz = rateHz === 96000 ? 96 : 48;
+  if (typeof presetIdx === 'number' && presetIdx >= IR_REMOTE_PRESETS.length) {
+    return `19 kHz L/-R → 38 kHz /card/ir .ir #${presetIdx - IR_REMOTE_PRESETS.length + 1} · ${pcmKhz}k PCM`;
+  }
+  const idx = typeof presetIdx === 'number' && presetIdx >= 0 && presetIdx < IR_REMOTE_PRESETS.length
+    ? presetIdx
+    : 0;
+  const preset = IR_REMOTE_PRESETS[idx];
+  return `${preset.audioKhz} kHz L/-R → ${preset.opticalKhz} kHz ${preset.protocol} · ${pcmKhz}k PCM`;
+}
+
+export const SIGGEN_WAVES = [
+  { id: 0 as const, label: 'Sine' },
+  { id: 1 as const, label: 'Square' },
+  { id: 2 as const, label: 'Pink' },
+  { id: 3 as const, label: '20-20k' },
+] as const;
+
+export const SIGGEN_FREQS = [100, 440, 1000, 3000, 10000] as const;
+
+export const SIGGEN_LEVELS = [
+  { id: 0 as const, label: '-12 dB' },
+  { id: 1 as const, label: '-6 dB' },
+  { id: 2 as const, label: '-3 dB' },
+] as const;
+
+export const SIGGEN_ROUTES = [
+  { id: 0 as const, label: 'L=R', desc: 'In-Phase' },
+  { id: 1 as const, label: 'L=-R', desc: 'Polarity Inv' },
+  { id: 2 as const, label: 'L-Only', desc: 'Left Driver' },
+  { id: 3 as const, label: 'R-Only', desc: 'Right Driver' },
+] as const;
+
+export const IR_SWEEP_SCOPES = [
+  {
+    id: 0 as const,
+    label: 'All',
+    count: IR_REMOTE_PRESETS.filter((p) => /power/i.test(p.name)).length,
+  },
+  {
+    id: 1 as const,
+    label: 'TVs',
+    count: IR_REMOTE_PRESETS.filter((p) => p.category === 1 && /power/i.test(p.name)).length,
+  },
+  {
+    id: 2 as const,
+    label: 'Proj',
+    count: IR_REMOTE_PRESETS.filter((p) => p.category === 2 && /power/i.test(p.name)).length,
+  },
+] as const;
+
+export const VAULT_ACCOUNTS = [
+  { id: 0 as const, label: 'GitHub Ops' },
+  { id: 1 as const, label: 'Lab SSH Root' },
+  { id: 2 as const, label: 'HomeLab VPN' },
+] as const;
+
+export const REPLAYGAIN_MODES = [
+  { id: 0 as const, label: 'Off' },
+  { id: 1 as const, label: 'Track' },
+  { id: 2 as const, label: 'Album' },
+] as const;
+
+export function formatTotpCode(code?: number): string {
+  const safe = typeof code === 'number' && Number.isFinite(code)
+    ? Math.abs(Math.trunc(code)) % 1000000
+    : 0;
+  const s = String(safe).padStart(6, '0');
+  return `${s.slice(0, 3)} ${s.slice(3)}`;
+}
+
+export function formatSigGenSummary(
+  wave?: number,
+  freq?: number,
+  invert?: number,
+  level?: number,
+): string {
+  const waveLabel =
+    wave === 1 ? 'Square' : wave === 2 ? 'Pink Noise' : wave === 3 ? '20Hz–20kHz Log Sweep' : 'Sine';
+  const freqStr =
+    wave === 2 || wave === 3
+      ? ''
+      : ` · ${freq && freq >= 1000 ? `${(freq / 1000).toFixed(freq % 1000 === 0 ? 0 : 1)} kHz` : `${freq ?? 1000} Hz`}`;
+  const phase =
+    invert === 1
+      ? 'L=-R Inv'
+      : invert === 2
+        ? 'Left Only'
+        : invert === 3
+          ? 'Right Only'
+          : 'L=R In-Phase';
+  const lvl = level === 2 ? '-3 dBFS' : level === 1 ? '-6 dBFS' : '-12 dBFS';
+  return `${waveLabel}${freqStr} · ${phase} · ${lvl}`;
+}
+
+export function formatReplayGainLabel(mode?: number): string {
+  if (mode === 1) return 'Track';
+  if (mode === 2) return 'Album';
+  return 'Off';
+}
+
+export const OLED_ACCENT_OPTIONS = [
+  { id: 0 as const, label: 'Ice Blue', swatch: '#38BDF8' },
+  { id: 1 as const, label: 'Amber Pager', swatch: '#F5B82E' },
+  { id: 2 as const, label: 'Monochrome', swatch: '#D0D6DE' },
+] as const;
+
+export type OledAccentId = (typeof OLED_ACCENT_OPTIONS)[number]['id'];
+
+export function formatOledAccentLabel(accent?: number): string {
+  if (accent === 1) return 'Amber Pager';
+  if (accent === 2) return 'Monochrome';
+  return 'Ice Blue';
 }
 
 export const UAC2_PCM_RATES = [
@@ -200,14 +416,17 @@ export function formatUsbStorageState(usbState?: number, usbRo?: number): string
 
 export interface UsbGadgetBusState {
   active: boolean;
-  mode: 'offline' | 'msc' | 'uac2' | 'adb';
+  mode: 'offline' | 'msc' | 'uac2' | 'usbnet' | 'adb';
   label: string;
   detail: string;
   accent: 'muted' | 'cyan' | 'gold' | 'blue';
 }
 
 export function resolveUsbGadgetBusState(
-  status: Pick<SimStatus, 'running' | 'dac_mode' | 'dac_rate' | 'usb_state' | 'usb_ro'> | null,
+  status: Pick<
+    SimStatus,
+    'running' | 'dac_mode' | 'dac_rate' | 'usb_state' | 'usb_ro' | 'usbnet_active' | 'usbnet_http'
+  > | null,
 ): UsbGadgetBusState {
   if (!status || !status.running) {
     return {
@@ -235,6 +454,15 @@ export function resolveUsbGadgetBusState(
       mode: 'msc',
       label: usbState === 1 ? `MSC · Mounting (${access})` : 'MSC · Ejecting',
       detail: 'v1-usbdisk configfs handoff',
+      accent: 'cyan',
+    };
+  }
+  if (status.usbnet_active === 1) {
+    return {
+      active: true,
+      mode: 'usbnet',
+      label: status.usbnet_http === 1 ? 'USB Net · RNDIS + HTTP' : 'USB Net · RNDIS (usb0)',
+      detail: status.usbnet_http === 1 ? '10.66.0.1/24 · Drop :8080' : '10.66.0.1/24 · CDC-ECM/RNDIS',
       accent: 'cyan',
     };
   }
@@ -289,8 +517,128 @@ export function formatScreenLabel(screen?: string): string {
     'wifi:connect': 'Wi-Fi Connecting',
     usb: 'USB Storage',
     dac: 'USB DAC',
+    genres: 'Genres',
+    playlists: 'Playlists',
+    playlist: 'Playlist',
+    badusb: 'BadUSB (HID)',
+    modem: 'Audio Modem',
+    ir: 'IR Blaster',
+    siggen: 'SigGen Lab',
+    vault: '2FA Vault & QR',
+    usbnet: 'USB Net & Drop',
+    hex: 'Hex / SHA-256',
+    cue: 'CUE Album',
+    autoeq: 'AutoEQ',
   };
   return labels[screen] ?? screen;
+}
+
+export interface CompileBadgeState {
+  state: 'building' | 'ok' | 'error' | 'idle';
+  label: string;
+  detail: string;
+}
+
+export function resolveCompileBadgeState(
+  isCompiling: boolean,
+  result: Pick<CompileResponse, 'ok' | 'exitCode' | 'durationMs'> | null,
+): CompileBadgeState {
+  if (isCompiling) {
+    return {
+      state: 'building',
+      label: 'Building…',
+      detail: 'GCC active',
+    };
+  }
+  if (!result) {
+    return {
+      state: 'idle',
+      label: 'Ready',
+      detail: 'Idle',
+    };
+  }
+  if (result.ok) {
+    return {
+      state: 'ok',
+      label: 'Build OK',
+      detail: `${result.durationMs} ms`,
+    };
+  }
+  return {
+    state: 'error',
+    label: `Exit ${result.exitCode}`,
+    detail: `${result.durationMs} ms`,
+  };
+}
+
+export interface CompileBuildStep {
+  label: string;
+  atMs: number;
+  targetPct: number;
+}
+
+export interface CompileProgressSnapshot {
+  stepIndex: number;
+  totalSteps: number;
+  stepLabel: string;
+  percent: number;
+}
+
+export function getCompileBuildSteps(mode: 'link' | 'compile' | 'asm'): CompileBuildStep[] {
+  if (mode === 'asm') {
+    return [
+      { label: 'Staging sources', atMs: 0, targetPct: 24 },
+      { label: 'Emitting Intel asm', atMs: 140, targetPct: 68 },
+      { label: 'Indexing symbols', atMs: 360, targetPct: 92 },
+    ];
+  }
+  if (mode === 'compile') {
+    return [
+      { label: 'Staging sources', atMs: 0, targetPct: 22 },
+      { label: 'Compiling objects', atMs: 140, targetPct: 66 },
+      { label: 'Sizing ELF sections', atMs: 340, targetPct: 92 },
+    ];
+  }
+  return [
+    { label: 'Staging sources', atMs: 0, targetPct: 18 },
+    { label: 'Compiling C units', atMs: 120, targetPct: 50 },
+    { label: 'Linking ELF (-lm)', atMs: 320, targetPct: 78 },
+    { label: 'Sizing & objdump', atMs: 560, targetPct: 94 },
+  ];
+}
+
+export function resolveCompileProgress(
+  elapsedMs: number,
+  mode: 'link' | 'compile' | 'asm',
+): CompileProgressSnapshot {
+  const steps = getCompileBuildSteps(mode);
+  const safeMs = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
+  let idx = 0;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (safeMs >= steps[i].atMs) {
+      idx = i;
+      break;
+    }
+  }
+  const current = steps[idx];
+  const next = steps[idx + 1];
+  let percent: number;
+  if (next) {
+    const span = Math.max(1, next.atMs - current.atMs);
+    const t = Math.min(1, (safeMs - current.atMs) / span);
+    const prevPct = idx === 0 ? 8 : steps[idx - 1].targetPct;
+    percent = Math.round(prevPct + (current.targetPct - prevPct) * t);
+  } else {
+    const prevPct = idx > 0 ? steps[idx - 1].targetPct : 12;
+    const tailT = Math.min(1, (safeMs - current.atMs) / 700);
+    percent = Math.round(prevPct + (current.targetPct - prevPct) * tailT);
+  }
+  return {
+    stepIndex: idx + 1,
+    totalSteps: steps.length,
+    stepLabel: current.label,
+    percent: Math.max(8, Math.min(96, percent)),
+  };
 }
 
 export function decodeRgb565ToRgba(
@@ -400,3 +748,102 @@ export function groupDiagnosticsByFile(
   }
   return map;
 }
+
+export type CompilerLogFilter = 'all' | 'error' | 'warning' | 'note';
+
+export interface CompilerLogLine {
+  lineNumber: number;
+  text: string;
+  severity: 'error' | 'warning' | 'note' | 'info';
+}
+
+export function classifyCompilerLogLine(line: string): CompilerLogLine['severity'] {
+  if (/\b(?:fatal )?error:/i.test(line) || /\bundefined reference to\b/i.test(line) || /\bld returned \d+ exit status\b/i.test(line)) {
+    return 'error';
+  }
+  if (/\bwarning:/i.test(line)) {
+    return 'warning';
+  }
+  if (/\bnote:/i.test(line)) {
+    return 'note';
+  }
+  return 'info';
+}
+
+export function parseCompilerLogLines(
+  stderr: string,
+  stdout: string,
+  fallbackSummary: string,
+): CompilerLogLine[] {
+  const combined = [stderr.trim(), stdout.trim()].filter(Boolean).join('\n');
+  const raw = combined || fallbackSummary;
+  if (!raw) return [];
+  return raw.split('\n').map((text, idx) => ({
+    lineNumber: idx + 1,
+    text,
+    severity: classifyCompilerLogLine(text),
+  }));
+}
+
+export function filterCompilerDiagnostics(
+  diagnostics: CompileDiagnostic[] | undefined,
+  severity: CompilerLogFilter,
+  query: string,
+): CompileDiagnostic[] {
+  if (!diagnostics || diagnostics.length === 0) return [];
+  const q = query.trim().toLowerCase();
+  return diagnostics.filter((d) => {
+    if (severity !== 'all' && d.severity !== severity) return false;
+    if (!q) return true;
+    const haystack = `${d.file}:${d.line}:${d.column} ${d.severity} ${d.message}`.toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+export function filterCompilerLogLines(
+  entries: CompilerLogLine[],
+  severity: CompilerLogFilter,
+  query: string,
+): CompilerLogLine[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (severity !== 'all' && entry.severity !== severity) return false;
+    if (!q) return true;
+    return entry.text.toLowerCase().includes(q);
+  });
+}
+
+export function countCompilerSeverities(
+  diagnostics: CompileDiagnostic[] | undefined,
+  entries: CompilerLogLine[],
+): { all: number; error: number; warning: number; note: number } {
+  const diags = diagnostics ?? [];
+  let diagError = 0;
+  let diagWarning = 0;
+  let diagNote = 0;
+  for (const d of diags) {
+    if (d.severity === 'error') diagError += 1;
+    else if (d.severity === 'warning') diagWarning += 1;
+    else if (d.severity === 'note') diagNote += 1;
+  }
+
+  let logError = 0;
+  let logWarning = 0;
+  let logNote = 0;
+  for (const e of entries) {
+    if (e.severity === 'error') logError += 1;
+    else if (e.severity === 'warning') logWarning += 1;
+    else if (e.severity === 'note') logNote += 1;
+  }
+
+  const error = Math.max(diagError, logError);
+  const warning = Math.max(diagWarning, logWarning);
+  const note = Math.max(diagNote, logNote);
+  return {
+    all: Math.max(diags.length, entries.length),
+    error,
+    warning,
+    note,
+  };
+}
+

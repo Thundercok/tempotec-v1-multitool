@@ -1473,6 +1473,105 @@ int main(int argc, char **argv)
     engine_halt();
     sleep_ms(100);
 
+    /* Audio-to-IR Blaster tool: 24-preset TV/Projector hex library out 3.5 mm jack. */
+    {
+        ui_ir_open();
+        check(strcmp(ui_screen(), "ir") == 0, "IR Blaster tool screen opens");
+        ui_draw();
+        shot(out, "64-ir-blaster");
+        check(ui_ir_set_cat(2) == 0 && ui_ir_cat() == 2 &&
+              strcmp(ui_cursor_name(), "Epson Power") == 0,
+              "IR Blaster switches library category to Projector (Epson Power)");
+        (void)audio_host_peak_ch(0);
+        (void)audio_host_peak_ch(1);
+        check(ui_ir_set_rate(96000u) == 0, "IR Blaster switches to 96 kHz oversampled carrier");
+        check(ui_ir_select(0) == 0 && strcmp(ui_cursor_name(), "LG TV Power") == 0,
+              "IR Blaster selects LG TV Power preset");
+        check(ui_ir_blast() == 0, "IR Blaster transmits 19 kHz stereo burst when stopped");
+        int pk_l = audio_host_peak_ch(0), pk_r = audio_host_peak_ch(1);
+        int ir_idx = -1;
+        unsigned ir_r = 0, ir_n = 0, ir_fr = 0;
+        ui_ir_status(&ir_idx, &ir_r, &ir_n, &ir_fr);
+        check(pk_l > 25000 && pk_r > 25000 && ir_r == 96000u && ir_n == 1u && ir_fr > 5000u,
+              "IR Blaster writes full-swing differential L/-R 19 kHz stereo PCM frames");
+        ui_draw();
+        shot(out, "65-ir-blaster-tx");
+        check(ui_ir_sweep(2) >= 5, "IR Blaster TV-B-Gone sweeps all projector power codes");
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "home") == 0, "Back leaves IR Blaster to Home");
+    }
+
+    /* New Toolkit Screens: SigGen, 2FA Vault + QR, USB Net, Hex/SHA-256, CUE + ReplayGain */
+    {
+        ui_siggen_open();
+        check(strcmp(ui_screen(), "siggen") == 0, "SigGen screen opens");
+        check(ui_siggen_config(3, 1000u, 1, 2) == 0 && ui_siggen_burst() == 0,
+              "SigGen emits 20Hz-20kHz inverted-phase stereo sweep burst");
+        ui_draw();
+        shot(out, "66-siggen");
+
+        ui_vault_open();
+        check(strcmp(ui_screen(), "vault") == 0, "2FA Vault screen opens");
+        int v_idx = -1, v_qr = -1, v_code = -1, v_rem = -1;
+        ui_vault_status(&v_idx, &v_qr, &v_code, &v_rem, NULL, 0, NULL, 0);
+        check(v_code >= 0 && v_code < 1000000 && v_rem >= 1 && v_rem <= 30,
+              "2FA Vault computes valid 6-digit RFC 6238 TOTP and countdown");
+        ui_draw();
+        shot(out, "67-vault-totp");
+        check(ui_vault_set_qr(1) == 0, "2FA Vault toggles 29x29 QR mode");
+        ui_draw();
+        shot(out, "68-vault-qr");
+
+        ui_usbnet_open();
+        check(strcmp(ui_screen(), "usbnet") == 0, "USB Net screen opens");
+        check(ui_usbnet_set(1, 1) == 0 && ui_usbnet_diag() == 0,
+              "USB Net activates RNDIS + HTTP Drop and runs POSIX net check");
+        ui_draw();
+        shot(out, "69-usbnet");
+        ui_usbnet_set(0, 0);
+
+        ui_hex_open();
+        check(strcmp(ui_screen(), "hex") == 0, "Hex Viewer screen opens");
+        char hsha[68] = "";
+        check(ui_hex_hash() == 0, "Hex Viewer computes SHA-256 on active card file");
+        ui_hex_status(NULL, NULL, NULL, NULL, NULL, 0, hsha, sizeof hsha);
+        check(strlen(hsha) == 64, "Hex Viewer SHA-256 digest is 64 hex characters");
+        ui_draw();
+        shot(out, "70-hex-sha");
+
+        /* ReplayGain API + CUE album splitting */
+        ui_replaygain_set(2);
+        check(ui_replaygain_get() == 2, "ReplayGain API sets Album mode");
+        ui_replaygain_set(0);
+        char cue_path[1024];
+        snprintf(cue_path, sizeof cue_path, "%s/Album One/test_split.cue", root);
+        FILE *cf = fopen(cue_path, "w");
+        if (cf) {
+            fprintf(cf,
+                "PERFORMER \"Test Band\"\n"
+                "TITLE \"Split Album\"\n"
+                "FILE \"01 Sine.flac\" WAVE\n"
+                "  TRACK 01 AUDIO\n"
+                "    TITLE \"Part One\"\n"
+                "    INDEX 01 00:00:00\n"
+                "  TRACK 02 AUDIO\n"
+                "    TITLE \"Part Two\"\n"
+                "    INDEX 01 00:02:00\n");
+            fclose(cf);
+        }
+        check(ui_cue_open_path(cue_path) == 0 && strcmp(ui_screen(), "cue") == 0,
+              "CUE Splitter opens single-file album .cue sheet");
+        ui_draw();
+        shot(out, "71-cue-split");
+        check(ui_cue_play_track(1) == 0, "CUE Splitter starts playback at chapter 2 timestamp");
+        sleep_ms(200);
+        check(engine_state() == ENG_PLAYING, "CUE chapter 2 plays backing FLAC");
+        engine_halt();
+        sleep_ms(100);
+        unlink(cue_path);
+        ui_action(ACT_BACK);
+    }
+
     /* Stop if no key (2 h by default): music left playing on battery with
      * no key. This fake poweroff fails, so the keys must come back. */
     tf = fopen(poff, "w");

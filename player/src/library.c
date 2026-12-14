@@ -23,6 +23,14 @@ int lib_is_audio(const char *name)
     return strcasecmp(name + n - 5, ".flac") == 0 || strcasecmp(name + n - 4, ".mp3") == 0;
 }
 
+int lib_is_cue(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 5)
+        return 0;
+    return strcasecmp(name + n - 4, ".cue") == 0;
+}
+
 int lib_join(char *out, unsigned size, const char *dir, const char *name)
 {
     int n = snprintf(out, size, "%s/%s", dir, name);
@@ -52,7 +60,7 @@ int lib_scan(const char *dir, lib_entry_t *out, int max)
                 continue;
             is_dir = S_ISDIR(st.st_mode);
         }
-        if (!is_dir && !lib_is_audio(name))
+        if (!is_dir && !lib_is_audio(name) && !lib_is_cue(name))
             continue;
         if (count >= max)
             break;
