@@ -27,6 +27,36 @@ read-only. Settings go to internal flash (`/usr/data/player`), never the card.
   (position and length count the whole file, also for a CUE track).
 - Host-tested: `tests/test_remote` and the `remote` block in `render_ui.c`
   (seek and art on the generated card). Not tried on the V1.
+## 2026-12-14: plug screen (USB cable in)
+
+When the battery status goes from discharging to `Charging`/`Full`, a "USB
+CABLE" screen opens over whatever is on screen (the screen wakes if it was
+off). Host-tested only; not tried on the V1.
+
+- Rows: **Charge only** (closes it; ADB untouched), **USB storage** (the same
+  `v1-usbdisk` path as Tools; while music plays, the first press only asks,
+  the second stops it), **USB DAC** (opens the DAC screen, still simulated:
+  no `uac_sa` gadget is bound), **Home**. Back or Power closes it; the screen
+  under it and the music stay as they were. Volume keys still work. Pulling
+  the cable closes it.
+- Status, read once a second while it shows (`src/usbplug.c`):
+  `/sys/class/udc/*/state` (link), `adb_demo/UDC` (gadget bound), `adbd`
+  and its child processes from `/proc` (open `adb shell`s), and
+  `/sys/block/mmcblk0/stat` (card write rate and MB written since the plug).
+  No percentage: the V1 cannot know a file's size. The USB storage screen
+  shows the same write rate while the card is on the computer.
+- The battery status is now read every 2 s (the percentage still every
+  30 s, and at once on a status change). The first reading after start
+  only sets the baseline, so a cable already in at boot opens nothing.
+- **Unverified on the V1:** whether the UDC `state` file exists and changes
+  (`configured` on a computer, something else on a wall charger). If it does
+  not, the screen still opens on `Charging`, and the top line says the host
+  is unknown. Whether mass-storage writes show in `mmcblk0/stat` promptly
+  (they go through the page cache) is also unverified.
+- `PLAYER_SYSROOT` puts all of these paths under a fake tree (tests).
+- Tests: `tests/test_usbplug.c` (parsers, formats, a fake tree) and a `plug`
+  block in `render_ui.c` (screens `31b-plug`, `31c-plug-confirm`,
+  `31d-usb-writes`).
 
 ## 2026-12-14: control from the Mac (`--ctl`)
 
