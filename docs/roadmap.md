@@ -111,6 +111,12 @@ mixing/resampling and hardware configuration, has been demonstrated.
   counts progressive ones).
 - [ ] Covers the player can't show yet: embedded FLAC PICTURE / MP3 APIC,
   PNG, progressive JPEG.
+- [x] On-device Device Name & OLED Accent switcher in `ui.c` + `ui_theme.h`
+  (Ice Blue, Amber Pager, Monochrome persisted via `settings.c`; host-tested).
+- [x] CUE sheet parser & gapless album splitter (`player/src/cue.c` + `ui.c`,
+  75 fps CD-DA frames, `INDEX 01` ranges, UTF-8 BOM, `engine_play_at()` jump
+  on `.cue` files in `MODE_BROWSE`; host-tested). Still open: verify gapless
+  chapter transitions on physical V1 hardware.
 - [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
   be identified; current investigations have not found one.
 - [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
@@ -155,6 +161,39 @@ and utilities over adding large dependencies.
 - [ ] Capture a diagnostic snapshot containing system, memory, process,
   mount, interface, and recent-log information.
 - [ ] Export snapshots to the microSD card or over the existing ADB workflow.
+
+### Pocket security & hardware-lab toolkit (authorized lab use)
+
+- [x] BadUSB payload validator & bounded keystroke jitter (`player/src/ducky.c`:
+  `ducky_validate`, `ducky_run_opts`, host-tested). Still open: folder browser,
+  on-LCD dry-run preview screen, and hardware emergency abort key in `ui.c`.
+- [x] Offline crypto, QR, IR, and signal primitives (`player/src/toolbox.c`, host-tested):
+  FIPS 180-4 SHA-256, 8-byte LCD Hex/ASCII formatter, RFC 4648 Base32 +
+  RFC 6238 6-digit TOTP generator, ISO/IEC 18004 Version 3-L 29×29 QR encoder,
+  Flipper `.ir` parser + TV-B-Gone power sweep, and sine/square/pink/20Hz–20kHz
+  log-sweep signal generator with L/R polarity inversion.
+- [x] USB Ethernet (`RNDIS/ECM`) + local HTTP microSD file drop UI (`ui.c`
+  `MODE_USBNET` + workbench `/api/sim/drop`, single-UDC exclusive, host-tested).
+  Still open: kernel ConfigFS RNDIS gadget enumeration and `CDC-ACM` serial
+  console on physical Linux 4.4 V1 hardware.
+- [ ] Read-Only ISO / Rescue Disk mode: mount `.iso` / `.img` files from
+  microSD as a read-only ConfigFS USB mass-storage image.
+- [x] Audio-to-IR Remote Blaster C99 Tools screen (`player/src/ui.c` +
+  `toolbox.c`, host-tested): 24 built-in TV/Projector hex presets (NEC/NEC16/
+  SIRC-12/RC-5), Flipper `/card/ir/*.ir` loader, one-button Power Sweep
+  ("TV-B-Gone"), 48/96 kHz inverted-stereo carrier synthesis, and 32-bar LCD
+  pulse envelope preview. Still open: physical 3.5 mm dual-IR LED range check.
+- [x] Audio Lab Signal & Sweep Generator (`Tools > SigGen`, `MODE_SIGGEN` in
+  `ui.c` + `toolbox.c`, host-tested): sine, square, pink noise, 20 Hz–20 kHz
+  log sweep, `L=-R` phase inversion check, and live oscilloscope preview.
+  Still open: two-way interactive FSK terminal UI in `modem.c`.
+- [ ] Passive AP & Channel Radar in `wifi_ui.c`: live RSSI/channel congestion
+  graph, Open/WPA2/WPA3 security breakdown, and microSD BSSID logger.
+- [ ] Pocket Net Diagnostics: ping, TCP port reachability check, ARP neighbor
+  viewer, and `dmesg` / interface snapshot exporter.
+- [x] Offline TOTP 2FA Vault & QR Display (`Tools > 2FA Vault`, `MODE_VAULT`)
+  and MicroSD Hex Viewer & SHA-256 Verifier (`Tools > Hex / SHA-256`,
+  `MODE_HEX`, host-tested on 240×320 LCD).
 
 ### Storage explorer
 

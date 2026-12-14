@@ -17,6 +17,7 @@
 static inline unsigned dither(unsigned v, unsigned bits, int x, int y);
 static uint32_t *buf;
 static int W, H;
+int ui_theme_accent = 0;
 
 /* Panel (device only). */
 static uint8_t *fb;
@@ -283,6 +284,33 @@ void gfx_triangle(float x0, float y0, float x1, float y1, float x2, float y2, ui
                     float px = x + (sx + 0.5f) / 4, py = y + (sy + 0.5f) / 4;
                     if (edge(x0, y0, x1, y1, px, py) >= 0 && edge(x1, y1, x2, y2, px, py) >= 0 &&
                         edge(x2, y2, x0, y0, px, py) >= 0)
+                        hits++;
+                }
+            }
+            blend(x, y, c, (unsigned)hits * 255 / 16);
+        }
+    }
+}
+
+void gfx_quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+              uint32_t c)
+{
+    if (edge(x0, y0, x1, y1, x2, y2) < 0) {   /* make the winding positive */
+        float tx = x1, ty = y1;
+        x1 = x3; y1 = y3; x3 = tx; y3 = ty;
+    }
+    int minx = (int)floorf(fminf(fminf(x0, x1), fminf(x2, x3)));
+    int maxx = (int)ceilf(fmaxf(fmaxf(x0, x1), fmaxf(x2, x3)));
+    int miny = (int)floorf(fminf(fminf(y0, y1), fminf(y2, y3)));
+    int maxy = (int)ceilf(fmaxf(fmaxf(y0, y1), fmaxf(y2, y3)));
+    for (int y = miny; y <= maxy; y++) {
+        for (int x = minx; x <= maxx; x++) {
+            int hits = 0;   /* 4x4 samples per pixel */
+            for (int sy = 0; sy < 4; sy++) {
+                for (int sx = 0; sx < 4; sx++) {
+                    float px = x + (sx + 0.5f) / 4, py = y + (sy + 0.5f) / 4;
+                    if (edge(x0, y0, x1, y1, px, py) >= 0 && edge(x1, y1, x2, y2, px, py) >= 0 &&
+                        edge(x2, y2, x3, y3, px, py) >= 0 && edge(x3, y3, x0, y0, px, py) >= 0)
                         hits++;
                 }
             }

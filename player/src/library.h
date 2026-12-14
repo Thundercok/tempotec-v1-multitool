@@ -17,5 +17,7 @@ int lib_scan(const char *dir, lib_entry_t *out, int max);
 int lib_join(char *out, unsigned size, const char *dir, const char *name);
 /* 1 if the name ends in .flac or .mp3 (any case). */
 int lib_is_audio(const char *name);
+/* 1 if the name ends in .cue (any case). */
+int lib_is_cue(const char *name);
 
 #endif

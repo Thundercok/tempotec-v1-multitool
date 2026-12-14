@@ -31,6 +31,9 @@ void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
 void gfx_circle(int cx, int cy, int r, uint32_t rgb);
 /* Filled triangle (anti-aliased edges), corners in pixel units. */
 void gfx_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t rgb);
+/* Filled convex quad (single-pass 4x4 anti-aliased edges, zero internal seam). */
+void gfx_quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+              uint32_t rgb);
 /* Vertical gradient from top to bottom colour, rounded corners of radius r. */
 void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom);
 

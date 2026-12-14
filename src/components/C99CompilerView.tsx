@@ -5,9 +5,13 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  Info,
+  Loader2,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -19,12 +23,19 @@ import {
   buildMipsCrossCommand,
   buildShellBundle,
   computeStaticRamUsage,
+  countCompilerSeverities,
   FILENAME_RE,
   filterAssemblyOutput,
+  filterCompilerDiagnostics,
+  filterCompilerLogLines,
   formatBytes,
   groupDiagnosticsByFile,
+  parseCompilerLogLines,
+  resolveCompileBadgeState,
+  resolveCompileProgress,
   V1_DEFAULT_TARGET_SPECS,
   type CompileDiagnostic,
+  type CompilerLogFilter,
   type CompileResponse,
   type ToolchainInfo,
 } from '../utils/workbench';
@@ -70,8 +81,13 @@ export function C99CompilerView({
   const [mode, setMode] = useState<CompileMode>('link');
 
   const [result, setResult] = useState<CompileResponse | null>(null);
+  const [isCompiling, setIsCompiling] = useState<boolean>(false);
+  const [buildElapsedMs, setBuildElapsedMs] = useState<number>(0);
+  const [activeBuildMode, setActiveBuildMode] = useState<CompileMode>('link');
   const [activeTab, setActiveTab] = useState<OutputTab>('output');
   const [asmFilter, setAsmFilter] = useState<string>('');
+  const [logSeverityFilter, setLogSeverityFilter] = useState<CompilerLogFilter>('all');
+  const [logSearchQuery, setLogSearchQuery] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [addingFile, setAddingFile] = useState<boolean>(false);
@@ -113,6 +129,9 @@ export function C99CompilerView({
     async (overrideFiles?: FirmwareFile[], overrideMode?: CompileMode) => {
       const targetFiles = overrideFiles ?? files;
       const targetMode = overrideMode ?? mode;
+      setActiveBuildMode(targetMode);
+      setBuildElapsedMs(0);
+      setIsCompiling(true);
       onCompilingChange(true);
       try {
         const fileMap: Record<string, string> = {};
@@ -175,6 +194,7 @@ export function C99CompilerView({
         });
         setActiveTab('output');
       } finally {
+        setIsCompiling(false);
         onCompilingChange(false);
       }
     },
@@ -214,6 +234,15 @@ export function C99CompilerView({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isCompiling) return;
+    const started = performance.now();
+    const id = window.setInterval(() => {
+      setBuildElapsedMs(Math.round(performance.now() - started));
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [isCompiling]);
 
   useEffect(() => {
     if (!hasInitializedRef.current) return;
@@ -346,6 +375,35 @@ export function C99CompilerView({
     [result?.assembly, asmFilter],
   );
 
+  const fallbackOutputSummary = result
+    ? `0 errors, 0 warnings. GCC ${std.toUpperCase()} build succeeded in ${result.durationMs} ms.`
+    : '';
+
+  const allLogLines = useMemo(
+    () =>
+      result
+        ? parseCompilerLogLines(result.stderr, result.stdout, fallbackOutputSummary)
+        : [],
+    [result, fallbackOutputSummary],
+  );
+
+  const severityCounts = useMemo(
+    () => countCompilerSeverities(result?.diagnostics, allLogLines),
+    [result?.diagnostics, allLogLines],
+  );
+
+  const filteredDiagnostics = useMemo(
+    () => filterCompilerDiagnostics(result?.diagnostics, logSeverityFilter, logSearchQuery),
+    [result?.diagnostics, logSeverityFilter, logSearchQuery],
+  );
+
+  const filteredLogLines = useMemo(
+    () => filterCompilerLogLines(allLogLines, logSeverityFilter, logSearchQuery),
+    [allLogLines, logSeverityFilter, logSearchQuery],
+  );
+
+  const hasActiveLogFilter = logSeverityFilter !== 'all' || logSearchQuery.trim().length > 0;
+
   const mipsCrossCmd = useMemo(
     () => buildMipsCrossCommand(files, std, optLevel, strictWarnings),
     [files, std, optLevel, strictWarnings],
@@ -355,10 +413,12 @@ export function C99CompilerView({
   const colimaMakeCmd =
     'make -C player device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1';
   const abiVerifyCmd =
-    'file player/build/player.v1 && readelf -h player/build/player.v1 && readelf -V -W player/build/player.v1';
+    'make -C player elf-report OUT=build/player.v1 && readelf -V -W player/build/player.v1';
   const adbDeployCmd =
     'adb push player/build/player.v1 /usr/data/player/bin/player\nadb shell chmod 755 /usr/data/player/bin/player\nadb shell start-stop-daemon -S -b -x /usr/data/player/start.sh';
   const ramUsage = computeStaticRamUsage(result?.totalSection ?? null);
+  const compileBadge = resolveCompileBadgeState(isCompiling, result);
+  const compileProgress = resolveCompileProgress(buildElapsedMs, activeBuildMode);
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-black">
@@ -429,6 +489,82 @@ export function C99CompilerView({
         </div>
 
         <div className="flex items-center gap-3">
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="compile-status-badge"
+            data-state={compileBadge.state}
+            className={`relative overflow-hidden flex flex-col justify-center min-h-8 px-3 rounded-md border font-code text-[11px] transition-all duration-300 whitespace-nowrap shrink-0 ${
+              compileBadge.state === 'building'
+                ? 'v1-build-badge-active py-1 min-w-[238px] border-[#FFD400] bg-[#1A1403] text-[#FFD400]'
+                : compileBadge.state === 'ok'
+                  ? 'h-8 border-[#22C55E]/40 bg-[#07150D] text-[#4ADE80] shadow-[0_0_10px_rgba(34,197,94,0.12)]'
+                  : compileBadge.state === 'error'
+                    ? 'h-8 border-[#EF4444]/55 bg-[#1E0B0F] text-[#FCA5A5] shadow-[0_0_10px_rgba(239,68,68,0.16)]'
+                    : 'h-8 border-[#243044] bg-[#0C121D] text-[#94A3B8]'
+            }`}
+          >
+            {compileBadge.state === 'building' && (
+              <span
+                aria-hidden="true"
+                className="v1-build-sweep pointer-events-none absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-transparent via-[#FFD400]/25 to-transparent"
+              />
+            )}
+
+            <div className="relative flex items-center justify-between gap-2.5">
+              <span className="flex items-center gap-1.5 font-semibold">
+                {compileBadge.state === 'building' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFD400] shrink-0" aria-hidden="true" />
+                ) : compileBadge.state === 'ok' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] shrink-0" aria-hidden="true" />
+                ) : compileBadge.state === 'error' ? (
+                  <XCircle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" aria-hidden="true" />
+                ) : (
+                  <span className="inline-block w-2 h-2 rounded-full bg-[#64748B] shrink-0" aria-hidden="true" />
+                )}
+                {compileBadge.state === 'building' ? (
+                  <span data-testid="compile-step-counter" className="text-[#FFD400]">
+                    Step {compileProgress.stepIndex}/{compileProgress.totalSteps} · {compileProgress.stepLabel}
+                  </span>
+                ) : (
+                  <span>{compileBadge.label}</span>
+                )}
+              </span>
+              <span
+                className={`text-[10px] ${
+                  compileBadge.state === 'building'
+                    ? 'text-[#FDE68A] font-semibold'
+                    : compileBadge.state === 'ok'
+                      ? 'text-[#86EFAC]/80'
+                      : compileBadge.state === 'error'
+                        ? 'text-[#FCA5A5]/80'
+                        : 'text-[#64748B]'
+                }`}
+              >
+                {compileBadge.state === 'building'
+                  ? `${compileProgress.percent}%`
+                  : `· ${compileBadge.detail}`}
+              </span>
+            </div>
+
+            {compileBadge.state === 'building' && (
+              <div
+                role="progressbar"
+                aria-label="C99 compilation progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={compileProgress.percent}
+                data-testid="compile-progress-bar"
+                className="relative mt-1 h-1 w-full rounded-full bg-black/85 border border-[#FFD400]/25 overflow-hidden"
+              >
+                <div
+                  className="v1-progress-bar-fill h-full rounded-full transition-[width] duration-150 ease-out shadow-[0_0_8px_rgba(255,212,0,0.75)]"
+                  style={{ width: `${compileProgress.percent}%` }}
+                />
+              </div>
+            )}
+          </div>
+
           {toolchain && (
             <span className="hidden xl:inline font-code text-[11px] text-[#64748B]">
               {toolchain.compiler.split(')')[0]})
@@ -669,20 +805,39 @@ export function C99CompilerView({
               ))}
             </div>
 
-            {result && (
-              <div className="flex items-center gap-1.5 font-code text-[11px] shrink-0">
-                {result.ok ? (
-                  <span className="flex items-center gap-1 text-[#22C55E]">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>OK</span>
+            {(isCompiling || result) && (
+              <div
+                data-testid="compile-panel-status"
+                className={`flex items-center gap-1.5 font-code text-[11px] shrink-0 px-2 py-0.5 rounded border transition-all duration-300 ${
+                  isCompiling
+                    ? 'v1-build-badge-active border-[#FFD400] bg-[#1F1803] text-[#FFD400]'
+                    : result?.ok
+                      ? 'border-transparent text-[#22C55E]'
+                      : 'border-transparent text-[#EF4444]'
+                }`}
+              >
+                {isCompiling ? (
+                  <span className="flex items-center gap-1 text-[#FFD400] font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    <span>Building…</span>
                   </span>
-                ) : (
-                  <span className="flex items-center gap-1 text-[#EF4444]">
-                    <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Exit {result.exitCode}</span>
-                  </span>
-                )}
-                <span className="text-[#64748B]">· {result.durationMs} ms</span>
+                ) : result?.ok ? (
+                  <>
+                    <span className="flex items-center gap-1 text-[#22C55E]">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>OK</span>
+                    </span>
+                    <span className="text-[#64748B]">· {result.durationMs} ms</span>
+                  </>
+                ) : result ? (
+                  <>
+                    <span className="flex items-center gap-1 text-[#EF4444]">
+                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Exit {result.exitCode}</span>
+                    </span>
+                    <span className="text-[#64748B]">· {result.durationMs} ms</span>
+                  </>
+                ) : null}
               </div>
             )}
           </div>
@@ -723,49 +878,209 @@ export function C99CompilerView({
                       </code>
                     </div>
 
+                    {/* Output Log Search & Severity Filters */}
+                    <div
+                      data-testid="compiler-log-controls"
+                      className="p-2.5 rounded-lg bg-[#0A0E17] border border-[#1A2233] space-y-2"
+                    >
+                      <div className="relative flex items-center">
+                        <Search
+                          className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          data-testid="compiler-log-search"
+                          aria-label="Search compiler output"
+                          value={logSearchQuery}
+                          onChange={(e) => setLogSearchQuery(e.target.value)}
+                          placeholder="Search warnings, errors, file, or symbol…"
+                          className="w-full h-8 rounded-md bg-black border border-[#243044] focus:border-[#FFD400]/70 focus:outline-none pl-8 pr-7 font-code text-[11px] text-[#F1F5F9] placeholder:text-[#64748B]"
+                        />
+                        {logSearchQuery && (
+                          <button
+                            type="button"
+                            aria-label="Clear compiler search"
+                            onClick={() => setLogSearchQuery('')}
+                            className="absolute right-1.5 p-1 rounded text-[#64748B] hover:text-white"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          role="group"
+                          aria-label="Filter compiler output by severity"
+                          className="flex flex-wrap items-center gap-1.5"
+                        >
+                          {(
+                            [
+                              ['all', 'All', severityCounts.all],
+                              ['error', 'Errors', severityCounts.error],
+                              ['warning', 'Warnings', severityCounts.warning],
+                              ['note', 'Notes', severityCounts.note],
+                            ] as const
+                          ).map(([sev, label, count]) => {
+                            const active = logSeverityFilter === sev;
+                            const activeStyle =
+                              sev === 'error'
+                                ? 'bg-[#2A1015] border-[#EF4444]/75 text-[#FCA5A5]'
+                                : sev === 'warning'
+                                  ? 'bg-[#261B06] border-[#F59E0B]/75 text-[#FCD34D]'
+                                  : sev === 'note'
+                                    ? 'bg-[#0C1D36] border-[#60A5FA]/70 text-[#93C5FD]'
+                                    : 'bg-[#1D1804] border-[#FFD400]/75 text-[#FFD400]';
+                            return (
+                              <button
+                                key={sev}
+                                type="button"
+                                data-testid={`compiler-filter-${sev}`}
+                                aria-pressed={active}
+                                onClick={() => setLogSeverityFilter(sev)}
+                                className={`h-6 px-2 rounded border font-code text-[10px] transition-colors flex items-center gap-1.5 ${
+                                  active
+                                    ? activeStyle
+                                    : 'bg-[#0D131F] border-[#243044] text-[#94A3B8] hover:text-white hover:border-[#334155]'
+                                }`}
+                              >
+                                <span>{label}</span>
+                                <span
+                                  className={`px-1 rounded text-[9px] ${
+                                    active ? 'bg-black/40 text-current' : 'bg-[#162033] text-[#CBD5E1]'
+                                  }`}
+                                >
+                                  {count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {hasActiveLogFilter && (
+                          <button
+                            type="button"
+                            data-testid="compiler-log-clear-filters"
+                            onClick={() => {
+                              setLogSeverityFilter('all');
+                              setLogSearchQuery('');
+                            }}
+                            className="font-code text-[10px] text-[#FFD400] hover:underline"
+                          >
+                            Clear filters
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
                     {result.diagnostics.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-[11px] font-medium text-[#94A3B8]">
-                          Diagnostics ({result.diagnostics.length})
+                        <div className="flex items-center justify-between text-[11px] font-medium text-[#94A3B8]">
+                          <span>
+                            Diagnostics (
+                            {hasActiveLogFilter
+                              ? `${filteredDiagnostics.length} / ${result.diagnostics.length}`
+                              : result.diagnostics.length}
+                            )
+                          </span>
                         </div>
-                        <div className="space-y-1.5">
-                          {result.diagnostics.map((d, idx) => (
-                            <button
-                              key={`${d.file}-${d.line}-${idx}`}
-                              type="button"
-                              onClick={() => handleJumpToDiagnostic(d)}
-                              className="w-full text-left p-2.5 rounded-lg bg-[#111622] hover:bg-[#192134] border border-[#1E2738] flex items-start gap-2.5 transition-colors"
-                            >
-                              {d.severity === 'error' ? (
-                                <XCircle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
-                              ) : (
-                                <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" aria-hidden="true" />
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-code text-[11px] font-medium text-[#F1F5F9]">
-                                  {d.file}:{d.line}:{d.column} · {d.severity}
+                        {filteredDiagnostics.length === 0 ? (
+                          <div
+                            data-testid="compiler-diagnostics-empty"
+                            className="p-3 rounded-lg bg-[#0B0E14] border border-[#1A2233] text-[11px] text-[#94A3B8]"
+                          >
+                            No diagnostics match the active severity filter or search query.
+                          </div>
+                        ) : (
+                          <div data-testid="compiler-diagnostics-list" className="space-y-1.5">
+                            {filteredDiagnostics.map((d, idx) => (
+                              <button
+                                key={`${d.file}-${d.line}-${idx}`}
+                                type="button"
+                                onClick={() => handleJumpToDiagnostic(d)}
+                                className="w-full text-left p-2.5 rounded-lg bg-[#111622] hover:bg-[#192134] border border-[#1E2738] flex items-start gap-2.5 transition-colors"
+                              >
+                                {d.severity === 'error' ? (
+                                  <XCircle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
+                                ) : d.severity === 'warning' ? (
+                                  <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" aria-hidden="true" />
+                                ) : (
+                                  <Info className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" aria-hidden="true" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-code text-[11px] font-medium text-[#F1F5F9]">
+                                    {d.file}:{d.line}:{d.column} · {d.severity}
+                                  </div>
+                                  <div className="text-xs text-[#94A3B8] mt-0.5 break-words">
+                                    {d.message}
+                                  </div>
                                 </div>
-                                <div className="text-xs text-[#94A3B8] mt-0.5 break-words">
-                                  {d.message}
-                                </div>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
                     <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium text-[#94A3B8]">Compiler Output</div>
-                      <pre
-                        className={`p-3 rounded-lg bg-[#0B0E14] border border-[#1A2233] font-code text-[11px] leading-relaxed whitespace-pre-wrap break-words ${
-                          result.ok ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'
-                        }`}
+                      <div className="flex items-center justify-between text-[11px] font-medium text-[#94A3B8]">
+                        <span>Compiler Output</span>
+                        <span data-testid="compiler-log-match-count" className="font-code text-[10px] text-[#64748B]">
+                          {hasActiveLogFilter
+                            ? `${filteredLogLines.length} / ${allLogLines.length} lines`
+                            : `${allLogLines.length} ${allLogLines.length === 1 ? 'line' : 'lines'}`}
+                        </span>
+                      </div>
+                      <div
+                        data-testid="compiler-output-log"
+                        className="rounded-lg bg-[#0B0E14] border border-[#1A2233] font-code text-[11px] leading-relaxed overflow-x-auto"
                       >
-                        {result.stderr.trim() ||
-                          result.stdout.trim() ||
-                          `0 errors, 0 warnings. GCC ${std.toUpperCase()} build succeeded in ${result.durationMs} ms.`}
-                      </pre>
+                        {filteredLogLines.length === 0 ? (
+                          <div className="p-3 flex items-center justify-between gap-2 text-[#94A3B8]">
+                            <span>No compiler output lines match the current filter.</span>
+                            {hasActiveLogFilter && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLogSeverityFilter('all');
+                                  setLogSearchQuery('');
+                                }}
+                                className="text-[#FFD400] hover:underline shrink-0"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-[#121826]/70">
+                            {filteredLogLines.map((entry) => {
+                              const rowColor =
+                                entry.severity === 'error'
+                                  ? 'text-[#FCA5A5] bg-[#240B10]/45'
+                                  : entry.severity === 'warning'
+                                    ? 'text-[#FDE68A] bg-[#221805]/45'
+                                    : entry.severity === 'note'
+                                      ? 'text-[#93C5FD] bg-[#0B192E]/40'
+                                      : result.ok
+                                        ? 'text-[#4ADE80]'
+                                        : 'text-[#CBD5E1]';
+                              return (
+                                <div
+                                  key={entry.lineNumber}
+                                  data-severity={entry.severity}
+                                  className={`flex items-start gap-2.5 px-3 py-1.5 whitespace-pre-wrap break-words ${rowColor}`}
+                                >
+                                  <span className="w-6 shrink-0 text-right text-[10px] text-[#475569] select-none">
+                                    {entry.lineNumber}
+                                  </span>
+                                  <span className="flex-1 min-w-0">{entry.text}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}
