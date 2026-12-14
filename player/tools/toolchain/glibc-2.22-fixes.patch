@@ -1,0 +1,16 @@
+diff --git a/sysdeps/unix/sysv/linux/alpha/pt-vfork.S b/sysdeps/unix/sysv/linux/alpha/pt-vfork.S
+index 9e4a54a..2297921 100644
+--- a/sysdeps/unix/sysv/linux/alpha/pt-vfork.S
++++ b/sysdeps/unix/sysv/linux/alpha/pt-vfork.S
+@@ -29,6 +29,11 @@
+ #if (SHLIB_COMPAT (libpthread, GLIBC_2_0, GLIBC_2_20) \
+      || SHLIB_COMPAT (libpthread, GLIBC_2_1_2, GLIBC_2_20))
+ 
++/* Binutils 2.29 and later reject libpthread's own unversioned vfork
++   next to vfork@GLIBC_2.0 ("multiple definition"); only the compat
++   symbols below belong in libpthread.  */
++# undef weak_alias
++# define weak_alias(name, aliasname)
+ #include <vfork.S>
+ 
+ #endif

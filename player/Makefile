@@ -4,8 +4,8 @@
 #   make device          V1 binary: build/player (uses CC for the MIPS toolchain)
 #   make elf-report      ELF report of $(OUT); fails above GLIBC_2.22
 #
-# Device build example, inside the colima VM with the Rockbox toolchain:
-#   make device CC=mipsel-rockbox-linux-gnu-gcc OUT=build/player.v1
+# Device build with the glibc 2.22 toolchain (tools/toolchain/, docs/build.md):
+#   make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
 
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
@@ -115,7 +115,7 @@ device:
 	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
 	    src/main.c $(CORE) -lasound -lpthread -lm
 
-# Run in colima after `make device`: interpreter, libraries, symbol versions.
+# After `make device`: interpreter, libraries, symbol versions (needs readelf).
 elf-report:
 	sh tools/elf_report.sh $(OUT)
 
