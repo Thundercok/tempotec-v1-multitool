@@ -14,6 +14,8 @@
  *   rg off|track|album             ReplayGain mode
  *   screen on|off|toggle
  *   now                            open Now Playing (and wake the screen)
+ *   seek S                         jump to S seconds into the loaded file
+ *   art                            write the track's cover to RC_ART_PATH
  *   status                         change nothing, just answer
  *
  * Any line may end in " #TOKEN" (1..12 digits). The player copies TOKEN into
@@ -35,6 +37,10 @@
 /* Where the running player listens. /tmp is tmpfs on the V1 and writable. */
 #define RC_FIFO_PATH "/tmp/v1ctl"
 #define RC_STATE_PATH "/tmp/v1ctl.state"
+/* `art` writes the cover here (JPEG or PNG bytes as found, at most
+ * RC_ART_MAX); the host reads it with `adb exec-out cat`. */
+#define RC_ART_PATH "/tmp/v1ctl.art"
+#define RC_ART_MAX (4u << 20)
 
 typedef enum {
     RC_NONE = 0,
@@ -54,7 +60,9 @@ typedef enum {
     RC_SCREEN_OFF,
     RC_SCREEN_TOGGLE,
     RC_SHOW_NOW,
-    RC_STATUS
+    RC_STATUS,
+    RC_SEEK,         /* arg: seconds into the file */
+    RC_ART
 } rc_verb_t;
 
 typedef struct {
@@ -95,6 +103,12 @@ typedef struct {
     int rg;                      /* 0..2 */
     int screen;                  /* 1 on */
     const char *usb;             /* "off" | "storage" | "dac" */
+    int pos_ms, len_ms;          /* into the loaded file; len 0 when unknown */
+    int rate;                    /* sample rate of the track, 0 if none */
+    char title[256], artist[256], album[256];   /* tags, "" when untagged */
+    char codec[8];               /* "FLAC" | "MP3" | "" */
+    int cue;                     /* 1: a CUE track; pos/len still count the file */
+    int qn;                      /* tracks waiting in the play queue */
     int eq_count;                /* profiles on the card (may exceed the list) */
     int eq_listed;
     char eq_list[RC_EQ_LIST_MAX][RC_NAME_MAX];
@@ -115,6 +129,8 @@ void rc_server_close(int fd, const char *fifo_path);
 int rc_server_poll(int fd, rc_reader_t *r, rc_line_fn fn, void *ctx);
 /* Writes the state text to path atomically (temp file + rename). */
 int rc_write_state(const char *path, const char *text);
+/* Same for bytes (the cover for `art`). */
+int rc_write_bytes(const char *path, const void *data, size_t n);
 
 /* Client side (`player --ctl ...`). Checks the command locally, sends it
  * with a fresh token, and waits up to timeout_ms for a state file carrying
