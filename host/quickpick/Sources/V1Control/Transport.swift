@@ -163,17 +163,15 @@ public struct ADBTransport: V1Transport {
     }
 }
 
-/// For the UI without a V1: answers like a player would.
-public final class DryRunTransport: V1Transport, @unchecked Sendable {
-    private let lock = NSLock()
+/// For the UI without a V1: answers like a player would. An actor, so
+/// concurrent sends are serialised without a lock held in async code.
+public actor DryRunTransport: V1Transport {
     private var state = DeviceState()
     public private(set) var sent: [CtlCommand] = []
 
     public init(state: DeviceState = DeviceState()) { self.state = state }
 
     public func send(_ command: CtlCommand) async throws -> CtlReply {
-        lock.lock()
-        defer { lock.unlock() }
         sent.append(command)
         switch command.words.first {
         case "toggle": state.playback = state.playback == .playing ? .paused : .playing
