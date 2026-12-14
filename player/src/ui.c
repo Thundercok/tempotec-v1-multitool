@@ -2145,10 +2145,8 @@ static void seek_by(int dir_sign)
  * there was no next track. */
 static int do_skip_show(int d, int show)
 {
-    if (cue_playing) {
-        (void)cue_skip(d);
-        return;
-    }
+    if (cue_playing)
+        return cue_skip(d) == 0;
     if (d > 0) {
         char path[LIB_PATH];
         int pos, kind = decide_next(0, path, sizeof path, &pos);
@@ -3856,6 +3854,8 @@ static int cue_jump_track(int track_idx, int show_msg)
     return 0;
 }
 
+/* Next (dir > 0) or previous CUE track: 0 when it moved, 1 at the end of
+ * the sheet, -1 when nothing could play. */
 static int cue_skip(int dir)
 {
     if (!cue_playing || !cue_loaded || active_cue.ntracks <= 0)
@@ -3868,7 +3868,7 @@ static int cue_skip(int dir)
         if (opt_repeat == REP_ALL)
             return cue_jump_track(0, 1);
         show_toast("End of CUE sheet");
-        return 0;
+        return 1;
     }
     unsigned long long el = engine_elapsed_ms();
     uint64_t start = active_cue.tracks[cur].start_ms;
