@@ -103,9 +103,11 @@ make elf-report OUT=build/player.v1    # must say "ok: nothing newer than GLIBC_
 firmware/tests/test_player_launcher.sh          # launcher checks (from repo root)
 ```
 
-Restart on the V1 over ADB, without a reboot:
-`adb shell 'start-stop-daemon -S -b -x /usr/data/player/start.sh'`
-(`nohup ... &` dies when the shell closes). A new player build goes to
+Restart on the V1 after pushing a new player: `adb reboot`.
+Do not run `start-stop-daemon -S -b -x /usr/data/player/start.sh` while a
+player is running: on 2026-12-14 that started a second player beside the
+old one; `adb reboot` left one (`adb shell pidof player`).
+(`nohup ... &` dies when the shell closes.) A new player build goes to
 `/usr/data/player/bin/player`; restart as above. Only launcher or system
 changes need a new image: build and flash it as in `docs/recovery.md`,
 "Updating without the player". Device build needs glibc
