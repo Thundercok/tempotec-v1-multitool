@@ -545,14 +545,19 @@ int main(int argc, char **argv)
     shot(out, "33-group-library");
     ui_home(0);
     for (int i = 0; i < 3; i++)
-        ui_action(ACT_NEXT);                  /* the Shuffle all card */
+        ui_action(ACT_NEXT);                  /* 03 Audio Lab card */
     ui_draw();
     shot(out, "33-home-cards");
 
     ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "group") == 0,
+          "the Audio Lab card opens the Audio Lab group");
+
+    ui_home(28);                              /* Lists > Shuffle all */
+    ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     check(strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING && ui_playlist_len() > 3,
-          "the Shuffle all card plays every song");
+          "Shuffle all under Lists plays every song");
 
     /* Settings, page 2: the Wi-Fi row opens the list; PLAY joins a WPA2 network to the password entry. */
     ui_home(10);                          /* the SETTINGS group, on Settings */
@@ -765,9 +770,7 @@ int main(int argc, char **argv)
     }
     setenv("PLAYER_SYSROOT", sysroot, 1);
     ui_mark(t += 1000);
-    ui_home(0);
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_NEXT);                  /* the Shuffle all card */
+    ui_home(28);                              /* Lists > Shuffle all */
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     ui_tick(t += 100);

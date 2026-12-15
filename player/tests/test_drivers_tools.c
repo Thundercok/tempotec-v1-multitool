@@ -270,6 +270,82 @@ int main(void)
     remove(sd_creds);
     wifi_set_user_creds_path(NULL);
     wifi_set_creds_path(NULL);
+
+    /* 4. Wi-Fi 2.4 GHz Channel Congestion Radar & BSSID CSV Logger */
+    wifi_test_clear_aps();
+    wifi_open_radar();
+    assert(strcmp(wifi_screen_name(), "wifi:radar") == 0);
+    wifi_test_add_ap_ex("Corp-6A", "aa:bb:cc:00:00:01", 2437, "WPA2", -42, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("Corp-6B", "aa:bb:cc:00:00:02", 2437, "WPA3", -48, "[WPA2-SAE-CCMP]");
+    wifi_test_add_ap_ex("Overlap-5", "aa:bb:cc:00:00:03", 2432, "WPA2", -52, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("=CMD|'calc'!A0", "aa:bb:cc:00:00:04", 2412, "OPEN", -58, "[ESS]");
+    wifi_test_add_ap_ex("Studio-5G", "aa:bb:cc:00:00:05", 5180, "WPA3", -45, "[WPA2-SAE-CCMP]");
+
+    wifi_radar_stats_t rstat;
+    wifi_compute_radar(&rstat);
+    assert(rstat.n_total == 5);
+    assert(rstat.n_24g == 4 && rstat.n_5g == 1);
+    assert(rstat.n_open == 1 && rstat.n_wpa2 == 2 && rstat.n_wpa3 == 2);
+    assert(rstat.ch_count[6] == 2 && rstat.ch_count[5] == 1 && rstat.ch_count[1] == 1);
+    assert(rstat.ch_score[6] > rstat.ch_score[1]);
+    assert(rstat.ch_score[1] > rstat.ch_score[11]);
+    assert(rstat.best_ch == 11);
+
+    wifi_draw();
+    assert(wifi_action(ACT_NEXT) == 0);
+    assert(wifi_selected_channel() == 1);
+    assert(strcmp(wifi_cursor_name(), "CH 1") == 0);
+    wifi_draw();
+
+    const char *csv_path = "/tmp/test_v1_wifi_bssids.csv";
+    remove(csv_path);
+    wifi_set_csv_path(csv_path);
+    int rows = wifi_export_bssid_csv(NULL, 1700000000L);
+    assert(rows == 5);
+    assert(wifi_csv_exports() >= 1);
+
+    FILE *csvf = fopen(csv_path, "r");
+    assert(csvf != NULL);
+    char csvbuf[2048];
+    size_t csvn = fread(csvbuf, 1, sizeof csvbuf - 1, csvf);
+    csvbuf[csvn] = '\0';
+    fclose(csvf);
+    assert(strstr(csvbuf, "timestamp,bssid,ssid,channel,freq_mhz,rssi_dbm,security,flags\n") != NULL);
+    assert(strstr(csvbuf, "\"'=CMD|'calc'!A0\"") != NULL);
+    assert(strstr(csvbuf, "\"Studio-5G\",36,5180,-45,\"WPA3\"") != NULL);
+    remove(csv_path);
+    wifi_set_csv_path(NULL);
+
+    /* 5. Passive Rogue-AP Watchlist: Evil-Twin, OPEN AP, and RSSI Spike */
+    wifi_clear_baseline();
+    wifi_test_clear_aps();
+    wifi_test_add_ap_ex("Office-Mesh", "aa:bb:cc:01:02:03", 2437, "WPA2", -58, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("Guest-Open", "11:22:33:44:55:66", 2412, "OPEN", -64, "[ESS]");
+    wifi_record_scan_baseline();
+
+    /* Next scan: Evil-Twin OPEN clone of Office-Mesh + +18 dBm spike on Guest-Open */
+    wifi_test_clear_aps();
+    wifi_test_add_ap_ex("Office-Mesh", "aa:bb:cc:01:02:03", 2437, "WPA2", -56, "[WPA2-PSK-CCMP]");
+    wifi_test_add_ap_ex("Office-Mesh", "de:ad:be:ef:00:01", 2437, "OPEN", -40, "[ESS]");
+    wifi_test_add_ap_ex("Guest-Open", "11:22:33:44:55:66", 2412, "OPEN", -46, "[ESS]");
+
+    wifi_alert_t wal[WIFI_MAX_ALERTS];
+    int wn = wifi_compute_watchlist(wal, WIFI_MAX_ALERTS);
+    int saw_twin = 0, saw_spike = 0, saw_open = 0;
+    for (int i = 0; i < wn; i++) {
+        if (wal[i].type == WIFI_ALERT_EVIL_TWIN && strcmp(wal[i].ssid, "Office-Mesh") == 0)
+            saw_twin = 1;
+        if (wal[i].type == WIFI_ALERT_RSSI_SPIKE && strcmp(wal[i].ssid, "Guest-Open") == 0 && wal[i].delta_db == 18)
+            saw_spike = 1;
+        if (wal[i].type == WIFI_ALERT_OPEN && strcmp(wal[i].ssid, "Guest-Open") == 0)
+            saw_open = 1;
+    }
+    assert(saw_twin == 1);
+    assert(saw_spike == 1);
+    assert(saw_open == 1);
+    wifi_draw();
+    assert(wifi_action(ACT_BACK) == 1);
+
     gfx_close();
 
     printf("PASS v1_display + v1_dac + wifi_ui (all checks OK)\n");

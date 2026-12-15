@@ -32,10 +32,15 @@
 #include "wifi_ui.h"
 #include <dirent.h>
 #include "audio.h"
+#include "bookmark.h"
 #include "cue.h"
 #include "modem.h"
+#include "netdiag.h"
+#include "serial_ui.h"
+#include "smartpl.h"
 #include "toolbox.h"
 #include "usbplug.h"
+#include <fcntl.h>
 
 #define SCREEN_W 240
 #define SCREEN_H 320
@@ -47,7 +52,8 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_ARTISTS, MODE_ALBUMS, MODE_TRACKS, MODE_SEARCH, MODE_RECENT,
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
-               MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE } mode_t_;
+               MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
+               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -63,23 +69,27 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 20  /* screens reached from Home, numbered 1-20 (open_tile) */
+#define N_TILES 29  /* screens reached from Home, numbered 1-29 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
-#define HOME_SHUFFLE 3
+#define HOME_AUDIOLAB 3
 #define HOME_TOOLS 5
 
-/* Home cards 1, 2, 4 and 5 open a scrollable list (a group) of screens 1-20. */
+/* Home cards 1..5 open a scrollable list (a group) of screens 1-29. */
 typedef struct { const char *name; int n; int tiles[12]; } hgroup_t;
 static const hgroup_t hgroups[] = {
-    {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},              /* Folders, Artists, Albums, Genres, Search */
-    {"LISTS", 5, {5, 6, 8, 15, 7, 0, 0, 0, 0, 0, 0, 0}},                /* Recent, Top plays, Favourites, Playlists, Queue */
-    {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},             /* Playback, Settings */
-    {"TOOLS", 8, {11, 12, 13, 16, 17, 18, 19, 20, 0, 0, 0, 0}},         /* USB DAC, USB storage, Wi-Fi, Modem, IR, SigGen, Vault, Hex/SHA */
+    {"LIBRARY", 5, {1, 2, 3, 14, 4, 0, 0, 0, 0, 0, 0, 0}},                      /* Folders, Artists, Albums, Genres, Search */
+    {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28, 0, 0, 0}},                    /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
+    {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},                     /* Playback, Settings */
+    {"TOOLS", 12, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22}},            /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO */
+    {"AUDIO LAB", 4, {9, 29, 11, 18, 0, 0, 0, 0, 0, 0, 0, 0}},                  /* Playback & DSP, AutoEQ Profiles, USB DAC, Signal Gen */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
 static int grp_top;
 static mode_t_ wifi_back = MODE_SETTINGS;
+static v1_bookmark_store_t bm_store;
+static int bm_dirty;
+static int opt_speed = 100;
 
 enum { REP_OFF, REP_ALL, REP_ONE };
 
@@ -191,12 +201,26 @@ static const int bright_values[] = {8, 18, 30, 45, 70, 101};
 #define N_BRIGHT 6
 static const int sleep_min[] = {0, 15, 30, 45, 60, 90};
 #define N_SLEEP 6
-static long sleep_until;            /* 0: no sleep timer */
+static long sleep_until;            /* 0: no timed sleep timer */
+static int sleep_mode_val;          /* 0=Off, 15, 30, 60, -1=End of Track */
+static int sleep_fade_active;       /* 1 while ramping volume down in final 15 s */
+static int sleep_base_vol = -1;     /* volume saved before sleep fade-out */
+#define SLEEP_FADE_MS 15000L
 /* When the sleep timer ends: pause, or pause and power off after the same
  * 30 s warning as auto power off (any key cancels; even on the charger, since
  * the timer was set by hand). */
 static int opt_sleepoff = 1;
 static long sleep_ended;            /* when the timer ended; 0: no count-down */
+
+/* USB-Serial (CDC-ACM) Pocket Console state */
+static v1_serial_console_t ser_con;
+static int ser_inited;
+
+/* Smart Dynamic Playlists state */
+static smart_pl_kind_t smart_kind = SMART_RECENT_ADDED;
+static int smart_ids[SMART_PL_MAX];
+static int smart_n;
+static int smart_cursor, smart_top;
 
 /* Next folder: at the end of a folder's files (repeat off), go on to the
  * next folder with music, in Files order, depth first. */
@@ -1147,8 +1171,19 @@ static void queue_changed(void)
 
 static void save_position(void)
 {
-    if (cur_path[0] && engine_state() != ENG_STOPPED)
-        settings_save_int("lastpos", (int)(engine_elapsed_ms() / 1000));
+    if (cur_path[0] && engine_state() != ENG_STOPPED) {
+        unsigned long long pos_ms = engine_elapsed_ms();
+        settings_save_int("lastpos", (int)(pos_ms / 1000));
+        char fld[V1_BM_PATH_MAX];
+        v1_bm_folder_of(cur_path, fld, sizeof fld);
+        if (fld[0] && v1_bm_find_folder(&bm_store, fld) >= 0) {
+            if (v1_bm_set(&bm_store, cur_path, (uint64_t)pos_ms, (int64_t)time(NULL)) == 0) {
+                bm_dirty = 1;
+                (void)v1_bm_save_settings(&bm_store);
+                bm_dirty = 0;
+            }
+        }
+    }
 }
 
 static int vol_cap(void)
@@ -2461,6 +2496,8 @@ static void dac_action(action_t a)
 }
 
 static void usb_begin(void);
+static void usb_begin_iso(const v1_iso_entry_t *entry);
+static void usb_end(void);
 
 /* ---- Audio modem page ----
  * Loads custom TX messages from <root>/modem.txt (falling back to a built-in
@@ -3698,6 +3735,718 @@ void ui_hex_status(int *idx, int *count, unsigned *offset, unsigned *file_size,
         snprintf(sha256, scap, "%s", hex_sha256);
 }
 
+/* ---- Pocket Net Diagnostics (Tools > Net Diag) ---- */
+static v1_netdiag_snapshot_t net_snap;
+static int net_initialized = 0;
+static int net_view = 0;       /* 0=Ifaces/Routes, 1=ARP, 2=Ping/TCP */
+static int net_target_idx = 0; /* 0=Gateway/Loopback, 1=127.0.0.1, 2=1.1.1.1, 3=8.8.8.8 */
+static int net_port_idx = 4;   /* default :3000 */
+static int net_exported = 0;
+static const uint16_t net_preset_ports[6] = { 22u, 53u, 80u, 443u, 3000u, 8080u };
+
+static const char *net_active_target(void)
+{
+    switch (net_target_idx & 3) {
+    case 0: return net_snap.default_gw[0] ? net_snap.default_gw : "127.0.0.1";
+    case 1: return "127.0.0.1";
+    case 2: return "1.1.1.1";
+    default: return "8.8.8.8";
+    }
+}
+
+void ui_netdiag_refresh(void)
+{
+    v1_netdiag_refresh(&net_snap);
+    net_initialized = 1;
+    dirty = 1;
+}
+
+static void open_netdiag(void)
+{
+    ui_netdiag_refresh();
+    mode = MODE_NETDIAG;
+    dirty = 1;
+}
+
+void ui_netdiag_open(void)
+{
+    open_netdiag();
+}
+
+int ui_netdiag_set_view(int view)
+{
+    if (view < 0 || view > 2)
+        return -1;
+    net_view = view;
+    dirty = 1;
+    return 0;
+}
+
+int ui_netdiag_probe(const char *host, uint16_t port, int is_ping)
+{
+    if (!net_initialized)
+        v1_netdiag_refresh(&net_snap);
+    const char *tgt = (host && host[0]) ? host : net_active_target();
+    v1_net_probe_t res;
+    int rc;
+    if (is_ping)
+        rc = v1_netdiag_ping_probe(tgt, 500u, &res);
+    else
+        rc = v1_netdiag_tcp_probe(tgt, port ? port : net_preset_ports[net_port_idx], 500u, &res);
+    net_snap.last_probe = res;
+    net_view = 2;
+    dirty = 1;
+    return rc;
+}
+
+int ui_netdiag_export(void)
+{
+    if (!net_initialized)
+        v1_netdiag_refresh(&net_snap);
+    if (v1_netdiag_export_card(root, &net_snap) == 0) {
+        net_exported = 1;
+        show_toast("Saved /card/netdiag.txt");
+        dirty = 1;
+        return 0;
+    }
+    show_toast("Export failed");
+    return -1;
+}
+
+void ui_netdiag_get_snapshot(v1_netdiag_snapshot_t *out)
+{
+    if (!out)
+        return;
+    if (!net_initialized)
+        v1_netdiag_refresh(&net_snap);
+    *out = net_snap;
+}
+
+int ui_netdiag_view(void) { return net_view; }
+int ui_netdiag_exported(void) { return net_exported; }
+
+static void netdiag_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        net_view = (net_view + 1) % 3;
+        dirty = 1;
+        break;
+    case ACT_PREV:
+        net_view = (net_view + 2) % 3;
+        dirty = 1;
+        break;
+    case ACT_PLAYPAUSE:
+        if (net_view == 2) {
+            (void)ui_netdiag_probe(net_active_target(), net_preset_ports[net_port_idx], 0);
+        } else {
+            ui_netdiag_refresh();
+            show_toast("Refreshed net state");
+        }
+        break;
+    case ACT_VOL_UP:
+        if (net_view == 2) {
+            net_target_idx = (net_target_idx + 1) % 4;
+            dirty = 1;
+        } else {
+            (void)ui_netdiag_export();
+        }
+        break;
+    case ACT_VOL_DOWN:
+        if (net_view == 2) {
+            net_port_idx = (net_port_idx + 1) % 6;
+            dirty = 1;
+        } else {
+            (void)ui_netdiag_export();
+        }
+        break;
+    case ACT_BACK:
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- Read-Only Rescue ISO / .img USB Mount (Tools > Rescue ISO) ---- */
+static v1_iso_entry_t iso_entries[V1_ISO_MAX_ENTRIES];
+static int iso_n = 0;
+static int iso_idx = 0;
+static int iso_top = 0;
+static int usb_iso_active = 0;
+static int usb_iso_cdrom = 0;
+static char usb_iso_name[64];
+static char usb_iso_path[256];
+
+static int iso_scan(void)
+{
+    iso_n = v1_iso_scan_dir(root, iso_entries, V1_ISO_MAX_ENTRIES);
+    if (iso_idx >= iso_n)
+        iso_idx = iso_n > 0 ? iso_n - 1 : 0;
+    if (iso_top > iso_idx)
+        iso_top = iso_idx;
+    return iso_n;
+}
+
+static void open_iso(void)
+{
+    iso_scan();
+    mode = MODE_ISO;
+    dirty = 1;
+}
+
+void ui_iso_open(void) { open_iso(); }
+
+int ui_iso_reload(void)
+{
+    int n = iso_scan();
+    dirty = 1;
+    return n;
+}
+
+int ui_iso_select(int idx)
+{
+    if (iso_n == 0)
+        iso_scan();
+    if (idx < 0 || idx >= iso_n)
+        return -1;
+    iso_idx = idx;
+    if (iso_idx < iso_top) iso_top = iso_idx;
+    if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+    dirty = 1;
+    return 0;
+}
+
+int ui_iso_mount(int idx)
+{
+    if (iso_n == 0)
+        iso_scan();
+    if (idx < 0)
+        idx = iso_idx;
+    if (idx < 0 || idx >= iso_n) {
+        show_toast("No ISO image selected");
+        return -1;
+    }
+    if (usb_state != USB_OFF) {
+        show_toast("Eject USB/ISO first");
+        return -1;
+    }
+    iso_idx = idx;
+    usb_begin_iso(&iso_entries[idx]);
+    return usb_state != USB_OFF ? 0 : -1;
+}
+
+int ui_iso_eject(void)
+{
+    if (usb_state == USB_ON || usb_state == USB_STARTING) {
+        usb_end();
+        return 0;
+    }
+    return -1;
+}
+
+int ui_iso_count(void)
+{
+    if (iso_n == 0)
+        iso_scan();
+    return iso_n;
+}
+
+int ui_iso_get_entry(int idx, v1_iso_entry_t *out)
+{
+    if (!out)
+        return -1;
+    if (iso_n == 0)
+        iso_scan();
+    if (idx < 0 || idx >= iso_n)
+        return -1;
+    *out = iso_entries[idx];
+    return 0;
+}
+
+void ui_iso_status(int *idx, int *count, int *mounted, int *cdrom,
+                   char *active_name, size_t acap, char *selected_name, size_t scap)
+{
+    if (iso_n == 0)
+        iso_scan();
+    if (idx) *idx = iso_idx;
+    if (count) *count = iso_n;
+    if (mounted) *mounted = (usb_iso_active && (usb_state == USB_ON || usb_state == USB_STARTING)) ? 1 : 0;
+    if (cdrom) *cdrom = usb_iso_active ? usb_iso_cdrom : (iso_n > 0 ? iso_entries[iso_idx].is_iso : 0);
+    if (active_name && acap)
+        snprintf(active_name, acap, "%s", usb_iso_active ? usb_iso_name : "");
+    if (selected_name && scap)
+        snprintf(selected_name, scap, "%s", (iso_n > 0 && iso_idx < iso_n) ? iso_entries[iso_idx].name : "");
+}
+
+static void iso_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        if (iso_n > 0) {
+            iso_idx = (iso_idx + 1) % iso_n;
+            if (iso_idx < iso_top) iso_top = iso_idx;
+            if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+        if (iso_n > 0) {
+            iso_idx = (iso_idx + iso_n - 1) % iso_n;
+            if (iso_idx < iso_top) iso_top = iso_idx;
+            if (iso_idx >= iso_top + 4) iso_top = iso_idx - 3;
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        if (usb_iso_active && (usb_state == USB_ON || usb_state == USB_STARTING)) {
+            (void)ui_iso_eject();
+        } else if (iso_n > 0) {
+            (void)ui_iso_mount(iso_idx);
+        } else {
+            iso_scan();
+            show_toast("Place .iso in /card/iso/");
+        }
+        break;
+    case ACT_VOL_UP:
+        iso_scan();
+        show_toast("Scanned /card/iso/");
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        if (usb_iso_active && usb_state == USB_ON) {
+            usb_end();
+        } else {
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+            dirty = 1;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- USB-Serial (CDC-ACM) Pocket Console ---- */
+
+static void serial_ensure_init(void)
+{
+    if (!ser_inited) {
+        v1_serial_init(&ser_con);
+        ser_inited = 1;
+    }
+}
+
+static void open_serial(void)
+{
+    serial_ensure_init();
+    mode = MODE_SERIAL;
+    dirty = 1;
+}
+
+void ui_serial_open(void) { open_serial(); }
+
+void ui_serial_seed_sim(void)
+{
+    serial_ensure_init();
+    v1_serial_seed_sim(&ser_con);
+    dirty = 1;
+}
+
+int ui_serial_set_baud(int baud)
+{
+    serial_ensure_init();
+    if (v1_serial_set_baud(&ser_con, baud) != 0)
+        return -1;
+    char msg[40];
+    snprintf(msg, sizeof msg, "UART %d 8N1", ser_con.baud);
+    show_toast(msg);
+    dirty = 1;
+    return 0;
+}
+
+int ui_serial_send_beacon(void)
+{
+    serial_ensure_init();
+    unsigned up = now_cache > 0 ? (unsigned)(now_cache / 1000L) : 1u;
+    int r = v1_serial_send_beacon(&ser_con, opt_device_name, up);
+    if (r == 0)
+        show_toast("Serial beacon TX");
+    dirty = 1;
+    return r;
+}
+
+int ui_serial_set_frozen(int frozen)
+{
+    serial_ensure_init();
+    ser_con.frozen = frozen ? 1 : 0;
+    show_toast(ser_con.frozen ? "Console frozen" : "Console live");
+    dirty = 1;
+    return 0;
+}
+
+void ui_serial_clear(void)
+{
+    serial_ensure_init();
+    v1_serial_clear(&ser_con);
+    show_toast("Console cleared");
+    dirty = 1;
+}
+
+void ui_serial_get_state(v1_serial_console_t *out)
+{
+    if (!out)
+        return;
+    serial_ensure_init();
+    *out = ser_con;
+}
+
+static void serial_action(action_t a)
+{
+    serial_ensure_init();
+    switch (a) {
+    case ACT_NEXT:
+        if (ser_con.scroll > 0) {
+            ser_con.scroll--;
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+        if (ser_con.count > 10 && ser_con.scroll < ser_con.count - 10) {
+            ser_con.scroll++;
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        (void)ui_serial_send_beacon();
+        break;
+    case ACT_VOL_UP:
+        (void)v1_serial_cycle_baud(&ser_con);
+        {
+            char msg[32];
+            snprintf(msg, sizeof msg, "Baud %d 8N1", ser_con.baud);
+            show_toast(msg);
+        }
+        dirty = 1;
+        break;
+    case ACT_VOL_DOWN:
+        v1_serial_toggle_freeze(&ser_con);
+        show_toast(ser_con.frozen ? "Console frozen" : "Console live");
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- Smart Dynamic Playlists (Recently Added, Unplayed, Top 25) ---- */
+
+static int smart_playcount_cb(const char *path, void *ctx)
+{
+    (void)ctx;
+    return ui_plays_of(path);
+}
+
+static void smart_rebuild(smart_pl_kind_t kind)
+{
+    if (index_poll())
+        index_refresh();
+    const idx_t *idx = index_get();
+    smart_kind = kind;
+    smart_n = smart_pl_build(idx, kind, smart_playcount_cb, NULL, smart_ids, SMART_PL_MAX);
+    if (smart_cursor >= smart_n)
+        smart_cursor = smart_n > 0 ? smart_n - 1 : 0;
+    if (smart_top > smart_cursor)
+        smart_top = smart_cursor;
+}
+
+static const char *smart_get_path(int i)
+{
+    const idx_t *idx = index_get();
+    if (!idx || i < 0 || i >= smart_n)
+        return "";
+    int tid = smart_ids[i];
+    if (tid < 0 || tid >= idx->n)
+        return "";
+    return idx->t[tid].path ? idx->t[tid].path : "";
+}
+
+void ui_smart_open(int kind)
+{
+    if (kind < 0 || kind >= SMART_KIND_COUNT)
+        kind = SMART_RECENT_ADDED;
+    smart_cursor = smart_top = 0;
+    smart_rebuild((smart_pl_kind_t)kind);
+    mode = MODE_SMART;
+    dirty = 1;
+}
+
+int ui_smart_play(int kind)
+{
+    if (kind < 0 || kind >= SMART_KIND_COUNT)
+        return -1;
+    smart_rebuild((smart_pl_kind_t)kind);
+    if (smart_n <= 0) {
+        show_toast("Smart list empty");
+        return -1;
+    }
+    play_paths(smart_get_path, smart_n, 0);
+    dirty = 1;
+    return 0;
+}
+
+void ui_smart_counts(int out[3])
+{
+    if (!out)
+        return;
+    if (index_poll())
+        index_refresh();
+    const idx_t *idx = index_get();
+    int tmp[SMART_PL_MAX];
+    for (int k = 0; k < SMART_KIND_COUNT; k++)
+        out[k] = smart_pl_build(idx, (smart_pl_kind_t)k, smart_playcount_cb, NULL, tmp, SMART_PL_MAX);
+}
+
+int ui_smart_kind(void) { return (int)smart_kind; }
+int ui_smart_track_count(void) { return smart_n; }
+
+int ui_smart_get_track(int i, ui_smart_entry_t *out)
+{
+    if (!out || i < 0 || i >= smart_n)
+        return -1;
+    const idx_t *idx = index_get();
+    if (!idx)
+        return -1;
+    int tid = smart_ids[i];
+    if (tid < 0 || tid >= idx->n)
+        return -1;
+    const idx_track_t *t = &idx->t[tid];
+    memset(out, 0, sizeof *out);
+    snprintf(out->path, sizeof out->path, "%s", t->path ? t->path : "");
+    snprintf(out->title, sizeof out->title, "%s", t->title ? t->title : "");
+    snprintf(out->artist, sizeof out->artist, "%s", t->artist ? t->artist : "");
+    out->plays = t->path ? ui_plays_of(t->path) : 0;
+    out->mtime = t->mtime;
+    return 0;
+}
+
+static void smart_action(action_t a)
+{
+    switch (a) {
+    case ACT_NEXT:
+        if (smart_n > 0) {
+            smart_cursor = (smart_cursor + 1) % smart_n;
+            if (smart_cursor < smart_top) smart_top = smart_cursor;
+            if (smart_cursor >= smart_top + 5) smart_top = smart_cursor - 4;
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+        if (smart_n > 0) {
+            smart_cursor = (smart_cursor + smart_n - 1) % smart_n;
+            if (smart_cursor < smart_top) smart_top = smart_cursor;
+            if (smart_cursor >= smart_top + 5) smart_top = smart_cursor - 4;
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        if (smart_n > 0) {
+            play_paths(smart_get_path, smart_n, smart_cursor);
+            dirty = 1;
+        }
+        break;
+    case ACT_VOL_UP:
+        smart_cursor = smart_top = 0;
+        smart_rebuild((smart_pl_kind_t)((smart_kind + 1) % SMART_KIND_COUNT));
+        dirty = 1;
+        break;
+    case ACT_BACK:
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- A-B Loop, Beat-Jump, LRC Synced Lyrics Scrubber & Sleep Fade APIs ---- */
+
+int ui_ab_set_a(void)
+{
+    if (!cur_path[0])
+        return -1;
+    ab_a = (long long)engine_elapsed_ms();
+    ab_b = -1;
+    show_toast("Loop A set");
+    dirty = 1;
+    return 0;
+}
+
+int ui_ab_set_b(void)
+{
+    if (!cur_path[0])
+        return -1;
+    unsigned long long len = engine_length_ms();
+    long long el = (long long)engine_elapsed_ms();
+    if (ab_a < 0)
+        ab_a = el > 4000 ? el - 4000 : 0;
+    if (el < ab_a + AB_MIN_MS) {
+        long long fallback_b = ab_a + 4000;
+        if (len > 0 && fallback_b > (long long)len)
+            fallback_b = (long long)len;
+        if (fallback_b < ab_a + AB_MIN_MS)
+            return -1;
+        ab_b = fallback_b;
+    } else {
+        ab_b = el;
+    }
+    engine_seek((unsigned long long)ab_a);
+    show_toast("A-B loop active");
+    dirty = 1;
+    return 0;
+}
+
+int ui_ab_clear(void)
+{
+    ab_a = ab_b = -1;
+    show_toast("A-B loop cleared");
+    dirty = 1;
+    return 0;
+}
+
+void ui_ab_state(long long *a_ms, long long *b_ms)
+{
+    if (a_ms) *a_ms = ab_a;
+    if (b_ms) *b_ms = ab_b;
+}
+
+int ui_beat_jump(int delta_ms)
+{
+    if (!cur_path[0])
+        return -1;
+    unsigned long long len = engine_length_ms();
+    long long target = (long long)engine_elapsed_ms() + (long long)delta_ms;
+    if (target < 0)
+        target = 0;
+    if (len > 500 && target > (long long)(len - 500))
+        target = (long long)(len - 500);
+    engine_seek((unsigned long long)target);
+    dirty = 1;
+    return 0;
+}
+
+int ui_now_view_get(void) { return opt_view; }
+
+int ui_now_view_set(int view)
+{
+    if (view < 0 || view >= N_VIEWS)
+        return -1;
+    opt_view = view;
+    settings_save_int("view", opt_view);
+    dirty = 1;
+    return 0;
+}
+
+int ui_lyrics_count(void)
+{
+    lyr_sync();
+    return lyr.n;
+}
+
+int ui_lyrics_synced(void)
+{
+    lyr_sync();
+    return lyr.synced ? 1 : 0;
+}
+
+int ui_lyrics_active_line(void)
+{
+    lyr_sync();
+    return lyr_line(engine_elapsed_ms(), engine_length_ms());
+}
+
+int ui_lyrics_get_line(int i, long long *ms_out, char *text_out, size_t cap)
+{
+    lyr_sync();
+    if (i < 0 || i >= lyr.n)
+        return -1;
+    if (ms_out)
+        *ms_out = (long long)lyr.line[i].ms;
+    if (text_out && cap > 0)
+        snprintf(text_out, cap, "%s", lrc_text(&lyr, i));
+    return 0;
+}
+
+int ui_lyrics_jump(int i)
+{
+    lyr_sync();
+    if (!cur_path[0] || i < 0 || i >= lyr.n || !lyr.synced || lyr.line[i].ms < 0)
+        return -1;
+    engine_seek((unsigned long long)lyr.line[i].ms);
+    opt_view = VIEW_LYRICS;
+    settings_save_int("np_view", opt_view);
+    if (mode != MODE_NOW)
+        open_now();
+    dirty = 1;
+    return 0;
+}
+
+static void sleep_cancel_fade_restore(void)
+{
+    if (sleep_fade_active && sleep_base_vol >= 0)
+        engine_set_volume(sleep_base_vol);
+    sleep_fade_active = 0;
+    sleep_base_vol = -1;
+}
+
+int ui_sleep_set(int m)
+{
+    if (m != 0 && m != 15 && m != 30 && m != 60 && m != -1)
+        return -1;
+    sleep_cancel_fade_restore();
+    sleep_ended = 0;
+    sleep_mode_val = m;
+    if (m == 0) {
+        sleep_until = 0;
+        opt_sleep = 0;
+        show_toast("Sleep timer off");
+    } else if (m == -1) {
+        sleep_until = 0;
+        opt_sleep = 0;
+        show_toast("Sleep: end of track");
+    } else {
+        sleep_until = now_cache + (long)m * 60000L;
+        opt_sleep = (m == 15) ? 1 : (m == 30) ? 2 : 4;
+        char msg[32];
+        snprintf(msg, sizeof msg, "Sleep fade %dm", m);
+        show_toast(msg);
+    }
+    dirty = 1;
+    return 0;
+}
+
+void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out)
+{
+    if (mode_out) *mode_out = sleep_mode_val;
+    if (fading_out) *fading_out = sleep_fade_active;
+    if (rem_sec_out) {
+        if (sleep_until > 0) {
+            long rem_ms = sleep_until - now_cache;
+            *rem_sec_out = rem_ms > 0 ? (int)((rem_ms + 999L) / 1000L) : 0;
+        } else if (sleep_mode_val == -1 && cur_path[0]) {
+            unsigned long long len = engine_length_ms();
+            unsigned long long el = engine_elapsed_ms();
+            *rem_sec_out = len > el ? (int)((len - el + 999ULL) / 1000ULL) : 0;
+        } else {
+            *rem_sec_out = 0;
+        }
+    }
+}
+
 /* ---- Gapless CUE Sheet Album Splitting + ReplayGain & AutoEQ APIs ---- */
 static cue_sheet_t active_cue;
 static char active_cue_dir[LIB_PATH];
@@ -3964,6 +4713,116 @@ int ui_replaygain_set(int rg_mode)
     return 0;
 }
 
+void ui_wifi_radar_open(void)
+{
+    wifi_back = MODE_HOME;
+    wifi_open_radar();
+    mode = MODE_WIFI;
+    dirty = 1;
+}
+
+void ui_wifi_radar_scan(void)
+{
+    wifi_trigger_scan();
+    dirty = 1;
+}
+
+int ui_wifi_radar_export_csv(void)
+{
+    int n = wifi_export_bssid_csv(NULL, 0);
+    if (n >= 0)
+        show_toast("BSSID CSV logged to microSD");
+    else
+        show_toast("CSV write failed");
+    dirty = 1;
+    return n;
+}
+
+void ui_wifi_radar_select_ch(int ch)
+{
+    wifi_select_channel(ch);
+    dirty = 1;
+}
+
+int ui_speed_get(void)
+{
+    return engine_speed();
+}
+
+int ui_speed_set(int pct)
+{
+    if (pct != 75 && pct != 100 && pct != 125)
+        return -1;
+    opt_speed = pct;
+    engine_set_speed(pct);
+    settings_save_int("speed_pct", pct);
+    show_toast(pct == 75 ? "Practice: 0.75x (pitch locked)"
+               : pct == 125 ? "Practice: 1.25x (pitch locked)"
+                            : "Speed: 1.00x (bit-exact)");
+    dirty = 1;
+    return 0;
+}
+
+int ui_bookmark_count(void)
+{
+    return bm_store.count;
+}
+
+int ui_bookmark_get(int idx, v1_bookmark_t *out)
+{
+    if (!out || idx < 0 || idx >= bm_store.count)
+        return -1;
+    *out = bm_store.items[idx];
+    return 0;
+}
+
+int ui_bookmark_save_current(void)
+{
+    const char *p = cur_path[0] ? cur_path : resume_path;
+    if (!p || !p[0])
+        return -1;
+    unsigned long long pos_ms = cur_path[0] ? engine_elapsed_ms() : resume_ms;
+    if (v1_bm_set(&bm_store, p, (uint64_t)pos_ms, (int64_t)time(NULL)) != 0)
+        return -1;
+    (void)v1_bm_save_settings(&bm_store);
+    bm_dirty = 0;
+    show_toast("Folder bookmark saved");
+    dirty = 1;
+    return 0;
+}
+
+int ui_bookmark_jump(int idx)
+{
+    if (idx < 0 || idx >= bm_store.count)
+        return -1;
+    v1_bookmark_t bm = bm_store.items[idx];
+    if (bm.track_path[0] == '\0')
+        return -1;
+    /* Update directory and load bookmarked track at its saved position */
+    snprintf(dir, sizeof dir, "%s", bm.folder);
+    reload(base_name(bm.track_path));
+    snprintf(resume_path, sizeof resume_path, "%s", bm.track_path);
+    resume_ms = bm.pos_ms;
+    int saved_opt_resume = opt_resume;
+    opt_resume = 1;
+    start_track(bm.track_path, 1);
+    opt_resume = saved_opt_resume;
+    show_toast("Resumed folder bookmark");
+    dirty = 1;
+    return 0;
+}
+
+int ui_bookmark_clear(int idx)
+{
+    if (v1_bm_remove(&bm_store, idx) != 0)
+        return -1;
+    (void)v1_bm_save_settings(&bm_store);
+    bm_dirty = 0;
+    show_toast("Folder bookmark removed");
+    dirty = 1;
+    return 0;
+}
+
 static void eq_changed(int save);
 static void aeq_open(void);
 static void aeq_pick(int i);
@@ -4013,7 +4872,9 @@ int ui_autoeq_apply(int idx)
 const char *ui_autoeq_active_name(void) { return aeq_has_cur ? aeq_cur_name : ""; }
 int ui_autoeq_eq_on(void) { return eq_cfg.on ? 1 : 0; }
 
-/* Open one of the screens 1-22 (the Home tiles). */
+static void shuffle_play(void);
+
+/* Open one of the screens 1-29 (the Home/Group tiles). */
 static void open_tile(int t)
 {
     switch (t) {
@@ -4034,23 +4895,37 @@ static void open_tile(int t)
     case 18: open_siggen(); return;
     case 19: open_vault(); return;
     case 20: open_hex(); return;
+    case 21: open_netdiag(); return;
+    case 22: open_iso(); return;
     case 12: usb_begin(); return;
     case 13:
         wifi_back = MODE_GROUP;
         wifi_open();
         mode = MODE_WIFI;
         break;
+    case 23:
+        wifi_back = MODE_GROUP;
+        wifi_open_radar();
+        mode = MODE_WIFI;
+        break;
+    case 24: open_serial(); return;
+    case 25: ui_smart_open(SMART_RECENT_ADDED); return;
+    case 26: ui_smart_open(SMART_UNPLAYED); return;
+    case 27: ui_smart_open(SMART_TOP_25); return;
+    case 28:
+        menu_mode = MODE_GROUP;
+        shuffle_play();
+        return;
+    case 29: ui_autoeq_open(); return;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     }
     dirty = 1;
 }
 
-static void shuffle_play(void);
-
-/* Home card c (1-5) to its group, -1 for Shuffle all. */
+/* Home card c (1-5) to its group index in hgroups[]. */
 static int card_group(int c)
 {
-    return c == 1 ? 0 : c == 2 ? 1 : c == 4 ? 2 : c == HOME_TOOLS ? 3 : -1;
+    return c == 1 ? 0 : c == 2 ? 1 : c == HOME_AUDIOLAB ? 4 : c == 4 ? 2 : c == HOME_TOOLS ? 3 : -1;
 }
 
 static void grp_sync_scroll(int n)
@@ -4084,9 +4959,6 @@ static void home_action(action_t a)
                 open_now();
             else
                 mode = MODE_BROWSE;
-        } else if (home_cursor == HOME_SHUFFLE) {
-            menu_mode = MODE_HOME;
-            shuffle_play();
         } else {
             home_group = card_group(home_cursor);
             grp_cursor = 0;
@@ -4989,7 +5861,9 @@ static void set_change(void)
             queue_next();
             break;
         case 3:
+            sleep_cancel_fade_restore();
             opt_sleep = (opt_sleep + 1) % N_SLEEP;
+            sleep_mode_val = sleep_min[opt_sleep];
             sleep_until = opt_sleep ? now_cache + sleep_min[opt_sleep] * 60000L : 0;
             sleep_ended = 0;
             break;
@@ -5218,7 +6092,34 @@ static void usb_apply_ro_sysfs(int ro)
     fclose(f);
 }
 
-static void usb_begin(void)
+/* Runs `prog` directly with explicit argv[] (zero shell interpretation). */
+static int run_tool_argv(const char *prog, char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            close(devnull);
+        }
+        int logfd = open("/tmp/player-tools.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            close(logfd);
+        }
+        execv(prog, argv);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0)
+        return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void usb_begin_common(int is_iso, const v1_iso_entry_t *entry)
 {
     if (usb_state != USB_OFF)
         return;
@@ -5226,11 +6127,22 @@ static void usb_begin(void)
         show_toast("v1-usbdisk is not installed");
         return;
     }
-    /* Single UDC exclusivity: release UAC2 audio streaming before exporting card */
+    /* Single UDC exclusivity: release UAC2 audio streaming before exporting card or ISO */
     siggen_stop();
     if (uac2_active())
         (void)v1_uac2_set_mode(&uac2, 0, 0);
-    usb_apply_ro_sysfs(usb_ro);
+    usb_iso_active = is_iso ? 1 : 0;
+    if (is_iso && entry) {
+        usb_iso_cdrom = entry->is_iso ? 1 : 0;
+        snprintf(usb_iso_name, sizeof usb_iso_name, "%s", entry->name);
+        snprintf(usb_iso_path, sizeof usb_iso_path, "%s", entry->path);
+        usb_apply_ro_sysfs(1); /* Rescue ISO/IMG mounts are strictly read-only */
+    } else {
+        usb_iso_cdrom = 0;
+        usb_iso_name[0] = '\0';
+        usb_iso_path[0] = '\0';
+        usb_apply_ro_sysfs(usb_ro);
+    }
     /* Let go of the card: stop playback, keep where it was for RESUME, and
      * wait for the tag reader. */
     save_position();
@@ -5243,11 +6155,28 @@ static void usb_begin(void)
     engine_halt();
     cur_path[0] = '\0';
     pidx = -1;
-    mode = MODE_USB;
+    if (!is_iso)
+        mode = MODE_USB;
+    else
+        mode = MODE_ISO;
     usb_state = USB_STARTING;
     usb_poll_at = now_cache + 150;   /* draw "Connecting" first */
-    snprintf(usb_msg, sizeof usb_msg, "Connecting...");
+    snprintf(usb_msg, sizeof usb_msg, is_iso ? "Mounting read-only ISO..." : "Connecting...");
     dirty = 1;
+}
+
+static void usb_begin(void)
+{
+    usb_begin_common(0, NULL);
+}
+
+static void usb_begin_iso(const v1_iso_entry_t *entry)
+{
+    if (!entry || !v1_iso_validate_name(entry->name)) {
+        show_toast("Invalid ISO filename");
+        return;
+    }
+    usb_begin_common(1, entry);
 }
 
 static void usb_end(void)
@@ -5316,17 +6245,26 @@ static void usb_tick(long now_ms)
     switch (usb_state) {
     case USB_STARTING:
         index_wait();
-        if (run_tool(tool, usb_ro ? "on --detached --ro" : "on --detached --rw") == 0 &&
-            usb_exported()) {
-            usb_state = USB_ON;
-            snprintf(usb_msg, sizeof usb_msg, "Eject it there when done");
-            usb_poll_at = now_ms + 1000;
-            io_reset(now_ms);
-        } else {
-            /* The tool gives the card back itself when it fails. */
-            usb_state = USB_ENDING;
-            usb_poll_at = now_ms;
-            show_toast("USB storage failed");
+        {
+            int rc;
+            if (usb_iso_active && usb_iso_path[0]) {
+                char *argv[] = { (char *)tool, "on", "--detached", "--ro", "--iso", usb_iso_path, NULL };
+                rc = run_tool_argv(tool, argv);
+            } else {
+                rc = run_tool(tool, usb_ro ? "on --detached --ro" : "on --detached --rw");
+            }
+            if (rc == 0 && usb_exported()) {
+                usb_state = USB_ON;
+                snprintf(usb_msg, sizeof usb_msg,
+                         usb_iso_active ? "ISO read-only LUN active" : "Eject it there when done");
+                usb_poll_at = now_ms + 1000;
+                io_reset(now_ms);
+            } else {
+                /* The tool gives the card back itself when it fails. */
+                usb_state = USB_ENDING;
+                usb_poll_at = now_ms;
+                show_toast(usb_iso_active ? "Rescue ISO mount failed" : "USB storage failed");
+            }
         }
         break;
     case USB_ON:
@@ -5337,10 +6275,22 @@ static void usb_tick(long now_ms)
             usb_end();
         break;
     default: /* USB_ENDING */
-        run_tool(tool, "off --detached");
-        usb_state = USB_OFF;
-        mode = MODE_HOME;
-        home_group = -1;
+        {
+            int was_iso = usb_iso_active;
+            run_tool(tool, "off --detached");
+            usb_state = USB_OFF;
+            usb_iso_active = 0;
+            usb_iso_cdrom = 0;
+            usb_iso_name[0] = '\0';
+            usb_iso_path[0] = '\0';
+            if (was_iso && mode == MODE_ISO) {
+                iso_scan();
+                dirty = 1;
+                break;
+            }
+            mode = MODE_HOME;
+            home_group = -1;
+        }
         {
             /* Stay in the folder the Library was in, or the nearest one
              * left of it (the computer may have moved or deleted it). */
@@ -5631,6 +6581,17 @@ void ui_init(const char *r)
     if (opt_rg < 0 || opt_rg > 2)
         opt_rg = 1;
     engine_set_replaygain(opt_rg);
+    opt_speed = settings_load_int("speed_pct", 100);
+    if (opt_speed != 75 && opt_speed != 100 && opt_speed != 125)
+        opt_speed = 100;
+    engine_set_speed(opt_speed);
+    {
+        char csvp[160];
+        snprintf(csvp, sizeof csvp, "%.140s/wifi_bssids.csv", root);
+        wifi_set_csv_path(csvp);
+    }
+    (void)v1_bm_load_settings(&bm_store, root);
+    bm_dirty = 0;
     opt_lock = settings_load_int("keylock", 1) != 0;
     opt_autooff = settings_load_int("autooff", 0);
     if (opt_autooff < 0 || opt_autooff >= N_AUTOOFF)
@@ -5780,6 +6741,10 @@ void ui_shutdown(void)
     cov_dir[0] = cov_track[0] = '\0';
     cov_wait = 0;
     save_position();
+    if (bm_dirty) {
+        (void)v1_bm_save_settings(&bm_store);
+        bm_dirty = 0;
+    }
     if (q_dirty)
         q_save();
 }
@@ -5836,6 +6801,12 @@ const char *ui_cursor_name(void)
     case MODE_CUE:
         return (cue_loaded && cue_cursor >= 0 && cue_cursor < active_cue.ntracks)
                    ? active_cue.tracks[cue_cursor].title : "";
+    case MODE_NETDIAG: {
+        static const char *const nv[3] = { "Ifaces & Routes", "ARP Neighbors", "Ping / TCP Probe" };
+        return nv[net_view % 3];
+    }
+    case MODE_ISO:
+        return (iso_n > 0 && iso_idx < iso_n) ? iso_entries[iso_idx].name : "";
     default:
         return nents > 0 ? ents[cursor].name : "";
     }
@@ -5849,7 +6820,8 @@ const char *ui_screen(void)
                                         "artists", "albums", "tracks", "search", "recent",
                                         "top", "usb", "group", "wifi", "dac", "genres",
                                         "playlists", "playlist", "modem", "ir",
-                                        "siggen", "vault", "hex", "cue"};
+                                        "siggen", "vault", "hex", "cue",
+                                        "netdiag", "iso", "serial", "smart"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -5930,7 +6902,9 @@ void ui_home(int tile)
                 grp_cursor = i;
                 grp_top = 0;
                 grp_sync_scroll(hgroups[g].n);
-                home_cursor = g == 0 ? 1 : g == 1 ? 2 : g == 2 ? 4 : HOME_TOOLS;
+                home_cursor = g == 0 ? 1 : g == 1 ? 2 : g == 2 ? 4 : g == 4 ? HOME_AUDIOLAB : HOME_TOOLS;
+                dirty = 1;
+                return;
             }
     dirty = 1;
 }
@@ -6076,6 +7050,10 @@ static void ui_action_(action_t a)
     case MODE_VAULT: vault_action(a); break;
     case MODE_HEX: hex_action(a); break;
     case MODE_CUE: cue_action(a); break;
+    case MODE_NETDIAG: netdiag_action(a); break;
+    case MODE_ISO: iso_action(a); break;
+    case MODE_SERIAL: serial_action(a); break;
+    case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
 }
@@ -6117,6 +7095,16 @@ static int fail_streak;   /* tracks in a row that ended at once (unreadable) */
 void ui_track_finished(void)
 {
     fail_streak = engine_elapsed_ms() < 500 ? fail_streak + 1 : 0;
+    if (sleep_mode_val == -1) {
+        sleep_cancel_fade_restore();
+        sleep_mode_val = 0;
+        save_position();
+        screen_on = 0;
+        backlight_set(0);
+        fail_streak = 0;
+        dirty = 1;
+        return;
+    }
     if (cue_playing && cue_loaded && active_cue.ntracks > 0) {
         if (opt_repeat == REP_ONE && cue_track_idx >= 0) {
             (void)cue_jump_track(cue_track_idx, 0);
@@ -6291,16 +7279,38 @@ void ui_tick(long now_ms)
         toast[0] = '\0';
         dirty = 1;
     }
-    if (sleep_until && now_ms >= sleep_until) {
-        sleep_until = 0;
-        opt_sleep = 0;
-        if (engine_state() == ENG_PLAYING) {
-            engine_toggle_pause();
-            save_position();
+    if (sleep_until) {
+        long rem = sleep_until - now_ms;
+        if (rem > 0 && rem <= SLEEP_FADE_MS && engine_state() == ENG_PLAYING) {
+            if (!sleep_fade_active) {
+                sleep_base_vol = engine_volume();
+                sleep_fade_active = 1;
+            }
+            int target = (int)(((long long)sleep_base_vol * rem) / SLEEP_FADE_MS);
+            if (target < 0) target = 0;
+            if (target != engine_volume()) {
+                engine_set_volume(target);
+                dirty = 1;
+            }
+        } else if (now_ms >= sleep_until) {
+            sleep_until = 0;
+            sleep_mode_val = 0;
+            opt_sleep = 0;
+            if (engine_state() == ENG_PLAYING) {
+                engine_toggle_pause();
+                save_position();
+            }
+            sleep_cancel_fade_restore();
+            screen_on = 0;
+            backlight_set(0);
+            if (opt_sleepoff && usb_state == USB_OFF)
+                sleep_ended = now_ms;
+            dirty = 1;
         }
-        if (opt_sleepoff && usb_state == USB_OFF)
-            sleep_ended = now_ms;
-        dirty = 1;
+    }
+    if (mode == MODE_SERIAL) {
+        serial_ensure_init();
+        v1_serial_poll(&ser_con);
     }
     usb_tick(now_ms);
     autooff_tick(now_ms);
@@ -6660,17 +7670,15 @@ static void icon_lists(int x, int y, uint32_t c)
     gfx_rect(x + 10, y + 2, 1, 1, c);
 }
 
-static void icon_shuffle(int x, int y, uint32_t c)
+static void icon_audiolab(int x, int y, uint32_t c)
 {
-    gfx_rect(x,     y + 1, 3, 2, c);
-    gfx_rect(x,     y + 7, 3, 2, c);
-    gfx_rect(x + 3, y + 2, 2, 2, c);
-    gfx_rect(x + 5, y + 4, 2, 2, c);
-    gfx_rect(x + 3, y + 6, 2, 2, c);
-    gfx_rect(x + 7, y + 1, 4, 2, c);
-    gfx_rect(x + 7, y + 7, 4, 2, c);
-    gfx_rect(x + 9, y,     1, 4, c);
-    gfx_rect(x + 9, y + 6, 1, 4, c);
+    /* Crisp 11x10 acoustic waveform / DSP lab glyph */
+    gfx_rect(x,     y + 4, 2, 2, c);
+    gfx_rect(x + 2, y + 2, 1, 6, c);
+    gfx_rect(x + 4, y,     1, 10, c);
+    gfx_rect(x + 6, y + 2, 1, 6, c);
+    gfx_rect(x + 8, y + 1, 1, 8, c);
+    gfx_rect(x + 10, y + 4, 1, 2, c);
 }
 
 static void icon_sliders(int x, int y, uint32_t c)
@@ -7332,6 +8340,26 @@ static void home_subs(void)
     else
         snprintf(subs[18], sizeof subs[18], "Demo 30s TOTP");
     snprintf(subs[19], sizeof subs[19], "8B hex · SHA-256");
+    if (net_initialized && net_snap.primary_ip[0])
+        snprintf(subs[20], sizeof subs[20], "%s", net_snap.primary_ip);
+    else
+        snprintf(subs[20], sizeof subs[20], "Ping · TCP · ARP");
+    if (usb_iso_active && usb_state == USB_ON)
+        snprintf(subs[21], sizeof subs[21], "RO · %s", usb_iso_name);
+    else
+        snprintf(subs[21], sizeof subs[21], "/card/iso · RO");
+    snprintf(subs[22], sizeof subs[22], "%d APs · CSV #%d", wifi_ap_count(), wifi_csv_exports());
+    serial_ensure_init();
+    snprintf(subs[23], sizeof subs[23], "%d 8N1 · %s", ser_con.baud, ser_con.frozen ? "HOLD" : "LIVE");
+    {
+        int sc[3];
+        ui_smart_counts(sc);
+        snprintf(subs[24], sizeof subs[24], "%d newest", sc[SMART_RECENT_ADDED]);
+        snprintf(subs[25], sizeof subs[25], "%d unplayed", sc[SMART_UNPLAYED]);
+        snprintf(subs[26], sizeof subs[26], "%d top", sc[SMART_TOP_25]);
+    }
+    snprintf(subs[27], sizeof subs[27], "All songs");
+    snprintf(subs[28], sizeof subs[28], "%s", aeq_has_cur ? aeq_cur_name : "Parametric EQ");
 }
 
 static void draw_home(void)
@@ -7455,13 +8483,24 @@ static void draw_home(void)
         snprintf(cs[1], sizeof cs[1], "%d fav · %d q", nfav, nq);
     else
         snprintf(cs[1], sizeof cs[1], "%d favourite%s", nfav, nfav == 1 ? "" : "s");
-    snprintf(cs[2], sizeof cs[2], "All songs");
+    if (sleep_mode_val == -1)
+        snprintf(cs[2], sizeof cs[2], "%d.%02dx · End", opt_speed / 100, opt_speed % 100);
+    else if (sleep_until)
+        snprintf(cs[2], sizeof cs[2], "%d.%02dx · %ldm", opt_speed / 100, opt_speed % 100,
+                 (sleep_until - now_cache + 59999) / 60000);
+    else if (ab_b >= 0)
+        snprintf(cs[2], sizeof cs[2], "%d.%02dx · A-B", opt_speed / 100, opt_speed % 100);
+    else if (eq_cfg.on && aeq_has_cur)
+        snprintf(cs[2], sizeof cs[2], "%.13s", aeq_cur_name);
+    else
+        snprintf(cs[2], sizeof cs[2], "%d.%02dx · EQ %s", opt_speed / 100, opt_speed % 100,
+                 eq_cfg.on ? "On" : "Off");
     if (batt_pct >= 0)
         snprintf(cs[3], sizeof cs[3], "Light %d · %d%%", opt_bright + 1, batt_pct);
     else
         snprintf(cs[3], sizeof cs[3], "Light %d", opt_bright + 1);
 
-    static const char *const labels[4] = {"Library", "Lists", "Shuffle", "Settings"};
+    static const char *const labels[4] = {"Library", "Lists", "Audio Lab", "Settings"};
     static const char *const nums[4] = {"01", "02", "03", "04"};
     for (int i = 0; i < 4; i++) {
         int col = i & 1;
@@ -7479,7 +8518,7 @@ static void draw_home(void)
         else if (i == 1)
             icon_lists(ix0, iy0, ic);
         else if (i == 2)
-            icon_shuffle(ix0, iy0, ic);
+            icon_audiolab(ix0, iy0, ic);
         else
             icon_sliders(ix0, iy0, ic);
 
@@ -7496,7 +8535,7 @@ static void draw_home(void)
         }
     }
 
-    /* Cursor 5: Full-width Tools deck (USB DAC, USB storage, Wi-Fi). */
+    /* Cursor 5: Full-width Tools deck (USB DAC, USB storage, Wi-Fi, Field Lab). */
     int tools_sel = (home_cursor == HOME_TOOLS);
     int dac_live = uac2_active();
     int dx = 12, dy = 236, dw = 216, dh = 48;
@@ -7517,7 +8556,7 @@ static void draw_home(void)
             snprintf(tools_sub, sizeof tools_sub, "UAC2 · HW %s · %s",
                      dac_vol_s, dac_filter_name((int)uac2.filter));
     } else {
-        snprintf(tools_sub, sizeof tools_sub, "USB DAC · IR · Vault · Wi-Fi");
+        snprintf(tools_sub, sizeof tools_sub, "RF · Serial · ISO · SigGen");
     }
 
     if (dac_live) {
@@ -7530,7 +8569,9 @@ static void draw_home(void)
         ui_outline(bx, dy + 7, bw, 14, C_GOLD);
         text_mid_center(&font_g7, bx, bw, dy + 7, 14, st_lbl, C_GOLD);
     } else {
-        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, "8 TOOLS",
+        char tcnt[16];
+        snprintf(tcnt, sizeof tcnt, "%d TOOLS", hgroups[3].n);
+        int sx_r = text_mid_right(&font_g7, dx + dw - 10, dy + 7, 15, tcnt,
                                   tools_sel ? C_CYAN : C_MUTED);
         if (tools_sel) {
             gfx_rect(sx_r - 24, dy + 8, 18, 13, C_GOLD_WELL);
@@ -7583,7 +8624,10 @@ static void draw_group(void)
                                                    "Playback", "Settings", "USB DAC",
                                                    "USB storage", "Wi-Fi", "Genres",
                                                    "Playlists", "Modem", "IR Blaster",
-                                                   "Signal Gen", "2FA Vault", "Hex / SHA-256"};
+                                                   "Signal Gen", "2FA Vault", "Hex / SHA-256",
+                                                   "Net Diag", "Rescue ISO", "Wi-Fi Radar",
+                                                   "USB Serial", "Recently Added", "Unplayed",
+                                                   "Top 25", "Shuffle all", "AutoEQ Profiles"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -8142,10 +9186,20 @@ static void draw_now(void)
         text_mid(&font_g7, 14, 0, 28, "STOPPED", C_DIM, 64);
     }
 
-    if (!vol_shown && sleep_until) {
+    if (!vol_shown && (sleep_until || sleep_mode_val == -1)) {
         char z[24];
-        snprintf(z, sizeof z, "SLEEP %ldm", (sleep_until - now_cache + 59999) / 60000);
-        text_mid_center(&font_g7, 74, 92, 0, 28, z, C_GOLD);
+        if (sleep_mode_val == -1)
+            snprintf(z, sizeof z, "SLP END");
+        else if (sleep_fade_active)
+            snprintf(z, sizeof z, "FADE %lds", (sleep_until - now_cache + 999) / 1000);
+        else
+            snprintf(z, sizeof z, "SLP %ldm", (sleep_until - now_cache + 59999) / 60000);
+        text_mid_center(&font_g7, 74, 84, 0, 28, z, C_GOLD);
+    } else if (engine_speed() != 100) {
+        char sp[32];
+        int spct = engine_speed();
+        snprintf(sp, sizeof sp, "%d.%02dx %s", spct / 100, spct % 100, khz[0] ? khz : cur_codec);
+        text_mid_center(&font_g7, 74, 92, 0, 28, sp, C_GOLD);
     } else if (khz[0]) {
         char spec_hdr[32];
         snprintf(spec_hdr, sizeof spec_hdr, "%s %s", cur_codec, khz);
@@ -8272,6 +9326,19 @@ static void draw_now(void)
             fw = 212;
         if (fw > 0)
             gfx_rect(14, 233, fw, 3, C_BLUE);
+        if (ab_a >= 0 && len > 0) {
+            int ax = 14 + (int)((unsigned long long)ab_a * 212ULL / len);
+            if (ax > 224) ax = 224;
+            if (ab_b > ab_a) {
+                int bx = 14 + (int)((unsigned long long)ab_b * 212ULL / len);
+                if (bx > 225) bx = 225;
+                if (bx > ax)
+                    gfx_rect(ax, 232, bx - ax, 5, C_GOLD_WELL);
+                gfx_rect(ax, 233, bx > ax ? bx - ax : 2, 3, C_GOLD);
+                gfx_rect(bx, 229, 2, 10, C_GOLD);
+            }
+            gfx_rect(ax, 229, 2, 10, C_GOLD);
+        }
         int nx = 14 + fw - 1;
         if (nx > 223)
             nx = 223;
@@ -9269,22 +10336,365 @@ static void draw_cue(void)
         draw_mini();
 }
 
+static void fmt_iso_size(uint64_t bytes, char *out, size_t cap)
+{
+    if (bytes >= 1048576ULL)
+        snprintf(out, cap, "%.1f MB", (double)bytes / 1048576.0);
+    else if (bytes >= 1024ULL)
+        snprintf(out, cap, "%.0f KB", (double)bytes / 1024.0);
+    else
+        snprintf(out, cap, "%llu B", (unsigned long long)bytes);
+}
+
+static void draw_netdiag(void)
+{
+    gfx_clear(C_BG);
+    draw_header("NET DIAG");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    static const char *const tabs[3] = { "IF/RT", "ARP", "PROBE" };
+    int tx = 10;
+    for (int i = 0; i < 3; i++) {
+        int tw = (i == 1) ? 38 : 48;
+        int sel = (net_view == i);
+        if (sel) {
+            gfx_rect(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD_WELL);
+            ui_outline(tx, HDR_H + 2, tw, BAR_H - 5, C_GOLD);
+        }
+        text_mid_center(&font_g7, tx, tw, HDR_H + 2, BAR_H - 5, tabs[i], sel ? C_GOLD : C_DIM);
+        tx += tw + 5;
+    }
+    text_mid_right(&font_g7, 230, HDR_H, BAR_H - 1,
+                   net_snap.primary_ip[0] ? net_snap.primary_ip : "NO LINK",
+                   net_snap.primary_ip[0] ? C_CYAN : C_DIM);
+
+    int y = LIST_Y + 6;
+    if (net_view == 0) {
+        /* Summary card: Primary Interface + Default Gateway */
+        gfx_rect(10, y, 220, 44, C_WELL);
+        ui_outline(10, y, 220, 44, C_BLUE);
+        gfx_rect(10, y, 4, 44, C_CYAN);
+        char line1[64], line2[64];
+        snprintf(line1, sizeof line1, "%s  %s",
+                 net_snap.primary_iface[0] ? net_snap.primary_iface : "none",
+                 net_snap.primary_ip[0] ? net_snap.primary_ip : "0.0.0.0");
+        snprintf(line2, sizeof line2, "GW %s · %d IF · %d RT",
+                 net_snap.default_gw[0] ? net_snap.default_gw : "--",
+                 net_snap.n_ifaces, net_snap.n_routes);
+        text_mid_bold(&font_g11, 20, y + 4, 18, line1, C_FG, 204);
+        text_mid(&font_g7, 20, y + 24, 16, line2, C_GOLD, 204);
+        y += 52;
+
+        text_mid(&font_g7, 12, y, 14, "INTERFACES", C_DIM, 110);
+        y += 16;
+        int max_if = net_snap.n_ifaces < 3 ? net_snap.n_ifaces : 3;
+        for (int i = 0; i < max_if; i++) {
+            const v1_net_iface_t *inf = &net_snap.ifaces[i];
+            gfx_rect(10, y, 220, 22, C_WELL);
+            gfx_rect(10, y + 21, 220, 1, C_HAIR);
+            text_mid_bold(&font_g9, 16, y, 21, inf->name, C_SOFT, 62);
+            text_mid(&font_g9, 78, y, 21, inf->ip, C_CYAN, 110);
+            text_mid_right(&font_g7, 224, y, 21, inf->up ? "UP" : "DN",
+                           inf->up ? C_GOLD : C_DIM);
+            y += 24;
+        }
+        y += 4;
+        text_mid(&font_g7, 12, y, 14, "ROUTES (/proc/net/route)", C_DIM, 210);
+        y += 16;
+        int max_rt = net_snap.n_routes < 3 ? net_snap.n_routes : 3;
+        if (max_rt == 0) {
+            text_mid(&font_g9, 14, y, 20, "No active IPv4 routes", C_MUTED, 212);
+        } else {
+            for (int i = 0; i < max_rt && y + 20 <= SCREEN_H - 30; i++) {
+                const v1_net_route_t *r = &net_snap.routes[i];
+                char rbuf[48];
+                if (r->is_default)
+                    snprintf(rbuf, sizeof rbuf, "DEF -> %s", r->gateway);
+                else
+                    snprintf(rbuf, sizeof rbuf, "%s via %s", r->dest, r->iface);
+                text_mid(&font_g7, 14, y, 18, rbuf, r->is_default ? C_GOLD : C_SOFT, 168);
+                text_mid_right(&font_g7, 226, y, 18, r->iface, C_MUTED);
+                y += 19;
+            }
+        }
+    } else if (net_view == 1) {
+        char hdr[40];
+        snprintf(hdr, sizeof hdr, "ARP CACHE (%d NEIGHBORS)", net_snap.n_arp);
+        text_mid(&font_g7, 12, y, 14, hdr, C_DIM, 216);
+        y += 18;
+        if (net_snap.n_arp == 0) {
+            gfx_rect(10, y + 18, 220, 56, C_WELL);
+            ui_outline(10, y + 18, 220, 56, C_BORDER);
+            text_mid_center(&font_g9, 10, 220, y + 26, 20, "ARP table empty", C_SOFT);
+            text_mid_center(&font_g7, 10, 220, y + 48, 16, "Run Ping or TCP probe first", C_DIM);
+        } else {
+            int max_arp = net_snap.n_arp < 5 ? net_snap.n_arp : 5;
+            for (int i = 0; i < max_arp; i++) {
+                const v1_net_arp_t *a = &net_snap.arp[i];
+                gfx_rect(10, y, 220, 38, C_WELL);
+                ui_outline(10, y, 220, 38, C_HAIR);
+                text_mid_bold(&font_g9, 16, y + 3, 16, a->ip, C_FG, 144);
+                text_mid_right(&font_g7, 224, y + 3, 16, a->state,
+                               strcmp(a->state, "REACH") == 0 ? C_GOLD : C_MUTED);
+                char sub[48];
+                snprintf(sub, sizeof sub, "%s · %s", a->mac, a->iface);
+                text_mid(&font_g7, 16, y + 20, 15, sub, C_CYAN, 206);
+                y += 42;
+            }
+        }
+    } else {
+        /* Ping & TCP Port Check Screen */
+        const char *tgt = net_active_target();
+        uint16_t port = net_preset_ports[net_port_idx];
+        gfx_rect(10, y, 220, 54, C_WELL);
+        ui_outline(10, y, 220, 54, C_BLUE);
+        gfx_rect(10, y, 4, 54, C_GOLD);
+        text_mid(&font_g7, 20, y + 5, 14, "TARGET HOST (VOL+ CYCLES)", C_DIM, 200);
+        char tp[48];
+        snprintf(tp, sizeof tp, "%s : %u", tgt, (unsigned)port);
+        text_mid_bold(&font_g11, 20, y + 22, 24, tp, C_FG, 204);
+        y += 62;
+
+        const v1_net_probe_t *pr = &net_snap.last_probe;
+        gfx_rect(10, y, 220, 96, C_WELL);
+        ui_outline(10, y, 220, 96, pr->reachable ? C_GOLD : C_BORDER);
+        if (pr->status == V1_PROBE_IDLE) {
+            text_mid_center(&font_g11, 10, 220, y + 22, 22, "READY TO PROBE", C_SOFT);
+            text_mid_center(&font_g7, 10, 220, y + 50, 16, "PLAY: RUN TCP REACHABILITY", C_MUTED);
+            text_mid_center(&font_g7, 10, 220, y + 68, 16, "VOL-: CYCLE PORT (22..8080)", C_DIM);
+        } else {
+            char st_lbl[40];
+            snprintf(st_lbl, sizeof st_lbl, "%s · %s",
+                     pr->method[0] ? pr->method : "TCP",
+                     v1_netdiag_probe_status_name(pr->status));
+            text_mid(&font_g7, 18, y + 8, 15, st_lbl, pr->reachable ? C_GOLD : 0xF87171u, 200);
+            char rtt_s[32];
+            if (pr->rtt_us > 0)
+                snprintf(rtt_s, sizeof rtt_s, "%.1f ms", (double)pr->rtt_us / 1000.0);
+            else
+                snprintf(rtt_s, sizeof rtt_s, "-- ms");
+            text_mid_bold(&font_g11b, 18, y + 28, 28, rtt_s, pr->reachable ? C_CYAN : C_MUTED, 200);
+            char target_s[64];
+            if (pr->is_ping)
+                snprintf(target_s, sizeof target_s, "%s", pr->host);
+            else
+                snprintf(target_s, sizeof target_s, "%s:%u", pr->host, (unsigned)pr->port);
+            text_mid(&font_g9, 18, y + 58, 16, target_s, C_SOFT, 204);
+            text_mid(&font_g7, 18, y + 76, 15, pr->detail, C_MUTED, 204);
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
+             net_view == 2 ? "PLAY: PROBE · VOL: TGT/PORT" : "NEXT: TAB · VOL: EXPORT",
+             C_MUTED, 180);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, net_exported ? "SAVED" : "BACK",
+                   net_exported ? C_GOLD : C_CYAN);
+}
+
+static void draw_iso(void)
+{
+    gfx_clear(C_BG);
+    draw_header("RESCUE ISO");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    int mounted = (usb_iso_active && (usb_state == USB_ON || usb_state == USB_STARTING));
+    char cnt[32];
+    snprintf(cnt, sizeof cnt, "%d image%s", iso_n, iso_n == 1 ? "" : "s");
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "/card/iso · ro=1 LOCKED", mounted ? C_GOLD : C_CYAN, 158);
+    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, cnt, C_MUTED);
+
+    int y = LIST_Y + 6;
+    /* Active LUN banner */
+    gfx_rect(10, y, 220, 44, mounted ? C_GOLD_WELL : C_WELL);
+    ui_outline(10, y, 220, 44, mounted ? C_GOLD : C_BORDER);
+    gfx_rect(10, y, 4, 44, mounted ? C_GOLD : C_BLUE);
+    if (mounted) {
+        char msub[48];
+        snprintf(msub, sizeof msub, "LUN.0 ACTIVE · %s · ro=1",
+                 usb_iso_cdrom ? "CDROM" : "DISK");
+        text_mid(&font_g7, 20, y + 5, 14, msub, C_GOLD, 202);
+        text_mid_bold(&font_g9, 20, y + 22, 18, usb_iso_name, C_FG, 202);
+    } else {
+        text_mid(&font_g7, 20, y + 5, 14, "CONFIGFS MASS_STORAGE LUN.0", C_DIM, 202);
+        text_mid(&font_g9, 20, y + 22, 18, "Standby · Read-only boot mount", C_SOFT, 202);
+    }
+    y += 52;
+
+    if (iso_n == 0) {
+        gfx_rect(10, y + 10, 220, 68, C_WELL);
+        ui_outline(10, y + 10, 220, 68, C_BORDER);
+        text_mid_center(&font_g9, 10, 220, y + 22, 20, "No .iso / .img found", C_SOFT);
+        text_mid_center(&font_g7, 10, 220, y + 46, 16, "Copy images into /card/iso/", C_DIM);
+    } else {
+        int vis = 4;
+        for (int k = 0; k < vis && iso_top + k < iso_n; k++) {
+            int i = iso_top + k;
+            const v1_iso_entry_t *e = &iso_entries[i];
+            int sel = (i == iso_idx);
+            int is_live = (mounted && strcmp(e->name, usb_iso_name) == 0);
+            int ry = y + k * 42;
+            if (sel)
+                ui_focus_bar(8, ry, 224, 38);
+            else {
+                gfx_rect(10, ry, 220, 38, C_WELL);
+                gfx_rect(14, ry + 37, 212, 1, C_HAIR);
+            }
+            char sz[24];
+            fmt_iso_size(e->size_bytes, sz, sizeof sz);
+            const char *badge = is_live ? "LIVE RO" : (e->is_iso ? "CDROM" : "IMG RO");
+            int bx = text_mid_right(&font_g7, sel ? 214 : 224, ry + 3, 17, badge,
+                                    is_live ? C_GOLD : (sel ? C_CYAN : C_DIM));
+            if (sel)
+                text_mid_bold(&font_g9, 16, ry + 3, 17, e->name, C_FG, bx - 22);
+            else
+                text_mid(&font_g9, 16, ry + 3, 17, e->name, C_SOFT, bx - 22);
+            char sub[48];
+            snprintf(sub, sizeof sub, "%s · lun.0/ro=1 · %s",
+                     sz, e->is_iso ? "cdrom=1" : "cdrom=0");
+            text_mid(&font_g7, 16, ry + 21, 14, sub, C_MUTED, 204);
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
+             mounted ? "PLAY: EJECT RESCUE ISO" : "PLAY: MOUNT RO · VOL+: SCAN",
+             mounted ? C_GOLD : C_MUTED, 186);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
+static void draw_serial(void)
+{
+    serial_ensure_init();
+    gfx_clear(C_BG);
+    draw_header("USB SERIAL");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    char binfo[32], st_tag[20];
+    snprintf(binfo, sizeof binfo, "%s · %d 8N1", ser_con.port, ser_con.baud);
+    snprintf(st_tag, sizeof st_tag, "%s · TX %d",
+             ser_con.frozen ? "HOLD" : "LIVE", ser_con.beacons_sent);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, binfo, C_CYAN, 150);
+    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, st_tag, ser_con.frozen ? C_GOLD : C_MUTED);
+
+    /* Crisp dark UART terminal viewport */
+    int tx = 8, ty = LIST_Y + 6, tw = 224, th = 224;
+    gfx_rect(tx, ty, tw, th, C_WELL);
+    ui_outline(tx, ty, tw, th, ser_con.frozen ? C_GOLD : C_BORDER);
+    gfx_rect(tx, ty, 32, 2, C_BLUE);
+    gfx_rect(tx + 32, ty, 10, 2, C_CYAN);
+
+    int vis = 12;
+    int end = ser_con.count - ser_con.scroll;
+    if (end < 0) end = 0;
+    int start = end - vis;
+    if (start < 0) start = 0;
+
+    if (ser_con.count == 0) {
+        text_mid_center(&font_g9, tx, tw, ty + 88, 18, "Awaiting UART RX...", C_SOFT);
+        text_mid_center(&font_g7, tx, tw, ty + 110, 14, "Press PLAY for status beacon", C_DIM);
+    } else {
+        for (int row = 0; row < vis && start + row < end; row++) {
+            const char *ln = v1_serial_get_line(&ser_con, start + row);
+            if (!ln) continue;
+            uint32_t col = C_SOFT;
+            if (strncmp(ln, "[TX]", 4) == 0) col = C_GOLD;
+            else if (strstr(ln, "WARN") || strstr(ln, "ERR")) col = 0xFF4D5Eu;
+            else if (strstr(ln, "V1:") || strstr(ln, "eth0") || strstr(ln, "tty")) col = C_CYAN;
+            text_mid(&font_g7, tx + 7, ty + 8 + row * 17, 16, ln, col, tw - 14);
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "PLAY: BEACON · VOL+: BAUD", C_MUTED, 184);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
+static void draw_smart(void)
+{
+    gfx_clear(C_BG);
+    draw_header(smart_pl_name(smart_kind));
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+
+    char cnt[32];
+    snprintf(cnt, sizeof cnt, "%d track%s", smart_n, smart_n == 1 ? "" : "s");
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, "AUTO INDEX · NO .M3U", C_CYAN, 156);
+    text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, cnt, C_GOLD);
+
+    const idx_t *idx = index_get();
+    if (smart_n == 0 || !idx) {
+        gfx_rect(12, LIST_Y + 24, 216, 72, C_WELL);
+        ui_outline(12, LIST_Y + 24, 216, 72, C_BORDER);
+        text_mid_center(&font_g9, 12, 216, LIST_Y + 38, 18, "No matching tracks yet", C_SOFT);
+        text_mid_center(&font_g7, 12, 216, LIST_Y + 62, 14, "VOL+ cycles Smart Playlists", C_DIM);
+    } else {
+        int vis = 5;
+        for (int k = 0; k < vis && smart_top + k < smart_n; k++) {
+            int i = smart_top + k;
+            int tid = smart_ids[i];
+            if (tid < 0 || tid >= idx->n) continue;
+            const idx_track_t *t = &idx->t[tid];
+            int sel = (i == smart_cursor);
+            int y = LIST_Y + 4 + k * 44;
+            if (sel)
+                ui_focus_bar(8, y + 2, 224, 40);
+            else
+                gfx_rect(14, y + 43, 212, 1, C_HAIR);
+
+            int pc = t->path ? ui_plays_of(t->path) : 0;
+            char badge[20];
+            if (smart_kind == SMART_UNPLAYED)
+                snprintf(badge, sizeof badge, "NEW");
+            else if (pc > 0)
+                snprintf(badge, sizeof badge, "%dx", pc);
+            else
+                snprintf(badge, sizeof badge, "#%d", i + 1);
+
+            int bx = text_mid_right(&font_g7, sel ? 216 : 224, y + 5, 16, badge,
+                                    sel ? C_GOLD : C_CYAN);
+            if (sel)
+                text_mid_bold(&font_g11, 16, y + 5, 16, t->title ? t->title : "Track", C_FG, bx - 22);
+            else
+                text_mid(&font_g11, 16, y + 5, 16, t->title ? t->title : "Track", C_SOFT, bx - 22);
+            text_mid(&font_g7, 16, y + 24, 14, t->artist ? t->artist : "", C_MUTED, 198);
+        }
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26, "PLAY: START · VOL+: SWITCH", C_MUTED, 184);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
+}
+
 static void draw_usb(void)
 {
     gfx_clear(C_BG);
-    draw_header("USB STORAGE");
+    draw_header(usb_iso_active ? "RESCUE ISO" : "USB STORAGE");
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int y = LIST_Y + 42;
     ui_slant_bar((SCREEN_W - 56) / 2, y - 18, 44, 4, C_BLUE);
     ui_slant_bar((SCREEN_W - 56) / 2 + 46, y - 18, 10, 4, C_CYAN);
     text_mid_center(&font_g11b, 0, SCREEN_W, y, 20,
-                    usb_state == USB_ON ? "The card is on the computer" : "One moment", C_FG);
-    text_mid_center(&font_g9, 0, SCREEN_W, y + 26, 16, usb_msg, C_MUTED);
+                    usb_state == USB_ON
+                        ? (usb_iso_active ? "Rescue ISO mounted RO" : "The card is on the computer")
+                        : "One moment", C_FG);
+    text_mid_center(&font_g9, 0, SCREEN_W, y + 26, 16,
+                    usb_iso_active && usb_iso_name[0] ? usb_iso_name : usb_msg, C_MUTED);
     {
-        const char *mode_lbl = usb_ro ? "READ-ONLY (ro=1) · 22e1:0101"
-                                      : "READ/WRITE (ro=0) · 22e1:0101";
-        int bw = 188, bx = (SCREEN_W - bw) / 2;
+        const char *mode_lbl = usb_iso_active
+                                   ? (usb_iso_cdrom ? "RESCUE CDROM (ro=1) · 22e1:0101"
+                                                    : "RESCUE IMG (ro=1) · 22e1:0101")
+                                   : (usb_ro ? "READ-ONLY (ro=1) · 22e1:0101"
+                                             : "READ/WRITE (ro=0) · 22e1:0101");
+        int bw = 196, bx = (SCREEN_W - bw) / 2;
         gfx_rect(bx, y + 46, bw, 16, C_GOLD_WELL);
         ui_outline(bx, y + 46, bw, 16, usb_state == USB_ON ? C_GOLD : C_BORDER);
         text_mid_center(&font_g7, bx, bw, y + 46, 16, mode_lbl,
@@ -9415,6 +10825,10 @@ void ui_draw(void)
     case MODE_VAULT: draw_vault(); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
+    case MODE_NETDIAG: draw_netdiag(); break;
+    case MODE_ISO: draw_iso(); break;
+    case MODE_SERIAL: draw_serial(); break;
+    case MODE_SMART: draw_smart(); break;
     default: draw_settings(); break;
     }
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
