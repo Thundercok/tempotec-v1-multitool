@@ -63,14 +63,14 @@ export function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-black text-[#F1F5F9]">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="h-14 shrink-0 border-b border-[#1A2232] bg-[#05070B] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
+      <header className="h-13 sm:h-14 shrink-0 border-b border-[#1A2232] bg-[#05070B] px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-8 min-w-0">
         <a
           href="#top"
           onClick={(e) => {
             e.preventDefault();
             setView('screen');
           }}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
+          className="flex items-center gap-2 whitespace-nowrap shrink-0"
         >
           <span className="text-sm sm:text-base font-bold tracking-tight text-white">V1</span>
           <span className="hidden sm:inline-block border-l-2 border-[#FFD400] bg-[#171203] px-2 py-0.5 font-code text-[10px] font-bold tracking-[0.14em] text-[#FFD400] shadow-[0_0_10px_rgba(255,212,0,0.2)]">
@@ -78,7 +78,10 @@ export function App() {
           </span>
         </a>
 
-        <nav aria-label="Primary sections" className="h-full flex items-center gap-3 sm:gap-7">
+        <nav
+          aria-label="Primary sections"
+          className="h-full flex items-center gap-2.5 sm:gap-7 min-w-0 overflow-x-auto"
+        >
           {(
             [
               ['screen', 'Screen', 'Live Screen'],
@@ -112,7 +115,7 @@ export function App() {
             type="button"
             onClick={handlePrimaryAction}
             disabled={primaryDisabled}
-            className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-all duration-300 whitespace-nowrap shrink-0 ${
+            className={`px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border text-[11px] sm:text-xs font-semibold transition-all duration-300 whitespace-nowrap shrink-0 ${
               primaryDisabled
                 ? 'v1-build-badge-active bg-[#1F1803] border-[#FFD400] text-[#FFD400] cursor-wait'
                 : 'bg-[#1652FF] hover:bg-[#1D4ED8] border-[#FFD400]/55 hover:border-[#FFD400] text-white shadow-[0_0_12px_rgba(255,212,0,0.18)]'

@@ -90,6 +90,60 @@ int ui_vault_entry_label(int idx, char *out, size_t cap);
 void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
                      char *label, size_t lcap, char *qr_text, size_t qcap);
 
+#include "bookmark.h"
+#include "netdiag.h"
+#include "serial_ui.h"
+#include "smartpl.h"
+#include "toolbox.h"
+
+/* Wi-Fi Channel Congestion Radar & MicroSD BSSID CSV Logger */
+void ui_wifi_radar_open(void);
+void ui_wifi_radar_scan(void);
+int ui_wifi_radar_export_csv(void);
+void ui_wifi_radar_select_ch(int ch);
+
+/* USB-Serial (CDC-ACM) Pocket Console (Tools > USB Serial) */
+void ui_serial_open(void);
+void ui_serial_seed_sim(void);
+int ui_serial_set_baud(int baud);
+int ui_serial_send_beacon(void);
+int ui_serial_set_frozen(int frozen);
+void ui_serial_clear(void);
+void ui_serial_get_state(v1_serial_console_t *out);
+
+/* A-B Loop, Beat-Jump, LRC Synced Lyrics Scrubber, Sleep Fade, Smart Playlists */
+int ui_ab_set_a(void);
+int ui_ab_set_b(void);
+int ui_ab_clear(void);
+void ui_ab_state(long long *a_ms, long long *b_ms);
+int ui_beat_jump(int delta_ms);
+
+int ui_now_view_get(void);
+int ui_now_view_set(int view);
+int ui_lyrics_count(void);
+int ui_lyrics_synced(void);
+int ui_lyrics_active_line(void);
+int ui_lyrics_get_line(int idx, long long *ms_out, char *text_out, size_t cap);
+int ui_lyrics_jump(int idx);
+
+int ui_sleep_set(int mode);          /* 0=Off, 15, 30, 60, -1=End of Track */
+void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out);
+
+typedef struct {
+    char path[256];
+    char title[128];
+    char artist[128];
+    int plays;
+    long mtime;
+} ui_smart_entry_t;
+
+void ui_smart_open(int kind);
+int ui_smart_play(int kind);
+void ui_smart_counts(int out[3]);
+int ui_smart_kind(void);
+int ui_smart_track_count(void);
+int ui_smart_get_track(int idx, ui_smart_entry_t *out);
+
 /* MicroSD Hex Viewer & FIPS 180-4 SHA-256 Verifier (Tools > Hex / SHA-256) */
 void ui_hex_open(void);
 int ui_hex_select(int idx);
@@ -98,9 +152,37 @@ int ui_hex_hash(void);
 void ui_hex_status(int *idx, int *count, unsigned *offset, unsigned *file_size,
                    char *name, size_t ncap, char *sha256, size_t scap);
 
-/* ReplayGain, Parametric AutoEQ & Gapless CUE Splitting */
+/* Pocket Net Diagnostics (Tools > Net Diag) */
+void ui_netdiag_open(void);
+void ui_netdiag_refresh(void);
+int ui_netdiag_set_view(int view);   /* 0=Ifaces/Routes, 1=ARP, 2=Ping/TCP */
+int ui_netdiag_probe(const char *host, uint16_t port, int is_ping);
+int ui_netdiag_export(void);
+void ui_netdiag_get_snapshot(v1_netdiag_snapshot_t *out);
+int ui_netdiag_view(void);
+int ui_netdiag_exported(void);
+
+/* Read-Only Rescue ISO / .img ConfigFS USB Mount (Tools > Rescue ISO) */
+void ui_iso_open(void);
+int ui_iso_reload(void);
+int ui_iso_select(int idx);
+int ui_iso_mount(int idx);
+int ui_iso_eject(void);
+int ui_iso_count(void);
+int ui_iso_get_entry(int idx, v1_iso_entry_t *out);
+void ui_iso_status(int *idx, int *count, int *mounted, int *cdrom,
+                   char *active_name, size_t acap, char *selected_name, size_t scap);
+
+/* ReplayGain, Parametric AutoEQ, Pitch-Locked Practice Speed & Folder Bookmarks */
 int ui_replaygain_get(void);
 int ui_replaygain_set(int rg_mode);  /* 0=Off, 1=Track, 2=Album */
+int ui_speed_get(void);              /* 75, 100, or 125 */
+int ui_speed_set(int pct);           /* pitch-preserving WSOLA speed preset */
+int ui_bookmark_count(void);
+int ui_bookmark_get(int idx, v1_bookmark_t *out);
+int ui_bookmark_save_current(void);  /* saves current track & elapsed pos for its folder */
+int ui_bookmark_jump(int idx);       /* resumes bookmarked track at saved position */
+int ui_bookmark_clear(int idx);      /* removes folder bookmark at idx */
 void ui_autoeq_open(void);
 int ui_autoeq_count(void);
 int ui_autoeq_apply(int idx);        /* -1 disables EQ, 0..N-1 loads profile */

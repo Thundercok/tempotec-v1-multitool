@@ -9,9 +9,11 @@
 #include "decode.h"
 #include "library.h"
 #include "tags.h"
+#include "tempo.h"
 #include "vis.h"
 
-#define CHUNK 1024   /* frames per decode call */
+#define CHUNK 1024          /* frames per decode call */
+#define TEMPO_OUT_MAX 2048  /* max synthesized frames per WSOLA chunk */
 /* A skip or a stop fades out at most this long, so keys do not feel slow. */
 #define FADE_OUT_SKIP_MS 300
 
@@ -47,6 +49,8 @@ static unsigned eq_gen;            /* bumped by engine_set_eq */
 static int eq_pub;                 /* eq_active() as of the last chunk (tests) */
 static int xf_level;               /* crossfeed level asked for by the UI */
 static int xf_pub;                 /* xf_active() as of the last chunk (tests) */
+static int speed_pct = 100;        /* pitch-preserving speed: 75, 100, 125 */
+static int tempo_pub;              /* tempo_active() as of the last chunk */
 
 /* Owned by the engine thread only. The next track is opened ahead of time so
  * the switch at the end of a track does not wait for the file. */
@@ -59,6 +63,7 @@ static eq_t eq;                    /* filter state, designed for eq.rate */
 static eq_params_t eq_cur;         /* the parameters eq was designed from */
 static unsigned eq_seen;           /* eq_gen eq_cur came from */
 static xf_t xf;                    /* crossfeed state */
+static tempo_t tempo_st;           /* WSOLA pitch-locked time scaler */
 
 static rg_t rg_of(const char *path)
 {
@@ -88,6 +93,7 @@ static dec_t *next_dec;
 static char next_dec_path[LIB_PATH];
 static int16_t in_buf[CHUNK * 2];
 static int16_t out_buf[CHUNK * 2];
+static int16_t tempo_out[TEMPO_OUT_MAX * 2];
 
 static void close_dec(void)
 {
@@ -222,6 +228,7 @@ static void *run(void *arg)
                 at = dec_seek(dec, ms * r / 1000);
             eq_reset(&eq);                /* the old track's tail, not this */
             xf_reset(&xf);
+            tempo_reset(&tempo_st);
             vis_clear();
             pthread_mutex_lock(&mu);
             if (at != (unsigned long long)-1)
@@ -240,6 +247,7 @@ static void *run(void *arg)
             close_dec();
             eq_reset(&eq);
             xf_reset(&xf);
+            tempo_reset(&tempo_st);
             vis_clear();
             int ok = tone_mode ? 1 : dec_open(&dec, path) == 0;
             rg_t rg = {0, 0, 0, 0};
@@ -292,6 +300,7 @@ static void *run(void *arg)
             eq_seen = eq_gen;
         }
         int xf_want = xf_level;
+        int speed_want = speed_pct;
         pthread_mutex_unlock(&mu);
         /* EQ: designed again on a change, or for a track at another rate. */
         unsigned eq_rate = tone_mode ? 44100 : dec ? dec_rate(dec) : 0;
@@ -300,6 +309,9 @@ static void *run(void *arg)
         /* Crossfeed: a new level or rate; it fades over XF_RAMP_MS. */
         if (eq_rate)
             xf_set(&xf, xf_want, eq_rate);
+        /* Pitch-preserving WSOLA time-scaler (100% is a bit-exact bypass). */
+        if (eq_rate)
+            tempo_setup(&tempo_st, speed_want, eq_rate);
         /* DAC volume when available; samples stay untouched (full quality).
          * ReplayGain goes there too, in 0.5 dB steps. */
         int gain_hd = (gain >= 0 ? gain + 25 : gain - 25) / 50;
@@ -343,6 +355,7 @@ static void *run(void *arg)
             fade_pub = fade_gain;
             eq_pub = eq_active(&eq);
             xf_pub = xf_active(&xf);
+            tempo_pub = tempo_active(&tempo_st);
             pthread_mutex_unlock(&mu);
             continue;
         }
@@ -396,19 +409,52 @@ static void *run(void *arg)
             }
         }
 
-        /* EQ after volume and balance, before the fade: a full-scale track
-         * at full volume is where its preamp has to leave room. */
-        eq_process(&eq, out_buf, (unsigned)n);
-        xf_process(&xf, out_buf, (unsigned)n);
-        fade_ramp(out_buf, (unsigned)n, &fade_gain, fade_target, fstep);
-        vis_feed(out_buf, (unsigned)n, dec_rate(dec));   /* the spectrum and meters; never waits */
-        if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
-            close_dec();
-            pthread_mutex_lock(&mu);
-            st = ENG_STOPPED;
-            finished = 1;
-            pthread_mutex_unlock(&mu);
-            continue;
+        /* Pitch-preserving WSOLA time-scaling (bypassed bit-exact at 100%).
+         * EQ runs after volume, balance, and tempo, before the fade. */
+        if (!tempo_active(&tempo_st)) {
+            eq_process(&eq, out_buf, (unsigned)n);
+            xf_process(&xf, out_buf, (unsigned)n);
+            fade_ramp(out_buf, (unsigned)n, &fade_gain, fade_target, fstep);
+            vis_feed(out_buf, (unsigned)n, dec_rate(dec));   /* the spectrum and meters; never waits */
+            if (audio_open(dec_rate(dec), 2) != 0 || audio_write(out_buf, (unsigned)n) != 0) {
+                close_dec();
+                pthread_mutex_lock(&mu);
+                st = ENG_STOPPED;
+                finished = 1;
+                pthread_mutex_unlock(&mu);
+                continue;
+            }
+        } else {
+            int write_err = 0;
+            unsigned out_n = tempo_process(&tempo_st, out_buf, (unsigned)n,
+                                           tempo_out, TEMPO_OUT_MAX);
+            if (out_n > 0) {
+                eq_process(&eq, tempo_out, out_n);
+                xf_process(&xf, tempo_out, out_n);
+                fade_ramp(tempo_out, out_n, &fade_gain, fade_target, fstep);
+                vis_feed(tempo_out, out_n, dec_rate(dec));
+                if (audio_open(dec_rate(dec), 2) != 0 || audio_write(tempo_out, out_n) != 0)
+                    write_err = 1;
+            }
+            while (!write_err) {
+                unsigned more = tempo_drain(&tempo_st, tempo_out, TEMPO_OUT_MAX);
+                if (more == 0)
+                    break;
+                eq_process(&eq, tempo_out, more);
+                xf_process(&xf, tempo_out, more);
+                fade_ramp(tempo_out, more, &fade_gain, fade_target, fstep);
+                vis_feed(tempo_out, more, dec_rate(dec));
+                if (audio_open(dec_rate(dec), 2) != 0 || audio_write(tempo_out, more) != 0)
+                    write_err = 1;
+            }
+            if (write_err) {
+                close_dec();
+                pthread_mutex_lock(&mu);
+                st = ENG_STOPPED;
+                finished = 1;
+                pthread_mutex_unlock(&mu);
+                continue;
+            }
         }
 
         pthread_mutex_lock(&mu);
@@ -418,6 +464,7 @@ static void *run(void *arg)
         fade_pub = fade_gain;
         eq_pub = eq_active(&eq);
         xf_pub = xf_active(&xf);
+        tempo_pub = tempo_active(&tempo_st);
         pthread_mutex_unlock(&mu);
     }
     close_dec();
@@ -432,9 +479,12 @@ int engine_start(int v)
     audio_init();
     eq_init(&eq);
     xf_init(&xf);
+    tempo_init(&tempo_st);
     vis_init();
     pthread_mutex_lock(&mu);
     volume = v < 0 ? 0 : (v > VOL_MAX ? VOL_MAX : v);
+    speed_pct = 100;
+    tempo_pub = 0;
     quit = 0;
     pthread_mutex_unlock(&mu);
     return pthread_create(&thread, NULL, run, NULL) == 0 ? 0 : -1;
@@ -661,6 +711,30 @@ int engine_xf_active(void)
 {
     pthread_mutex_lock(&mu);
     int a = xf_pub;
+    pthread_mutex_unlock(&mu);
+    return a;
+}
+
+void engine_set_speed(int pct)
+{
+    int snapped = tempo_snap_preset(pct);
+    pthread_mutex_lock(&mu);
+    speed_pct = snapped;
+    pthread_mutex_unlock(&mu);
+}
+
+int engine_speed(void)
+{
+    pthread_mutex_lock(&mu);
+    int s = speed_pct;
+    pthread_mutex_unlock(&mu);
+    return s;
+}
+
+int engine_tempo_active(void)
+{
+    pthread_mutex_lock(&mu);
+    int a = tempo_pub || (speed_pct != 100);
     pthread_mutex_unlock(&mu);
     return a;
 }

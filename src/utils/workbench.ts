@@ -158,6 +158,97 @@ export interface SimStatus {
   cue_cursor?: number;
   cue_album?: string;
   cue_track?: string;
+  net_view?: number;
+  net_ifaces?: number;
+  net_routes?: number;
+  net_arp?: number;
+  net_exported?: number;
+  net_primary_iface?: string;
+  net_primary_ip?: string;
+  net_default_gw?: string;
+  net_probe_host?: string;
+  net_probe_port?: number;
+  net_probe_method?: string;
+  net_probe_status?: string;
+  net_probe_detail?: string;
+  net_probe_rtt_us?: number;
+  net_probe_reachable?: number;
+  net_ifaces_list?: Array<{ name: string; ip: string; mask: string; up: number; loopback: number }>;
+  net_routes_list?: Array<{ iface: string; dest: string; gateway: string; mask: string; metric: number; is_default: number }>;
+  net_arp_list?: Array<{ ip: string; mac: string; iface: string; state: string }>;
+  iso_idx?: number;
+  iso_count?: number;
+  iso_mounted?: number;
+  iso_cdrom?: number;
+  iso_active_name?: string;
+  iso_selected_name?: string;
+  iso_list?: Array<{ index: number; name: string; size_bytes: number; is_iso: number }>;
+  wifi_best_ch?: number;
+  wifi_radar_ch?: number;
+  wifi_csv_exports?: number;
+  wifi_sec_open?: number;
+  wifi_sec_wep?: number;
+  wifi_sec_wpa?: number;
+  wifi_sec_wpa2?: number;
+  wifi_sec_wpa3?: number;
+  wifi_n_24g?: number;
+  wifi_n_5g?: number;
+  wifi_ch_score?: number[];
+  wifi_ch_count?: number[];
+  wifi_aps_list?: Array<{
+    ssid: string;
+    bssid: string;
+    freq: number;
+    ch: number;
+    rssi: number;
+    sec: string;
+    flags: string;
+  }>;
+  wifi_alerts_list?: Array<{
+    type: number;
+    label: string;
+    ssid: string;
+    bssid: string;
+    ch: number;
+    rssi: number;
+    delta_db: number;
+    detail: string;
+  }>;
+  serial_port?: string;
+  serial_lines?: string[];
+  serial_baud?: number;
+  serial_frozen?: number;
+  serial_connected?: number;
+  serial_beacons?: number;
+  ab_a_ms?: number;
+  ab_b_ms?: number;
+  sleep_mode?: number;
+  sleep_rem_sec?: number;
+  sleep_fading?: number;
+  now_view?: number;
+  lyrics_synced?: number;
+  lyrics_active?: number;
+  lyrics_list?: Array<{
+    idx: number;
+    ms: number;
+    text: string;
+  }>;
+  smart_kind?: number;
+  smart_counts?: [number, number, number];
+  smart_tracks?: Array<{
+    title: string;
+    artist: string;
+    plays: number;
+  }>;
+  speed_pct?: number;
+  tempo_active?: number;
+  bookmarks_list?: Array<{
+    index: number;
+    folder: string;
+    track: string;
+    pos_ms: number;
+    label: string;
+  }>;
 }
 
 export type IrCategoryId = 0 | 1 | 2;
@@ -286,6 +377,95 @@ export const REPLAYGAIN_MODES = [
   { id: 2 as const, label: 'Album' },
 ] as const;
 
+export const PRACTICE_SPEED_PRESETS = [
+  { pct: 75 as const, label: '0.75×', desc: 'Practice Slowdown' },
+  { pct: 100 as const, label: '1.00×', desc: 'Bit-Exact Bypass' },
+  { pct: 125 as const, label: '1.25×', desc: 'Fast Review' },
+] as const;
+
+export type PracticeSpeedPct = (typeof PRACTICE_SPEED_PRESETS)[number]['pct'];
+
+export function formatPracticeSpeed(pct?: number): string {
+  if (pct === 75) return '0.75×';
+  if (pct === 125) return '1.25×';
+  return '1.00×';
+}
+
+export const SLEEP_TIMER_PRESETS = [
+  { mode: 0 as const, label: 'Off', desc: 'Disable sleep timer' },
+  { mode: 15 as const, label: '15m', desc: '15 min + 15s gentle fade' },
+  { mode: 30 as const, label: '30m', desc: '30 min + 15s gentle fade' },
+  { mode: 60 as const, label: '60m', desc: '60 min + 15s gentle fade' },
+  { mode: -1 as const, label: 'End', desc: 'Fade & stop at end of track' },
+] as const;
+
+export const BEAT_JUMP_DELTAS = [
+  { ms: -5000 as const, label: '-5s' },
+  { ms: -1000 as const, label: '-1s' },
+  { ms: 1000 as const, label: '+1s' },
+  { ms: 5000 as const, label: '+5s' },
+] as const;
+
+export const SERIAL_BAUD_RATES = [9600, 57600, 115200, 921600] as const;
+export type SerialBaudRate = (typeof SERIAL_BAUD_RATES)[number];
+
+export const SMART_PLAYLIST_KINDS = [
+  { id: 0 as const, label: 'Recently Added', short: 'Recent' },
+  { id: 1 as const, label: 'Unplayed', short: 'Unplayed' },
+  { id: 2 as const, label: 'Top 25', short: 'Top 25' },
+] as const;
+
+export const NOW_PLAYING_VIEWS = [
+  { id: 0 as const, label: 'Spectrum' },
+  { id: 1 as const, label: 'Lyrics' },
+  { id: 2 as const, label: 'Cover' },
+  { id: 3 as const, label: 'Meter' },
+] as const;
+
+export function formatSleepRemaining(
+  mode?: number,
+  remSec?: number,
+  fading?: number,
+): string {
+  if (!mode) return 'Off';
+  if (mode === -1) return fading ? 'Fading (End)' : 'End of Track';
+  const safe = Math.max(0, Math.floor(remSec ?? 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  const clock = `${m}:${String(s).padStart(2, '0')}`;
+  return fading ? `Fading ${clock}` : clock;
+}
+
+export function formatAbRange(aMs?: number, bMs?: number): string {
+  const hasA = typeof aMs === 'number' && Number.isFinite(aMs) && aMs >= 0;
+  const hasB = typeof bMs === 'number' && Number.isFinite(bMs) && bMs >= 0;
+  if (!hasA) return 'No loop';
+  if (!hasB) return `A ${formatDurationMs(aMs)} → …`;
+  return `A ${formatDurationMs(aMs)} → B ${formatDurationMs(bMs)}`;
+}
+
+export function formatLrcTimestamp(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--:--';
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export type ChannelCongestionLevel = 'clear' | 'low' | 'med' | 'high';
+
+export function classifyChannelCongestion(
+  score: number,
+  maxScore: number,
+): ChannelCongestionLevel {
+  if (!Number.isFinite(score) || score <= 0) return 'clear';
+  const safeMax = Number.isFinite(maxScore) && maxScore > 0 ? maxScore : score;
+  const ratio = score / safeMax;
+  if (ratio >= 0.68) return 'high';
+  if (ratio >= 0.34) return 'med';
+  return 'low';
+}
+
 export function formatTotpCode(code?: number): string {
   if (typeof code === 'number' && Number.isFinite(code) && code < 0) {
     return '--- ---';
@@ -325,6 +505,34 @@ export function formatReplayGainLabel(mode?: number): string {
   if (mode === 1) return 'Track';
   if (mode === 2) return 'Album';
   return 'Off';
+}
+
+export const NETDIAG_TARGETS = [
+  { id: 'localhost' as const, label: 'Localhost (127.0.0.1)', defaultPort: 3000 },
+  { id: 'gateway' as const, label: 'Default Gateway', defaultPort: 80 },
+  { id: 'cloudflare-dns' as const, label: 'Cloudflare (1.1.1.1)', defaultPort: 443 },
+  { id: 'google-dns' as const, label: 'Google DNS (8.8.8.8)', defaultPort: 53 },
+  { id: 'quad9-dns' as const, label: 'Quad9 (9.9.9.9)', defaultPort: 443 },
+] as const;
+
+export type NetDiagTargetId = (typeof NETDIAG_TARGETS)[number]['id'];
+
+export const NETDIAG_PORTS = [22, 53, 80, 443, 3000, 8080] as const;
+
+export const NETDIAG_VIEWS = [
+  { id: 0 as const, label: 'Ifaces & Routes' },
+  { id: 1 as const, label: 'ARP Cache' },
+  { id: 2 as const, label: 'Ping / TCP' },
+] as const;
+
+export function formatProbeRtt(rttUs?: number): string {
+  if (!Number.isFinite(rttUs) || !rttUs || rttUs <= 0) return '-- ms';
+  return `${(Math.round(rttUs / 100) / 10).toFixed(1)} ms`;
+}
+
+export function formatIsoBadge(isIso?: number, mounted?: boolean): string {
+  if (mounted) return isIso ? 'CDROM · RO LIVE' : 'IMG · RO LIVE';
+  return isIso ? 'CDROM · ro=1' : 'IMG · ro=1';
 }
 
 export const OLED_ACCENT_OPTIONS = [
@@ -424,7 +632,7 @@ export function formatUsbStorageState(usbState?: number, usbRo?: number): string
 
 export interface UsbGadgetBusState {
   active: boolean;
-  mode: 'offline' | 'msc' | 'uac2' | 'adb';
+  mode: 'offline' | 'msc' | 'iso' | 'uac2' | 'adb';
   label: string;
   detail: string;
   accent: 'muted' | 'cyan' | 'gold' | 'blue';
@@ -433,7 +641,15 @@ export interface UsbGadgetBusState {
 export function resolveUsbGadgetBusState(
   status: Pick<
     SimStatus,
-    'running' | 'dac_mode' | 'dac_rate' | 'dac_simulated' | 'usb_state' | 'usb_ro'
+    | 'running'
+    | 'dac_mode'
+    | 'dac_rate'
+    | 'dac_simulated'
+    | 'usb_state'
+    | 'usb_ro'
+    | 'iso_mounted'
+    | 'iso_cdrom'
+    | 'iso_active_name'
   > | null,
 ): UsbGadgetBusState {
   if (!status || !status.running) {
@@ -446,7 +662,24 @@ export function resolveUsbGadgetBusState(
     };
   }
   const usbState = status.usb_state ?? 0;
+  const isoActive = Boolean(status.iso_mounted) || Boolean(status.iso_active_name);
   const access = status.usb_ro ? 'RO' : 'RW';
+  if (isoActive && (usbState === 1 || usbState === 2 || usbState === 3)) {
+    const imgName = status.iso_active_name || 'rescue.iso';
+    const cdrom = status.iso_cdrom ? 1 : 0;
+    return {
+      active: true,
+      mode: 'iso',
+      label:
+        usbState === 2
+          ? `ISO · ${imgName} (RO)`
+          : usbState === 1
+            ? 'ISO · Mounting (RO)'
+            : 'ISO · Ejecting',
+      detail: `22e1:0101 · lun.0/ro=1 · cdrom=${cdrom}`,
+      accent: 'gold',
+    };
+  }
   if (usbState === 2) {
     return {
       active: true,
@@ -514,6 +747,8 @@ export function formatScreenLabel(screen?: string): string {
     playback: 'Playback',
     settings: 'Settings',
     wifi: 'Wi-Fi Networks',
+    'wifi:radar': 'Wi-Fi Radar',
+    'wifi:detail': 'AP Detail',
     'wifi:pass': 'Wi-Fi Password',
     'wifi:connect': 'Wi-Fi Connecting',
     usb: 'USB Storage',
@@ -528,6 +763,10 @@ export function formatScreenLabel(screen?: string): string {
     hex: 'Hex / SHA-256',
     cue: 'CUE Album',
     autoeq: 'AutoEQ',
+    netdiag: 'Net Diag',
+    iso: 'Rescue ISO',
+    serial: 'USB Serial',
+    smart: 'Smart Playlist',
   };
   return labels[screen] ?? screen;
 }

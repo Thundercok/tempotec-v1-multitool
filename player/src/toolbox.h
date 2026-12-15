@@ -194,4 +194,21 @@ void v1_siggen_fill(v1_siggen_t *g, int16_t *stereo_out, unsigned frames);
  * Returns V1_QR_SIZE (29) on success, or 0 if text is NULL, empty, or > 53 bytes. */
 int v1_qr_encode(const char *text, uint8_t out_modules[V1_QR_SIZE * V1_QR_SIZE]);
 
+/* ---- 6. Read-Only Rescue ISO / .img Scanner (/card/iso/) ---- */
+
+#define V1_ISO_MAX_ENTRIES 16
+
+typedef struct {
+    char     name[64];
+    char     path[256];
+    uint64_t size_bytes;
+    int      is_iso; /* 1 = .iso (CD-ROM LUN), 0 = .img (Read-Only Disk LUN) */
+} v1_iso_entry_t;
+
+/* Strict filename check: [A-Za-z0-9._-]+ ending in .iso or .img, no traversal. */
+int v1_iso_validate_name(const char *name);
+
+/* Scans <card_root>/iso for regular .iso/.img files (skips symlinks), sorted. */
+int v1_iso_scan_dir(const char *card_root, v1_iso_entry_t *out, int max_out);
+
 #endif

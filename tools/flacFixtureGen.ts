@@ -39,6 +39,7 @@ export interface FlacTrackSpec {
   disc?: number;
   rgTrack?: string;
   rgAlbum?: string;
+  lrc?: string;
 }
 
 /**
@@ -143,6 +144,17 @@ export const SIM_CARD_TRACKS: FlacTrackSpec[] = [
     disc: 1,
     rgTrack: '-6.54 dB',
     rgAlbum: '-7.20 dB',
+    lrc: [
+      '[00:00.00]Em là ai từ đâu bước đến nơi đây dịu dàng pha sắc nắng',
+      '[00:05.50]Em là ai tựa như ánh nắng ban mai ngọt ngào trong sương sớm',
+      '[00:11.00]Cầm tay anh dựa vai anh kề bên anh nơi này có anh',
+      '[00:17.50]Gió mang câu tình ca ngàn ánh sao vụt qua nhẹ ôm lấy em',
+      '[00:24.00]Cầm tay anh dựa vai anh kề bên anh nơi này có anh',
+      '[00:31.00]Khép đôi mi thật lâu nguyện mãi bên cạnh nhau yêu say đắm như ngày đầu',
+      '[00:39.00]Mùa xuân đến bình yên cho anh những giấc mơ',
+      '[00:46.00]Hạ lưu giữ ngày mưa ngọt ngào nên thơ',
+      '',
+    ].join('\n'),
   },
   {
     relPath: 'Sơn Tùng M-TP/02 Chạy Ngay Đi.flac',
@@ -164,6 +176,17 @@ export const SIM_CARD_TRACKS: FlacTrackSpec[] = [
     track: 1,
     disc: 1,
     rgTrack: '-8.30 dB',
+    lrc: [
+      '[00:00.00]沈むように溶けてゆくように',
+      '[00:05.00]二人だけの空が広がる夜に',
+      '[00:10.50]「さよなら」だけだった',
+      '[00:15.00]その一言で全てが分かった',
+      '[00:21.00]日が沈み出した空と君の姿',
+      '[00:27.50]フェンス越しに重なっていた',
+      '[00:34.00]初めて会った日から僕の心の全てを奪った',
+      '[00:42.00]騒がしい日々に笑えない君に 思い付く限り眩しい明日を',
+      '',
+    ].join('\n'),
   },
   {
     relPath: 'YOASOBI/02 アイドル.flac',
@@ -194,6 +217,17 @@ export const SIM_CARD_TRACKS: FlacTrackSpec[] = [
     track: 1,
     disc: 1,
     rgTrack: '-4.25 dB',
+    lrc: [
+      '[00:00.00]The evening breeze drifts across the quiet bay',
+      '[00:04.50]Neon reflections paint the cobalt avenue',
+      '[00:09.00]Color your night with every chord we play',
+      '[00:14.00]Midnight resonance through dual CS43131',
+      '[00:20.00]Slow down the tempo, trace the horn refrain',
+      '[00:28.00]Drop A-B markers where the brass comes in',
+      '[00:36.00]Starlight and vinyl hum before the Dark Hour',
+      '[00:45.00]Fade into silence as the city sleeps',
+      '',
+    ].join('\n'),
   },
   {
     relPath: 'Persona 3 Reload OST/02 It\'s Going Down Now.flac',
@@ -227,6 +261,14 @@ export async function ensureSimCardPopulated(cardDir: string): Promise<void> {
       await fs.mkdir(path.dirname(full), { recursive: true });
       const buf = generateValidFlacBuffer(track);
       await fs.writeFile(full, buf);
+    }
+    if (track.lrc) {
+      const lrcPath = full.replace(/\.flac$/i, '.lrc');
+      try {
+        await fs.access(lrcPath);
+      } catch {
+        await fs.writeFile(lrcPath, track.lrc, 'utf8');
+      }
     }
   }
 }

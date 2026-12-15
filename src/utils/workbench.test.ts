@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BEAT_JUMP_DELTAS,
   buildMipsCrossCommand,
   buildShellBundle,
+  classifyChannelCongestion,
   computeStaticRamUsage,
   countCompilerSeverities,
   decodeRgb565ToRgba,
@@ -10,6 +12,7 @@ import {
   filterCompilerDiagnostics,
   filterCompilerLogLines,
   filterIrPresets,
+  formatAbRange,
   formatAsyncFeedback,
   formatAttenDb,
   formatBytes,
@@ -18,22 +21,32 @@ import {
   formatEngineState,
   formatHexByte,
   formatIrCarrierSummary,
+  formatIsoBadge,
+  formatLrcTimestamp,
   formatOledAccentLabel,
   formatPcmRateLabel,
+  formatPracticeSpeed,
+  formatProbeRtt,
   formatReplayGainLabel,
   formatScreenLabel,
   formatSigGenSummary,
+  formatSleepRemaining,
   formatTotpCode,
   formatUsbStorageState,
   getCompileBuildSteps,
   groupDiagnosticsByFile,
   IR_REMOTE_PRESETS,
+  NOW_PLAYING_VIEWS,
   OLED_ACCENT_OPTIONS,
   parseCompilerLogLines,
+  PRACTICE_SPEED_PRESETS,
   resolveCompileBadgeState,
   resolveCompileProgress,
   resolveMuteToggleSteps,
   resolveUsbGadgetBusState,
+  SERIAL_BAUD_RATES,
+  SLEEP_TIMER_PRESETS,
+  SMART_PLAYLIST_KINDS,
   UAC2_PCM_RATES,
 } from './workbench';
 
@@ -66,6 +79,12 @@ describe('workbench utilities', () => {
     assert.equal(formatScreenLabel('hex'), 'Hex / SHA-256');
     assert.equal(formatScreenLabel('cue'), 'CUE Album');
     assert.equal(formatScreenLabel('autoeq'), 'AutoEQ');
+    assert.equal(formatScreenLabel('netdiag'), 'Net Diag');
+    assert.equal(formatScreenLabel('iso'), 'Rescue ISO');
+    assert.equal(formatProbeRtt(1450), '1.5 ms');
+    assert.equal(formatProbeRtt(0), '-- ms');
+    assert.equal(formatIsoBadge(1, true), 'CDROM · RO LIVE');
+    assert.equal(formatIsoBadge(0, false), 'IMG · ro=1');
     assert.equal(IR_REMOTE_PRESETS.length, 24);
     assert.equal(filterIrPresets(1).length, 14);
     assert.equal(filterIrPresets(2).length, 10);
@@ -208,6 +227,20 @@ describe('workbench utilities', () => {
     assert.equal(msc.mode, 'msc');
     assert.equal(msc.label, 'MSC · V1 U-DISK (RO)');
 
+    const iso = resolveUsbGadgetBusState({
+      running: true,
+      usb_state: 2,
+      usb_ro: 1,
+      dac_mode: 0,
+      dac_rate: 44100,
+      iso_mounted: 1,
+      iso_cdrom: 1,
+      iso_active_name: 'alpine-rescue-3.20.iso',
+    });
+    assert.equal(iso.mode, 'iso');
+    assert.equal(iso.label, 'ISO · alpine-rescue-3.20.iso (RO)');
+    assert.match(iso.detail, /cdrom=1/);
+
     const uacSim = resolveUsbGadgetBusState({ running: true, usb_state: 0, usb_ro: 0, dac_mode: 2, dac_rate: 384000, dac_simulated: 1 });
     assert.equal(uacSim.mode, 'uac2');
     assert.equal(uacSim.label, 'DAC SIM · 384k');
@@ -293,6 +326,41 @@ describe('workbench utilities', () => {
     assert.ok(mod.IR_SWEEP_SCOPES[1].count >= 6 && mod.IR_SWEEP_SCOPES[2].count >= 5);
     assert.equal(formatTotpCode(42), '000 042');
     assert.equal(formatTotpCode(-1), '--- ---');
+  });
+
+  it('formats Wi-Fi Radar screens, congestion tiers, and pitch-locked practice speeds', () => {
+    assert.equal(formatScreenLabel('wifi:radar'), 'Wi-Fi Radar');
+    assert.equal(formatScreenLabel('wifi:detail'), 'AP Detail');
+    assert.equal(PRACTICE_SPEED_PRESETS.length, 3);
+    assert.equal(formatPracticeSpeed(75), '0.75×');
+    assert.equal(formatPracticeSpeed(100), '1.00×');
+    assert.equal(formatPracticeSpeed(125), '1.25×');
+    assert.equal(formatPracticeSpeed(undefined), '1.00×');
+    assert.equal(classifyChannelCongestion(0, 100), 'clear');
+    assert.equal(classifyChannelCongestion(20, 100), 'low');
+    assert.equal(classifyChannelCongestion(50, 100), 'med');
+    assert.equal(classifyChannelCongestion(80, 100), 'high');
+  });
+
+  it('formats USB-Serial, Smart Playlists, A-B loop, LRC lyrics, and Sleep Fade helpers', () => {
+    assert.equal(formatScreenLabel('serial'), 'USB Serial');
+    assert.equal(formatScreenLabel('smart'), 'Smart Playlist');
+    assert.deepEqual(Array.from(SERIAL_BAUD_RATES), [9600, 57600, 115200, 921600]);
+    assert.equal(SLEEP_TIMER_PRESETS.length, 5);
+    assert.equal(BEAT_JUMP_DELTAS.length, 4);
+    assert.equal(SMART_PLAYLIST_KINDS.length, 3);
+    assert.equal(NOW_PLAYING_VIEWS.length, 4);
+    assert.equal(formatSleepRemaining(0, 0, 0), 'Off');
+    assert.equal(formatSleepRemaining(15, 895, 0), '14:55');
+    assert.equal(formatSleepRemaining(15, 9, 1), 'Fading 0:09');
+    assert.equal(formatSleepRemaining(-1, 0, 0), 'End of Track');
+    assert.equal(formatSleepRemaining(-1, 0, 1), 'Fading (End)');
+    assert.equal(formatAbRange(-1, -1), 'No loop');
+    assert.equal(formatAbRange(12000, -1), 'A 0:12 → …');
+    assert.equal(formatAbRange(12000, 27000), 'A 0:12 → B 0:27');
+    assert.equal(formatLrcTimestamp(0), '00:00');
+    assert.equal(formatLrcTimestamp(75400), '01:15');
+    assert.equal(formatLrcTimestamp(-1), '--:--');
   });
 });
 

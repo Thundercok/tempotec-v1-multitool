@@ -31,6 +31,8 @@ const PLAYER_SIM_SRCS = [
   'player/src/eq.c',
   'player/src/autoeq.c',
   'player/src/crossfeed.c',
+  'player/src/tempo.c',
+  'player/src/bookmark.c',
   'player/src/vis.c',
   'player/src/settings.c',
   'player/src/tags.c',
@@ -46,6 +48,11 @@ const PLAYER_SIM_SRCS = [
   'player/src/modem.c',
   'player/src/cue.c',
   'player/src/toolbox.c',
+  'player/src/netdiag.c',
+  'player/src/serial_ui.c',
+  'player/src/smartpl.c',
+  'player/src/remote.c',
+  'player/src/usbplug.c',
   'player/src/ui.c',
 ];
 
@@ -155,6 +162,89 @@ export interface SimState {
   cue_cursor: number;
   cue_album: string;
   cue_track: string;
+  net_view: number;
+  net_ifaces: number;
+  net_routes: number;
+  net_arp: number;
+  net_exported: number;
+  net_primary_iface: string;
+  net_primary_ip: string;
+  net_default_gw: string;
+  net_probe_host: string;
+  net_probe_port: number;
+  net_probe_method: string;
+  net_probe_status: string;
+  net_probe_detail: string;
+  net_probe_rtt_us: number;
+  net_probe_reachable: number;
+  net_ifaces_list: Array<{ name: string; ip: string; mask: string; up: number; loopback: number }>;
+  net_routes_list: Array<{ iface: string; dest: string; gateway: string; mask: string; metric: number; is_default: number }>;
+  net_arp_list: Array<{ ip: string; mac: string; iface: string; state: string }>;
+  iso_idx: number;
+  iso_count: number;
+  iso_mounted: number;
+  iso_cdrom: number;
+  iso_active_name: string;
+  iso_selected_name: string;
+  iso_list: Array<{ index: number; name: string; size_bytes: number; is_iso: number }>;
+  wifi_best_ch: number;
+  wifi_radar_ch: number;
+  wifi_csv_exports: number;
+  wifi_sec_open: number;
+  wifi_sec_wep: number;
+  wifi_sec_wpa: number;
+  wifi_sec_wpa2: number;
+  wifi_sec_wpa3: number;
+  wifi_n_24g: number;
+  wifi_n_5g: number;
+  wifi_ch_score: number[];
+  wifi_ch_count: number[];
+  wifi_aps_list: Array<{
+    ssid: string;
+    bssid: string;
+    freq: number;
+    ch: number;
+    rssi: number;
+    sec: string;
+    flags: string;
+  }>;
+  wifi_alerts_list: Array<{
+    type: number;
+    label: string;
+    ssid: string;
+    bssid: string;
+    ch: number;
+    rssi: number;
+    delta_db: number;
+    detail: string;
+  }>;
+  serial_port: string;
+  serial_baud: number;
+  serial_frozen: number;
+  serial_connected: number;
+  serial_beacons: number;
+  serial_lines: string[];
+  ab_a_ms: number;
+  ab_b_ms: number;
+  sleep_mode: number;
+  sleep_rem_sec: number;
+  sleep_fading: number;
+  now_view: number;
+  lyrics_synced: number;
+  lyrics_active: number;
+  lyrics_list: Array<{ idx: number; ms: number; text: string }>;
+  smart_kind: number;
+  smart_counts: number[];
+  smart_tracks: Array<{ title: string; artist: string; plays: number }>;
+  speed_pct: number;
+  tempo_active: number;
+  bookmarks_list: Array<{
+    index: number;
+    folder: string;
+    track: string;
+    pos_ms: number;
+    label: string;
+  }>;
 }
 
 async function getNewestHeaderMtime(cwd: string): Promise<number> {
@@ -270,6 +360,66 @@ class PlayerSimManager {
     cue_cursor: 0,
     cue_album: '',
     cue_track: '',
+    net_view: 0,
+    net_ifaces: 0,
+    net_routes: 0,
+    net_arp: 0,
+    net_exported: 0,
+    net_primary_iface: '',
+    net_primary_ip: '',
+    net_default_gw: '',
+    net_probe_host: '',
+    net_probe_port: 0,
+    net_probe_method: '',
+    net_probe_status: 'IDLE',
+    net_probe_detail: '',
+    net_probe_rtt_us: 0,
+    net_probe_reachable: 0,
+    net_ifaces_list: [],
+    net_routes_list: [],
+    net_arp_list: [],
+    iso_idx: 0,
+    iso_count: 0,
+    iso_mounted: 0,
+    iso_cdrom: 0,
+    iso_active_name: '',
+    iso_selected_name: '',
+    iso_list: [],
+    wifi_best_ch: 11,
+    wifi_radar_ch: 0,
+    wifi_csv_exports: 0,
+    wifi_sec_open: 0,
+    wifi_sec_wep: 0,
+    wifi_sec_wpa: 0,
+    wifi_sec_wpa2: 0,
+    wifi_sec_wpa3: 0,
+    wifi_n_24g: 0,
+    wifi_n_5g: 0,
+    wifi_ch_score: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    wifi_ch_count: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    wifi_aps_list: [],
+    wifi_alerts_list: [],
+    serial_port: '/dev/ttyGS0',
+    serial_baud: 115200,
+    serial_frozen: 0,
+    serial_connected: 1,
+    serial_beacons: 0,
+    serial_lines: [],
+    ab_a_ms: -1,
+    ab_b_ms: -1,
+    sleep_mode: 0,
+    sleep_rem_sec: 0,
+    sleep_fading: 0,
+    now_view: 0,
+    lyrics_synced: 0,
+    lyrics_active: -1,
+    lyrics_list: [],
+    smart_kind: 0,
+    smart_counts: [0, 0, 0],
+    smart_tracks: [],
+    speed_pct: 100,
+    tempo_active: 0,
+    bookmarks_list: [],
   };
 
   private notifyWaiters() {
@@ -438,27 +588,47 @@ class PlayerSimManager {
       await fs.rm(SIM_STATE_DIR, { recursive: true, force: true }).catch(() => {});
     }
     await fs.mkdir(SIM_STATE_DIR, { recursive: true });
-    // Provision host-simulated v1-usbdisk helper + configfs LUN file so Tools > USB storage works live
+    // Provision host-simulated v1-usbdisk helper + configfs LUN file so Tools > USB storage & Rescue ISO work live
+    const simUsbCdromPath = path.join(WORK_DIR, 'usb_cdrom.txt');
     const simUsbdiskScript = [
       '#!/bin/sh',
       `LUN="${SIM_USB_LUN_PATH}"`,
       `RO_FILE="${SIM_USB_RO_PATH}"`,
+      `CDROM_FILE="${simUsbCdromPath}"`,
       'CMD="$1"',
       '[ $# -gt 0 ] && shift',
       'RO=0',
-      'for arg in "$@"; do',
-      '  case "$arg" in',
+      'ISO_PATH=""',
+      'while [ $# -gt 0 ]; do',
+      '  case "$1" in',
       '    --ro) RO=1 ;;',
       '    --rw) RO=0 ;;',
+      '    --iso)',
+      '      shift',
+      '      [ $# -gt 0 ] || exit 1',
+      '      ISO_PATH="$1"',
+      '      RO=1',
+      '      ;;',
       '  esac',
+      '  shift',
       'done',
       'case "$CMD" in',
       '  on)',
-      '    printf "%d\\n" "$RO" > "$RO_FILE"',
-      '    printf "/dev/mmcblk0\\n" > "$LUN"',
+      '    if [ -n "$ISO_PATH" ]; then',
+      '      [ -f "$ISO_PATH" ] || exit 1',
+      '      case "$ISO_PATH" in *.iso|*.ISO) CDROM=1 ;; *) CDROM=0 ;; esac',
+      '      printf "1\\n" > "$RO_FILE"',
+      '      printf "%d\\n" "$CDROM" > "$CDROM_FILE"',
+      '      printf "%s\\n" "$ISO_PATH" > "$LUN"',
+      '    else',
+      '      printf "%d\\n" "$RO" > "$RO_FILE"',
+      '      printf "0\\n" > "$CDROM_FILE"',
+      '      printf "/dev/mmcblk0\\n" > "$LUN"',
+      '    fi',
       '    ;;',
       '  off)',
       '    : > "$LUN"',
+      '    printf "0\\n" > "$CDROM_FILE"',
       '    ;;',
       '  *) exit 1 ;;',
       'esac',
@@ -468,6 +638,33 @@ class PlayerSimManager {
     await fs.writeFile(SIM_USBDISK_PATH, simUsbdiskScript, { mode: 0o755 });
     await fs.writeFile(SIM_USB_LUN_PATH, '', 'utf8');
     await fs.writeFile(SIM_USB_RO_PATH, '0\n', 'utf8');
+    await fs.writeFile(simUsbCdromPath, '0\n', 'utf8');
+
+    // Seed /card/iso/ with valid ISO 9660 primary volume descriptor & bootable MBR .img fixtures
+    const isoDir = path.join(SIM_CARD_DIR, 'iso');
+    await fs.mkdir(isoDir, { recursive: true });
+    const isoPath = path.join(isoDir, 'alpine-rescue-3.20.iso');
+    try {
+      await fs.access(isoPath);
+    } catch {
+      const isoBuf = Buffer.alloc(65536, 0);
+      isoBuf[32768] = 0x01; // ISO 9660 Primary Volume Descriptor type
+      isoBuf.write('CD001', 32769, 'ascii');
+      isoBuf[32774] = 0x01; // version
+      isoBuf.write('LINUX', 32776, 'ascii');
+      isoBuf.write('ALPINE_RESCUE_320_V1', 32808, 'ascii');
+      await fs.writeFile(isoPath, isoBuf);
+    }
+    const imgPath = path.join(isoDir, 'memtest86-boot.img');
+    try {
+      await fs.access(imgPath);
+    } catch {
+      const imgBuf = Buffer.alloc(32768, 0);
+      imgBuf.write('MEMTEST86-V1-BOOT', 3, 'ascii');
+      imgBuf[510] = 0x55; // Standard x86 MBR boot signature
+      imgBuf[511] = 0xaa;
+      await fs.writeFile(imgPath, imgBuf);
+    }
 
     // Seed Flipper-format .ir library on /card/ir/ for custom IR loader
     const irDir = path.join(SIM_CARD_DIR, 'ir');
@@ -567,6 +764,19 @@ class PlayerSimManager {
       '',
     ].join('\n');
     await fs.writeFile(path.join(SIM_CARD_DIR, 'modem.txt'), modemSample, 'utf8');
+
+    // Seed an initial per-folder podcast/mix bookmark if none exists yet
+    const bmFile = path.join(SIM_STATE_DIR, 'bookmarks.tsv');
+    try {
+      await fs.access(bmFile);
+    } catch {
+      const seededTrack = path.join(p3Dir, '01 Color Your Night.flac');
+      await fs.writeFile(
+        bmFile,
+        `${p3Dir}\t${seededTrack}\t42000\tColor Your Night\n`,
+        'utf8',
+      );
+    }
 
     const startedAt = Date.now();
     try {
@@ -762,7 +972,18 @@ class PlayerSimManager {
   }
 
   public async openTool(
-    tool: 'modem' | 'ir' | 'siggen' | 'vault' | 'hex' | 'autoeq' | 'cue',
+    tool:
+      | 'modem'
+      | 'ir'
+      | 'siggen'
+      | 'vault'
+      | 'hex'
+      | 'autoeq'
+      | 'cue'
+      | 'netdiag'
+      | 'iso'
+      | 'wifiradar'
+      | 'serial',
   ): Promise<SimState> {
     if (!this.proc || !this.status.running) {
       await this.ensureStarted();
@@ -779,6 +1000,10 @@ class PlayerSimManager {
       hex: 'TOOL HEX\n',
       autoeq: 'TOOL AUTOEQ\n',
       cue: 'TOOL CUE\n',
+      netdiag: 'TOOL NETDIAG\n',
+      iso: 'TOOL ISO\n',
+      wifiradar: 'TOOL WIFIRADAR\n',
+      serial: 'TOOL SERIAL\n',
     };
     this.proc.stdin.write(map[tool]);
     await wait;
@@ -930,6 +1155,9 @@ class PlayerSimManager {
     applyAutoEq?: number;
     openCue?: boolean;
     playCueTrack?: number;
+    speedPct?: number;
+    bookmarkAction?: 'save' | 'jump' | 'clear';
+    bookmarkIdx?: number;
   }): Promise<SimState> {
     if (!this.proc || !this.status.running) await this.ensureStarted();
     if (!this.proc || !this.status.running) return this.getStatus();
@@ -945,10 +1173,204 @@ class PlayerSimManager {
     if (typeof opts.playCueTrack === 'number' && Number.isInteger(opts.playCueTrack) && opts.playCueTrack >= 0 && opts.playCueTrack <= 98) {
       cmds.push(`AUDIO CUE_PLAY ${opts.playCueTrack}\n`);
     }
+    if (opts.speedPct === 75 || opts.speedPct === 100 || opts.speedPct === 125) {
+      cmds.push(`AUDIO SPEED ${opts.speedPct}\n`);
+    }
+    if (opts.bookmarkAction === 'save') {
+      cmds.push('AUDIO BM_SAVE\n');
+    } else if (
+      opts.bookmarkAction === 'jump' &&
+      typeof opts.bookmarkIdx === 'number' &&
+      Number.isInteger(opts.bookmarkIdx) &&
+      opts.bookmarkIdx >= 0 &&
+      opts.bookmarkIdx < 32
+    ) {
+      cmds.push(`AUDIO BM_JUMP ${opts.bookmarkIdx}\n`);
+    } else if (
+      opts.bookmarkAction === 'clear' &&
+      typeof opts.bookmarkIdx === 'number' &&
+      Number.isInteger(opts.bookmarkIdx) &&
+      opts.bookmarkIdx >= 0 &&
+      opts.bookmarkIdx < 32
+    ) {
+      cmds.push(`AUDIO BM_CLEAR ${opts.bookmarkIdx}\n`);
+    }
     for (const cmd of cmds) {
       const wait = this.waitForNextUpdate(350);
       this.proc.stdin.write(cmd);
       await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async wifiRadarControl(opts: {
+    open?: boolean;
+    scan?: boolean;
+    exportCsv?: boolean;
+    selectCh?: number;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.open) cmds.push('WIFIRADAR OPEN\n');
+    if (typeof opts.selectCh === 'number' && Number.isInteger(opts.selectCh) && opts.selectCh >= 0 && opts.selectCh <= 13) {
+      cmds.push(`WIFIRADAR CH ${opts.selectCh}\n`);
+    }
+    if (opts.scan) cmds.push('WIFIRADAR SCAN\n');
+    if (opts.exportCsv) cmds.push('WIFIRADAR EXPORT\n');
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(350);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async serialControl(opts: {
+    open?: boolean;
+    baud?: number;
+    beacon?: boolean;
+    frozen?: boolean;
+    clear?: boolean;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.open) cmds.push('SERIAL OPEN\n');
+    if (opts.baud === 9600 || opts.baud === 57600 || opts.baud === 115200 || opts.baud === 921600) {
+      cmds.push(`SERIAL BAUD ${opts.baud}\n`);
+    }
+    if (typeof opts.frozen === 'boolean') {
+      cmds.push(`SERIAL FREEZE ${opts.frozen ? 1 : 0}\n`);
+    }
+    if (opts.beacon) cmds.push('SERIAL BEACON\n');
+    if (opts.clear) cmds.push('SERIAL CLEAR\n');
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(300);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async playbackToolsControl(opts: {
+    abAction?: 'set_a' | 'set_b' | 'clear';
+    beatJumpMs?: number;
+    sleepMode?: number;
+    lyricsJumpIdx?: number;
+    nowView?: number;
+    smartOpen?: number;
+    smartPlay?: number;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.abAction === 'set_a') cmds.push('PLAYBACK AB_A\n');
+    else if (opts.abAction === 'set_b') cmds.push('PLAYBACK AB_B\n');
+    else if (opts.abAction === 'clear') cmds.push('PLAYBACK AB_CLEAR\n');
+    if (typeof opts.beatJumpMs === 'number' && Number.isInteger(opts.beatJumpMs)) {
+      cmds.push(`PLAYBACK JUMP ${opts.beatJumpMs}\n`);
+    }
+    if (typeof opts.sleepMode === 'number' && Number.isInteger(opts.sleepMode)) {
+      cmds.push(`PLAYBACK SLEEP ${opts.sleepMode}\n`);
+    }
+    if (typeof opts.nowView === 'number' && Number.isInteger(opts.nowView) && opts.nowView >= 0 && opts.nowView <= 3) {
+      cmds.push(`PLAYBACK NOW_VIEW ${opts.nowView}\n`);
+    }
+    if (typeof opts.lyricsJumpIdx === 'number' && Number.isInteger(opts.lyricsJumpIdx) && opts.lyricsJumpIdx >= 0) {
+      cmds.push(`PLAYBACK LYRICS_JUMP ${opts.lyricsJumpIdx}\n`);
+    }
+    if (typeof opts.smartOpen === 'number' && Number.isInteger(opts.smartOpen) && opts.smartOpen >= 0 && opts.smartOpen <= 2) {
+      cmds.push(`PLAYBACK SMART_OPEN ${opts.smartOpen}\n`);
+    }
+    if (typeof opts.smartPlay === 'number' && Number.isInteger(opts.smartPlay) && opts.smartPlay >= 0 && opts.smartPlay <= 2) {
+      cmds.push(`PLAYBACK SMART_PLAY ${opts.smartPlay}\n`);
+    }
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(320);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async readWifiCsv(): Promise<{ exists: boolean; csv: string; rows: number }> {
+    const root = path.resolve(SIM_CARD_DIR);
+    const csvPath = path.resolve(root, 'wifi_bssids.csv');
+    if (!csvPath.startsWith(root + path.sep)) {
+      return { exists: false, csv: '', rows: 0 };
+    }
+    try {
+      const csv = await fs.readFile(csvPath, 'utf8');
+      const lines = csv.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      return { exists: true, csv, rows: Math.max(0, lines.length - 1) };
+    } catch {
+      return { exists: false, csv: '', rows: 0 };
+    }
+  }
+
+  public async netdiagControl(opts: {
+    open?: boolean;
+    refresh?: boolean;
+    view?: number;
+    pingHost?: string;
+    tcpHost?: string;
+    tcpPort?: number;
+    exportCard?: boolean;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.open) cmds.push('NETDIAG OPEN\n');
+    if (opts.refresh) cmds.push('NETDIAG REFRESH\n');
+    if (typeof opts.view === 'number' && Number.isInteger(opts.view) && opts.view >= 0 && opts.view <= 2) {
+      cmds.push(`NETDIAG VIEW ${opts.view}\n`);
+    }
+    if (opts.pingHost) {
+      cmds.push(`NETDIAG PING ${opts.pingHost}\n`);
+    } else if (opts.tcpHost && typeof opts.tcpPort === 'number') {
+      cmds.push(`NETDIAG TCP ${opts.tcpHost} ${opts.tcpPort}\n`);
+    }
+    if (opts.exportCard) {
+      cmds.push('NETDIAG EXPORT\n');
+    }
+    for (const cmd of cmds) {
+      const waitMs = cmd.includes('PING ') || cmd.includes('TCP ') ? 1200 : 350;
+      const wait = this.waitForNextUpdate(waitMs);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    return this.getStatus();
+  }
+
+  public async isoControl(opts: {
+    open?: boolean;
+    reload?: boolean;
+    select?: number;
+    mount?: number;
+    eject?: boolean;
+  }): Promise<SimState> {
+    if (!this.proc || !this.status.running) await this.ensureStarted();
+    if (!this.proc || !this.status.running) return this.getStatus();
+    const cmds: string[] = [];
+    if (opts.open) cmds.push('ISO OPEN\n');
+    if (opts.reload) cmds.push('ISO RELOAD\n');
+    if (typeof opts.select === 'number' && Number.isInteger(opts.select) && opts.select >= 0 && opts.select < 16) {
+      cmds.push(`ISO SELECT ${opts.select}\n`);
+    }
+    if (typeof opts.mount === 'number' && Number.isInteger(opts.mount) && opts.mount >= 0 && opts.mount < 16) {
+      cmds.push(`ISO MOUNT ${opts.mount}\n`);
+    }
+    if (opts.eject) {
+      cmds.push('ISO EJECT\n');
+    }
+    for (const cmd of cmds) {
+      const wait = this.waitForNextUpdate(350);
+      this.proc.stdin.write(cmd);
+      await wait;
+    }
+    if (this.status.usb_state === 1 || this.status.usb_state === 3) {
+      await this.waitForNextUpdate(450);
     }
     return this.getStatus();
   }

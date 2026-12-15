@@ -6,8 +6,8 @@
 # The player's own Storage mode cannot do this: it builds a separate gadget
 # (`android0`) and cannot bind it while ADB holds the only UDC (docs/recovery.md).
 #
-#   v1-usbdisk on [--ro|--rw]  unmount the card on the V1, export it to the host
-#   v1-usbdisk off             stop exporting, mount the card on the V1 again
+#   v1-usbdisk on [--ro|--rw] [--iso <path>]  export card or read-only rescue ISO/.img
+#   v1-usbdisk off                            stop exporting, restore card RW on V1
 #   v1-usbdisk status
 #
 # Rebinding the UDC drops the current adb connection, so `on`/`off` detach
@@ -23,6 +23,7 @@ OPTS=rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mix
 LOG=/tmp/v1-usbdisk.log
 
 STOPPED=/tmp/v1-usbdisk.player-stopped
+ISO_MARK=/tmp/v1-usbdisk.iso-active
 
 mounted() { grep -q " $MNT " /proc/mounts; }
 # FAT as the firmware does it, else exFAT (most cards over 32 GB), as the
@@ -70,7 +71,12 @@ start_player() {
 
 # Give the card back to the V1 after a failed `on`.
 restore() {
-  mounted || mount_card
+  if [ -f "$ISO_MARK" ]; then
+    rm -f "$ISO_MARK"
+    mount -o remount,rw "$MNT" 2>/dev/null || true
+  else
+    mounted || mount_card
+  fi
   start_player
 }
 
@@ -88,29 +94,65 @@ rebind() {
   echo $udc > $G/UDC
 }
 
+validate_iso() {
+  case "$ISO_PATH" in
+    *".."*|*" "*|*"	"*|*"'"*|*"\""*|*";"*|*"|"*)
+      echo "invalid iso path: $ISO_PATH"; return 1 ;;
+  esac
+  ISO_BASE=$(readlink -f "$MNT/iso" 2>/dev/null) || { echo "missing $MNT/iso"; return 1; }
+  ISO_REAL=$(readlink -f "$ISO_PATH" 2>/dev/null) || { echo "iso file not found: $ISO_PATH"; return 1; }
+  case "$ISO_REAL" in
+    "$ISO_BASE"/*) ;;
+    *) echo "iso path escapes $MNT/iso: $ISO_REAL"; return 1 ;;
+  esac
+  [ -f "$ISO_REAL" ] && [ ! -L "$ISO_PATH" ] || { echo "iso must be a regular file"; return 1; }
+  case "$ISO_REAL" in
+    *.iso|*.ISO) CDROM=1 ;;
+    *.img|*.IMG) CDROM=0 ;;
+    *) echo "unsupported image extension (expected .iso or .img)"; return 1 ;;
+  esac
+  return 0
+}
+
 do_on() {
   [ -d $G ] || { echo "no adb_demo gadget: is this the enable-adb firmware?"; exit 1; }
   exported && { echo "already exported"; exit 0; }
   sync
-  if mounted; then
+  TARGET="$DEV"
+  CDROM=0
+  if [ -n "$ISO_PATH" ]; then
+    RO=1
+    mounted || mount_card || { echo "card must be mounted to serve rescue ISO"; exit 1; }
+    validate_iso || exit 1
+    TARGET="$ISO_REAL"
+    # Keep $MNT mounted read-only while ConfigFS serves the image file directly.
+    mount -o remount,ro "$MNT" 2>/dev/null || true
+    touch "$ISO_MARK"
+  elif mounted; then
     stop_player || exit 1
     umount $MNT || { echo "card still busy on the V1, not exporting"; restore; exit 1; }
   fi
   mkdir -p $F
   echo 1 > $F/lun.0/removable
+  [ -w $F/lun.0/cdrom ] && echo "$CDROM" > $F/lun.0/cdrom 2>/dev/null || true
   echo "$RO" > $F/lun.0/ro || { echo "could not set lun.0/ro=$RO"; rmdir $F 2>/dev/null; restore; exit 1; }
-  echo $DEV > $F/lun.0/file || { echo "could not set the LUN"; rmdir $F 2>/dev/null; restore; exit 1; }
+  echo "$TARGET" > $F/lun.0/file || { echo "could not set the LUN"; rmdir $F 2>/dev/null; restore; exit 1; }
   [ -e $G/configs/c.1/mass_storage.0 ] || ln -s $F $G/configs/c.1/
   rebind
-  echo "on: $DEV exported (ro=$RO), UDC=$(cat $G/UDC)"
+  echo "on: $TARGET exported (ro=$RO, cdrom=$CDROM), UDC=$(cat $G/UDC)"
 }
 
 do_off() {
   if [ -d $F ]; then
     echo "" > $F/lun.0/file
+    [ -w $F/lun.0/cdrom ] && echo 0 > $F/lun.0/cdrom 2>/dev/null || true
     rm -f $G/configs/c.1/mass_storage.0
     rmdir $F
     rebind
+  fi
+  if [ -f "$ISO_MARK" ]; then
+    rm -f "$ISO_MARK"
+    mount -o remount,rw "$MNT" 2>/dev/null || true
   fi
   # With the player stopped, the reboot mounts the card; no need to here.
   if [ -f $STOPPED ]; then start_player; exit 0; fi
@@ -123,13 +165,21 @@ CMD="${1:-}"
 [ $# -gt 0 ] && shift
 DETACHED=0
 RO="${V1_USB_RO:-0}"
-for arg in "$@"; do
-  case "$arg" in
+ISO_PATH=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --detached) DETACHED=1 ;;
     --ro)       RO=1 ;;
     --rw)       RO=0 ;;
-    *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+    --iso)
+      shift
+      [ $# -gt 0 ] || { echo "missing argument for --iso"; exit 1; }
+      ISO_PATH="$1"
+      RO=1
+      ;;
+    *) echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--detached] | status"; exit 1 ;;
   esac
+  shift
 done
 
 case "$CMD" in
@@ -137,7 +187,9 @@ case "$CMD" in
     if [ "$DETACHED" -ne 1 ]; then
       # Survive the adb connection dropping: new session, short delay so that
       # `adb shell` can return before the UDC is rebound.
-      if [ "$CMD" = on ] && [ "$RO" = "1" ]; then
+      if [ "$CMD" = on ] && [ -n "$ISO_PATH" ]; then
+        setsid sh "$0" "$CMD" --detached --ro --iso "$ISO_PATH" </dev/null >$LOG 2>&1 &
+      elif [ "$CMD" = on ] && [ "$RO" = "1" ]; then
         setsid sh "$0" "$CMD" --detached --ro </dev/null >$LOG 2>&1 &
       else
         setsid sh "$0" "$CMD" --detached </dev/null >$LOG 2>&1 &
@@ -153,11 +205,12 @@ case "$CMD" in
   status)
     # The host ejecting a removable LUN clears lun.0/file, so the function
     # can still be there with nothing exported.
-    if exported; then echo "exported: $(cat $F/lun.0/file) (ro=$(cat $F/lun.0/ro 2>/dev/null || echo ?))"
+    if exported; then
+      echo "exported: $(cat $F/lun.0/file) (ro=$(cat $F/lun.0/ro 2>/dev/null || echo ?), cdrom=$(cat $F/lun.0/cdrom 2>/dev/null || echo 0))"
     elif [ -d $F ]; then echo "not exported (empty mass_storage function left, 'off' removes it)"
     else echo "not exported"; fi
     mounted && echo "card mounted on the V1 at $MNT" || echo "card not mounted on the V1"
     ;;
   *)
-    echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+    echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--detached] | status"; exit 1 ;;
 esac

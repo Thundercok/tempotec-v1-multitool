@@ -118,6 +118,32 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
     char cue_alb[64] = "", cue_trk[64] = "";
     ui_cue_status(&cue_act, &cue_nt, &cue_cur, cue_alb, sizeof cue_alb, cue_trk, sizeof cue_trk);
 
+    v1_netdiag_snapshot_t net_s;
+    ui_netdiag_get_snapshot(&net_s);
+
+    int iso_idx = 0, iso_cnt = 0, iso_mnt = 0, iso_cdrom = 0;
+    char iso_act[64] = "", iso_sel[64] = "";
+    ui_iso_status(&iso_idx, &iso_cnt, &iso_mnt, &iso_cdrom,
+                  iso_act, sizeof iso_act, iso_sel, sizeof iso_sel);
+
+    wifi_radar_stats_t wr;
+    wifi_compute_radar(&wr);
+
+    wifi_alert_t wal[WIFI_MAX_ALERTS];
+    int n_wal = wifi_compute_watchlist(wal, WIFI_MAX_ALERTS);
+
+    v1_serial_console_t sc;
+    ui_serial_get_state(&sc);
+
+    long long ab_a_ms = -1, ab_b_ms = -1;
+    ui_ab_state(&ab_a_ms, &ab_b_ms);
+
+    int sl_mode = 0, sl_rem = 0, sl_fade = 0;
+    ui_sleep_status(&sl_mode, &sl_rem, &sl_fade);
+
+    int sm_counts[3] = {0, 0, 0};
+    ui_smart_counts(sm_counts);
+
     const char *scr = screen_override ? screen_override : ui_screen();
     printf("{\"frame\":%lu,\"screen\":", frame_seq);
     json_print_escaped(scr);
@@ -143,7 +169,166 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
     json_print_escaped(cue_alb);
     printf(",\"cue_track\":");
     json_print_escaped(cue_trk);
-    printf(",\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"dac_simulated\":%d,\"dac_hw_i2c\":%d,\"dac_probe_ok\":%d,\"dac_probe_sim\":%d,\"usb_state\":%d,\"usb_ro\":%d,\"accent\":%d,\"ir_cat\":%d,\"ir_preset\":%d,\"ir_rate\":%u,\"ir_tx_count\":%u,\"ir_last_frames\":%u,\"ir_custom_count\":%d,\"ir_total_count\":%d,\"sig_wave\":%d,\"sig_freq\":%u,\"sig_invert\":%d,\"sig_level\":%d,\"sig_tx_count\":%u,\"sig_running\":%d,\"sig_last_frames\":%u,\"vault_idx\":%d,\"vault_count\":%d,\"vault_from_card\":%d,\"vault_clock_synced\":%d,\"vault_qr\":%d,\"vault_code\":%d,\"vault_rem\":%d,\"hex_idx\":%d,\"hex_count\":%d,\"hex_offset\":%u,\"hex_size\":%u,\"rg_mode\":%d,\"autoeq_count\":%d,\"autoeq_on\":%d,\"cue_active\":%d,\"cue_tracks\":%d,\"cue_cursor\":%d}\n",
+    printf(",\"net_primary_iface\":");
+    json_print_escaped(net_s.primary_iface);
+    printf(",\"net_primary_ip\":");
+    json_print_escaped(net_s.primary_ip);
+    printf(",\"net_default_gw\":");
+    json_print_escaped(net_s.default_gw);
+    printf(",\"net_probe_host\":");
+    json_print_escaped(net_s.last_probe.host);
+    printf(",\"net_probe_method\":");
+    json_print_escaped(net_s.last_probe.method);
+    printf(",\"net_probe_status\":");
+    json_print_escaped(v1_netdiag_probe_status_name(net_s.last_probe.status));
+    printf(",\"net_probe_detail\":");
+    json_print_escaped(net_s.last_probe.detail);
+    printf(",\"net_ifaces_list\":[");
+    for (int i = 0; i < net_s.n_ifaces; i++) {
+        if (i) putchar(',');
+        printf("{\"name\":");
+        json_print_escaped(net_s.ifaces[i].name);
+        printf(",\"ip\":");
+        json_print_escaped(net_s.ifaces[i].ip);
+        printf(",\"mask\":");
+        json_print_escaped(net_s.ifaces[i].mask);
+        printf(",\"up\":%d,\"loopback\":%d}", net_s.ifaces[i].up, net_s.ifaces[i].loopback);
+    }
+    printf("],\"net_routes_list\":[");
+    for (int i = 0; i < net_s.n_routes; i++) {
+        if (i) putchar(',');
+        printf("{\"iface\":");
+        json_print_escaped(net_s.routes[i].iface);
+        printf(",\"dest\":");
+        json_print_escaped(net_s.routes[i].dest);
+        printf(",\"gateway\":");
+        json_print_escaped(net_s.routes[i].gateway);
+        printf(",\"mask\":");
+        json_print_escaped(net_s.routes[i].mask);
+        printf(",\"metric\":%d,\"is_default\":%d}",
+               net_s.routes[i].metric, net_s.routes[i].is_default);
+    }
+    printf("],\"net_arp_list\":[");
+    for (int i = 0; i < net_s.n_arp; i++) {
+        if (i) putchar(',');
+        printf("{\"ip\":");
+        json_print_escaped(net_s.arp[i].ip);
+        printf(",\"mac\":");
+        json_print_escaped(net_s.arp[i].mac);
+        printf(",\"iface\":");
+        json_print_escaped(net_s.arp[i].iface);
+        printf(",\"state\":");
+        json_print_escaped(net_s.arp[i].state);
+        putchar('}');
+    }
+    printf("],\"iso_active_name\":");
+    json_print_escaped(iso_act);
+    printf(",\"iso_selected_name\":");
+    json_print_escaped(iso_sel);
+    printf(",\"iso_list\":[");
+    for (int i = 0; i < iso_cnt; i++) {
+        v1_iso_entry_t ie;
+        if (ui_iso_get_entry(i, &ie) != 0)
+            continue;
+        if (i) putchar(',');
+        printf("{\"index\":%d,\"name\":", i);
+        json_print_escaped(ie.name);
+        printf(",\"size_bytes\":%llu,\"is_iso\":%d}",
+               (unsigned long long)ie.size_bytes, ie.is_iso);
+    }
+    printf("],\"wifi_ch_score\":[");
+    for (int ch = 1; ch <= 13; ch++) {
+        if (ch > 1) putchar(',');
+        printf("%d", wr.ch_score[ch]);
+    }
+    printf("],\"wifi_ch_count\":[");
+    for (int ch = 1; ch <= 13; ch++) {
+        if (ch > 1) putchar(',');
+        printf("%d", wr.ch_count[ch]);
+    }
+    printf("],\"wifi_aps_list\":[");
+    int nap = wifi_ap_count();
+    for (int i = 0; i < nap; i++) {
+        wifi_ap_info_t ap;
+        if (wifi_get_ap(i, &ap) != 0)
+            continue;
+        if (i) putchar(',');
+        printf("{\"ssid\":");
+        json_print_escaped(ap.ssid);
+        printf(",\"bssid\":");
+        json_print_escaped(ap.bssid);
+        printf(",\"freq\":%d,\"ch\":%d,\"rssi\":%d,\"sec\":", ap.freq, ap.channel, ap.rssi);
+        json_print_escaped(ap.sec);
+        printf(",\"flags\":");
+        json_print_escaped(ap.flags);
+        putchar('}');
+    }
+    printf("],\"wifi_alerts_list\":[");
+    for (int i = 0; i < n_wal; i++) {
+        if (i) putchar(',');
+        printf("{\"type\":%d,\"label\":", (int)wal[i].type);
+        json_print_escaped(wifi_alert_type_label(wal[i].type));
+        printf(",\"ssid\":");
+        json_print_escaped(wal[i].ssid);
+        printf(",\"bssid\":");
+        json_print_escaped(wal[i].bssid);
+        printf(",\"ch\":%d,\"rssi\":%d,\"delta_db\":%d,\"detail\":",
+               wal[i].channel, wal[i].rssi, wal[i].delta_db);
+        json_print_escaped(wal[i].detail);
+        putchar('}');
+    }
+    printf("],\"serial_port\":");
+    json_print_escaped(sc.port);
+    printf(",\"serial_lines\":[");
+    int s_start = sc.count > 18 ? sc.count - 18 : 0;
+    for (int i = s_start; i < sc.count; i++) {
+        if (i > s_start) putchar(',');
+        json_print_escaped(v1_serial_get_line(&sc, i));
+    }
+    printf("],\"lyrics_list\":[");
+    int nlyr = ui_lyrics_count();
+    int lyr_cap = nlyr > 40 ? 40 : nlyr;
+    for (int i = 0; i < lyr_cap; i++) {
+        long long lms = 0;
+        char ltxt[128] = "";
+        if (ui_lyrics_get_line(i, &lms, ltxt, sizeof ltxt) != 0)
+            continue;
+        if (i) putchar(',');
+        printf("{\"idx\":%d,\"ms\":%lld,\"text\":", i, lms);
+        json_print_escaped(ltxt);
+        putchar('}');
+    }
+    printf("],\"smart_counts\":[%d,%d,%d],\"smart_tracks\":[",
+           sm_counts[0], sm_counts[1], sm_counts[2]);
+    int nsmt = ui_smart_track_count();
+    int smt_cap = nsmt > 12 ? 12 : nsmt;
+    for (int i = 0; i < smt_cap; i++) {
+        ui_smart_entry_t se;
+        if (ui_smart_get_track(i, &se) != 0)
+            continue;
+        if (i) putchar(',');
+        printf("{\"title\":");
+        json_print_escaped(se.title);
+        printf(",\"artist\":");
+        json_print_escaped(se.artist);
+        printf(",\"plays\":%d}", se.plays);
+    }
+    printf("],\"bookmarks_list\":[");
+    int nbm = ui_bookmark_count();
+    for (int i = 0; i < nbm; i++) {
+        v1_bookmark_t bm;
+        if (ui_bookmark_get(i, &bm) != 0)
+            continue;
+        if (i) putchar(',');
+        printf("{\"index\":%d,\"folder\":", i);
+        json_print_escaped(bm.folder);
+        printf(",\"track\":");
+        json_print_escaped(bm.track_path);
+        printf(",\"pos_ms\":%llu,\"label\":", (unsigned long long)bm.pos_ms);
+        json_print_escaped(bm.track_label);
+        putchar('}');
+    }
+    printf("],\"vol\":%d,\"state\":%d,\"elapsed\":%llu,\"length\":%llu,\"rate\":%u,\"menu\":%d,\"favs\":%d,\"queue\":%d,\"bl_on\":%d,\"bl_level\":%d,\"batt_pct\":%d,\"charging\":%d,\"dac_mode\":%d,\"dac_rate\":%u,\"dac_filter\":%d,\"dac_gain\":%d,\"dac_vol_steps\":%u,\"dac_vol_db10\":%d,\"dac_fb_q16\":%u,\"dac_packets\":%u,\"dac_clk_reg\":%u,\"dac_sig_reg\":%u,\"dac_simulated\":%d,\"dac_hw_i2c\":%d,\"dac_probe_ok\":%d,\"dac_probe_sim\":%d,\"usb_state\":%d,\"usb_ro\":%d,\"accent\":%d,\"ir_cat\":%d,\"ir_preset\":%d,\"ir_rate\":%u,\"ir_tx_count\":%u,\"ir_last_frames\":%u,\"ir_custom_count\":%d,\"ir_total_count\":%d,\"sig_wave\":%d,\"sig_freq\":%u,\"sig_invert\":%d,\"sig_level\":%d,\"sig_tx_count\":%u,\"sig_running\":%d,\"sig_last_frames\":%u,\"vault_idx\":%d,\"vault_count\":%d,\"vault_from_card\":%d,\"vault_clock_synced\":%d,\"vault_qr\":%d,\"vault_code\":%d,\"vault_rem\":%d,\"hex_idx\":%d,\"hex_count\":%d,\"hex_offset\":%u,\"hex_size\":%u,\"rg_mode\":%d,\"autoeq_count\":%d,\"autoeq_on\":%d,\"cue_active\":%d,\"cue_tracks\":%d,\"cue_cursor\":%d,\"net_view\":%d,\"net_ifaces\":%d,\"net_routes\":%d,\"net_arp\":%d,\"net_exported\":%d,\"net_probe_port\":%u,\"net_probe_rtt_us\":%u,\"net_probe_reachable\":%d,\"iso_idx\":%d,\"iso_count\":%d,\"iso_mounted\":%d,\"iso_cdrom\":%d,\"wifi_best_ch\":%d,\"wifi_radar_ch\":%d,\"wifi_csv_exports\":%d,\"wifi_sec_open\":%d,\"wifi_sec_wep\":%d,\"wifi_sec_wpa\":%d,\"wifi_sec_wpa2\":%d,\"wifi_sec_wpa3\":%d,\"wifi_n_24g\":%d,\"wifi_n_5g\":%d,\"speed_pct\":%d,\"tempo_active\":%d,\"serial_baud\":%d,\"serial_frozen\":%d,\"serial_connected\":%d,\"serial_beacons\":%d,\"ab_a_ms\":%lld,\"ab_b_ms\":%lld,\"sleep_mode\":%d,\"sleep_rem_sec\":%d,\"sleep_fading\":%d,\"now_view\":%d,\"lyrics_synced\":%d,\"lyrics_active\":%d,\"smart_kind\":%d}\n",
            engine_volume(),
            (int)engine_state(),
            engine_elapsed_ms(),
@@ -203,7 +388,44 @@ static void emit_frame_and_status(const char *frame_path, const char *tmp_path,
            ui_autoeq_eq_on(),
            cue_act,
            cue_nt,
-           cue_cur);
+           cue_cur,
+           ui_netdiag_view(),
+           net_s.n_ifaces,
+           net_s.n_routes,
+           net_s.n_arp,
+           ui_netdiag_exported(),
+           (unsigned)net_s.last_probe.port,
+           net_s.last_probe.rtt_us,
+           net_s.last_probe.reachable,
+           iso_idx,
+           iso_cnt,
+           iso_mnt,
+           iso_cdrom,
+           wr.best_ch,
+           wifi_selected_channel(),
+           wifi_csv_exports(),
+           wr.n_open,
+           wr.n_wep,
+           wr.n_wpa,
+           wr.n_wpa2,
+           wr.n_wpa3,
+           wr.n_24g,
+           wr.n_5g,
+           ui_speed_get(),
+           engine_tempo_active(),
+           sc.baud,
+           sc.frozen,
+           sc.connected,
+           sc.beacons_sent,
+           ab_a_ms,
+           ab_b_ms,
+           sl_mode,
+           sl_rem,
+           sl_fade,
+           ui_now_view_get(),
+           ui_lyrics_synced(),
+           ui_lyrics_active_line(),
+           ui_smart_kind());
     fflush(stdout);
 }
 
@@ -259,12 +481,21 @@ int main(int argc, char **argv)
 
     ui_init(card_root);
     ui_index_wait();
-    /* Host simulator has no wlan0 radio; seed realistic demo APs so
-     * Settings > Wi-Fi and the password picker work interactively. */
-    wifi_test_add_ap("Studio-5G", "WPA3", -42);
-    wifi_test_add_ap("HomeLab-24", "WPA2", -54);
-    wifi_test_add_ap("CafeGuest", "OPEN", -68);
-    wifi_test_add_ap("LegacyRouter", "WEP", -79);
+    /* Host simulator has no wlan0 radio; seed realistic multi-channel demo APs
+     * including a passive Evil-Twin clone of Office-Mesh-6 so Passive Rogue-AP
+     * Watchlist flags real anomalies immediately. */
+    wifi_clear_baseline();
+    wifi_test_clear_aps();
+    wifi_test_add_ap_ex("Studio-5G", "a4:2b:8c:10:01:50", 5180, "WPA3", -42, "[WPA2-SAE-CCMP][ESS]");
+    wifi_test_add_ap_ex("Office-Mesh-6", "d8:5e:d3:22:06:01", 2437, "WPA2", -46, "[WPA2-PSK-CCMP][ESS]");
+    wifi_test_add_ap_ex("Office-Mesh-6", "de:ad:be:ef:06:99", 2437, "OPEN", -48, "[ESS]");
+    wifi_test_add_ap_ex("HomeLab-24", "b0:4e:26:11:06:02", 2437, "WPA2", -52, "[WPA2-PSK-CCMP][WPS][ESS]");
+    wifi_test_add_ap_ex("IoT-Bridge", "5c:cf:7f:88:05:10", 2432, "WPA2", -58, "[WPA2-PSK-CCMP][ESS]");
+    wifi_test_add_ap_ex("CafeGuest", "ec:08:6b:44:01:20", 2412, "OPEN", -63, "[ESS]");
+    wifi_test_add_ap_ex("Printer-Direct", "18:fe:34:99:06:03", 2437, "WPA2", -67, "[WPA2-PSK-CCMP][ESS]");
+    wifi_test_add_ap_ex("", "9c:5c:8e:77:01:21", 2412, "WPA3", -71, "[WPA2-SAE-CCMP][ESS]");
+    wifi_test_add_ap_ex("LabBackhaul-5G", "f0:9f:c2:33:95:08", 5745, "WPA2", -55, "[WPA2-PSK-CCMP][ESS]");
+    ui_serial_seed_sim();
     ui_set_battery(sim_batt_pct, sim_charging);
     ui_mark(now_ms());
 
@@ -443,6 +674,110 @@ int main(int argc, char **argv)
                                 ui_autoeq_open();
                             } else if (strcmp(sub, "CUE") == 0) {
                                 (void)ui_cue_open_first();
+                            } else if (strcmp(sub, "NETDIAG") == 0) {
+                                ui_netdiag_open();
+                            } else if (strcmp(sub, "ISO") == 0) {
+                                ui_iso_open();
+                            } else if (strcmp(sub, "WIFIRADAR") == 0) {
+                                ui_wifi_radar_open();
+                            } else if (strcmp(sub, "SERIAL") == 0) {
+                                ui_serial_open();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "WIFIRADAR ", 10) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 10, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_wifi_radar_open();
+                            } else if (strcmp(sub, "SCAN") == 0) {
+                                static int sim_spike_toggle = 0;
+                                sim_spike_toggle ^= 1;
+                                wifi_record_scan_baseline();
+                                wifi_test_clear_aps();
+                                wifi_test_add_ap_ex("Studio-5G", "a4:2b:8c:10:01:50", 5180, "WPA3", -42, "[WPA2-SAE-CCMP][ESS]");
+                                wifi_test_add_ap_ex("Office-Mesh-6", "d8:5e:d3:22:06:01", 2437, "WPA2", -46, "[WPA2-PSK-CCMP][ESS]");
+                                wifi_test_add_ap_ex("Office-Mesh-6", "de:ad:be:ef:06:99", 2437, "OPEN", -47, "[ESS]");
+                                wifi_test_add_ap_ex("HomeLab-24", "b0:4e:26:11:06:02", 2437, "WPA2", -52, "[WPA2-PSK-CCMP][WPS][ESS]");
+                                wifi_test_add_ap_ex("IoT-Bridge", "5c:cf:7f:88:05:10", 2432, "WPA2", -58, "[WPA2-PSK-CCMP][ESS]");
+                                wifi_test_add_ap_ex("CafeGuest", "ec:08:6b:44:01:20", 2412, "OPEN",
+                                                    sim_spike_toggle ? -45 : -63, "[ESS]");
+                                wifi_test_add_ap_ex("Printer-Direct", "18:fe:34:99:06:03", 2437, "WPA2", -67, "[WPA2-PSK-CCMP][ESS]");
+                                wifi_test_add_ap_ex("", "9c:5c:8e:77:01:21", 2412, "WPA3", -71, "[WPA2-SAE-CCMP][ESS]");
+                                wifi_test_add_ap_ex("LabBackhaul-5G", "f0:9f:c2:33:95:08", 5745, "WPA2", -55, "[WPA2-PSK-CCMP][ESS]");
+                                ui_wifi_radar_open();
+                                ui_wifi_radar_scan();
+                            } else if (strcmp(sub, "EXPORT") == 0) {
+                                ui_wifi_radar_open();
+                                (void)ui_wifi_radar_export_csv();
+                            } else if (strcmp(sub, "CH") == 0 && matched >= 2) {
+                                ui_wifi_radar_open();
+                                ui_wifi_radar_select_ch(arg);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "SERIAL ", 7) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 7, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_serial_open();
+                            } else if (strcmp(sub, "BAUD") == 0 && matched >= 2) {
+                                ui_serial_open();
+                                (void)ui_serial_set_baud(arg);
+                            } else if (strcmp(sub, "BEACON") == 0) {
+                                ui_serial_open();
+                                (void)ui_serial_send_beacon();
+                            } else if (strcmp(sub, "FREEZE") == 0 && matched >= 2) {
+                                ui_serial_open();
+                                (void)ui_serial_set_frozen(arg);
+                            } else if (strcmp(sub, "CLEAR") == 0) {
+                                ui_serial_open();
+                                ui_serial_clear();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "PLAYBACK ", 9) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 9, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "AB_A") == 0) {
+                                (void)ui_ab_set_a();
+                            } else if (strcmp(sub, "AB_B") == 0) {
+                                (void)ui_ab_set_b();
+                            } else if (strcmp(sub, "AB_CLEAR") == 0) {
+                                (void)ui_ab_clear();
+                            } else if (strcmp(sub, "JUMP") == 0 && matched >= 2) {
+                                (void)ui_beat_jump(arg);
+                            } else if (strcmp(sub, "SLEEP") == 0 && matched >= 2) {
+                                (void)ui_sleep_set(arg);
+                            } else if (strcmp(sub, "LYRICS_JUMP") == 0 && matched >= 2) {
+                                (void)ui_lyrics_jump(arg);
+                            } else if (strcmp(sub, "NOW_VIEW") == 0 && matched >= 2) {
+                                (void)ui_now_view_set(arg);
+                            } else if (strcmp(sub, "SMART_OPEN") == 0 && matched >= 2) {
+                                ui_smart_open(arg);
+                            } else if (strcmp(sub, "SMART_PLAY") == 0 && matched >= 2) {
+                                (void)ui_smart_play(arg);
                             }
                             ui_draw();
                             emit_frame_and_status(frame_path, tmp_path, 1, NULL);
@@ -603,6 +938,69 @@ int main(int argc, char **argv)
                             } else if (strcmp(sub, "CUE_PLAY") == 0 && matched >= 2) {
                                 (void)ui_cue_open_first();
                                 (void)ui_cue_play_track(arg);
+                            } else if (strcmp(sub, "SPEED") == 0 && matched >= 2) {
+                                (void)ui_speed_set(arg);
+                            } else if (strcmp(sub, "BM_SAVE") == 0) {
+                                (void)ui_bookmark_save_current();
+                            } else if (strcmp(sub, "BM_JUMP") == 0 && matched >= 2) {
+                                (void)ui_bookmark_jump(arg);
+                            } else if (strcmp(sub, "BM_CLEAR") == 0 && matched >= 2) {
+                                (void)ui_bookmark_clear(arg);
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "NETDIAG ", 8) == 0) {
+                        char sub[24] = {0}, host[64] = {0};
+                        unsigned port = 0;
+                        int matched = sscanf(line + 8, "%23s %63s %u", sub, host, &port);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_netdiag_open();
+                            } else if (strcmp(sub, "REFRESH") == 0) {
+                                ui_netdiag_open();
+                            } else if (strcmp(sub, "VIEW") == 0 && matched >= 2) {
+                                ui_netdiag_open();
+                                (void)ui_netdiag_set_view(atoi(host));
+                            } else if (strcmp(sub, "PING") == 0 && matched >= 2) {
+                                ui_netdiag_open();
+                                (void)ui_netdiag_probe(host, 0, 1);
+                            } else if (strcmp(sub, "TCP") == 0 && matched >= 3) {
+                                ui_netdiag_open();
+                                (void)ui_netdiag_probe(host, (uint16_t)(port & 0xFFFFu), 0);
+                            } else if (strcmp(sub, "EXPORT") == 0) {
+                                ui_netdiag_open();
+                                (void)ui_netdiag_export();
+                            }
+                            ui_draw();
+                            emit_frame_and_status(frame_path, tmp_path, 1, NULL);
+                            last_emit = now_ms();
+                        }
+                    } else if (strncmp(line, "ISO ", 4) == 0) {
+                        char sub[24] = {0};
+                        int arg = 0;
+                        int matched = sscanf(line + 4, "%23s %d", sub, &arg);
+                        if (matched >= 1) {
+                            if (splash_active) { splash_active = 0; splash_hold = 0; }
+                            ui_mark(now_ms());
+                            if (!sim_bl_on) { ui_action(ACT_POWER); backlight_set(1); }
+                            if (strcmp(sub, "OPEN") == 0) {
+                                ui_iso_open();
+                            } else if (strcmp(sub, "RELOAD") == 0) {
+                                ui_iso_open();
+                                (void)ui_iso_reload();
+                            } else if (strcmp(sub, "SELECT") == 0 && matched >= 2) {
+                                ui_iso_open();
+                                (void)ui_iso_select(arg);
+                            } else if (strcmp(sub, "MOUNT") == 0) {
+                                ui_iso_open();
+                                (void)ui_iso_mount(matched >= 2 ? arg : -1);
+                            } else if (strcmp(sub, "EJECT") == 0) {
+                                (void)ui_iso_eject();
                             }
                             ui_draw();
                             emit_frame_and_status(frame_path, tmp_path, 1, NULL);

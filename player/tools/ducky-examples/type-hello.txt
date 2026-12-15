@@ -1,0 +1,3 @@
+REM The smallest possible example: just type a word wherever the cursor is.
+REM Assumes a text field already has focus. Nothing is opened or launched.
+STRING hello
