@@ -1,0 +1,169 @@
+#!/bin/sh
+# Runs ON THE V1 (enable-adb firmware). Adds BOTH the mass-storage function
+# (v1-usbdisk) and the HID keyboard function (v1-hid) to S440adb's gadget
+# (`adb_demo`) at once, so the host sees one composite device: ADB + disk +
+# keyboard. This is the BadUSB page's "combo" mode (docs on this: player's
+# BadUSB screen types a Ducky script you chose on the SD card through the
+# resulting /dev/hidg0 — see src/ducky.h). Nothing here ships a payload.
+#
+#   v1-badusb on [--ro|--rw]   bring up disk + HID together, one rebind
+#   v1-badusb off              remove both, one rebind
+#   v1-badusb status
+#
+# Each piece is exactly what v1-usbdisk / v1-hid already do; this just runs
+# both function-creation steps before the single rebind, instead of rebinding
+# twice. If the kernel lacks usb_f_hid (v1-hid probe says MISSING), only the
+# disk comes up and this says so.
+HERE=$(cd "$(dirname "$0")" && pwd)
+DISK="$HERE/v1-usbdisk"
+HID="$HERE/v1-hid"
+LOG=/tmp/v1-badusb.log
+
+G=/sys/kernel/config/usb_gadget/adb_demo
+DF=$G/functions/mass_storage.0
+HF=$G/functions/hid.usb0
+HIDG=/dev/hidg0
+DEV=/dev/mmcblk0
+PART=/dev/mmcblk0p1
+MNT=/usr/data/mnt/sd_0
+OPTS=rw,relatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro
+STOPPED=/tmp/v1-usbdisk.player-stopped
+
+REPORT_DESC='\005\001\011\006\241\001\005\007\031\340\051\347\025\000\045\001\165\001\225\010\201\002\225\001\165\010\201\003\225\005\165\001\005\010\031\001\051\005\221\002\225\001\165\003\221\003\225\006\165\010\025\000\045\145\005\007\031\000\051\145\201\000\300'
+
+mounted() { grep -q " $MNT " /proc/mounts; }
+mount_card() {
+  mount -t vfat -o $OPTS $PART $MNT 2>/dev/null ||
+    mount -t exfat -o rw,relatime,iocharset=utf8 $PART $MNT 2>/dev/null ||
+    mount -t exfat -o rw $PART $MNT
+}
+exported() { [ -d $DF ] && [ -n "$(cat $DF/lun.0/file)" ]; }
+hid_up() { [ -c $HIDG ]; }
+
+stop_player() {
+  pid=$(pidof hiby_player) || return 0
+  ppid=$(awk '/^PPid/{print $2}' /proc/$pid/status)
+  case "$(tr '\0' ' ' < /proc/$ppid/cmdline)" in
+    *hiby_player.sh*) kill $ppid ;;
+    *) echo "player's parent is not hiby_player.sh, not stopping it"; return 1 ;;
+  esac
+  sleep 1
+  [ -d /proc/$ppid ] && { echo "hiby_player.sh did not exit, not stopping the player"; return 1; }
+  killall hiby_player
+  for i in 1 2 3 4 5; do sleep 1; pidof hiby_player >/dev/null || break; done
+  pidof hiby_player >/dev/null && killall -9 hiby_player && sleep 1
+  touch $STOPPED
+}
+
+rebind() {
+  udc=$(ls /sys/class/udc/)
+  echo "" > $G/UDC 2>/dev/null
+  for i in 1 2 3 4 5; do
+    sleep 1
+    [ -n "$(cat $G/UDC 2>/dev/null)" ] && return 0
+  done
+  [ -n "$udc" ] && echo "$udc" > $G/UDC 2>/dev/null
+}
+
+do_on() {
+  [ -d $G ] || { echo "no adb_demo gadget: is this the enable-adb firmware?"; exit 1; }
+  HAVE_HID=1
+  "$HID" probe --detached >/dev/null 2>&1 || HAVE_HID=0
+
+  if exported; then
+    echo "disk already exported"
+  else
+    sync
+    if mounted; then
+      stop_player || exit 1
+      umount $MNT || { echo "card still busy on the V1, not exporting"; exit 1; }
+    fi
+    mkdir -p $DF
+    echo 1 > $DF/lun.0/removable
+    echo "$RO" > $DF/lun.0/ro || { echo "could not set lun.0/ro=$RO"; rmdir $DF 2>/dev/null; exit 1; }
+    echo "$DEV" > $DF/lun.0/file || { echo "could not set the LUN"; rmdir $DF 2>/dev/null; exit 1; }
+    [ -e $G/configs/c.1/mass_storage.0 ] || ln -s $DF $G/configs/c.1/
+  fi
+
+  if [ "$HAVE_HID" = 1 ]; then
+    if hid_up; then
+      echo "HID already up"
+    else
+      mkdir -p $HF 2>/dev/null && {
+        echo 1 > $HF/protocol
+        echo 1 > $HF/subclass
+        echo 8 > $HF/report_length
+        printf "$REPORT_DESC" > $HF/report_desc
+        [ -e $G/configs/c.1/hid.usb0 ] || ln -s $HF $G/configs/c.1/ 2>/dev/null
+      }
+    fi
+  else
+    echo "usb_f_hid missing on this kernel: disk only, no keyboard ('v1-hid probe' for why)"
+  fi
+
+  rebind
+
+  exported && echo "disk: $(cat $DF/lun.0/file) (ro=$(cat $DF/lun.0/ro 2>/dev/null))" || echo "disk: not exported"
+  hid_up && echo "hid: $HIDG ready" || echo "hid: not present"
+  echo "UDC=$(cat $G/UDC 2>/dev/null)"
+}
+
+do_off() {
+  if [ -d $HF ]; then
+    rm -f $G/configs/c.1/hid.usb0
+    rmdir $HF 2>/dev/null
+  fi
+  if [ -d $DF ]; then
+    echo "" > $DF/lun.0/file
+    rm -f $G/configs/c.1/mass_storage.0
+    rmdir $DF
+  fi
+  rebind
+  if [ -f $STOPPED ]; then
+    rm -f $STOPPED
+    echo "rebooting so the player gets its audio buffer back"
+    sync
+    reboot
+    exit 0
+  fi
+  mounted || mount_card
+  mounted && echo "off: card mounted on the V1 again" || echo "off: card NOT mounted"
+}
+
+do_status() {
+  if exported; then echo "disk: exported ($(cat $DF/lun.0/file))"
+  elif [ -d $DF ]; then echo "disk: function present, nothing exported"
+  else echo "disk: off"; fi
+  hid_up && echo "hid: $HIDG present" || { [ -d $HF ] && echo "hid: function present, $HIDG missing" || echo "hid: off"; }
+  echo "UDC: $(cat $G/UDC 2>/dev/null)"
+}
+
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+DETACHED=0
+RO="${V1_USB_RO:-0}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --detached) DETACHED=1 ;;
+    --ro) RO=1 ;;
+    --rw) RO=0 ;;
+    *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+  esac
+  shift
+done
+
+case "$CMD" in
+  on|off)
+    if [ "$DETACHED" -ne 1 ]; then
+      setsid sh "$0" "$CMD" --detached $( [ "$RO" = 1 ] && echo --ro ) </dev/null >$LOG 2>&1 &
+      sleep 1
+      echo "started, log in $LOG"
+      exit 0
+    fi
+    sleep 2
+    date
+    if [ "$CMD" = on ]; then do_on; else do_off; fi
+    ;;
+  status) do_status ;;
+  *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+esac
