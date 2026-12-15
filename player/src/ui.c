@@ -5,8 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,6 +40,8 @@
 #include "netdiag.h"
 #include "serial_ui.h"
 #include "btdac.h"
+#include "ducky.h"
+#include "hidkbd.h"
 #include "smartpl.h"
 #include "toolbox.h"
 #include "usbplug.h"
@@ -54,7 +58,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_TOP, MODE_USB, MODE_GROUP, MODE_WIFI, MODE_DAC, MODE_GENRES,
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
-               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC } mode_t_;
+               MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY } mode_t_;
 typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 
 #define HDR_H 36     /* editorial header with slanted blue/cyan ribbon */
@@ -70,7 +74,7 @@ typedef enum { PAGE_PLAYBACK, PAGE_SETTINGS, PAGE_KEYS, PAGE_EQ, PAGE_AUTOEQ } p
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 30  /* screens reached from Home, numbered 1-30 (open_tile) */
+#define N_TILES 31  /* screens reached from Home, numbered 1-31 (open_tile) */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
 #define HOME_TOOLS 5
@@ -82,7 +86,7 @@ static const hgroup_t hgroups[] = {
     {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28, 0, 0, 0}},                    /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
     {"SETTINGS", 2, {9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},                     /* Playback, Settings */
     {"TOOLS", 12, {11, 12, 13, 23, 24, 16, 17, 18, 19, 20, 21, 22}},            /* USB DAC, USB storage, Wi-Fi, Wi-Fi Radar, USB Serial, Modem, IR, SigGen, Vault, Hex/SHA, Net Diag, Rescue ISO */
-    {"AUDIO LAB", 5, {9, 29, 11, 30, 18, 0, 0, 0, 0, 0, 0, 0}},                /* Playback & DSP, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen */
+    {"AUDIO LAB", 6, {9, 29, 11, 30, 18, 31, 0, 0, 0, 0, 0, 0}},               /* Playback & DSP, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen, Ducky Script */
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -695,16 +699,16 @@ static int cmp_top(const void *a, const void *b)
     return strcasecmp(base_name(plays[x].path), base_name(plays[y].path));
 }
 
+static unsigned plays_gen;   /* bumped on every change of plays[] */
+
 static void build_top(void)
 {
     static int ids[PLAYS_MAX];
+    plays_gen++;
     for (int i = 0; i < nplays; i++)
-static unsigned plays_gen;   /* bumped on every change of plays[] */
-
         ids[i] = i;
     qsort(ids, (size_t)nplays, sizeof ids[0], cmp_top);
     ntop = nplays < TOP_MAX ? nplays : TOP_MAX;
-    plays_gen++;
     memcpy(top_ids, ids, (size_t)ntop * sizeof ids[0]);
     if (top_cursor >= ntop)
         top_cursor = ntop > 0 ? ntop - 1 : 0;
@@ -4954,6 +4958,278 @@ static void btdac_action(action_t a)
     }
 }
 
+/* ---- Ducky Script (HID keyboard injection, docs/security.md scope: a script
+ * from the card typing into whatever has focus — no built-in payload, see
+ * tools/ducky-examples/README.md) ---- */
+#define DUCK_FILES_MAX 16
+#define DUCK_SCRIPT_MAX 16384
+static char duck_paths[DUCK_FILES_MAX][LIB_PATH];
+static char duck_labels[DUCK_FILES_MAX][48];
+static int duck_n = 0;
+static int duck_idx = 0;
+static ducky_summary_t duck_sum;
+static int duck_sum_ok = 0;
+static ducky_status_t duck_run_status;
+static int duck_run_ok = -2;   /* -2 not run yet, 0 ok, -1 error, >0 stopped early */
+
+/* The run itself happens on a worker thread so DELAYs (up to 600000 ms each)
+ * don't freeze input/drawing. Everything below is only touched with duck_mu
+ * held, except duck_running/duck_run_ok/duck_run_status which the poller in
+ * ui_tick() also reads under the lock. */
+static pthread_mutex_t duck_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t duck_thread;
+static int duck_running = 0;      /* thread is alive and running a script */
+static int duck_abort_req = 0;    /* BACK/PLAY asked the thread to stop */
+static int duck_was_running = 0;  /* edge-detect for the ui_tick poller */
+
+static void duck_add_dir(const char *sub)
+{
+    char dpath[LIB_PATH];
+    if (sub && *sub)
+        snprintf(dpath, sizeof dpath, "%s/%s", root, sub);
+    else
+        snprintf(dpath, sizeof dpath, "%s", root);
+    DIR *d = opendir(dpath);
+    if (!d)
+        return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && duck_n < DUCK_FILES_MAX) {
+        if (de->d_name[0] == '.')
+            continue;
+        size_t nlen = strlen(de->d_name);
+        if (nlen < 4 || strcasecmp(de->d_name + nlen - 4, ".txt") != 0)
+            continue;
+        char full[LIB_PATH];
+        if (lib_join(full, sizeof full, dpath, de->d_name) != 0)
+            continue;
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        snprintf(duck_paths[duck_n], sizeof duck_paths[duck_n], "%s", full);
+        snprintf(duck_labels[duck_n], sizeof duck_labels[duck_n], "%.46s", de->d_name);
+        duck_n++;
+    }
+    closedir(d);
+}
+
+static size_t duck_read_script(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    size_t len = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[len] = '\0';
+    return len;
+}
+
+static void duck_validate_current(void)
+{
+    static char buf[DUCK_SCRIPT_MAX];
+    duck_sum_ok = 0;
+    if (duck_n == 0 || duck_idx < 0 || duck_idx >= duck_n)
+        return;
+    if (duck_read_script(duck_paths[duck_idx], buf, sizeof buf) == 0)
+        return;
+    if (ducky_validate(buf, &duck_sum) == 0)
+        duck_sum_ok = 1;
+}
+
+static void duck_scan_card(void)
+{
+    duck_n = 0;
+    duck_add_dir("ducky-examples");
+    if (duck_idx >= duck_n)
+        duck_idx = 0;
+    duck_run_ok = -2;
+    duck_validate_current();
+}
+
+static void open_ducky(void)
+{
+    duck_scan_card();
+    mode = MODE_DUCKY;
+    dirty = 1;
+}
+
+typedef struct { hidkbd_t *kb; } duck_ctx_t;
+
+/* Forwards each chord to the HID gadget and sleeps out each delay. nanosleep
+ * (not usleep) because DELAY can legally be up to 600000 ms. Runs on the
+ * worker thread; checks duck_abort_req so BACK/PLAY can cut a run short. */
+static int duck_emit(void *ctxp, const ducky_event_t *ev)
+{
+    duck_ctx_t *ctx = (duck_ctx_t *)ctxp;
+    pthread_mutex_lock(&duck_mu);
+    int aborted = duck_abort_req;
+    pthread_mutex_unlock(&duck_mu);
+    if (aborted)
+        return 1;
+    if (ev->kind == DUCKY_EV_KEYS)
+        return hidkbd_press(ctx->kb, &ev->rep);
+    struct timespec ts;
+    ts.tv_sec = ev->ms / 1000;
+    ts.tv_nsec = (long)(ev->ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
+    return 0;
+}
+
+/* Worker thread body. `arg` is a heap buffer (the script text) it owns and
+ * frees. Never touches UI state directly — only duck_mu-guarded fields the
+ * ui_tick() poller reads, same pattern as cover.c's background loader. */
+static void *duck_thread_fn(void *arg)
+{
+    /* Lower this thread's own niceness (Linux: PRIO_PROCESS + gettid() targets
+     * just this thread, not the whole process). On the V1's single core, each
+     * keystroke's write()+usleep(2000) in hidkbd_press() was enough to delay
+     * the render loop's next tick, showing up as a stutter synced to every
+     * key typed out. Niced down, the scheduler prefers the render thread
+     * whenever both are runnable, without slowing the script itself (it's
+     * already usleep-bound, not CPU-bound). Best-effort: ignore failure. */
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    char *buf = (char *)arg;
+    hidkbd_t *kb = hidkbd_open(NULL);
+    int rc;
+    ducky_status_t st;
+    memset(&st, 0, sizeof st);
+    if (!kb) {
+        rc = -1;
+        snprintf(st.msg, sizeof st.msg, "HID gadget not available");
+    } else {
+        duck_ctx_t ctx = { kb };
+        rc = ducky_run(buf, duck_emit, &ctx, &st);
+        hidkbd_close(kb);
+    }
+    free(buf);
+    pthread_mutex_lock(&duck_mu);
+    duck_run_ok = rc;
+    duck_run_status = st;
+    duck_running = 0;
+    pthread_mutex_unlock(&duck_mu);
+    return NULL;
+}
+
+/* Starts the selected script on the worker thread and returns immediately;
+ * ui_tick() polls duck_running to update the screen and fire the toast when
+ * it finishes, so input stays live for the whole run. */
+static void duck_run_current(void)
+{
+    pthread_mutex_lock(&duck_mu);
+    int already = duck_running;
+    pthread_mutex_unlock(&duck_mu);
+    if (already)
+        return;
+    if (duck_n == 0 || duck_idx < 0 || duck_idx >= duck_n)
+        return;
+    char *buf = malloc(DUCK_SCRIPT_MAX);
+    if (!buf) {
+        show_toast("Out of memory");
+        return;
+    }
+    if (duck_read_script(duck_paths[duck_idx], buf, DUCK_SCRIPT_MAX) == 0) {
+        free(buf);
+        show_toast("Can't read script");
+        return;
+    }
+    pthread_mutex_lock(&duck_mu);
+    duck_abort_req = 0;
+    duck_running = 1;
+    pthread_mutex_unlock(&duck_mu);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&duck_thread, &attr, duck_thread_fn, buf) != 0) {
+        pthread_mutex_lock(&duck_mu);
+        duck_running = 0;
+        pthread_mutex_unlock(&duck_mu);
+        free(buf);
+        show_toast("Couldn't start thread");
+    }
+    pthread_attr_destroy(&attr);
+    dirty = 1;
+}
+
+/* Polled every loop from ui_tick(): keeps the "Running…" screen live and
+ * fires the done/error/stopped toast exactly once, right after the thread
+ * finishes (edge-triggered on duck_was_running). */
+static void duck_poll(long now_ms)
+{
+    pthread_mutex_lock(&duck_mu);
+    int running_now = duck_running;
+    int rc = duck_run_ok;
+    ducky_status_t st = duck_run_status;
+    pthread_mutex_unlock(&duck_mu);
+
+    int on_screen = screen_on && mode == MODE_DUCKY;
+    (void)now_ms;
+    /* No periodic redraw while running: the "Running…" screen is static, so
+     * re-flipping it on a timer bought nothing but a visible stutter on this
+     * display. Redraw once on the running->done/error/stopped edge instead. */
+    if (!running_now && duck_was_running) {
+        if (on_screen) {
+            if (rc == 0)
+                show_toast("Script done");
+            else if (rc < 0)
+                show_toast(st.msg[0] ? st.msg : "Script error");
+            else
+                show_toast("Stopped");
+            dirty = 1;
+        }
+    }
+    duck_was_running = running_now;
+}
+
+static void ducky_ui_action(action_t a)
+{
+    int running_now;
+    pthread_mutex_lock(&duck_mu);
+    running_now = duck_running;
+    pthread_mutex_unlock(&duck_mu);
+    switch (a) {
+    case ACT_NEXT:
+        if (duck_n > 0 && !running_now) {
+            duck_idx = (duck_idx + 1) % duck_n;
+            duck_run_ok = -2;
+            duck_validate_current();
+            dirty = 1;
+        }
+        break;
+    case ACT_PREV:
+        if (duck_n > 0 && !running_now) {
+            duck_idx = (duck_idx + duck_n - 1) % duck_n;
+            duck_run_ok = -2;
+            duck_validate_current();
+            dirty = 1;
+        }
+        break;
+    case ACT_PLAYPAUSE:
+        if (running_now) {
+            pthread_mutex_lock(&duck_mu);
+            duck_abort_req = 1;
+            pthread_mutex_unlock(&duck_mu);
+            show_toast("Stopping…");
+            dirty = 1;
+        } else {
+            duck_run_current();
+        }
+        break;
+    case ACT_BACK:
+        if (running_now) {
+            pthread_mutex_lock(&duck_mu);
+            duck_abort_req = 1;
+            pthread_mutex_unlock(&duck_mu);
+            show_toast("Stopping…");
+            dirty = 1;
+        } else {
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+            dirty = 1;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void shuffle_play(void);
 
 /* Open one of the screens 1-29 (the Home/Group tiles). */
@@ -5000,6 +5276,7 @@ static void open_tile(int t)
         return;
     case 29: ui_autoeq_open(); return;
     case 30: open_btdac(); return;
+    case 31: open_ducky(); return;
     default: mode = MODE_SETTINGS; page = PAGE_SETTINGS; set_cursor = set_top = bal_edit = eq_edit = 0; break;
     }
     dirty = 1;
@@ -7137,6 +7414,7 @@ static void ui_action_(action_t a)
     case MODE_ISO: iso_action(a); break;
     case MODE_SERIAL: serial_action(a); break;
     case MODE_BTDAC: btdac_action(a); break;
+    case MODE_DUCKY: ducky_ui_action(a); break;
     case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
@@ -7308,6 +7586,7 @@ void ui_tick(long now_ms)
             dirty = 1;
         }
     }
+    duck_poll(now_ms);
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_SETTINGS))
             dirty = 1;
@@ -8447,6 +8726,10 @@ static void home_subs(void)
     snprintf(subs[27], sizeof subs[27], "All songs");
     snprintf(subs[28], sizeof subs[28], "%s", aeq_has_cur ? aeq_cur_name : "Parametric EQ");
     snprintf(subs[29], sizeof subs[29], "%s", bt_inited ? btdac_state_text(&bt_dac) : "Phone to DAC");
+    if (duck_n == 0)
+        snprintf(subs[30], sizeof subs[30], "No scripts");
+    else
+        snprintf(subs[30], sizeof subs[30], "%d script%s", duck_n, duck_n == 1 ? "" : "s");
 }
 
 static void draw_home(void)
@@ -8715,7 +8998,7 @@ static void draw_group(void)
                                                    "Net Diag", "Rescue ISO", "Wi-Fi Radar",
                                                    "USB Serial", "Recently Added", "Unplayed",
                                                    "Top 25", "Shuffle all", "AutoEQ Profiles",
-                                                   "Bluetooth DAC"};
+                                                   "Bluetooth DAC", "Ducky Script"};
     const hgroup_t *g = &hgroups[home_group];
     home_subs();
     grp_sync_scroll(g->n);
@@ -10759,6 +11042,67 @@ static void draw_btdac(void)
     text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, "BACK", C_CYAN);
 }
 
+static void draw_duck(void)
+{
+    int running_now, rc;
+    pthread_mutex_lock(&duck_mu);
+    running_now = duck_running;
+    rc = duck_run_ok;
+    pthread_mutex_unlock(&duck_mu);
+
+    gfx_clear(C_BG);
+    draw_header("DUCKY SCRIPT");
+    gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
+    gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
+    {
+        char fc[20];
+        snprintf(fc, sizeof fc, "%d/%d", duck_n ? (duck_idx + 1) : 0, duck_n);
+        int rx = text_mid_right(&font_g7, 226, HDR_H, BAR_H - 1, fc, C_GOLD);
+        text_mid(&font_g7, 14, HDR_H, BAR_H - 1,
+                 duck_n > 0 ? duck_labels[duck_idx] : "NO SCRIPTS", C_CYAN, rx - 18);
+    }
+
+    int x = 12, w = 216, y = LIST_Y + 14;
+    gfx_rect(x, y, w, 150, C_WELL);
+    ui_outline(x, y, w, 150, C_BORDER);
+    if (duck_n == 0) {
+        text_mid_center(&font_g9, x, w, y + 48, 20, "No scripts found", C_FG);
+        text_mid_center(&font_g7, x, w, y + 76, 14, "Put .txt files in", C_SOFT);
+        text_mid_center(&font_g7, x, w, y + 92, 14, "/ducky-examples on the card", C_SOFT);
+    } else {
+        if (duck_sum_ok) {
+            char l1[48], l2[48];
+            snprintf(l1, sizeof l1, "%u lines · %u chords", duck_sum.commands, duck_sum.chords);
+            snprintf(l2, sizeof l2, "~%u.%us", duck_sum.total_ms / 1000, (duck_sum.total_ms % 1000) / 100);
+            text_mid_center(&font_g9, x, w, y + 16, 20, "Ready to run", C_FG);
+            text_mid_center(&font_g7, x, w, y + 44, 14, l1, C_SOFT);
+            text_mid_center(&font_g7, x, w, y + 60, 14, l2, C_SOFT);
+        } else {
+            char le[48];
+            snprintf(le, sizeof le, "Line %d: %s", duck_sum.status.line, duck_sum.status.msg);
+            text_mid_center(&font_g9, x, w, y + 16, 20, "Script error", 0xFF4D5Eu);
+            text_mid(&font_g7, x + 8, y + 44, 14, le, C_SOFT, w - 16);
+        }
+        if (running_now) {
+            text_mid_center(&font_g9, x, w, y + 100, 20, "Running…", C_GOLD);
+        } else if (rc == 0) {
+            text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: done", C_SOFT);
+        } else if (rc == -1) {
+            text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: error", 0xFF4D5Eu);
+        } else if (rc > 0) {
+            text_mid_center(&font_g9, x, w, y + 100, 20, "Last run: stopped", C_SOFT);
+        }
+        text_mid_center(&font_g7, x, w, y + 128, 14, "Only types into the", C_MUTED);
+        text_mid_center(&font_g7, x, w, y + 142, 14, "window already focused", C_MUTED);
+    }
+
+    gfx_rect(0, SCREEN_H - 27, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, SCREEN_H - 26, SCREEN_W, 26, C_WELL);
+    text_mid(&font_g7, 12, SCREEN_H - 26, 26,
+             running_now ? "PLAY: STOP" : "PREV/NEXT: PICK · PLAY: RUN", C_MUTED, 184);
+    text_mid_right(&font_g7, 228, SCREEN_H - 26, 26, running_now ? "BACK: STOP" : "BACK", C_CYAN);
+}
+
 static void draw_smart(void)
 {
     gfx_clear(C_BG);
@@ -10972,6 +11316,7 @@ void ui_draw(void)
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
     case MODE_BTDAC: draw_btdac(); break;
+    case MODE_DUCKY: draw_duck(); break;
     case MODE_SMART: draw_smart(); break;
     default: draw_settings(); break;
     }
