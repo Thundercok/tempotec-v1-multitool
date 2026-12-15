@@ -91,4 +91,22 @@ const char *v1_netdiag_probe_status_name(v1_net_probe_status_t st);
 /* Export plain-text diagnostic report strictly to <card_root>/netdiag.txt. */
 int v1_netdiag_export_card(const char *card_root, const v1_netdiag_snapshot_t *snap);
 
+/* ---- ARP spoof hints (pure; reads only the ARP table already in snap) ---- */
+
+#define V1_NET_MAX_ARP_HINTS V1_NET_MAX_ARP
+
+typedef struct {
+    char ip[20];     /* the IP whose MAC looks wrong */
+    char mac[20];    /* the MAC it currently resolves to */
+    int  is_gateway; /* 1 if ip == snap->default_gw */
+} v1_net_arp_hint_t;
+
+/* One MAC answering for more than one IP (classic ARP-spoof sign: an
+ * attacker's NIC claims to be several hosts, often including the gateway).
+ * Flags every IP that shares its MAC with at least one other IP in the
+ * table. Returns the count written to out (capped at max_out). Pure: only
+ * reads snap->arp/default_gw, no I/O. */
+int v1_netdiag_arp_spoof_hints(const v1_netdiag_snapshot_t *snap,
+                               v1_net_arp_hint_t *out, int max_out);
+
 #endif

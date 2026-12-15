@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -532,4 +533,53 @@ int v1_netdiag_export_card(const char *card_root, const v1_netdiag_snapshot_t *s
     if (fclose(f) != 0 || err)
         return -1;
     return 0;
+}
+
+static int mac_is_real(const char *mac)
+{
+    if (!mac || !mac[0])
+        return 0;
+    for (const char *p = mac; *p; p++)
+        if (*p != '0' && *p != ':')
+            return 1;
+    return 0;
+}
+
+int v1_netdiag_arp_spoof_hints(const v1_netdiag_snapshot_t *snap,
+                               v1_net_arp_hint_t *out, int max_out)
+{
+    if (!snap || !out || max_out <= 0)
+        return 0;
+
+    int count = 0;
+    for (int i = 0; i < snap->n_arp && count < max_out; i++) {
+        const v1_net_arp_t *a = &snap->arp[i];
+        if (!mac_is_real(a->mac))
+            continue;
+        int shared = 0;
+        for (int j = 0; j < snap->n_arp; j++) {
+            if (j == i)
+                continue;
+            const v1_net_arp_t *b = &snap->arp[j];
+            if (mac_is_real(b->mac) && strcasecmp(a->mac, b->mac) == 0 &&
+                strcmp(a->ip, b->ip) != 0) {
+                shared = 1;
+                break;
+            }
+        }
+        if (!shared)
+            continue;
+        /* Already recorded this ip (duplicate ARP rows for the same ip)? */
+        int seen = 0;
+        for (int k = 0; k < count; k++)
+            if (strcmp(out[k].ip, a->ip) == 0) { seen = 1; break; }
+        if (seen)
+            continue;
+        v1_net_arp_hint_t *h = &out[count];
+        snprintf(h->ip, sizeof h->ip, "%.19s", a->ip);
+        snprintf(h->mac, sizeof h->mac, "%.19s", a->mac);
+        h->is_gateway = snap->default_gw[0] && strcmp(a->ip, snap->default_gw) == 0;
+        count++;
+    }
+    return count;
 }
