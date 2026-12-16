@@ -341,9 +341,16 @@ def write_file(path, data):
     half a file under the real name."""
     d, name = os.path.split(path)
     tmp = os.path.join(d, ".%s.v1fetch-tmp" % name)
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ---- network -------------------------------------------------------------
@@ -559,6 +566,17 @@ def run(args, out=sys.stdout):
         if args.verbose:
             print(msg, file=out)
 
+    write_errors = []
+
+    def save(path, data):
+        try:
+            write_file(path, data)
+            return True
+        except OSError as e:
+            write_errors.append(path)
+            print("could not write %s: %s" % (os.path.relpath(path, root), e.strerror or e), file=out)
+            return False
+
     for d, files in folders.items():
         tracks = [read_track(p) for p in files]
         rel = os.path.relpath(d, root)
@@ -577,8 +595,8 @@ def run(args, out=sys.stdout):
                     stats["lyrics_instrumental"] += 1
                     say("lyrics  instrumental  %s" % name)
                 elif kind:
-                    if not args.dry_run:
-                        write_file(lrc_path(t.path), lrc_text(text))
+                    if not args.dry_run and not save(lrc_path(t.path), lrc_text(text)):
+                        continue
                     stats["lyrics_" + kind] += 1
                     say("lyrics  %-12s  %s" % (kind, name))
                 else:
@@ -598,9 +616,14 @@ def run(args, out=sys.stdout):
                 if data:
                     kind = image_kind(data)
                     if not args.dry_run:
-                        if have and have != os.path.join(d, "cover." + kind):
-                            os.remove(have)
-                        write_file(os.path.join(d, "cover." + kind), data)
+                        new = os.path.join(d, "cover." + kind)
+                        if not save(new, data):      # the old cover stays until the new one is written
+                            continue
+                        if have and have != new:
+                            try:
+                                os.remove(have)
+                            except OSError:
+                                pass
                     stats["covers_saved"] += 1
                     if kind == "jpg" and jpeg_progressive(data):
                         stats["covers_progressive"] += 1
@@ -622,11 +645,13 @@ def run(args, out=sys.stdout):
                          stats["covers_no_album_tag"], stats["covers_have"]))
     if http.errors:
         lines.append("network: %d requests failed after retries" % http.errors)
+    if write_errors:
+        lines.append("card: %d files could not be written (is the card read-only or full?)" % len(write_errors))
     if args.dry_run:
         lines.append("dry run: nothing was written")
     for l in lines:
         print(l, file=out)
-    return 0
+    return 1 if write_errors else 0
 
 
 def parse_args(argv):
