@@ -97,6 +97,15 @@ int main(int argc, char **argv)
     shot(out, "0-splash");
     ui_init(root);
 
+    /* No card mounted at start (missing, or a filesystem the player cannot
+     * mount): empty lists say so instead of "No music on the card". */
+    ui_set_card_missing(1);
+    check(strcmp(ui_library_empty_text(), "No card found") == 0,
+          "with no card mounted the empty Library says No card found");
+    ui_set_card_missing(0);
+    check(strcmp(ui_library_empty_text(), "No card found") != 0,
+          "with the card mounted the empty Library does not blame the card");
+
     /* 0. A start opens Home; nothing to resume yet, cursor on Library. */
     ui_draw();
     shot(out, "0-home");
