@@ -179,12 +179,19 @@ Why it works this way:
 
 From cheapest to most invasive:
 
+0. **A new player build does not start** (black screen after `adb reboot`):
+   the firmware is fine, only `/usr/data/player/bin/player` is. ADB still
+   works; `adb shell cat /tmp/v1-player-launcher.log` says why. Put the kept
+   copy back and reboot (player/README.md, "Run on the V1"):
+   `adb shell 'cp /usr/data/player/bin/player.bak /usr/data/player/bin/player'`
+   then `adb reboot`. No flashing.
 1. **SD update to stock.** Pull the microSD, copy the vendor `v1.upt` and
    `v1_md5.txt` to the card root with a card reader, put the card back, and run
    the player's firmware update. The new firmware lands in the other slot. This
    works as long as the player UI starts. Sonix documents the same restore path.
-   **On the Rockbox build (since 2026-12-04) there is no HiBy player**, so
-   start the update over ADB instead, see "Updating without the player" below.
+   **On our builds (Rockbox from 2026-12-04, our C player from 2026-12-09)
+   there is no HiBy player and so no update menu**: start the update over ADB
+   instead, see "Updating without the player" below.
 2. **ADB shell** (on the `enable-adb` build). Don't use `adboff` for storage
    (see "Step 4"). Flip slots with
    `flash_erase /dev/mtd5 0 1; printf "%-256s" ota:kernel | nandwrite -s 0 -p /dev/mtd5 -`
