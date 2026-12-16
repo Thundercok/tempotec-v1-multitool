@@ -30,7 +30,8 @@
 #define SPLASH_MS 250   /* the start screen stays at least this long */
 #define USAGE                                                         \
     "Usage: player [CARD_ROOT]          run the player (default " DEFAULT_ROOT ")\n" \
-    "       player --ctl [--timeout MS] COMMAND   remote control, e.g. player --ctl status\n"
+    "       player --ctl [--timeout MS] COMMAND   remote control, e.g. player --ctl status\n" \
+    "       player --ctl help                     the remote commands\n"
 
 static volatile sig_atomic_t stop_requested;
 
@@ -121,7 +122,7 @@ static int ctl_main(int argc, char **argv)
         at += n;
     }
     if (!at) {
-        printf("err usage: player --ctl [--timeout MS] COMMAND\n");
+        printf("err usage: player --ctl [--timeout MS] COMMAND (player --ctl help)\n");
         return RC_EXIT_USAGE;
     }
     int rc = rc_client(ctl_fifo(), ctl_state(), line, timeout, stdout);

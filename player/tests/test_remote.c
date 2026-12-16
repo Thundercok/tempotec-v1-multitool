@@ -277,6 +277,12 @@ int main(void)
           "client: bad command rejected before sending");
     rc = run_client(fifo, state, "next #5", 300, out, sizeof out);
     check(rc == RC_EXIT_USAGE, "client: caller may not set the token");
+    rc = run_client(fifo, state, "jump", 300, out, sizeof out);
+    check(strstr(out, "player --ctl help") != NULL, "client: an unknown command points to help");
+    rc = run_client(fifo, state, "help", 300, out, sizeof out);
+    check(rc == RC_EXIT_OK && strstr(out, "status") && strstr(out, "vol + | - | N") &&
+              strstr(out, "cast on|off|toggle") && strstr(out, "seek S"),
+          "client: help lists the commands, no player needed");
 
     pid_t p = start_fake(fifo, state, 0);
     check(p > 0, "stand-in player opens the FIFO (replacing the stale one)");
