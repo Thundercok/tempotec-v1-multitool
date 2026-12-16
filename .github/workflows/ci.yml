@@ -24,8 +24,11 @@ jobs:
       - name: Build web
         run: bun run build
       - name: Install host test tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential binutils ffmpeg lame python3 squashfs-tools
       - name: Host tests (canonical suite, no V1 needed)
-        # Host compile and host tests only. Cross-compile, glibc 2.22 ELF check
-        # of the device binary and the physical V1 are NOT covered here.
+        # Host compile and host tests only (player, link, fetch, firmware tools).
+        # Cross-compile, glibc 2.22 ELF check of the device binary and the
+        # physical V1 are NOT covered here.
         run: make test
+      - name: Player unit tests under ASan and UBSan
+        run: make -C player check-san
