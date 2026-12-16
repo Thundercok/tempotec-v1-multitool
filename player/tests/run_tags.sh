@@ -3,6 +3,8 @@
 # files made in a temporary directory.
 set -eu
 cd "$(dirname "$0")/.."
+. tests/need_tools.sh
+need_tools ffmpeg lame python3
 make -s tests/test_tags
 
 tmp=$(mktemp -d)
