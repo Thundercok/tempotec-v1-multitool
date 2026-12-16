@@ -201,6 +201,7 @@ int ui_powering_off(void);           /* 1 once auto power off has started */
 const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
+const char *ui_toast_text(void);     /* the toast shown now, "" if none (tests) */
 const char *ui_now_title(void);      /* active Now Playing title (includes CUE chapter) */
 int ui_playlist_len(void);           /* tracks in the play list (tests) */
 void ui_browse(const char *folder);  /* opens a folder in the library (tests) */

@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <pthread.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -463,11 +464,26 @@ void ui_set_lock(int on)
     opt_lock = on;
 }
 
+const char *ui_toast_text(void) { return toast; }
+
 static void show_toast(const char *msg)
 {
     snprintf(toast, sizeof toast, "%s", msg);
     toast_until = last_key_ms + TOAST_MS;
     dirty = 1;
+}
+
+/* "<what>: <why>", the why in words a card user knows. e: errno (0: unknown). */
+static void fail_toast(const char *what, int e, const char *none)
+{
+    char msg[64];
+    const char *why = e == EROFS ? "card is read-only" : e == ENOSPC ? "card is full" :
+                      e == EACCES || e == EPERM ? "no permission" : e ? strerror(e) : none;
+    if (why && why[0])
+        snprintf(msg, sizeof msg, "%s: %s", what, why);
+    else
+        snprintf(msg, sizeof msg, "%s", what);
+    show_toast(msg);
 }
 
 /* Rows to move for one Next/Prev: 1, then faster while the key is held. */
@@ -3884,13 +3900,14 @@ int ui_netdiag_export(void)
 {
     if (!net_initialized)
         v1_netdiag_refresh(&net_snap);
+    errno = 0;
     if (v1_netdiag_export_card(root, &net_snap) == 0) {
         net_exported = 1;
         show_toast("Saved /card/netdiag.txt");
         dirty = 1;
         return 0;
     }
-    show_toast("Export failed");
+    fail_toast("Export failed", errno, "");
     return -1;
 }
 
@@ -5023,11 +5040,12 @@ void ui_wifi_radar_scan(void)
 
 int ui_wifi_radar_export_csv(void)
 {
+    errno = 0;
     int n = wifi_export_bssid_csv(NULL, 0);
     if (n >= 0)
         show_toast("BSSID CSV logged to microSD");
     else
-        show_toast("CSV write failed");
+        fail_toast("CSV write failed", errno, "");
     dirty = 1;
     return n;
 }
@@ -5988,6 +6006,7 @@ static void pl_remove(const char *path)
 static int trash_move(const char *path)
 {
     size_t rl = strlen(root);
+    errno = 0;
     if (strncmp(path, root, rl) != 0 || path[rl] != '/')
         return -1;
     char dst[LIB_PATH + 32];
@@ -6026,7 +6045,7 @@ static void delete_track(const char *path_in)
     char path[LIB_PATH];
     snprintf(path, sizeof path, "%s", path_in);   /* path_in may be in a list below */
     if (trash_move(path) != 0) {
-        show_toast("Could not delete");
+        fail_toast("Could not delete", errno, "not on the card");
         return;
     }
     int was_current = strcmp(cur_path, path) == 0;

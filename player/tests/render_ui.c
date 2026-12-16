@@ -637,6 +637,32 @@ int main(int argc, char **argv)
     shot(out, "26-delete-confirm");
     ui_action(ACT_PLAYPAUSE);                 /* Cancel */
     check(access(gone, F_OK) == 0 && !ui_menu_open(), "Cancel keeps the file");
+    {   /* the trash cannot be made: the file stays and the toast says why */
+        char tr[1100], keep[1100];
+        snprintf(tr, sizeof tr, "%s/.trash", root);
+        snprintf(keep, sizeof keep, "%s/.trash.keep", root);
+        int had = rename(tr, keep) == 0;
+        FILE *tf = fopen(tr, "w");               /* a file where the folder goes */
+        if (tf)
+            fclose(tf);
+        ui_action(ACT_PLAY_HOLD);
+        ui_action(ACT_PREV);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);                  /* "Move to trash" */
+        ui_action(ACT_PLAYPAUSE);
+        check(access(gone, F_OK) == 0 && strncmp(ui_toast_text(), "Could not delete: ", 18) == 0 &&
+                  strlen(ui_toast_text()) > 18,
+              "Delete that fails keeps the file and says why");
+        char nd[1100];
+        snprintf(nd, sizeof nd, "%s/netdiag.txt", root);
+        mkdir(nd, 0755);                         /* a folder where the export goes */
+        check(ui_netdiag_export() != 0 && strncmp(ui_toast_text(), "Export failed: ", 15) == 0,
+              "a failed network export says why");
+        rmdir(nd);
+        unlink(tr);
+        if (had)
+            rename(keep, tr);
+    }
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_PREV);
     ui_action(ACT_PLAYPAUSE);
