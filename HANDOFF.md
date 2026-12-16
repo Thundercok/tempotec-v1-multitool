@@ -25,12 +25,12 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
 
 ## What the player does
 
-C, FLAC and MP3. Reads the card; the only write to it is Delete (moves to
+C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; the only write to it is Delete (moves to
 `<card>/.trash/`). State goes to `/usr/data/player`.
 
 | Area | State |
 |---|---|
-| Decode and playback | FLAC, MP3 through ALSA; gapless; files over 2 GiB |
+| Decode and playback | FLAC, MP3, WAV, AIFF through ALSA; gapless; files over 2 GiB |
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
 | Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
 | Home | Now Playing card and ten tiles: Library, Artists, Albums, Search, Recent, Top plays, Queue, Favourites, Playback, Settings |
