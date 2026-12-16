@@ -63,7 +63,10 @@ mkdir -p "$T/home/.config/v1"
 printf 'Home=hunter2hunter2\n' > "$T/home/.config/v1/wifi.txt"
 PATH="$T/bin:$PATH" HOME="$T/home" sh "$TOOLS/v1_wifi_sync.sh" >"$T/out" 2>&1; rc=$?
 check sync_copies_file '[ $rc = 0 ] && [ "$(saved)" = "Home=hunter2hunter2" ]'
-check sync_reboots_not_second_player '[ -f "$T/rebooted" ] && ! grep -q start-stop-daemon "$T/adb.log"'
+check sync_no_reboot_under_playback '[ ! -f "$T/rebooted" ] && ! grep -q start-stop-daemon "$T/adb.log" && grep -q "pick the network" "$T/out"'
+printf 'Home=hunter2hunter2\nCafe=\n' > "$T/home/.config/v1/wifi.txt"
+PATH="$T/bin:$PATH" HOME="$T/home" V1_WIFI_SYNC_REBOOT=1 sh "$TOOLS/v1_wifi_sync.sh" >"$T/out" 2>&1; rc=$?
+check sync_reboot_when_asked '[ $rc = 0 ] && [ -f "$T/rebooted" ] && ! grep -q start-stop-daemon "$T/adb.log"'
 rm -f "$T/rebooted"
 PATH="$T/bin:$PATH" HOME="$T/home" sh "$TOOLS/v1_wifi_sync.sh" >"$T/out" 2>&1; rc=$?
 check sync_same_file_does_nothing '[ $rc = 0 ] && [ ! -f "$T/rebooted" ]'
