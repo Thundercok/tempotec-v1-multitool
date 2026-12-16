@@ -162,7 +162,9 @@ has an FPU.
 
 ## Verify the toolchain and binary
 
-Inside the Colima VM:
+Inside the Colima VM. For the glibc 2.22 toolchain use
+`CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc`; the line below is the old
+Rockbox toolchain (glibc 2.27, not for V1 binaries):
 
 ```sh
 CC=/opt/rockbox/bin/mipsel-rockbox-linux-gnu-gcc
@@ -204,8 +206,8 @@ make elf-report OUT=build/player.v1
 It prints the sha256, class, machine, interpreter, needed libraries and the
 GLIBC and ALSA symbol versions, and exits 1 if anything needs a glibc newer
 than 2.22 (`MAX_GLIBC` changes the limit), 3 if the file is not 32-bit
-little-endian MIPS. Host-tested only (`tests/run_elf.sh`); it has not been
-run on a V1 build yet.
+little-endian MIPS. Host test: `tests/run_elf.sh`. Run on the 2026-12-14
+device build (`5f9b08d4…`, see "What is not yet reproducible" below).
 
 Check the ELF interpreter and required GLIBC symbol versions. The maximum
 allowed version for this device is GLIBC_2.22. An ELF check is necessary,
