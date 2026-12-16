@@ -267,7 +267,8 @@ static int take_line(link_t *l, link_msg *m)
         size_t len, used;
 
         if (!nl) {
-            if (l->skipping || l->in_n > LINK_LINE_MAX) { /* too long, no end yet */
+            /* +1: a full-length line may wait for its \n after its \r */
+            if (l->skipping || l->in_n > LINK_LINE_MAX + 1) { /* too long, no end yet */
                 if (!l->skipping) l->dropped++;
                 l->skipping = 1;
                 l->in_n = 0;
