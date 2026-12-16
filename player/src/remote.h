@@ -127,6 +127,11 @@ int rc_format_state(const rc_state_t *s, char *out, size_t cap);
  * one) and opens it read-write and non-blocking, so the player holds a
  * writer itself: no EOF when a client leaves, and a client's write never
  * blocks while the player runs. Returns the fd or -1. */
+/* 1 if a running player holds the FIFO at fifo_path open (a second
+ * rc_server_open would take the path from it and both players would run),
+ * 0 if there is none or only a stale FIFO. Opens and closes a write end;
+ * the holder's read-write fd sees no EOF. */
+int rc_server_running(const char *fifo_path);
 int rc_server_open(const char *fifo_path);
 void rc_server_close(int fd, const char *fifo_path);
 /* Reads whatever is pending (call when select says readable). Returns 0, or

@@ -79,6 +79,10 @@ tests/test_btdac: tests/test_btdac.c src/btdac.c src/btdac.h
 tests/test_toolbox: tests/test_toolbox.c src/toolbox.c src/toolbox.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_toolbox.c src/toolbox.c -lm
 
+# Host build of main.c, for the start-up checks in tests/run_main.sh.
+tests/player_host: src/main.c $(CORE)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ src/main.c $(CORE) -lm -lpthread
+
 tests/test_netdiag: tests/test_netdiag.c src/netdiag.c src/netdiag.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_netdiag.c src/netdiag.c
 
@@ -129,6 +133,7 @@ test: check-deps check
 	sh tests/run_decode.sh
 	sh tests/run_tags.sh
 	sh tests/run_ui.sh
+	sh tests/run_main.sh
 	$(MAKE) check-elf
 	$(MAKE) check-bt-dac
 
@@ -194,4 +199,4 @@ elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f $(SCRIPT_BINS) $(UNIT_BINS) build/player build/player.v1
+	rm -f $(SCRIPT_BINS) $(UNIT_BINS) tests/player_host build/player build/player.v1

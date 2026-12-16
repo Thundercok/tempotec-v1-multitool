@@ -26,3 +26,4 @@ tests/test_ducky
 tests/test_hidkbd
 tests/test_cast
 tests/test_sysinfo
+tests/player_host
