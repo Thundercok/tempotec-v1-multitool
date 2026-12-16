@@ -220,14 +220,19 @@ The player binary lives on internal flash, not in the firmware image. The
 current launcher starts `/usr/data/player/bin/player`; a player-only update
 does not require rebuilding or flashing a `.upt` image.
 
-After building, stop the currently running player safely, then copy the
-binary over ADB:
+After building, keep the old binary and copy the new one over ADB; the
+reboot starts it (no need to stop the running player first):
 
 ```sh
+adb shell 'cp /usr/data/player/bin/player /usr/data/player/bin/player.bak'
 adb push player/build/player.v1 /usr/data/player/bin/player
 adb shell 'chmod 755 /usr/data/player/bin/player'
 adb reboot
 ```
+
+To go back: `adb shell 'cp /usr/data/player/bin/player.bak
+/usr/data/player/bin/player'` and `adb reboot`. The launcher logs why a
+player did not start to `/tmp/v1-player-launcher.log`.
 
 `start-stop-daemon -S -b -x /usr/data/player/start.sh` while a player runs
 starts a second player (seen 2026-12-14); reboot instead and check
