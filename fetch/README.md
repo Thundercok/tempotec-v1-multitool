@@ -61,7 +61,7 @@ writing.
   cannot reach them. The request and answer formats come from their docs,
   read 2026-12-13: LRCLIB's API docs, the MusicBrainz search and rate-limit
   pages, and the Cover Art Archive API page.
-- **Covers on the V1 (2026-12-13, host tests only):** Now Playing > Show
-  cover reads baseline JPEG only. A progressive `cover.jpg` or a
-  `cover.png` shows "Can't show this cover" or nothing; the summary counts
-  progressive JPEGs so you can see how many need converting.
+- **Covers on the V1 (host tests only):** Now Playing > Show cover reads
+  baseline and progressive JPEG and PNG (`player/src/jpeg.c`, `png.c`), so
+  nothing needs converting. The summary still counts progressive JPEGs,
+  which may take longer to show on the V1 (not measured).

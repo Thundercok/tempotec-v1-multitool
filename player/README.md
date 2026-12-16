@@ -214,6 +214,9 @@ Item 10 of `docs/ux-gaps.md` (the PEQ part). Host-tested only; not tried on the 
 ## 2026-12-13 (5): album covers on Now Playing
 
 Item 6 of `docs/ux-gaps.md`. Host-tested only; not tried on the V1.
+Later commits (37eedf2, cef6cb3) added progressive JPEG, PNG (`src/png.c`) and embedded
+pictures (FLAC PICTURE, MP3 APIC, `tags_cover()`), so the
+"not read" and "Refused: progressive" lines below are out of date.
 
 - Now Playing > Play hold > Show lyrics / Show cover / Show spectrum steps
   through the three views of the stage; the choice is kept (setting
