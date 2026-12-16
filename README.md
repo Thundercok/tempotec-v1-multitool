@@ -21,7 +21,7 @@ This is not a Flipper Zero clone, and it is not just a replacement music player.
 | Linux / firmware | Root access, firmware inspection, safe deployment and recovery | Root ADB access; all seven NAND partitions backed up off-device with hashes |
 | Music player | A native C player for local FLAC, MP3, WAV and AIFF libraries | Runs on the V1; see player/README.md |
 | System research | Hardware inventory, process/resource inspection, logs and diagnostics | Research notes and device probes exist; on-device toolbox is the next focus |
-| Network tools | Wi-Fi discovery and network diagnostics using the V1's own radio | Planned; no external radio board required |
+| Network tools | Wi-Fi discovery and network diagnostics using the V1's own radio | In the player code, host-tested only: Wi-Fi list, join and saved passwords (Settings > Wi-Fi, `wifi_ui.c`), interface, route and ARP readout (`netdiag.c`); no V1 run recorded yet |
 | Storage tools | Inspect cards, filesystems, capacity and device mounts | Firmware and USB-storage utilities exist |
 | External radio experiments | Optional future experiments with a separate coprocessor | Deferred; not part of the core project |
 
@@ -112,10 +112,19 @@ The earlier V1-to-ESP32 line protocol and client are retained as an independent 
 
 ## Development and verification
 
-Run the host-side checks from the repository root:
+Run the host-side checks from the repository root (the same steps as CI,
+`.github/workflows/ci.yml`; `make -C player test` needs ffmpeg, lame and
+python3, the firmware tests need squashfs-tools):
 
+- bun install && bun run lint && bun run build && bun run test
 - make -C player test
+- make -C player check-san (ASan and UBSan)
+- make -C player check-bt-dac
+- make -C link test
+- make -C fetch test
+- sh firmware/tests/test_launcher.sh
 - sh firmware/tests/test_player_launcher.sh
+- sh firmware/tests/test_wifi_scripts.sh
 - python3 -m unittest firmware/tests/test_upt_pack.py
 
 Useful device and firmware tools:
