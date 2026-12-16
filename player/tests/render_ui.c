@@ -1428,6 +1428,34 @@ int main(int argc, char **argv)
         check(strcmp(ui_setting_row(), "Test Phones: Load") == 0, "the list opens on the last profile");
         ui_action(ACT_PLAYPAUSE);
         check(strcmp(ui_setting_row(), "AutoEQ: Test Phones") == 0, "loading it again brings its bands back");
+        {   /* a name over 63 bytes: --ctl status names it as the profile list does, whole UTF-8 */
+            char f3[1100], stem[80];
+            memset(stem, 'A', 62);
+            memcpy(stem + 62, "\xc3\xa9\xc3\xa9", 5);
+            snprintf(f3, sizeof f3, "%s/%s ParametricEQ.txt", eqdir, stem);
+            FILE *lf = fopen(f3, "w");
+            fputs("Preamp: -2 dB\nFilter 1: ON PK Fc 1000 Hz Gain -2 dB Q 1\n", lf);
+            fclose(lf);
+            int nprof = ui_autoeq_count(), idx = -1;
+            char nm[RC_NAME_MAX];
+            for (int i = 0; i < nprof; i++)
+                if (ui_autoeq_profile_name(i, nm, sizeof nm) == 0 && nm[0] == 'A')
+                    idx = i;
+            rc_state_t ls;
+            memset(&ls, 0, sizeof ls);
+            check(idx >= 0 && ui_autoeq_apply(idx) == 0, "long-named profile loads");
+            ui_remote_state(&ls);
+            size_t el = strlen(ls.eq_name);
+            check(ls.eq_on && idx < ls.eq_listed && strcmp(ls.eq_name, ls.eq_list[idx]) == 0 &&
+                      el > 0 && (unsigned char)ls.eq_name[el - 1] < 0x80,
+                  "remote state: long EQ name same as its list entry, not cut inside a UTF-8 letter");
+            unlink(f3);
+            nprof = ui_autoeq_count();
+            for (int i = 0; i < nprof; i++)
+                if (ui_autoeq_profile_name(i, nm, sizeof nm) == 0 && strcmp(nm, "Test Phones") == 0)
+                    (void)ui_autoeq_apply(i);
+            check(strcmp(ui_autoeq_active_name(), "Test Phones") == 0, "Test Phones loaded again");
+        }
 
         unlink(f1);
         unlink(f2);

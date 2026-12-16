@@ -530,23 +530,30 @@ int aeq_fit(const aeq_profile_t *p, eq_params_t *out, aeq_report_t *r)
 
 void aeq_name(const char *path, char *out, unsigned size)
 {
+    if (!size)
+        return;
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    snprintf(out, size, "%s", base);
-    size_t n = strlen(out);
-    if (n > 4 && strcasecmp(out + n - 4, ".txt") == 0)
-        out[n -= 4] = '\0';
+    size_t n = strlen(base);   /* tails come off the whole name, then it is cut to fit */
+    if (n > 4 && strcasecmp(base + n - 4, ".txt") == 0)
+        n -= 4;
     static const char *const tails[] = {"ParametricEQ", "Parametric EQ", "PEQ"};
     for (unsigned t = 0; t < sizeof tails / sizeof tails[0]; t++) {
         size_t l = strlen(tails[t]);
-        if (n > l && strcasecmp(out + n - l, tails[t]) == 0) {
+        if (n > l && strncasecmp(base + n - l, tails[t], l) == 0) {
             n -= l;
-            while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '_' || out[n - 1] == '-'))
+            while (n > 0 && (base[n - 1] == ' ' || base[n - 1] == '_' || base[n - 1] == '-'))
                 n--;
-            out[n] = '\0';
             break;
         }
     }
+    if (n >= size) {
+        n = size - 1;
+        while (n > 0 && ((unsigned char)base[n] & 0xC0) == 0x80)   /* no split UTF-8 */
+            n--;
+    }
+    memcpy(out, base, n);
+    out[n] = '\0';
 }
 
 static int has_txt(const char *name)
