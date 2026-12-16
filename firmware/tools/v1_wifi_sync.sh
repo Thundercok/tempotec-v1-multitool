@@ -107,5 +107,9 @@ fi
 adb shell "mkdir -p /usr/data/player"
 adb push "$LOCAL_FILE" "$REMOTE_TMP" >/dev/null
 adb shell "chmod 600 '$REMOTE_TMP' && mv '$REMOTE_TMP' '$REMOTE_FILE'"
-adb shell "killall player 2>/dev/null || true; sleep 1; start-stop-daemon -S -b -x /usr/data/player/start.sh"
-echo "Synced $LOCAL_FILE to $REMOTE_FILE and restarted player."
+# A reboot is the safe restart: start-stop-daemon beside a running player
+# started a second one (2026-12-14, HANDOFF.md), and restarting the audio
+# without a reboot has given static before (docs/build.md).
+adb shell sync
+adb reboot
+echo "Synced $LOCAL_FILE to $REMOTE_FILE; the V1 reboots to join."

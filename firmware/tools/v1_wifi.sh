@@ -66,6 +66,12 @@ if [ -n "$pass" ]; then
             exit 1
             ;;
     esac
+    # The player reads only printable ASCII (wifi_creds_safe in wifi_ui.c)
+    # and skips any other line without a word.
+    if printf '%s' "$pass" | LC_ALL=C grep -q '[^ -~]'; then
+        echo "error: password must be plain ASCII (no accents, emoji or tabs); the V1 skips it otherwise" >&2
+        exit 1
+    fi
 fi
 
 tmp_local="$(mktemp /tmp/v1_wifi.XXXXXX)"
