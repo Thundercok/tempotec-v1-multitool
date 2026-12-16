@@ -596,6 +596,7 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 - Restart over ADB: `start-stop-daemon -S -b -x /usr/data/player/start.sh`
   (a two-line script on the V1 that runs `/usr/bin/hiby_player.sh` with its
   output in `/tmp/player.log`).
+  Superseded 2026-12-14: restart with `adb reboot` (see "Run on the V1").
 
 ## 2026-12-09: play queue
 

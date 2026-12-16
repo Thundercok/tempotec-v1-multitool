@@ -85,7 +85,7 @@ Facts: firmware ships `/usr/bin/uac_device_config.sh` (gadget function `uac_sa`,
 - Ask the owner: drop "More formats: WAV, AAC/M4A, OGG"?
 
 ## Verification on the V1
-- `make device` in colima, push, restart via `start-stop-daemon`, keys via `/dev/input/event2`.
+- `make device` in colima, push, restart with `adb reboot` (not `start-stop-daemon`, which leaves two players), keys via `/dev/input/event2`.
 - LAN: compare the list with the router's client list; WoL wakes a PC; ping gateway graph; DNS resolves; new phone on Wi-Fi triggers the alert.
 - USB DAC: Mac sees the device in Sound output; music plays 30 min with no dropouts; ADB stays up; Back returns to Home.
 - `top`: RSS and CPU during scan and USB DAC; log with dates in `player/README.md`.
