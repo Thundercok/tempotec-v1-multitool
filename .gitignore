@@ -8,3 +8,7 @@ libc-*.so
 
 __pycache__/
 .DS_Store
+
+# Web toolkit: `bun install` and `vite build` output
+node_modules/
+dist/
