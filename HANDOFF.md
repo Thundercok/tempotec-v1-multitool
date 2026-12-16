@@ -25,15 +25,16 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
 
 ## What the player does
 
-C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; the only write to it is Delete (moves to
-`<card>/.trash/`). State goes to `/usr/data/player`.
+C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; it writes there only when asked: Delete
+(moves to `<card>/.trash/`) and the Net Diag and Wi-Fi Radar exports (`netdiag.txt`, `wifi_bssids.csv`). State goes to
+`/usr/data/player`.
 
 | Area | State |
 |---|---|
 | Decode and playback | FLAC, MP3, WAV, AIFF through ALSA; gapless; files over 2 GiB |
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
 | Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
-| Home | Now Playing card and ten tiles: Library, Artists, Albums, Search, Recent, Top plays, Queue, Favourites, Playback, Settings |
+| Home | Now Playing card and five group cards: Library, Lists, Settings, Tools, Audio Lab; each opens a list of its screens |
 | Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
 | Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
 | Search | Letter strip, live results over title, artist, album, file name |
