@@ -156,5 +156,83 @@ class ParseAdd(unittest.TestCase):
             upt_pack.parse_add(f"{f.name}:usr/bin/x")
 
 
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
+
+
+class FriendlyErrors(unittest.TestCase):
+    """A missing tool or input ends with one line saying what to do, not a traceback."""
+
+    def run_tool(self, script: str, *args: str, path: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", str(TOOLS / script), *args],
+                              capture_output=True, text=True, env={"PATH": path})
+
+    def test_unpack_without_bsdtar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            upt = Path(tmp) / "v1.upt"
+            upt.write_bytes(b"not an iso")
+            r = self.run_tool("upt_unpack.py", str(upt), str(Path(tmp) / "out"), path=tmp)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("bsdtar not found", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_unpack_missing_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_tool("upt_unpack.py", str(Path(tmp) / "nope.upt"), str(Path(tmp) / "out"),
+                              path=tmp)
+            self.assertFalse((Path(tmp) / "out").exists())
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("nope.upt: no such file", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_pack_names_every_missing_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            upt = Path(tmp) / "v1.upt"
+            upt.write_bytes(b"not an iso")
+            r = self.run_tool("upt_pack.py", str(upt), str(Path(tmp) / "out.upt"), path=tmp)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        for tool in ("bsdtar", "unsquashfs", "mksquashfs", "xorriso"):
+            self.assertIn(tool, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_pack_missing_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_tool("upt_pack.py", str(Path(tmp) / "nope.upt"), str(Path(tmp) / "o.upt"),
+                              path=tmp)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("nope.upt: no such file", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_bad_upt_is_not_a_traceback(self):
+        if not shutil.which("bsdtar"):
+            self.skipTest("bsdtar not installed (apt install libarchive-tools)")
+        with tempfile.TemporaryDirectory() as tmp:
+            upt = Path(tmp) / "v1.upt"
+            upt.write_bytes(b"not an iso")
+            r = self.run_tool("upt_unpack.py", str(upt), str(Path(tmp) / "out"),
+                              path=str(Path(shutil.which("bsdtar")).parent))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a HiBy .upt", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_damaged_upt_names_missing_chunk(self):
+        if not shutil.which("bsdtar"):
+            self.skipTest("bsdtar not installed (apt install libarchive-tools)")
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "iso"
+            (tree / "ota_v0").mkdir(parents=True)
+            (tree / "ota_config.in").write_text("current_version=0\n")
+            (tree / "ota_v0/ota_update.in").write_text(
+                "img_type=kernel\nimg_name=xImage\nimg_size=3\nimg_md5=" + "0" * 32 + "\n")
+            (tree / f"ota_v0/ota_md5_xImage.{'0' * 32}").write_text("1" * 32 + "\n")
+            upt = Path(tmp) / "v1.upt"
+            subprocess.run(["bsdtar", "--format", "iso9660", "-cf", str(upt), "-C", str(tree), "."],
+                           check=True)
+            r = self.run_tool("upt_unpack.py", str(upt), str(Path(tmp) / "out"),
+                              path=str(Path(shutil.which("bsdtar")).parent))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("damaged .upt (xImage.0000.", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
