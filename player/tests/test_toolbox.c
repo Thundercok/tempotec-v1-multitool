@@ -350,6 +350,34 @@ int main(void)
           strcmp(vent[2].b32_secret, "GEZDGNBVGY3TQOJQ") == 0,
           "vault.txt parser handles pipe, tab, otpauth:// URI, comments, and skips invalid Base32");
 
+    {   /* non-ASCII names: %-encoded UTF-8 is kept, and a cut never splits a letter */
+        const char *u =
+            "otpauth://totp/Ng%C3%A2n%20h%C3%A0ng?secret=GEZDGNBVGY3TQOJQ&issuer=Ng%C3%A2n%20h%C3%A0ng\n"
+            "xxxNg\xc3\xa2n h\xc3\xa0ng \xc4\x91i\xe1\xbb\x87n t\xe1\xbb\xad c\xe1\xbb\xa7" "a t\xc3\xb4i | GEZDGNBVGY3TQOJQ\n"
+            "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&issuer=%01%7F\n";
+        int nu = v1_vault_parse(u, vent, 8);
+        check(nu == 3 && strcmp(vent[0].label, "Ng\xc3\xa2n h\xc3\xa0ng") == 0 &&
+                  strcmp(vent[0].issuer, "Ng\xc3\xa2n h\xc3\xa0ng") == 0,
+              "vault: %-encoded UTF-8 label and issuer kept as letters");
+        int whole = nu >= 2;
+        for (int i = 0; i < nu && i < 2; i++) {
+            const char *f[2] = {vent[i].label, vent[i].issuer};
+            for (int k = 0; k < 2; k++) {
+                size_t l = strlen(f[k]), j = l;
+                while (j > 0 && ((unsigned char)f[k][j - 1] & 0xC0) == 0x80) j--;
+                if (j > 0 && (unsigned char)f[k][j - 1] >= 0xC0) {
+                    unsigned char c = (unsigned char)f[k][j - 1];
+                    size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+                    if (l - (j - 1) != need) whole = 0;
+                }
+            }
+        }
+        check(whole && strncmp(vent[1].label, "xxxNg\xc3\xa2n h\xc3\xa0ng", 13) == 0,
+              "vault: a long UTF-8 label is cut between letters");
+        check(nu == 3 && strchr(vent[2].issuer, 1) == NULL && strchr(vent[2].issuer, 0x7f) == NULL,
+              "vault: control bytes in an issuer are not kept");
+    }
+
     check(v1_vault_load_card("/nonexistent_v1_card_dir", vent, 8) == -1,
           "v1_vault_load_card returns -1 when vault.txt is missing");
     FILE *vf = fopen("/tmp/v1_test_vault.txt", "wb");

@@ -1232,6 +1232,27 @@ static int hex_nibble(char c)
     return -1;
 }
 
+/* Copy src into dst, cut so that no UTF-8 letter is split at the end. */
+static void utf8_copy(char *dst, size_t cap, const char *src)
+{
+    if (!dst || cap == 0)
+        return;
+    size_t n = strlen(src);
+    if (n > cap - 1)
+        n = cap - 1;
+    size_t j = n;
+    while (j > 0 && n - j < 3 && ((unsigned char)src[j - 1] & 0xC0) == 0x80)
+        j--;
+    if (j > 0 && (unsigned char)src[j - 1] >= 0xC0) {
+        unsigned char c = (unsigned char)src[j - 1];
+        size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+        if (n - (j - 1) < need)
+            n = j - 1;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static void url_decode_copy(const char *src, size_t src_len, char *dst, size_t dst_cap)
 {
     if (!dst || dst_cap == 0)
@@ -1242,8 +1263,8 @@ static void url_decode_copy(const char *src, size_t src_len, char *dst, size_t d
             int hi = hex_nibble(src[i + 1]);
             int lo = hex_nibble(src[i + 2]);
             if (hi >= 0 && lo >= 0) {
-                char ch = (char)((hi << 4) | lo);
-                dst[o++] = (ch >= 0x20 && ch < 0x7F) ? ch : ' ';
+                unsigned char ch = (unsigned char)((hi << 4) | lo);
+                dst[o++] = (ch < 0x20 || ch == 0x7F) ? ' ' : (char)ch;   /* UTF-8 bytes kept */
                 i += 2;
                 continue;
             }
@@ -1346,8 +1367,8 @@ static int vault_parse_otpauth(const char *s, v1_vault_entry_t *e)
         return 0;
 
     memset(e, 0, sizeof *e);
-    snprintf(e->label, sizeof e->label, "%s", *raw_label ? raw_label : "Account");
-    snprintf(e->issuer, sizeof e->issuer, "%s", *issuer_raw ? issuer_raw : "RFC 6238 · SHA1");
+    utf8_copy(e->label, sizeof e->label, *raw_label ? raw_label : "Account");
+    utf8_copy(e->issuer, sizeof e->issuer, *issuer_raw ? issuer_raw : "RFC 6238 · SHA1");
     snprintf(e->b32_secret, sizeof e->b32_secret, "%s", clean_sec);
     snprintf(e->qr_title, sizeof e->qr_title, "TOTP Provision");
     if (strlen(s) <= V1_QR_MAX_BYTES)
@@ -1412,10 +1433,9 @@ int v1_vault_parse(const char *text, v1_vault_entry_t *out, int max_out)
             continue;
 
         memset(&e, 0, sizeof e);
-        snprintf(e.label, sizeof e.label, "%s", fields[0]);
+        utf8_copy(e.label, sizeof e.label, fields[0]);
         snprintf(e.b32_secret, sizeof e.b32_secret, "%s", clean_sec);
-        snprintf(e.issuer, sizeof e.issuer, "%s",
-                 (nf >= 3 && *fields[2]) ? fields[2] : "RFC 6238 · SHA1");
+        utf8_copy(e.issuer, sizeof e.issuer, (nf >= 3 && *fields[2]) ? fields[2] : "RFC 6238 · SHA1");
         if (nf >= 4 && *fields[3]) {
             snprintf(e.qr_payload, sizeof e.qr_payload, "%s", fields[3]);
             snprintf(e.qr_title, sizeof e.qr_title, "%s",
