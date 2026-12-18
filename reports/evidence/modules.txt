@@ -1,0 +1,104 @@
+$ adb shell 'lsmod; echo; cat /proc/interrupts | head -40; echo; cat /proc/asound/cards; cat /proc/asound/pcm; cat /proc/bus/input/devices'
+Module                  Size  Used by    Tainted: G  
+x1600_tempotec_v1_sound_card     5743  2 
+tcs1421_add             3763  0 
+soc_efuse               6098  0 
+sau                     3201  0 
+sa_hgl_dma              3548  0 
+sa_earpods_adc          7620  0 
+sa_config_module        3033  0 
+leds_sgm31324_add       8493  0 
+lcd_st7789_8080_8bit     4879  0 
+keyboard_adc            6071  0 
+cywdhd               1027396  0 
+cst8xx_touch           44217  0 
+codec_cs43198_dual     13856  2 x1600_tempotec_v1_sound_card
+sa_sound_hbc3000       68878  1 x1600_tempotec_v1_sound_card
+sa_sound_switch        10121  1 sa_earpods_adc
+soc_adc                 6449  3 sa_earpods_adc,keyboard_adc,sa_sound_switch
+soc_msc                36179  1 cywdhd
+soc_aic                20248  3 x1600_tempotec_v1_sound_card
+soc_fb                 18124  3 lcd_st7789_8080_8bit
+pwm_backlight           2263  0 
+soc_pwm                14535  1 pwm_backlight
+soc_gpio                5054  0 
+keyboard_gpio_add      12725  0 
+cw2015                  9344  0 
+axp2101                67433  4 
+i2c_gpio_add           11863  0 
+soc_i2c                11880  0 
+soc_utils               2122  1 cywdhd,[permanent]
+rmem_manager            7261  2 sa_hgl_dma,soc_fb
+utils                  13783 22 tcs1421_add,soc_efuse,leds_sgm31324_add,lcd_st7789_8080_8bit,cywdhd,cst8xx_touch,codec_cs43198_dual,sa_sound_hbc3000,sa_sound_switch,soc_msc,soc_aic,soc_fb,pwm_backlight,soc_pwm,soc_gpio,keyboard_gpio_add,cw2015,axp2101,i2c_gpio_add,soc_i2c,soc_utils,rmem_manager
+
+           CPU0       
+  2:    3879981      MIPS   2  ingenic cascade interrupt
+  4:    5835985      MIPS   4  ingenic-timerost
+  9:       5695      INTC   1  13500000.otg_new, 13500000.otg_new, dwc2_hsotg:usb1
+ 11:          0      INTC   3  pdma
+ 12:        423      INTC   4  pdmad
+ 13:          0      INTC   5  xburst-mcu
+ 15:      49348      INTC   7  13440000.sfc
+ 19:     944243      INTC  11  adc
+ 34:          0      INTC  26  ingenic-tcu-tri-interrupt
+ 35:          0      INTC  27  ingenic-tcu-interrupt
+ 39:        984      INTC  31  jzfb
+ 40:          0      INTC  32  rtc 1Hz and alarm
+ 44:       1739      INTC  36  md_ingenic,mmc.1
+ 45:     299024      INTC  37  md_ingenic,mmc.0
+ 53:        235      INTC  45  uart2
+ 55:       2336      INTC  47  uart0
+ 68:          9      INTC  60  I2C1
+ 69:    2496990      INTC  61  I2C0
+ 72:          0      GPIO  23  axp2101_irq_chip
+ 97:         29      GPIO  31  KEY_POWER
+ 98:         40      GPIO  28  KEY_PREVIOUSSONG
+ 99:          0      GPIO  22  mmc-insert-detect
+100:          0      GPIO  16  hyn_ts
+101:      79559      GPIO  24  bcmsdh_sdmmc
+ERR:          0
+
+cat: can't open '/proc/asound/cards': No such file or directory
+cat: can't open '/proc/asound/pcm': No such file or directory
+I: Bus=0019 Vendor=0001 Product=0001 Version=0100
+N: Name="md-gpio-keys"
+P: Phys=md-gpio-keys/input0
+S: Sysfs=/devices/platform/md-gpio-keys/input/input0
+U: Uniq=
+H: Handlers=kbd event0 
+B: PROP=0
+B: EV=3
+B: KEY=20 0 100000 0 0 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="hyn_ts"
+P: Phys=
+S: Sysfs=/devices/i2c-1/1-0015/input/input1
+U: Uniq=
+H: Handlers=event1 
+B: PROP=2
+B: EV=b
+B: KEY=400 0 0 0 0 0 0 0 0 0 0
+B: ABS=6610000 0
+
+I: Bus=0019 Vendor=0005 Product=0001 Version=0100
+N: Name="jz adc keyboard"
+P: Phys=
+S: Sysfs=/devices/virtual/input/input2
+U: Uniq=
+H: Handlers=kbd event2 
+B: PROP=0
+B: EV=3
+B: KEY=18 0 c0000 0 0 0
+
+I: Bus=0019 Vendor=0001 Product=0002 Version=0100
+N: Name="earpods_adc"
+P: Phys=earpods-adc/input0
+S: Sysfs=/devices/platform/earpods_adc/input/input3
+U: Uniq=
+H: Handlers=kbd event3 
+B: PROP=0
+B: EV=3
+B: KEY=10000 138 0 c0000 0 0 0
+
+[exit 0]

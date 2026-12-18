@@ -1,0 +1,27 @@
+python3 -m unittest discover -s tests -v
+test_cover_by_search_prefers_track_count (test_v1fetch.RunTests.test_cover_by_search_prefers_track_count) ... /opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_cover_force_replaces_only_ours_and_rejects_html (test_v1fetch.RunTests.test_cover_force_replaces_only_ours_and_rejects_html) ... ok
+test_cover_from_tags_size_skip_and_not_found (test_v1fetch.RunTests.test_cover_from_tags_size_skip_and_not_found) ... ok
+test_lyrics_search_by_duration_and_instrumental (test_v1fetch.RunTests.test_lyrics_search_by_duration_and_instrumental) ... ok
+test_lyrics_synced_plain_and_skips (test_v1fetch.RunTests.test_lyrics_synced_plain_and_skips) ... ok
+test_network_down (test_v1fetch.RunTests.test_network_down) ... ok
+test_not_a_folder (test_v1fetch.RunTests.test_not_a_folder) ... v1fetch: not a folder: /var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp_5h3amkr/nope
+ok
+test_retry_after_503 (test_v1fetch.RunTests.test_retry_after_503) ... /opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 503: 'Service Unavailable'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_synced_only_force_and_dry_run (test_v1fetch.RunTests.test_synced_only_force_and_dry_run) ... ok
+test_broken_files_do_not_raise (test_v1fetch.TagTests.test_broken_files_do_not_raise) ... ok
+test_flac (test_v1fetch.TagTests.test_flac) ... ok
+test_id3v1_and_file_name (test_v1fetch.TagTests.test_id3v1_and_file_name) ... ok
+test_lucene_and_jpeg (test_v1fetch.TagTests.test_lucene_and_jpeg) ... ok
+test_mp3_txxx_lyrics_like_ffmpeg (test_v1fetch.TagTests.test_mp3_txxx_lyrics_like_ffmpeg) ... ok
+test_mp3_v23_xing (test_v1fetch.TagTests.test_mp3_v23_xing) ... ok
+test_mp3_v24_lyrics_and_cbr (test_v1fetch.TagTests.test_mp3_v24_lyrics_and_cbr) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 5.283s
+
+OK

@@ -1,0 +1,17 @@
+$ adb shell 'ip link 2>&1; echo; ls /sys/class/net; echo; cat /proc/net/wireless 2>&1; hciconfig 2>&1 | head -5'
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue qlen 1
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc pfifo_fast qlen 1000
+    link/ether 40:fd:f3:xx:xx:xx brd ff:ff:ff:ff:ff:ff
+
+lo     wlan0
+
+Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+ wlan0: 0000   57.  -53.  -256        0      0      0      0      1        0
+hci0:	Type: Primary  Bus: UART
+	BD Address: 4C:BC:98:xx:xx:xx  ACL MTU: 1021:8  SCO MTU: 64:1
+	DOWN 
+	RX bytes:1470 acl:0 sco:0 events:88 errors:0
+	TX bytes:2047 acl:0 sco:0 commands:88 errors:0
+[exit 0]

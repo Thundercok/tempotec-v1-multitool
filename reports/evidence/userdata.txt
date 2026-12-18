@@ -1,0 +1,75 @@
+$ adb shell 'ls -la /usr/data; ls -la /usr/data/player; ls -la /usr/data/player/bin'
+total 2248
+drwxr-xr-x    9 root     root          2368 Dec  8 23:38 .
+drwxrwxr-x    9 root     root           154 Apr 17  2026 ..
+-rw-r--r--    1 root     root           251 Nov 27 22:10 alsa.conf
+drwxr-xr-x    3 root     root           232 Dec  1 21:29 autoupdate
+drwxrwxrwx    2 root     root           368 Dec 14 13:30 bin
+drwx------    2 root     root           240 Dec 15 15:05 bluealsa
+drwx------    3 root     root           240 Nov 12 18:06 bluetooth
+-rw-r--r--    1 root     root            17 Nov 27 22:10 bt_list.txt
+-rw-r--r--    1 root     root            18 Nov 12 18:06 bt_macaddr.txt
+srwxr-xr-x    1 root     root             0 Dec  4 13:19 dmr_streamer
+-rw-r--r--    1 root     root         10765 Dec  1 20:07 en_pop_radio.txt
+-rw-r--r--    1 root     root           401 Dec  4 12:16 eq.ini
+lrwxrwxrwx    1 root     root            36 Dec  4 13:19 localtime -> /usr/share/zoneinfo/Asia/Ho_Chi_Minh
+-rw-r--r--    1 root     root            18 Nov 12 18:05 macaddr.txt
+-rw-r--r--    1 root     root            56 Dec  4 12:16 menu_cfg
+drwxr-xr-x    3 root     root           224 Dec  1 20:08 mnt
+-rw-r--r--    1 root     root           592 Dec  4 12:16 momery_list.lst
+-rw-r--r--    1 root     root             2 Nov 24 15:42 network_id.txt
+drwxr-xr-x    2 root     root           232 Dec  1 22:37 peq
+-rw-------    1 root     root             7 Dec 18 06:02 pin.conf
+drwxrwxrwx    5 root     root          1672 Dec 18 07:31 player
+-rw-r--r--    1 root     root         26624 Dec  1 20:06 radio.db
+-rw-r--r--    1 root     root         29455 Dec  1 20:06 radio.txt
+-rw-r--r--    1 root     root             7 Nov 24 15:23 region
+-rw-r--r--    1 root     root             2 Dec  8 23:44 rockbox-crashes
+-rw-r--r--    1 root     root          1164 Nov 27 22:10 tat
+-rw-r--r--    1 root     root            10 Dec  4 13:19 time_zone
+-rw-r--r--    1 root     root          2824 Dec  4 13:21 user.ini
+-rw-r--r--    1 root     root       2154496 Dec  4 13:19 usrlocal_media.db
+-rw-r--r--    1 root     root            68 Dec  4 13:19 wifi_network.txt
+-rw-r--r--    1 root     root          1005 Nov 24 15:41 wifi_result.txt
+-rw-r--r--    1 root     root           262 Dec  4 13:19 wifi_status.txt
+-rw-r--r--    1 root     root           151 Nov 24 15:42 wpa_supplicant.conf
+total 564
+drwxrwxrwx    5 root     root          1672 Dec 18 07:31 .
+drwxr-xr-x    9 root     root          2368 Dec  8 23:38 ..
+-rw-r--r--    1 root     root             2 Dec 14 18:04 aa_list
+-rw-r--r--    1 root     root             2 Dec 17 19:31 accent
+-rw-rw-rw-    1 root     root             2 Dec 10 21:45 autooff
+drwxrwxrwx    2 root     root           872 Dec 18 07:29 bin
+-rw-r--r--    1 root     root             2 Dec 15 15:02 brightness
+-rw-r--r--    1 root     root             2 Dec 16 05:13 cast
+-rw-r--r--    1 root     root             3 Dec 14 23:37 dac_hw_vol
+-rw-rw-rw-    1 root     root            65 Dec 16 06:56 favorites
+-rw-r--r--    1 root     root        456210 Dec 17 19:58 index
+-rw-rw-rw-    1 root     root             2 Dec 13 07:46 keylock
+-rw-rw-rw-    1 root     root            75 Dec 18 07:31 last
+-rw-rw-rw-    1 root     root             3 Dec 18 07:31 lastpos
+drwxrwxrwx    2 root     root           592 Dec  9 01:08 logs
+drwxrwxrwx    2 root     root           320 Dec  9 00:14 music
+-rw-r--r--    1 root     root             2 Dec 17 19:31 np_view
+-rw-rw-rw-    1 root     root         39157 Dec 18 07:31 plays
+-rw-rw-rw-    1 root     root          7292 Dec 18 07:31 recent
+-rw-rw-rw-    1 root     root             2 Dec  9 13:07 shuffle
+-rwxr-xr-x    1 root     root            61 Dec  9 16:16 start.sh
+-rw-r--r--    1 root     root             2 Dec 14 17:49 timeout
+-rw-r--r--    1 root     root             2 Dec 14 17:48 usb_ro
+-rw-rw-rw-    1 root     root             3 Dec 18 07:30 volume
+-rw-r--r--    1 root     root           111 Dec 18 06:02 wifi.txt
+total 31840
+drwxrwxrwx    2 root     root           872 Dec 18 07:29 .
+drwxrwxrwx    5 root     root          1672 Dec 18 07:31 ..
+-rwxr-xr-x    1 root     root         12020 Dec 15 15:21 bt-dac.sh
+-rwxr-xr-x    1 root     root       4069196 Dec 18 07:29 player
+-rwxrwxrwx    1 root     root       3940616 Dec 15 16:52 player.ac0a4ca
+-rwxrwxrwx    1 root     root       4051412 Dec 15 16:46 player.dec15
+-rwxr-xr-x    1 root     root       4052688 Dec 18 07:29 player.dec16
+-rwxrwxrwx    1 root     root       4051544 Dec 16 04:57 player.dec16fix
+-rwxrwxrwx    1 root     root       4055756 Dec 16 05:02 player.dec16wav
+-rwxrwxrwx    1 root     root       4034340 Dec 15 16:50 player.head
+-rwxrwxrwx    1 root     root       4065372 Dec 16 05:30 player.prev
+-rwxr-xr-x    1 root     root        247116 Dec  9 00:55 player.tone
+[exit 0]
