@@ -1,0 +1,6 @@
+$ adb shell 'uname -a; cat /proc/version; cat /proc/cmdline; cat /proc/uptime'
+Linux ingenic 4.4.94+ #120 PREEMPT Tue Oct 13 19:21:28 CST 2026 mips GNU/Linux
+Linux version 4.4.94+ (zcz@androidserver3) (gcc version 5.2.0 (Ingenic r3.2.1-gcc520 2017.12-15) ) #120 PREEMPT Tue Oct 13 19:21:28 CST 2026
+console=ttyS2,3000000n8 quiet mem=64M@0x0  init=/linuxrc flashtype=nand root=/dev/mtdblock_bbt_ro2 rootfstype=squashfs ro
+63001.59 62880.88
+[exit 0]

@@ -1,0 +1,85 @@
+$ adb shell 'ls /etc; cat /etc/ota_info; cat /etc/os-release /etc/issue /etc/version /etc/hiby_version 2>&1; ls /usr/resource | head -30; ls /usr/data/autoupdate; ls /lib/libc* /lib/ld-*; ls /lib | head -80'
+alsa                       mtab
+bluetooth                  network
+dbus-1                     nsswitch.conf
+fstab                      ntp.conf
+group                      os-release
+hostname                   ota_bin
+hosts                      ota_info
+init.d                     passwd
+inittab                    profile
+inputrc                    profile.d
+issue                      protocols
+libnl                      resolv.conf
+localtime                  services
+logo.jpeg                  shadow
+logo1.jpeg                 shells
+logo2.jpeg                 ssl
+mass_storage_inserting.sh  thttpd.conf
+mass_storage_removing.sh   timezone
+mdev.conf                  wpa_supplicant.conf
+ota_version=0
+ota_site=/data/autoupdate/autoupdate
+NAME=Buildroot
+VERSION=2020.02.1-g299c891
+ID=buildroot
+VERSION_ID=2020.02.1
+PRETTY_NAME="Buildroot 2020.02.1"
+Welcome to ingenic
+cat: can't open '/etc/version': No such file or directory
+cat: can't open '/etc/hiby_version': No such file or directory
+bt_more_than_192k_fail
+bt_name
+config.json
+coordinate
+dac_out_more_than_384k_fail
+eula
+fonts
+hl_json
+hostname
+layout
+litegui
+ot_devices.json
+province.txt
+region
+set_functions.json
+song_genre.ini
+str
+tzlookup.xml
+unicode
+autoupdate
+/lib/ld-2.22.so        /lib/libc.so.6         /lib/libcrypt.so.1
+/lib/libc-2.22.so      /lib/libcrypt-2.22.so
+firmware
+ld-2.22.so
+ld.so.1
+libanl-2.22.so
+libanl.so.1
+libatomic.so.1
+libatomic.so.1.1.0
+libc-2.22.so
+libc.so.6
+libcrypt-2.22.so
+libcrypt.so.1
+libdl-2.22.so
+libdl.so.2
+libgcc_s.so.1
+libm-2.22.so
+libm.so.6
+libnsl-2.22.so
+libnsl.so.1
+libnss_dns-2.22.so
+libnss_dns.so.2
+libnss_files-2.22.so
+libnss_files.so.2
+libpthread-2.22.so
+libpthread.so.0
+libresolv-2.22.so
+libresolv.so.2
+librt-2.22.so
+librt.so.1
+libsmartcols.so.1
+libsmartcols.so.1.1.0
+libutil-2.22.so
+libutil.so.1
+[exit 0]

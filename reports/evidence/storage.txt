@@ -1,0 +1,32 @@
+$ adb shell 'cat /proc/mounts; df -h; cat /proc/mtd'
+/dev/root / squashfs ro,relatime 0 0
+devtmpfs /dev devtmpfs rw,relatime,size=27832k,nr_inodes=6958,mode=755 0 0
+tmpfs /dev tmpfs rw,relatime 0 0
+proc /proc proc rw,relatime 0 0
+devpts /dev/pts devpts rw,relatime,gid=5,mode=620,ptmxmode=666 0 0
+tmpfs /dev/shm tmpfs rw,relatime,mode=777 0 0
+tmpfs /tmp tmpfs rw,relatime 0 0
+tmpfs /run tmpfs rw,nosuid,nodev,relatime,mode=755 0 0
+sysfs /sys sysfs rw,relatime 0 0
+/dev/ubi1_0 /usr/data ubifs rw,sync,relatime 0 0
+none /sys/kernel/config configfs rw,relatime 0 0
+adb /dev/usb-ffs/adb functionfs rw,relatime 0 0
+/dev/mmcblk0p1 /usr/data/mnt/sd_0 exfat rw,relatime,fmask=0022,dmask=0022,codepage=cp936,iocharset=utf8,namecase=0,symlink=0,bps=512,errors=remount-ro,delayed_meta 0 0
+Filesystem                Size      Used Available Use% Mounted on
+/dev/root                34.1M     34.1M         0 100% /
+devtmpfs                 27.8M         0     27.8M   0% /dev
+tmpfs                    27.8M         0     27.8M   0% /dev
+tmpfs                    27.8M         0     27.8M   0% /dev/shm
+tmpfs                    27.8M     20.0K     27.8M   0% /tmp
+tmpfs                    27.8M     16.0K     27.8M   0% /run
+/dev/ubi1_0              35.8M     23.6M     10.4M  69% /usr/data
+/dev/mmcblk0p1          233.0G    138.2G     94.7G  59% /usr/data/mnt/sd_0
+dev:    size   erasesize  name
+mtd0: 00080000 00020000 "uboot"
+mtd1: 00500000 00020000 "kernel"
+mtd2: 02d00000 00020000 "rootfs"
+mtd3: 00500000 00020000 "kernel2"
+mtd4: 01800000 00020000 "rootfs"
+mtd5: 00080000 00020000 "ota"
+mtd6: 02d00000 00020000 "userdata"
+[exit 0]

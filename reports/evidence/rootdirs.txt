@@ -1,0 +1,175 @@
+$ adb shell 'ls -la /; ls -la /usr; ls -la /usr/bin | head -80; ls -la /usr/lib | head -60'
+total 0
+drwxr-xr-x   18 root     root           270 Oct 13 18:24 .
+drwxr-xr-x   18 root     root           270 Oct 13 18:24 ..
+drwxr-xr-x    2 root     root           989 Oct 13 18:24 bin
+lrwxrwxrwx    1 root     root             8 Oct 13 18:24 data -> usr/data
+drwxrwxrwt    8 root     root          3240 Dec 18 06:02 dev
+drwxr-xr-x   11 root     root           647 Oct 13 18:24 etc
+drwxr-xr-x    3 root     root           707 Oct 13 18:24 lib
+lrwxrwxrwx    1 root     root             3 Sep 14 10:09 lib32 -> lib
+lrwxrwxrwx    1 root     root            11 Sep 14 10:22 linuxrc -> bin/busybox
+drwxr-xr-x    2 root     root             3 Apr 17  2026 media
+drwxr-xr-x    4 root     root            42 Oct 13 18:24 mnt
+drwxrwxr-x    2 root     root          1387 Oct 13 18:24 module_driver
+drwxr-xr-x    2 root     root             3 Apr 17  2026 opt
+dr-xr-xr-x   95 root     root             0 Jan  1  1970 proc
+drwx------    2 root     root             3 Apr 17  2026 root
+drwxr-xr-x    5 root     root           240 Dec 18 06:02 run
+drwxr-xr-x    2 root     root           801 Oct 13 18:24 sbin
+dr-xr-xr-x   12 root     root             0 Dec 18 06:02 sys
+drwxrwxrwt    4 root     root           180 Dec 18 07:29 tmp
+drwxrwxr-x    9 root     root           154 Apr 17  2026 usr
+drwxr-xr-x    4 root     root           108 Oct 13 18:24 var
+total 0
+drwxrwxr-x    9 root     root           154 Apr 17  2026 .
+drwxr-xr-x   18 root     root           270 Oct 13 18:24 ..
+drwxrwxr-x    2 root     root          3524 Oct 13 18:24 bin
+drwxr-xr-x    9 root     root          2368 Dec  8 23:38 data
+drwxrwxr-x    4 root     root          4290 Sep 24 16:48 lib
+lrwxrwxrwx    1 root     root             3 Sep 14 10:09 lib32 -> lib
+drwxrwxr-x    3 root     root            65 Apr 17  2026 libexec
+drwxrwxr-x   10 root     root           404 Oct  9 17:58 resource
+drwxr-xr-x    2 root     root           873 Oct 13 18:24 sbin
+drwxrwxr-x   12 root     root           178 Apr 17  2026 share
+total 15687
+drwxrwxr-x    2 root     root          3524 Oct 13 18:24 .
+drwxrwxr-x    9 root     root           154 Apr 17  2026 ..
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 [ -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 [[ -> ../../bin/busybox
+-rwxr-xr-x    1 root     root        120352 Oct 13 18:24 adbd
+-rwxrwxr-x    1 root     root            99 Apr 17  2026 adboff
+-rwxrwxr-x    1 root     root            99 Apr 17  2026 adbon
+-rwxr-xr-x    1 root     root         54804 Oct 13 18:24 alsamixer
+-rwxr-xr-x    1 root     root         42472 Oct 13 18:24 amixer
+-rwxr-xr-x    1 root     root         62328 Oct 13 18:24 aplay
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 ar -> ../../bin/busybox
+-rwxr-xr-x    1 root     root         62328 Oct 13 18:24 arecord
+-rwxr-xr-x    1 root     root         23492 Oct 13 18:24 aserver
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 awk -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 basename -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 bc -> ../../bin/busybox
+-rwxr-xr-x    1 root     root        165676 Oct 13 18:24 bccmd
+-rwxrwxr-x    1 root     root        209612 Oct 13 18:24 bluealsa
+-rwxr-xr-x    1 root     root         47740 Oct 13 18:24 bluealsa-aplay
+-rwxrwxr-x    1 root     root         44120 Oct 13 18:24 bluealsa-cli
+-rwxr-xr-x    1 root     root         28184 Oct 13 18:24 bluealsa-rfcomm
+-rwxrwxr-x    1 root     root           702 Oct 13 18:21 bluealsa_profile
+-rwxr-xr-x    1 root     root         53824 Oct 13 18:24 bluemoon
+-rwxr-xr-x    1 root     root        190396 Oct 13 18:24 bluetoothctl
+-rwxrwxr-x    1 root     root           269 Apr 17  2026 bootmode.sh
+-rwxr-xr-x    1 root     root         13048 Oct 13 18:24 brcm_patchram_plus
+-rwxrwxr-x    1 root     root       2687508 Oct 13 18:24 bsa_server
+-rwxrwxr-x    1 root     root        194988 Oct 13 18:24 bt-adapter
+-rwxr-xr-x    1 root     root        176380 Oct 13 18:24 bt-agent
+-rwxr-xr-x    1 root     root        184908 Oct 13 18:24 bt-device
+-rwxrwxr-x    1 root     root        190860 Oct 13 18:24 bt-media
+-rwxr-xr-x    1 root     root        176380 Oct 13 18:24 bt-network
+-rwxr-xr-x    1 root     root        184864 Oct 13 18:24 bt-obex
+-rwxrwxr-x    1 root     root          1736 Oct 13 18:21 bt_disable
+-rwxrwxr-x    1 root     root           112 Oct 13 18:21 bt_done
+-rwxrwxr-x    1 root     root           250 Oct 13 18:21 bt_enable
+-rwxrwxr-x    1 root     root           346 Oct 13 18:22 bt_enable_bsa.sh
+-rwxrwxr-x    1 root     root          8277 Oct 13 18:21 bt_init
+-rwxrwxr-x    1 root     root          7552 Oct 13 18:21 bt_resume
+-rwxrwxr-x    1 root     root          1197 Oct 13 18:21 bt_suspend
+-rwxr-xr-x    1 root     root         47580 Oct 13 18:24 btattach
+-rwxr-xr-x    1 root     root        641520 Oct 13 18:24 btmon
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 bunzip2 -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 bzcat -> ../../bin/busybox
+-rwxrwxr-x    1 root     root            90 Apr 17  2026 cgic_deamon
+-rwxrwxr-x    1 root     root           325 Apr 17  2026 cgic_disable
+-rwxrwxr-x    1 root     root           673 Apr 17  2026 cgic_enable
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 chrt -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 chvt -> ../../bin/busybox
+-rwxr-xr-x    1 root     root        134252 Oct 13 18:24 ciptool
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 cksum -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 clear -> ../../bin/busybox
+-rwxrwxr-x    1 root     root         10312 Oct 13 18:24 cmd_fb
+-rwxrwxr-x    1 root     root          6200 Oct 13 18:24 cmd_gpio
+-rwxrwxr-x    1 root     root          8408 Oct 13 18:24 cmd_jpeg_display
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 cmp -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 crontab -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 cut -> ../../bin/busybox
+-rwxr-xr-x    1 root     root         92248 Oct 13 18:24 dbus-binding-tool
+-rwxr-xr-x    1 root     root          8200 Oct 13 18:24 dbus-cleanup-sockets
+-rwxr-xr-x    1 root     root        192600 Oct 13 18:24 dbus-daemon
+-rwxr-xr-x    1 root     root         14616 Oct 13 18:24 dbus-launch
+-rwxr-xr-x    1 root     root         17856 Oct 13 18:24 dbus-monitor
+-rwxr-xr-x    1 root     root          8776 Oct 13 18:24 dbus-run-session
+-rwxr-xr-x    1 root     root         18784 Oct 13 18:24 dbus-send
+-rwxr-xr-x    1 root     root         15448 Oct 13 18:24 dbus-test-tool
+-rwxr-xr-x    1 root     root          9824 Oct 13 18:24 dbus-update-activation-environment
+-rwxr-xr-x    1 root     root          6280 Oct 13 18:24 dbus-uuidgen
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 dc -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 deallocvt -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 diff -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 dirname -> ../../bin/busybox
+-rwxrwxr-x    1 root     root         77352 Sep 30 10:48 dmrd
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 dos2unix -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 du -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 dumpleases -> ../../bin/busybox
+-rwxrwxr-x    1 root     root           261 Apr 17  2026 dut.sh
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 eject -> ../../bin/busybox
+lrwxrwxrwx    1 root     root            17 Sep 14 10:22 env -> ../../bin/busybox
+total 19634
+drwxrwxr-x    4 root     root          4290 Sep 24 16:48 .
+drwxrwxr-x    9 root     root           154 Apr 17  2026 ..
+drwxrwxr-x    2 root     root            95 Apr 17  2026 alsa-lib
+drwxr-xr-x    3 root     root            27 Sep 14 10:17 bluez
+-rwxrwxr-x    1 root     root        399392 Apr 17  2026 libaac.so
+lrwxrwxrwx    1 root     root            18 Apr 17  2026 libasound.so -> libasound.so.2.0.0
+lrwxrwxrwx    1 root     root            18 Apr 17  2026 libasound.so.2 -> libasound.so.2.0.0
+-rwxrwxr-x    1 root     root       1152308 Apr 17  2026 libasound.so.2.0.0
+lrwxrwxrwx    1 root     root            18 Sep 14 10:09 libatomic.so.1 -> libatomic.so.1.1.0
+-rwxr-xr-x    1 root     root         20392 Oct 13 18:24 libatomic.so.1.1.0
+lrwxrwxrwx    1 root     root            21 Sep 14 10:10 libatopology.so -> libatopology.so.2.0.0
+lrwxrwxrwx    1 root     root            21 Sep 14 10:10 libatopology.so.2 -> libatopology.so.2.0.0
+-rwxr-xr-x    1 root     root         68388 Oct 13 18:24 libatopology.so.2.0.0
+lrwxrwxrwx    1 root     root            22 Sep 14 10:17 libbluetooth.so -> libbluetooth.so.3.19.2
+lrwxrwxrwx    1 root     root            22 Sep 14 10:17 libbluetooth.so.3 -> libbluetooth.so.3.19.2
+-rwxr-xr-x    1 root     root        138360 Oct 13 18:24 libbluetooth.so.3.19.2
+lrwxrwxrwx    1 root     root            16 Sep 14 10:17 libbsd.so -> libbsd.so.0.10.0
+lrwxrwxrwx    1 root     root            16 Sep 14 10:17 libbsd.so.0 -> libbsd.so.0.10.0
+-rwxr-xr-x    1 root     root        103084 Oct 13 18:24 libbsd.so.0.10.0
+-rwxrwxr-x    1 root     root         39724 Apr 17  2026 libcrypt-2.22.so
+lrwxrwxrwx    1 root     root            16 Apr 17  2026 libcrypt.so.1 -> libcrypt-2.22.so
+lrwxrwxrwx    1 root     root            16 Apr 17  2026 libcrypto.so -> libcrypto.so.1.1
+-rwxrwxr-x    1 root     root       2297480 Apr 17  2026 libcrypto.so.1.1
+lrwxrwxrwx    1 root     root            16 Apr 17  2026 libcurl.so -> libcurl.so.4.6.0
+lrwxrwxrwx    1 root     root            16 Apr 17  2026 libcurl.so.4 -> libcurl.so.4.6.0
+-rwxrwxr-x    1 root     root       1169244 Apr 17  2026 libcurl.so.4.6.0
+lrwxrwxrwx    1 root     root            17 Sep 14 10:11 libcurses.so -> libncurses.so.6.1
+lrwxrwxrwx    1 root     root            20 Sep 14 10:12 libdbus-1.so -> libdbus-1.so.3.19.11
+lrwxrwxrwx    1 root     root            20 Sep 14 10:12 libdbus-1.so.3 -> libdbus-1.so.3.19.11
+-rwxr-xr-x    1 root     root        315900 Oct 13 18:24 libdbus-1.so.3.19.11
+lrwxrwxrwx    1 root     root            23 Sep 14 10:18 libdbus-glib-1.so -> libdbus-glib-1.so.2.3.4
+lrwxrwxrwx    1 root     root            23 Sep 14 10:18 libdbus-glib-1.so.2 -> libdbus-glib-1.so.2.3.4
+-rwxr-xr-x    1 root     root        161192 Oct 13 18:24 libdbus-glib-1.so.2.3.4
+-rwxrwxr-x    1 root     root        113976 Apr 17  2026 libdsd2pcm.so
+lrwxrwxrwx    1 root     root            21 Sep 14 10:19 libevent-2.1.so.7 -> libevent-2.1.so.7.0.0
+-rwxr-xr-x    1 root     root        327076 Oct 13 18:24 libevent-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            21 Sep 14 10:19 libevent.so -> libevent-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            26 Sep 14 10:19 libevent_core-2.1.so.7 -> libevent_core-2.1.so.7.0.0
+-rwxr-xr-x    1 root     root        202424 Oct 13 18:24 libevent_core-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            26 Sep 14 10:19 libevent_core.so -> libevent_core-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            27 Sep 14 10:19 libevent_extra-2.1.so.7 -> libevent_extra-2.1.so.7.0.0
+-rwxr-xr-x    1 root     root        134724 Oct 13 18:24 libevent_extra-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            27 Sep 14 10:19 libevent_extra.so -> libevent_extra-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            29 Sep 14 10:19 libevent_openssl-2.1.so.7 -> libevent_openssl-2.1.so.7.0.0
+-rwxr-xr-x    1 root     root         22568 Oct 13 18:24 libevent_openssl-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            29 Sep 14 10:19 libevent_openssl.so -> libevent_openssl-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            30 Sep 14 10:19 libevent_pthreads-2.1.so.7 -> libevent_pthreads-2.1.so.7.0.0
+-rwxr-xr-x    1 root     root          6320 Oct 13 18:24 libevent_pthreads-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            30 Sep 14 10:19 libevent_pthreads.so -> libevent_pthreads-2.1.so.7.0.0
+lrwxrwxrwx    1 root     root            18 Sep 14 10:12 libexpat.so -> libexpat.so.1.6.11
+lrwxrwxrwx    1 root     root            18 Sep 14 10:12 libexpat.so.1 -> libexpat.so.1.6.11
+-rwxr-xr-x    1 root     root        152644 Oct 13 18:24 libexpat.so.1.6.11
+lrwxrwxrwx    1 root     root            19 Apr 17  2026 libfdk-aac.so -> libfdk-aac.so.2.0.1
+lrwxrwxrwx    1 root     root            19 Apr 17  2026 libfdk-aac.so.2 -> libfdk-aac.so.2.0.1
+-rwxrwxr-x    1 root     root       1089344 Apr 17  2026 libfdk-aac.so.2.0.1
+lrwxrwxrwx    1 root     root            15 Apr 17  2026 libffi.so -> libffi.so.7.1.0
+lrwxrwxrwx    1 root     root            15 Apr 17  2026 libffi.so.7 -> libffi.so.7.1.0
+-rwxrwxr-x    1 root     root        101436 Apr 17  2026 libffi.so.7.1.0
+lrwxrwxrwx    1 root     root            12 Sep 14 10:11 libform.so -> libform.so.6
+[exit 0]

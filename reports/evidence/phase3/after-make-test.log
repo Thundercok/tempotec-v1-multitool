@@ -1,0 +1,1247 @@
+/Applications/Xcode.app/Contents/Developer/usr/bin/make -C player test
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_decode tests/test_decode.c src/decode.c src/vendor_impl.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/render_ui tests/render_ui.c src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c src/audio.c src/library.c src/engine.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/btdac.c src/ducky.c src/hidkbd.c src/cast.c src/ui.c -lm -lpthread
+src/ui.c:5353:37: warning: 'syscall' is deprecated: first deprecated in macOS 10.12 - syscall(2) is unsupported; please switch to a supported interface. For SYS_kdebug_trace use kdebug_signpost(). [-Wdeprecated-declarations]
+ 5353 |     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+      |                                     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/unistd.h:754:6: note: 'syscall' has been explicitly marked deprecated here
+  754 | int      syscall(int, ...);
+      |          ^
+1 warning generated.
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_tags tests/test_tags.c src/tags.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_eq tests/test_eq.c src/eq.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_autoeq tests/test_autoeq.c src/autoeq.c src/eq.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_crossfeed tests/test_crossfeed.c src/crossfeed.c src/eq.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_tempo tests/test_tempo.c src/tempo.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_bookmark tests/test_bookmark.c src/bookmark.c src/settings.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_serial tests/test_serial.c src/serial_ui.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_smartpl tests/test_smartpl.c src/smartpl.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_vis tests/test_vis.c src/vis.c src/eq.c -lm -lpthread
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_lyrics tests/test_lyrics.c src/lyrics.c src/tags.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_jpeg tests/test_jpeg.c src/jpeg.c src/png.c src/cover.c src/tags.c -lpthread
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_playlist tests/test_playlist.c src/playlist.c src/library.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_drivers_tools tests/test_drivers_tools.c src/v1_display.c src/v1_dac.c src/wifi_ui.c src/gfx.c src/font_data.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_modem tests/test_modem.c src/modem.c src/vis.c src/eq.c -lm -lpthread
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_cue tests/test_cue.c src/cue.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_toolbox tests/test_toolbox.c src/toolbox.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_netdiag tests/test_netdiag.c src/netdiag.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_sysinfo tests/test_sysinfo.c src/sysinfo.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_remote tests/test_remote.c src/remote.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_usbplug tests/test_usbplug.c src/usbplug.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_btdac tests/test_btdac.c src/btdac.c
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_ducky tests/test_ducky.c src/ducky.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_hidkbd tests/test_hidkbd.c src/hidkbd.c src/ducky.c -lm
+cc -O2 -Wall -Wextra -std=gnu99 -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64 -o tests/test_cast tests/test_cast.c src/cast.c src/remote.c -lpthread
+./tests/test_eq
+PASS eq_exp matches exp on [-6, 6] (relative 1e-14)
+PASS eq_sin and eq_cos match libm on [0, pi]
+PASS coefficients match the cookbook (30132 bands, worst 3.6e-15)
+PASS every table band fits Q28 (under 8) and is used
+PASS every table band is stable at 44.1 to 192 kHz
+PASS a 0 dB band is flat and says so
+PASS off: output is bit-exact
+PASS on, Flat, preamp 0: bit-exact
+PASS on, every band 0 dB: bit-exact
+PASS preamp -6 dB: every sample within 0.75 LSB of s x 0.501
+PASS low shelf 20 Hz +12 dB at 192 kHz: final rounding only vs double math (worst 0.51)
+PASS peak 32 Hz -12 dB Q6 at 192 kHz: final rounding only vs double math (worst 0.50)
+PASS high shelf 20 kHz +12 dB at 44.1 kHz: final rounding only vs double math (worst 0.67)
+PASS peak 1 kHz +6 dB at 48 kHz: final rounding only vs double math (worst 0.50)
+PASS V-shape preset at 96 kHz: final rounding only vs double math (worst 0.51)
+PASS rounded coefficients at 44.1/48 kHz: |H| within 0.01 dB (worst 0.0037)
+PASS at 88.2-192 kHz within 0.1 dB (worst 0.0630: type 0, 20 Hz, Q 6.00, -4.5 dB at 176400)
+PASS presets: measured gain = |H| (105 sines, worst 0.029 dB)
+PASS peak +6 dB at its own frequency gives +6 dB
+PASS the right channel gets the same
+PASS every preset is recognised as itself
+PASS no preset boosts above 0 dB overall (max +0.00 dB)
+PASS a changed band is Custom
+PASS preset 0 is Flat
+PASS boost warning agrees with |H| (398 settings, 267 warned)
+PASS no preset warns
+PASS overload clips to the rails, no wrap
+PASS 1 + 999 + re-setup + 3001 + rest = one call
+PASS low shelf 20 Hz at 192 kHz: silence stays silent after a burst
+PASS a new rate clears the filter state
+PASS settings text fits
+PASS settings text round trip
+PASS a short file is refused, values kept
+PASS out-of-range values are clamped
+INFO host: 5 bands, stereo, 73.0 ns/frame (1.40% of one core at 192 kHz)
+eq: all checks OK
+./tests/test_autoeq
+PASS eq_ln within 1e-12 of log (worst 1.8e-15)
+PASS eq_design_exact matches eq_design on the menu's values
+PASS 10-filter profile: 10 filters, preamp -6.4 dB
+PASS filter 1 LSC 105 Hz +6.2 dB Q 0.70, filter 10 HSC
+PASS folded: 5 of 10 used, EQ on
+PASS bands sorted by frequency
+PASS the +6.2 dB low shelf is kept
+PASS fold error rms 0.63 dB, max 2.30 dB (limits 1.5 / 4.5)
+PASS preamp at or under the file's -6.4 dB (as -6.5)
+PASS no lift above 0 dB: the menu does not warn
+INFO host fit time 0.24 ms; bands: [1 105 +6.0 0.70] [0 160 -2.0 0.53] [0 2900 +3.0 2.10] [0 4300 -4.0 3.80] [2 10000 -2.5 0.70] preamp -6.5
+PASS fold rms 0.63 dB vs first-five rms 0.79 dB (200 points)
+PASS strong/weak: 10 filters
+PASS the five strong filters are kept (rms 0.13 dB)
+PASS comma decimals and CRLF: 3 filters, preamp -4.5
+PASS 3 filters: no fold, nothing clamped
+PASS bands 1-3 are the file's filters as written
+PASS bands 4-5 flat
+PASS one-to-one error 0.0000 dB rms
+PASS preamp -4.5 dB
+PASS UTF-8 BOM, no ParametricEQ in the name: read
+PASS PK 1 kHz +3 dB, preamp -3 dB
+PASS APO file with other lines: read
+PASS n=2 off=1 unsupported=2 bad=2 (2 1 2 2)
+PASS BW Oct 1.0 is Q 1.414
+PASS "Filter:" with no number, shelf with no Q: 0.71
+PASS BW Oct band: 250 Hz Q 1.41
+PASS a .txt that is not a profile is refused
+PASS a missing file is refused
+PASS empty text refused
+PASS preamp alone: flat bands, preamp kept
+PASS a 50 dB filter is refused
+PASS +15 dB Q 9: clamped to +12 dB, Q 6, preamp -12 dB, reported
+PASS exponents refused, ".5" and "-.5" read
+PASS any case
+PASS comments, "Filter12:"
+PASS 40 filters: 32 kept, 8 counted as dropped
+PASS 32 filters fold to 5
+PASS a 7000-byte line does not hide the next one
+PASS a NUL ends a line, not the text
+PASS name: "... ParametricEQ.txt" -> model
+PASS name: Foo.TXT -> Foo
+PASS name: _PEQ suffix dropped
+PASS no EQ folder: nothing listed
+PASS AutoEQ folder (any case), 2 levels down, sorted: 3 [alpha, Mid, Zed]
+PASS the folder found is reported
+PASS a file over 16 KB is refused as too big
+autoeq: all checks OK
+./tests/test_crossfeed
+PASS off: every sample untouched
+PASS level 1: L = R noise passes bit for bit (fade included)
+PASS level 2: L = R noise passes bit for bit (fade included)
+PASS level 3: L = R noise passes bit for bit (fade included)
+PASS 44100 Hz level 1: far ear at 50 Hz -12.03 dB (want -12.0 +-0.3), at 10 kHz -36.3 dB, near ear -0.09 dB
+PASS 44100 Hz level 2: far ear at 50 Hz -9.04 dB (want -9.0 +-0.3), at 10 kHz -34.0 dB, near ear -0.12 dB
+PASS 44100 Hz level 3: far ear at 50 Hz -6.05 dB (want -6.0 +-0.3), at 10 kHz -31.9 dB, near ear -0.15 dB
+PASS 48000 Hz level 1: far ear at 50 Hz -12.03 dB (want -12.0 +-0.3), at 10 kHz -36.4 dB, near ear -0.09 dB
+PASS 48000 Hz level 2: far ear at 50 Hz -9.04 dB (want -9.0 +-0.3), at 10 kHz -34.1 dB, near ear -0.11 dB
+PASS 48000 Hz level 3: far ear at 50 Hz -6.05 dB (want -6.0 +-0.3), at 10 kHz -32.0 dB, near ear -0.14 dB
+PASS 96000 Hz level 1: far ear at 50 Hz -12.03 dB (want -12.0 +-0.3), at 10 kHz -36.9 dB, near ear -0.05 dB
+PASS 96000 Hz level 2: far ear at 50 Hz -9.04 dB (want -9.0 +-0.3), at 10 kHz -34.6 dB, near ear -0.06 dB
+PASS 96000 Hz level 3: far ear at 50 Hz -6.05 dB (want -6.0 +-0.3), at 10 kHz -32.5 dB, near ear -0.08 dB
+PASS 192000 Hz level 1: far ear at 50 Hz -12.03 dB (want -12.0 +-0.3), at 10 kHz -37.0 dB, near ear -0.03 dB
+PASS 192000 Hz level 2: far ear at 50 Hz -9.04 dB (want -9.0 +-0.3), at 10 kHz -34.7 dB, near ear -0.04 dB
+PASS 192000 Hz level 3: far ear at 50 Hz -6.05 dB (want -6.0 +-0.3), at 10 kHz -32.6 dB, near ear -0.04 dB
+PASS far ear lags 15 samples at 48 kHz (0.31 ms; 0.1..0.35 expected)
+PASS on/off/level changes: largest step 2848 (the sine's own 2852)
+PASS after the last Off has faded: bypass
+PASS and samples are untouched again
+PASS full-scale square, opposite channels: no wrap-around
+PASS 44.1 -> 96 kHz, level kept: far ear -9.04 dB
+INFO host: 5.8 ns/frame (0.11% of one core at 192 kHz)
+crossfeed: all checks OK
+./tests/test_tempo
+PASS allocate PCM buffers
+PASS default 1.00x is inactive bypass
+PASS 1.00x speed is bit-exact bypass
+PASS 0.75x activates WSOLA
+PASS 0.75x stretches length to ~1.33x
+PASS 0.75x preserves 440 Hz pitch within +/-12 Hz
+PASS 1.25x compresses length to ~0.80x
+PASS 1.25x preserves 440 Hz pitch within +/-12 Hz
+PASS preset snapping maps 75/100/125 cleanly
+tempo: all checks OK
+./tests/test_bookmark
+PASS insert first folder bookmark
+PASS insert second folder bookmark
+PASS most recent folder promoted to slot 0
+PASS upsert existing folder bookmark
+PASS upsert keeps 2 folders and updates position/MRU
+PASS rejects path traversal in bookmark
+PASS rejects newline injection in bookmark
+PASS formats TSV text
+PASS parser loads 2 valid entries and drops out-of-root spoof
+PASS round-trip preserves labels and millisecond positions
+PASS remove deletes bookmark cleanly
+bookmark: all checks OK
+./tests/test_serial
+PASS init defaults to 115200 8N1 empty buffer
+PASS accepts allowlisted baud 9600
+PASS rejects invalid baud 12345
+PASS cycles baud presets cleanly
+PASS allows /dev/ttyGS0
+PASS allows /dev/ttyACM0
+PASS rejects non-serial path /etc/passwd
+PASS rejects shell metachars in port
+PASS strips ANSI CSI escapes and control bytes safely
+PASS emits fixed-format diagnostic beacon
+PASS beacon line includes counter, baud, and uptime
+PASS ring buffer caps cleanly at V1_SERIAL_MAX_LINES
+PASS newest line preserved after wrap
+serial_ui: all checks OK
+./tests/test_smartpl
+PASS Recently Added sorts by mtime descending
+PASS Unplayed keeps only 0-play tracks newest first
+PASS Top 25 ranks highest play count first
+PASS names SMART_RECENT_ADDED
+PASS names SMART_UNPLAYED
+PASS names SMART_TOP_25
+smartpl: all checks OK
+./tests/test_vis
+PASS band centres 31, 63, 250, 1k, 4k, 16k, 22.6k Hz
+PASS 10 log10: 1 -> 0, 0.01 -> -20.0, 2 -> 3.0 dB
+PASS FFT vs DFT on noise: largest error 297 of bins up to 1642658 (1.8e-04)
+PASS 44100 Hz: 1 kHz full scale -> band 10 0.0 dB, neighbours -60.9 / -66.7 dB
+PASS 44100 Hz: 1 kHz at -20 dB -> -20.0 dB
+PASS 48000 Hz: 1 kHz full scale -> band 10 0.0 dB, neighbours -62.8 / -64.7 dB
+PASS 48000 Hz: 1 kHz at -20 dB -> -20.0 dB
+PASS 440 Hz lands in band 8 (420-595 Hz): -6.4 dB (-6.2 expected)
+PASS 31 Hz in band 0 (one bin wide): -3.1 dB, 1.8 to 3.2 dB low
+PASS 15 kHz in band 18 (13.5-19 kHz): 0.0 dB
+PASS 32 kHz: band 19 above Nyquist, band 18 still shown
+PASS silence: every band at the floor
+PASS noise: bands add to -17.50 dB, its power -17.67 dB (Hann weights the middle)
+PASS cleared: nothing held
+PASS 96 kHz: ring at 48 kHz, full, oldest first (3 11 .. 16379)
+PASS new samples go on the end, the oldest drop off
+PASS a new rate starts the ring again (192 kHz: in fours)
+PASS 44.1 kHz: kept as is
+PASS meters: L peak 16384 rms 16384, R peak 32768, frames 1000
+PASS two samples at the rail: not an over
+PASS three in a row: over on the left
+PASS read clears the meters
+INFO host: 20 us per spectrum (0.02% of a core at 9 per second)
+vis: all checks OK
+./tests/test_lyrics
+PASS synced: 6 lines
+PASS first line at 1000 ms: 1000 "Chorus here"
+PASS [00:05] with no fraction: 5000
+PASS [00:12.50] = 12500: 12500
+PASS an empty timed line clears the text
+PASS repeat time on one line
+PASS [01:02.3] = 62300, spaces trimmed: 62300 "Last one"
+PASS nothing before the first line
+PASS line changes at its time
+PASS last line stays
+PASS offset +500 shows lines sooner: 0 1500
+PASS offset -250: 1250
+PASS unsynced: 4 lines, blank runs merged
+PASS one blank between verses
+PASS unsynced has no current line
+PASS timed lines win over plain ones
+PASS bad times are not synced (0 plain lines)
+PASS empty text
+PASS long line cut at 200 bytes on a character edge
+PASS capped at 600 lines
+PASS lrc path: /m/A/01 Song.lrc
+PASS no extension: /m/A.b/noext.lrc
+PASS too long for the buffer
+PASS loads Song.lrc beside Song.mp3
+PASS loads Song.LRC
+PASS no lyrics: 0 lines
+OK: 0 failed
+./tests/test_jpeg
+PASS tests/jpeg/s444.jpg decodes at 64x48 (rc 0, err 0, got 64x48)
+PASS tests/jpeg/s444.jpg matches the pattern: largest error 3, mean 0.51
+PASS tests/jpeg/s422.jpg decodes at 50x30 (rc 0, err 0, got 50x30)
+PASS tests/jpeg/s422.jpg matches the pattern: largest error 5, mean 1.22
+PASS tests/jpeg/s420.jpg decodes at 61x37 (rc 0, err 0, got 61x37)
+PASS tests/jpeg/s420.jpg matches the pattern: largest error 7, mean 1.59
+PASS tests/jpeg/s440.jpg decodes at 40x36 (rc 0, err 0, got 40x36)
+PASS tests/jpeg/s440.jpg matches the pattern: largest error 6, mean 1.55
+PASS tests/jpeg/grey.jpg decodes at 33x17 (rc 0, err 0, got 33x17)
+PASS tests/jpeg/grey.jpg matches the pattern: largest error 1, mean 0.12
+PASS tests/jpeg/restart.jpg decodes at 72x40 (rc 0, err 0, got 72x40)
+PASS tests/jpeg/restart.jpg matches the pattern: largest error 6, mean 1.49
+PASS tests/jpeg/big444.jpg decodes at 500x500 (rc 0, err 0, got 500x500)
+PASS tests/jpeg/big444.jpg matches the pattern: largest error 3, mean 0.42
+PASS tests/jpeg/progressive.jpg decodes at 32x32 (rc 0, err 0, got 32x32)
+PASS tests/jpeg/progressive.jpg matches the pattern: largest error 8, mean 2.02
+PASS tests/jpeg/progressive_rst.jpg decodes at 61x37 (rc 0, err 0, got 61x37)
+PASS tests/jpeg/progressive_rst.jpg matches the pattern: largest error 7, mean 1.59
+PASS tests/jpeg/progressive_grey.jpg decodes at 33x17 (rc 0, err 0, got 33x17)
+PASS tests/jpeg/progressive_grey.jpg matches the pattern: largest error 1, mean 0.12
+PASS progressive_rst.jpg matches baseline s420.jpg pixel-for-pixel
+PASS progressive_grey.jpg matches baseline grey.jpg pixel-for-pixel
+PASS 500x500 asked for at least 122x122: 125x125
+PASS the 1/4 picture averages 4x4 blocks: largest error 2
+PASS 500x500 asked for at least 250x250: 250x250
+PASS 500x500 asked for at least 251x1: 500x500
+PASS 500x500 asked for at least 1x1: 63x63
+PASS 500x500 asked for at least 0x0: 500x500
+PASS an arithmetic JPEG (SOF9) is refused as unsupported
+PASS a file that is not a JPEG is refused as bad data
+PASS a missing file fails
+PASS cut and flipped tests/jpeg/s420.jpg return without crashing (89 cuts refused, 80 decoded)
+PASS cut and flipped tests/jpeg/progressive_rst.jpg return without crashing (160 cuts refused, 0 decoded)
+PASS square into square: 122x122
+PASS wide picture: 122x61
+PASS tall picture: 61x122
+PASS small picture grows to fit: 122x98
+PASS an empty picture fits as 0x0
+PASS 2x2 into 1x1 averages: 804080
+PASS same size copies
+PASS 1x1 into 2x2 repeats the pixel
+PASS no cover file: none found
+PASS made Front.JPEG
+PASS Front.JPEG found, ._cover.jpg and cover.gif skipped: /tmp/test_jpeg_CZ9mca/Front.JPEG
+PASS made Folder.jpg
+PASS folder comes before front: /tmp/test_jpeg_CZ9mca/Folder.jpg
+PASS a progressive Folder.jpg (32x32) loads fitted to 122x122
+PASS a corrupt cover.jpg shows as unreadable
+PASS Front.JPEG (64x48) loads fitted to 122x92
+PASS a second track in the same folder keeps the cover without a new decode
+PASS cover removed: none shown
+PASS wrote FLAC with PICTURE
+PASS wrote MP3 with APIC
+PASS wrote MP3 with progressive APIC
+PASS tags_cover extracts FLAC PICTURE
+PASS tags_cover extracts MP3 APIC
+PASS FLAC embedded cover (64x48) loads fitted to 122x92
+PASS MP3 embedded cover (61x37) loads fitted to 122x74
+PASS MP3 progressive embedded cover (32x32) loads fitted to 122x122
+PASS png_decode decodes 2x2 RGB PNG
+PASS png_decode decodes 2x2 RGBA PNG with Sub filter
+PASS truncated PNG is refused
+PASS wrote FLAC with embedded PNG
+PASS FLAC embedded PNG (2x2) loads fitted to 122x122
+PASS made folder cover.png
+PASS cover.png found in folder: /tmp/test_jpeg_CZ9mca/cover.png
+PASS folder cover.png (2x2) loads fitted to 122x122
+PASS unreadable folder cover falls back to FLAC embedded art
+OK: 0 failed
+./tests/test_playlist
+PASS comment skipped
+PASS URL skipped
+PASS blank skipped
+PASS relative: /c/L/a.flac
+PASS backslashes and ..: /c/Music/B/b.mp3
+PASS dot segments: /c/L/x/y.flac
+PASS drive letter under the root
+PASS another player's absolute path, leading folders dropped
+PASS absolute card path kept
+PASS m3u8: 3 tracks, 2 missing
+PASS order and UTF-8 kept
+PASS Latin-1 line read: 1 /tmp/m3uuEgMPf/Music/Café.mp3
+PASS capped at 1024
+PASS unreadable: -1
+PASS found 4 playlists (depth 3, no hidden)
+PASS sorted: /tmp/m3uuEgMPf/a/b/c/Deep.m3u first
+OK: 0 failed
+./tests/test_drivers_tools
+PASS v1_display + v1_dac + wifi_ui (all checks OK)
+./tests/test_modem
+PASS CRC-16/CCITT of 123456789 = 0x29B1
+PASS Hamming encodes/decodes every nibble
+PASS Hamming corrects every single-bit flip
+PASS Hamming detects every double-bit flip
+PASS clean round trip
+PASS empty payload round trip
+PASS max payload (240 bytes) round trip
+PASS offset + trailing noise round trip
+PASS attenuated 1/8 round trip
+PASS additive noise round trip
+PASS found a set coded bit to flip
+PASS single coded-bit flip corrected (corrected>=1)
+PASS heavily corrupted payload rejected (CRC), no false decode
+PASS stereo->mono takes left
+PASS modem_modulate_stream emits exact frame count in 1-symbol chunks
+PASS modem_modulate_stream is bit-identical to modem_modulate
+PASS modem_parse_messages parses 3 valid messages
+PASS pipe format trims label and payload
+PASS tab format parses label and payload
+PASS plain line auto-labels as Msg 3
+PASS modem_load_card returns -1 when file is absent
+modem: all checks OK
+./tests/test_cue
+PASS 00:00:00 -> 0 ms
+PASS 03:45:37 -> 225493 ms
+PASS 105:00:00 > 99 min
+PASS invalid seconds rejected
+PASS invalid frames (>=75) rejected
+PASS parses UTF-8 BOM CUE sheet
+PASS extracts FILE name
+PASS extracts album TITLE
+PASS parses 3 tracks
+PASS track 1 title
+PASS track 1 inherits album performer
+PASS track 1 bounds 0..96000 ms
+PASS track 2 overrides performer
+PASS track 2 uses INDEX 01
+PASS track 3 ends at total_ms
+PASS lookup 0ms -> track 0
+PASS lookup 96000ms -> track 1
+PASS lookup 300000ms -> track 2
+PASS empty sheet rejected
+cue: all checks OK.
+./tests/test_toolbox
+PASS SHA-256 empty string
+PASS SHA-256 'abc'
+PASS SHA-256 streaming unaligned 448-bit NIST vector
+PASS SHA-256 streaming 1,000,000 'a' NIST vector
+PASS create 5 MiB temp file for streaming SHA-256
+PASS v1_sha256_file_hex streams full 5 MiB file without 4 MiB truncation
+PASS Hex/ASCII line formats offset, hex, and printable ASCII
+PASS Base32 decodes RFC test secret
+PASS RFC 6238 TOTP at t=59 -> 287082
+PASS RFC 6238 TOTP at t=1111111109 -> 081804
+PASS Base32 rejects invalid chars
+PASS NEC IR frame budget at 48 kHz
+PASS NEC Audio-to-IR emits inverted L/R 19 kHz bursts
+PASS IR blaster ships 24 built-in TV and projector presets
+PASS IR library splits cleanly into 14 TV and 10 Projector presets
+PASS Projector category resolves first entry to Epson Power (NEC16 5583:90)
+PASS Default LG TV Power preset uses 19 kHz stereo -> 38 kHz optical NEC
+PASS 96 kHz oversampled NEC leader measures 19 kHz differential carrier (~342 half-cycles/9ms)
+PASS Samsung NEC16 extended address preset modulates cleanly
+PASS Epson Projector NEC16 0x5583:0x90 preset modulates cleanly
+PASS Sony SIRC-12 3-repeat burst modulates cleanly
+PASS Philips RC-5 18 kHz stereo -> 36 kHz optical Manchester burst modulates cleanly
+PASS IR burst envelope captures NEC leader mark, leader space, and stop pulse
+PASS IR burst envelope captures RC-5 Manchester space-then-mark start bit
+PASS Signal generator sine reaches target amplitude
+PASS Signal generator square alternates +/- amp
+PASS Signal generator pink noise produces non-zero broadband samples
+PASS SigGen phase invert produces exact R == -L anti-phase stereo
+PASS SigGen Left-Only routing mutes Right channel for IEM isolation
+PASS SigGen Right-Only routing mutes Left channel for IEM isolation
+PASS SigGen 20Hz-20kHz log sweep rises dramatically in zero-crossing density
+PASS IR Power-Off Sweep collects all TV + Projector power presets
+PASS Flipper .ir parser decodes NEC, NECext, SIRC, and RC5 signals
+PASS Custom .ir adapter builds valid carrier preset
+PASS QR v3-L encoder draws 29x29 finder/alignment patterns deterministically
+PASS QR v3-L encoder rejects empty and >53-byte payloads safely
+PASS TOTP clock validator flags pre-2023 unsynced epochs and accepts real timestamps
+PASS vault.txt parser handles pipe, tab, otpauth:// URI, comments, and skips invalid Base32
+PASS v1_vault_load_card returns -1 when vault.txt is missing
+PASS v1_vault_load_card loads <card_root>/vault.txt cleanly
+PASS Rescue ISO name validator enforces strict .iso/.img basenames without traversal
+PASS v1_iso_scan_dir sorts valid .iso/.img images and skips non-images
+toolbox: all checks OK.
+./tests/test_netdiag
+test_netdiag: OK
+./tests/test_sysinfo
+PASS test_sysinfo
+./tests/test_remote
+PASS parse "toggle"
+PASS parse "play"
+PASS parse "pause"
+PASS parse "next #12345"
+PASS parse "prev  "
+PASS parse "vol +"
+PASS parse "vol -"
+PASS parse "vol 14 #1"
+PASS parse "eq off"
+PASS parse "eq 3"
+PASS parse "xf medium"
+PASS parse "xf 3"
+PASS parse "rg album"
+PASS parse "screen toggle"
+PASS parse "now"
+PASS parse "status #999999999999"
+PASS parse "seek 0"
+PASS parse "seek 9999 #5"
+PASS parse "art"
+PASS parse "cast on"
+PASS parse "cast off"
+PASS parse "cast toggle"
+PASS reject "seek" (missing argument)
+PASS reject "seek 10000" (seek wants seconds (0..9999))
+PASS reject "seek -3" (seek wants seconds (0..9999))
+PASS reject "cast" (missing argument)
+PASS reject "cast maybe" (cast wants on, off or toggle)
+PASS reject "seek 1:30 #8" (seek wants seconds (0..9999))
+PASS reject "art now" (takes no argument)
+PASS reject "" (empty)
+PASS reject "   " (empty)
+PASS reject "jump" (unknown command)
+PASS reject "next now" (takes no argument)
+PASS reject "vol" (missing argument)
+PASS reject "vol up" (vol wants +, - or a number)
+PASS reject "vol 99999" (vol wants +, - or a number)
+PASS reject "xf 4" (xf wants off, low, medium, high or 0..3)
+PASS reject "rg loud #42" (rg wants off, track or album)
+PASS reject "eq -1" (eq wants off or a profile index)
+PASS reject "next #" (bad token)
+PASS reject "next #12a" (bad token)
+PASS reject "next#12" (bad token)
+PASS reject "next #1234567890123" (bad token)
+PASS reject "screen on off" (too many words)
+PASS reject "NEXT" (unknown command)
+PASS reject "ne	xt" (bad byte)
+PASS reject "néxt" (bad byte)
+PASS reader splits lines, joins partial reads, drops an overlong line
+PASS state starts with req, ok, err, state, vol
+PASS control bytes in a path become '?'
+PASS eq list clamped to RC_EQ_LIST_MAX
+PASS usb defaults to off
+PASS position, length and rate in the state
+PASS tags: UTF-8 and '=' kept, control bytes become '?', empty album listed
+PASS codec, cue and queue length in the state
+PASS cast link in the state
+PASS format reports a buffer too small
+PASS client: no FIFO -> not running
+PASS client: stale FIFO with no reader -> not running, no hang
+PASS client: bad command rejected before sending
+PASS client: caller may not set the token
+PASS stand-in player opens the FIFO (replacing the stale one)
+PASS client: next -> ok and the state file
+PASS client: each call waits for its own token
+PASS client: refusal -> exit 4 with the player's reason
+PASS client: 20 commands in a row all answered
+PASS client: player holds the FIFO but never answers -> timeout
+remote: all checks OK.
+./tests/test_usbplug
+PASS state: configured
+PASS state: not attached
+PASS state: powered
+PASS state: addressed
+PASS state: suspended
+PASS state: a prefix is not a match
+PASS state: empty or missing is unknown
+PASS blkstat: sectors read (3) and written (7)
+PASS blkstat: too few fields
+PASS blkstat: not a number
+PASS procstat: pid, comm, ppid
+PASS procstat: comm with spaces and parentheses runs to the last ')'
+PASS procstat: garbage
+PASS rate: 3 MiB in 1 s = 3072 KB/s
+PASS rate: 1 MiB in 2 s = 512 KB/s
+PASS rate: counter went back -> 0
+PASS rate: no time -> 0
+PASS size: 1024 sectors = 512 KB
+PASS size: about 12 MB
+PASS size: 1.5 GB
+PASS rate text: KB/s
+PASS rate text: MB/s
+PASS empty tree: everything unknown
+PASS empty tree: host unknown text
+PASS udc state read: configured
+PASS adb_demo bound
+PASS adbd found, 2 children
+PASS card stat read
+PASS host text: adb shell wins
+PASS no children, not attached, gadget unbound
+PASS host text: no data link
+usbplug: all checks OK
+./tests/test_btdac
+26 passed, 0 failed
+./tests/test_ducky
+PASS char a
+PASS char A = shift+a
+PASS char 1
+PASS char ! = shift+1
+PASS char space
+PASS char /
+PASS newline has no US key
+PASS non-ASCII has no US key
+PASS ENTER
+PASS GUI is a modifier
+PASS F12
+PASS single char r
+PASS unknown name
+PASS STRING runs
+PASS STRING ab = a then b
+PASS STRING keeps inner space
+PASS STRINGLN hi + Enter
+PASS GUI r
+PASS CTRL ALT DELETE
+PASS bare ENTER
+PASS DELAY 250
+PASS DELAY 0 is an error
+PASS DELAY over cap is an error
+PASS DEFAULTDELAY runs
+PASS default delay before each command
+PASS no default prefix before a DELAY line
+PASS REM, # and blank lines skipped
+PASS REPEAT 2 after ENTER = 3
+PASS REPEAT with no previous command fails
+PASS REPEAT replays a DELAY line
+PASS unknown key line -> error at line 2
+PASS non-ASCII in STRING -> error
+PASS more than 6 keys in a chord fails
+PASS exactly 6 keys ok
+PASS sink abort value propagated
+PASS empty script, no events
+PASS ducky_validate counts lines, commands, chords, and delay ms
+PASS ducky_validate reports syntax error line
+PASS ducky_run_opts emits bounded keystroke jitter
+ducky: all checks OK
+./tests/test_hidkbd
+PASS pack: [mod,0,keys...]
+PASS STRING runs clean
+PASS STRING hi -> 4 reports (2 keystrokes)
+PASS STRING hi bytes: h,release,i,release
+PASS GUI r -> 1 keystroke
+PASS GUI r: modifier GUI + key r
+PASS GUI r releases
+PASS STRINGLN x -> x + Enter
+PASS STRINGLN appends Enter
+hidkbd: all checks OK
+./tests/test_cast
+PASS GET /api is the api
+PASS api query decoded
+PASS api query order and + as space
+PASS missing c refused
+PASS bad escape refused
+PASS playback commands allowed
+PASS other commands refused
+PASS GET / is the page
+PASS GET /live is the stream
+PASS query string ignored
+PASS other paths refused
+PASS POST refused
+PASS /livex refused
+PASS WAV header tags
+PASS WAV header 48000 Hz stereo 16-bit
+PASS off at start
+PASS enable binds a port
+PASS page served
+PASS test FIFO opens
+PASS key is 16 hex digits
+PASS wrong key gets 403
+PASS screen off refused with 400
+PASS vol + answered with the state
+PASS player got the line
+PASS no answer from the player gives 503
+PASS 404 for unknown path
+PASS listening once /live is requested
+PASS second listener gets 503
+PASS stream starts with HTTP 200
+PASS WAV header follows the HTTP header
+PASS fed samples arrive intact and in order
+PASS new sample rate closes the stream
+PASS disable stops the server
+PASS port closed after disable
+PASS no address: url fails
+cast: all checks OK
+sh tests/run_decode.sh
+== sine.flac
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2896
+PASS
+== sine.mp3
+rate=44100 channels=2 frames=134784 seconds=3.056 peak=2812
+PASS
+== sine.wav
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2896
+PASS
+== sine24.wav
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2896
+PASS
+== sinef.wav
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2895
+PASS
+== sine.aiff
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2896
+PASS
+== sine24.aiff
+rate=44100 channels=2 frames=132300 seconds=3.000 peak=2896
+PASS
+sh tests/run_tags.sh
+  genre="Jazz" albumartist="Various Artists" lyrics=17 bytes
+PASS title="G" artist="A" track=0 disc=0 rg=0/0
+  genre="Jazz" albumartist="Various Artists" lyrics=17 bytes
+PASS title="G" artist="A" track=0 disc=0 rg=0/0
+  genre="Rock" albumartist="" lyrics=21 bytes
+PASS title="U" artist="A" track=0 disc=0 rg=0/0
+  genre="Blues" albumartist="" lyrics=0 bytes
+PASS title="V" artist="A" track=1 disc=0 rg=0/0
+  genre="" albumartist="" lyrics=0 bytes
+PASS title="Test Title" artist="Test Artist" track=3 disc=2 rg=0/0
+PASS title="RG" artist="Test" track=0 disc=0 rg=350/-120
+PASS title="RG" artist="Test" track=0 disc=0 rg=350/-120
+PASS title="RG" artist="Test" track=0 disc=0 rg=-654/125
+PASS title="RG" artist="Test" track=0 disc=0 rg=-654/125
+PASS title="RG" artist="Test" track=0 disc=0 rg=-654/125
+PASS title="Test Title" artist="Test Artist" track=3 disc=2 rg=0/0
+PASS title="Test Title" artist="Test Artist" track=5 disc=1 rg=0/0
+PASS title="Test Title" artist="Test Artist" track=7 disc=0 rg=0/0
+PASS title="" artist="" track=0 disc=0 rg=0/0
+PASS title="Nơi này có anh" artist="Sơn Tùng M-TP" track=0 disc=0 rg=0/0
+PASS title="Chạy ngay đi" artist="Sơn Tùng M-TP" track=0 disc=0 rg=0/0
+sh tests/run_ui.sh
+PASS Library opens its group
+PASS playing after PLAYPAUSE on a file
+PASS elapsed time advances
+PASS paused after PLAYPAUSE
+PASS volume 10 -> 8 after two VOL_DOWN
+PASS screen off after POWER in Now Playing
+PASS key lock: Play, Vol and Next do nothing with the screen off
+PASS key lock: Power wakes the screen only
+PASS a key wakes the screen
+PASS the waking key also acts (resumes)
+PASS engine moves to the queued track without a UI action
+PASS still playing after the switch
+PASS switched to the MP3 (length estimated from the bitrate)
+PASS screen still on just before the timeout
+PASS screen off after the timeout
+PASS a key after the timeout wakes the screen
+PASS short Power press is ACT_POWER
+PASS 1 s Power hold is ACT_BACK
+PASS volume 8 saved
+PASS halt stops playback
+PASS last track saved
+PASS restart opens the last track's folder
+PASS cursor on the last track
+PASS restart does not start playback
+PASS a path outside the root opens the root
+PASS Next at the end wraps to the first entry
+PASS Prev at the top wraps to the last entry
+PASS a held Next jumps several rows
+PASS Back at the root opens the Library group
+PASS no favourites at first
+PASS menu adds a favourite
+PASS a second favourite
+PASS the menu again removes it
+PASS Back closes the menu
+PASS Back at the card root returns to the Library group
+PASS Play in Favourites plays the track
+PASS held Next seeks forward
+PASS still playing after the seek
+PASS shuffle saved
+PASS repeat All saved
+PASS Back from Playback returns to its group
+PASS screen timeout saved
+PASS 1 min timeout: still on after 30 s
+PASS Back from a group opens Home
+PASS in Album One on 02
+PASS Add to queue
+PASS Play next
+PASS Play in the queue takes the track out
+PASS and plays it
+PASS the queue plays next at the end of a track
+PASS Play on Home after a restart resumes
+PASS and from the saved position
+PASS Artists: split from "A & B feat. C", sorted
+PASS Artists: next in order
+PASS Artists: the artist tag
+PASS Artists: the feat. guest
+PASS Artists: untagged files grouped
+PASS an artist's albums start with All tracks
+PASS the shared track's album is under the artist
+PASS album tracks by track number, not file name
+PASS track 2 after track 1
+PASS then the albums
+PASS album tracks by file name, tag titles
+PASS Play on an album track plays it
+PASS Add all to queue adds the album
+PASS split "Alan Walker, K-391 & Emelie Hollow"
+PASS split "Đen Vâu feat. Kimmese & Lynk Lee"
+PASS split "Anthony Ramos, Leslie Odom, Jr. & Phillipa Soo"
+PASS split "K/DA"
+PASS split "HUNTR/X, EJAE"
+PASS split "Shihoko Hirata/Lotus Juice"
+PASS split "Yumi Kawamura/Shihoko Hirata/Lyn/Lotus Juice"
+PASS split "CAROLE & TUESDAY (Vo. Nai Br.XX & Celeina Ann)"
+PASS split "Bradley Jaden (feat. Carrie Hope Fletcher)"
+PASS split "Earth, Wind & Fire"
+PASS split "Lil Nas X & Jack Harlow"
+PASS split "(여자)아이들 , Madison Beer(매디슨 비어) , Jaira Burns"
+PASS the queue is kept across a restart
+PASS Albums: all albums, sorted
+PASS cursor on the long title
+PASS a long title wakes the loop to start scrolling
+PASS a scrolling title asks for frames
+PASS typing DU finds Duet and the Duets album
+PASS DEL takes a letter off: D matches more
+PASS every word must match (title or artist)
+PASS no match
+PASS hold on the letters opens the results
+PASS a result plays, the results are the list
+PASS played past half: counted once
+PASS and only once
+PASS Recent has it
+PASS history kept across a restart
+PASS the Recent tile
+PASS the Most played tile
+PASS the Audio Lab card opens the Audio Lab group
+PASS Shuffle all under Lists plays every song
+PASS Wi-Fi row opens the Wi-Fi list
+PASS a WPA2 network asks for a password
+PASS Back from Wi-Fi returns to Settings
+PASS held Next: G -> S
+PASS letters step every third repeat
+PASS S -> T
+PASS held Prev at a letter's start: the one before
+PASS back on Home
+PASS Shuffle all: every track on the card
+PASS Shuffle all plays and opens Now Playing
+PASS Shuffle all turns shuffle on
+PASS Cancel keeps the file
+PASS Delete moves the file to .trash
+PASS Delete takes it out of the play list
+PASS Delete of the playing track plays the next
+PASS key lock off saved
+PASS key lock on saved
+PASS Settings: USB storage row defaults to Read/write
+PASS Settings: USB storage Read-only toggled and saved
+PASS Tools > USB storage stops playback and opens its screen
+PASS v1-usbdisk receives --ro and writes lun.0/ro=1
+PASS USB Read-only cannot be mutated while card is exported
+PASS Back before the eject keeps the card out
+PASS Eject on the computer gives the card back
+PASS USB Read/write restores cleanly after eject
+PASS the Library keeps its folder after USB storage
+PASS plug: the first charging reading opens nothing
+PASS plug: a cable going in opens the plug screen over Now Playing, music on
+PASS plug: the cursor starts on Charge only
+PASS plug: new card figures repaint the screen
+PASS plug: Next wraps the four rows; Now Playing's key map is not used
+PASS plug: Back closes it, Now Playing and the music as they were
+PASS plug: still charging opens nothing again
+PASS plug: Power closes it too (not the screen off of Now Playing)
+PASS plug: the cable out closes it
+PASS plug: USB storage while playing asks once, music on
+PASS plug: USB storage the second time stops the music and exports the card
+PASS plug: USB storage on
+PASS plug: eject after USB storage gives the card back
+PASS plug: third row is USB DAC
+PASS plug: USB DAC opens the DAC screen
+PASS plug: Prev wraps to Home
+PASS plug: Home goes to Home
+PASS ReplayGain: the track gain by default
+PASS ReplayGain: Album saved and used
+PASS ReplayGain: Off
+PASS next folder on saved (shuffle off)
+PASS plays the last file of Album One
+PASS queue empty for the next-folder check
+PASS the end of Album One goes on to Album Two, gapless
+PASS next folder off saved
+PASS remote: playing 01 Sine from the browser
+PASS remote next: next track; screen and cursor stay
+PASS remote prev in the first 3 s: previous track, no Now Playing
+PASS remote pause
+PASS remote pause when paused: stays paused
+PASS remote play
+PASS remote toggle twice: paused, then playing
+PASS remote vol 5
+PASS remote vol +
+PASS remote vol 9999 clamps to the cap
+PASS remote volume saved
+PASS remote screen off
+PASS remote next with the screen off: skips, screen stays off
+PASS remote screen on
+PASS remote crossfeed medium, saved
+PASS remote ReplayGain album
+PASS remote eq 0 with no profiles: refused
+PASS remote state matches the player
+PASS remote state: position, length, rate, codec, no CUE, empty queue
+PASS remote seek 2: two seconds in
+PASS remote seek past the end: held a second before it
+PASS remote art: the cover written
+PASS remote now opens Now Playing
+PASS remote: a bad line never reaches the UI
+PASS remote: volume, crossfeed and ReplayGain put back
+PASS Now Playing for A-B
+PASS setting B jumps back to A
+PASS A-B: plays A to B again and again
+PASS A-B off: plays on past B
+PASS max volume -6 dB saved
+PASS Vol+ stops at the max volume
+PASS a lower cap turns the volume down; Off saved
+PASS fade ramp: rises from silence to full, both sides
+PASS fade ramp: falls to silence
+PASS fade ramp: full level leaves samples alone
+PASS fade 0.6 s saved
+PASS play fades in
+PASS fade in reaches full level
+PASS pause: paused at once, fading out
+PASS pause fade ends silent, about 0.6 s on
+PASS after the fade, the track stands still
+PASS resume fades in
+PASS resume reaches full level
+PASS a skip with fade on still plays the next track
+PASS stop with fade on: stops after the fade
+PASS fade off saved
+PASS balance: Next turns the left down 0.5 dB a step
+PASS balance L -1.5 dB saved
+PASS balance stops at 10 dB
+PASS Back leaves the edit, keeps the value, stays on the page
+PASS balance back to centre
+PASS volume at start -24 dB saved
+PASS start at -24 dB (step 12)
+PASS Last used keeps the volume
+PASS Playback: Equalizer row, Off at first
+PASS Play opens the EQ page on its switch
+PASS Preset: Flat -> Bass
+PASS Bass saved, and picking it turned the EQ on
+PASS presets come round to Flat
+PASS AutoEQ row under Preset, nothing loaded
+PASS preamp edit: Prev 12 times is -6.0 dB
+PASS preamp -6 dB saved when the edit ends
+PASS the engine runs the EQ while playing
+PASS preamp -6 dB: output peak 580 of 1158 (0.501 expected)
+PASS off: the engine bypasses it
+PASS Band 1 row: low shelf 100 Hz, 0 dB
+PASS gain: Next 6 times is +3.0 dB
+PASS freq: Next is the next 1/3 octave
+PASS Q: 0.71 -> 1.00
+PASS type: Prev from Low shelf is Peak
+PASS Play after the type ends the edit
+PASS band 1 saved: peak 125 Hz +3 dB Q 1
+PASS an edited band shows Custom
+PASS Custom -> Flat
+PASS after Warm the Preset row brings the Custom bands back
+PASS preamp 0 dB with a boost: warned
+PASS after a restart: Equalizer Custom
+PASS the switch turns it off and keeps the bands
+PASS Back returns to the Equalizer row
+PASS AutoEQ with no EQ folder: No profiles
+PASS Play on No profiles does nothing
+PASS Back returns to the AutoEQ row
+PASS profiles sorted by name: Bad first
+PASS a file with no filters: refused, EQ left alone
+PASS Test Phones (name without ParametricEQ)
+PASS loaded: back on the AutoEQ row, its name shown
+PASS 7 filters folded into 5 bands, saved, on, preamp leaves room
+PASS loading turned the EQ on
+PASS an edit after loading: no longer the profile
+PASS the list opens on the last profile
+PASS loading it again brings its bands back
+PASS after a restart: AutoEQ Test Phones
+PASS EQ off: the AutoEQ row no longer names it
+PASS Playback: Crossfeed row, Off by default
+PASS crossfeed off: the right stays silent
+PASS Crossfeed High saved
+PASS crossfeed High: right 541 of left 1104 (about 0.5, -6 dB)
+PASS crossfeed back off: right silent again, bypassed
+PASS volume keys swapped and saved
+PASS a menu keeps the printed volume keys
+PASS Now Playing: Vol + key turns it down
+PASS Now Playing: Vol - key turns it up
+PASS Prev key does Play/Pause, saved
+PASS Prev key pauses in Now Playing
+PASS a held repeat of that key does not toggle
+PASS Reset keys saves the default
+PASS Back from Buttons is Settings
+PASS a rescan reads the file put back after Delete
+PASS Genres: opens, sorted, Ambient first
+PASS Genres: Pop second
+PASS Genres: untagged tracks
+PASS a genre opens its tracks, in album order
+PASS Pop: the second track
+PASS Back from a genre's tracks is Genres
+PASS Artists list: Album artist saved
+PASS Album artist list: Test Band, no Guest
+PASS Artists list: Track artist again
+PASS Track artist list: Guest is back
+PASS Playlists: finds Mix.m3u
+PASS a playlist opens its tracks in its order
+PASS the playlist's second track
+PASS Play: the playlist (2 found) becomes the play list
+PASS Show lyrics saved
+PASS lyrics: the first line at 0.2 s
+PASS lyrics: the second line at 1.7 s
+PASS a new lyric line asks for a redraw
+PASS a track with no lyrics has none
+PASS Show cover saved
+PASS Album One's cover.jpg decodes
+PASS Album Two has no cover
+PASS a corrupt cover shows as unreadable
+PASS Show waves saved
+PASS waves: peak L -29.0 R -29.0 dBFS, RMS L -32.1 (a sine: RMS 3 dB under its peak)
+PASS Show spectrum saved
+PASS spectrum: the 550 Hz sine tops band 8 (420-595 Hz): level 59, band 3 0
+PASS paused: bars and meters drop
+PASS IR Blaster tool screen opens
+PASS IR Blaster switches library category to Projector (Epson Power)
+PASS IR Blaster switches to 96 kHz oversampled carrier
+PASS IR Blaster selects LG TV Power preset
+PASS IR Blaster transmits 19 kHz stereo burst when stopped
+PASS IR Blaster writes full-swing differential L/-R 19 kHz stereo PCM frames
+PASS IR Blaster TV-B-Gone sweeps all projector power codes
+PASS Back leaves IR Blaster to Home
+PASS Audio Modem screen opens
+PASS Audio Modem falls back to built-in default when /card/modem.txt is absent
+PASS Audio Modem loads custom messages from /card/modem.txt
+PASS Audio Modem selects second custom message
+PASS Audio Modem streams FSK TX for selected card message
+PASS Audio Modem reports TX counter, frames, selected payload, and real FSK audio
+PASS Back leaves Audio Modem to Home
+PASS SigGen screen opens
+PASS SigGen emits 20Hz-20kHz inverted-phase stereo sweep burst
+PASS SigGen continuous output starts on background thread
+PASS SigGen accepts live parameter updates while streaming
+PASS SigGen continuous stream emits real PCM frames
+PASS Back stops continuous SigGen and returns to Home
+PASS USB DAC screen opens
+PASS USB DAC enters dry-run state cleanly
+PASS USB DAC explicitly marks host/unbound state as simulated dry-run
+PASS USB DAC returns to standby
+PASS Back leaves USB DAC to Home
+PASS 2FA Vault screen opens
+PASS 2FA Vault falls back to 3 demo entries when /card/vault.txt is absent
+PASS 2FA Vault computes valid 6-digit RFC 6238 TOTP and countdown
+PASS 2FA Vault flags unsynced clock and suppresses bogus TOTP
+PASS 2FA Vault loads 4 entries from /card/vault.txt
+PASS 2FA Vault selects 4th card entry
+PASS 2FA Vault displays otpauth:// card entry in sliding list
+PASS 2FA Vault toggles 29x29 QR mode
+PASS 2FA Vault QR renders clean 20px (5-module) white quiet zone
+PASS Back leaves 2FA Vault to Home
+PASS Hex Viewer screen opens
+PASS Hex Viewer computes SHA-256 on active card file
+PASS Hex Viewer SHA-256 digest is 64 hex characters
+PASS Hex Viewer hashes full 5 MiB card file without 4 MiB truncation
+PASS ReplayGain API sets Album mode
+PASS CUE Splitter opens single-file album .cue sheet
+PASS CUE Splitter starts playback at chapter 1 with track title
+PASS CUE live tracking updates title and cursor on chapter boundary crossing
+PASS CUE Next skip jumps to chapter 3 timestamp and title
+PASS CUE Prev skip jumps back to chapter 2
+PASS stop if no key: 3 h saved
+PASS stop if no key: back to 2 h
+PASS no key for 2 h, 20 s before: a warning only
+PASS a key starts the 2 h again
+PASS on the charger: keeps playing
+PASS no key for 2 h on battery: stops and powers off
+PASS a failed power off gives the keys back
+PASS at sleep end: power off by default
+PASS sleep timer ends: paused, a warning first
+PASS a key at sleep end keeps it on
+PASS 20 s after the sleep end: still the warning
+PASS 30 s after the sleep end: powers off (on the charger too)
+PASS the failed power off gives the keys back
+PASS Tools > System Info opens its screen
+PASS NEXT after POWER stays in System Info
+PASS Back from System Info returns to the Tools group
+PASS auto power off 10 min saved
+PASS 20 s before: a warning only
+PASS a key starts the 10 min again
+PASS 10 min idle: powers off
+PASS remote refused while powering off
+PASS
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/0-group.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/0-home.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/0-splash.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/1-browse.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/10-jump.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/11-group.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/12-fav-toast.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/12-menu.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/13-favs.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/14-seek.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/15-playback.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/16-settings.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/17-home-resume.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/18-queue.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/19-now-queue.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/2-folder.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/20-home-index.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/21-artists.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/22-albums.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/22b-tracknum.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/23-tracks.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/24-albums-all.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/25-home-menu.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/26-delete-confirm.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/27-deleted.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/28-marquee.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/29-search-empty.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/29-search.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/3-now.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/30-results.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/31-recent.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/31-usb.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/31b-plug.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/31c-plug-confirm.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/31d-usb-writes.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/32-autooff.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/32-top.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/33-autooff-warn.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/33-group-library.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/33-home-cards.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/33b-playidle.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/33c-playidle-warn.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/34-letter.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/34-replaygain.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/34-sysinfo-sys.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/35-playback-scrolled.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/35-settings-page2.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/35-sysinfo-mounts.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/35-wifi-list.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/36-next-folder.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/36-sysinfo-procs.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/36-wifi-pass.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/37-ab-repeat.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/37-sysinfo-power.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/38-maxvol.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/39-sleep-off-warn.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/4-paused.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/40-fade.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/41-balance-edit.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/42-buttons.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/43-genres.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/44-genre-tracks.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/45-albums-albumartist.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/46-settings-artists-list.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/47-playlists.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/48-playlist.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/49-lyrics.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/5-back.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/50-lyrics-wrap.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/51-lyrics-none.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/52-cover.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/53-cover-none.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/54-cover-bad.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/55-eq.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/56-eq-band-edit.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/57-eq-boost-warning.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/58-autoeq-empty.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/59-autoeq-list.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/6-root-vi.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/60-autoeq-loaded.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/61-crossfeed.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/62-waves.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/63-spectrum-live.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/64-ir-blaster.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/65-ir-blaster-tx.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/66-siggen.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/67-vault-totp.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/67b-vault-unsync.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/67c-vault-card.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/68-vault-qr.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/7-vi-folder.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/70-hex-sha.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/71-cue-split.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/8-vi-now.png
+/var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out/9-mini.png
+screens: /var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp.MuigPLaz7l/out
+/Applications/Xcode.app/Contents/Developer/usr/bin/make check-elf
+docker run --rm -v "/Users/thundercock2/Documents/Github/tempotec-v1-multitool/player":/p:ro debian:stable-slim sh -c \
+		'apt-get update -qq >/dev/null && apt-get install -y -qq build-essential binutils >/dev/null && cp -r /p /w && cd /w && rm -f tests/test_tags && sh tests/run_elf.sh'
+debconf: unable to initialize frontend: Dialog
+debconf: (TERM is not set, so the dialog frontend is not usable.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC entries checked: /etc/perl /usr/local/lib/aarch64-linux-gnu/perl/5.40.1 /usr/local/share/perl/5.40.1 /usr/lib/aarch64-linux-gnu/perl5/5.40 /usr/share/perl5 /usr/lib/aarch64-linux-gnu/perl-base /usr/lib/aarch64-linux-gnu/perl/5.40 /usr/share/perl/5.40 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 8, <STDIN> line 65.)
+debconf: falling back to frontend: Teletype
+debconf: unable to initialize frontend: Teletype
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Noninteractive
+PASS a high glibc limit passes
+PASS a glibc newer than the limit fails
+PASS a host file is not a V1 binary
+PASS a missing file stops
+/Applications/Xcode.app/Contents/Developer/usr/bin/make check-bt-dac
+docker run --rm -v "/Users/thundercock2/Documents/Github/tempotec-v1-multitool/player":/p:ro alpine \
+		sh -c 'cp -r /p /w && busybox sh /w/tests/test_bt_dac.sh "busybox sh"'
+PASS no argument prints usage, exit 2
+PASS held DAC without --take refuses and names --take
+PASS nothing started when the DAC is busy
+PASS --take never stops a process that is not the player
+PASS start --take succeeds
+PASS the player holding the DAC was stopped
+PASS sink bluealsa with own D-Bus suffix and all codecs
+PASS stock source left running beside the sink
+PASS Output Port Switch set to headset before playback
+PASS aplay on plughw:0,0, any device, same suffix
+PASS controller powered and discoverable
+PASS status after start lists the connected PCM
+PASS second start reports already running
+PASS stop ends sink and aplay
+PASS stop leaves the stock source running
+PASS stop restores power off and not discoverable
+PASS stop says to reboot for the stopped player
+PASS default start replaces the stock source
+PASS default sink has no D-Bus suffix
+PASS default never tries a D-Bus suffix
+PASS default aplay has no suffix
+PASS stop restarts the stock source with its argv
+PASS suffix refused: falls back to replacing the stock source
+PASS sink without suffix after fallback
+PASS retries without -c when a codec is refused
+Terminated
+PASS a respawned source is reported with its parent
+PASS no sink left behind after the respawn failure
+Terminated
+PASS no playback when Output Port Switch cannot be set
+PASS aplay failure stops the sink and powers off again
+29 passed, 0 failed
+/Applications/Xcode.app/Contents/Developer/usr/bin/make -C link test
+mkdir -p build
+cc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O2 -o build/test_link link.c tests/test_link.c
+./build/test_link
+ok   parse_request
+ok   parse_spaces
+ok   parse_empty_object
+ok   parse_negative
+ok   parse_bool
+ok   parse_escapes
+ok   parse_missing_key_default
+ok   parse_number_before_brace
+ok   parse_number_space_brace
+ok   parse_number_space_comma
+ok   reject_text
+ok   reject_array
+ok   reject_nested
+ok   reject_float
+ok   reject_null
+ok   reject_unclosed
+ok   reject_unclosed_string
+ok   reject_trailing
+ok   reject_missing_colon
+ok   reject_bad_escape
+ok   reject_trailing_comma
+ok   reject_long_key
+ok   accept_max_key
+ok   reject_value_256
+ok   accept_value_255
+ok   reject_17_fields
+ok   accept_16_fields
+ok   reject_embedded_nul
+ok   build_text
+ok   build_roundtrip
+ok   build_overflow_small_buffer
+ok   build_over_511
+ok   build_long_key
+ok   build_long_min
+ok   poll_none_yet
+ok   poll_partial
+ok   poll_split_line
+ok   poll_three_lines_1
+ok   poll_three_lines_2
+ok   poll_three_lines_3
+ok   poll_then_empty
+ok   poll_skips_garbage
+ok   poll_overlong_then_good
+ok   poll_overlong_no_newline
+ok   poll_overlong_still_going
+ok   poll_resync_after_overlong
+ok   poll_closed
+ok   board_hello
+ok   board_ping
+ok   board_unknown_cmd
+ok   board_reply_then_event
+0 failure(s)
+/Applications/Xcode.app/Contents/Developer/usr/bin/make -C fetch test
+python3 -m unittest discover -s tests -v
+test_cover_by_search_prefers_track_count (test_v1fetch.RunTests.test_cover_by_search_prefers_track_count) ... /opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_cover_force_replaces_only_ours_and_rejects_html (test_v1fetch.RunTests.test_cover_force_replaces_only_ours_and_rejects_html) ... ok
+test_cover_from_tags_size_skip_and_not_found (test_v1fetch.RunTests.test_cover_from_tags_size_skip_and_not_found) ... ok
+test_lyrics_search_by_duration_and_instrumental (test_v1fetch.RunTests.test_lyrics_search_by_duration_and_instrumental) ... ok
+test_lyrics_synced_plain_and_skips (test_v1fetch.RunTests.test_lyrics_synced_plain_and_skips) ... ok
+test_network_down (test_v1fetch.RunTests.test_network_down) ... ok
+test_not_a_folder (test_v1fetch.RunTests.test_not_a_folder) ... v1fetch: not a folder: /var/folders/xb/k2ck7tjx0j5gskqznf3ql7480000gn/T/tmp6q7gpbm6/nope
+ok
+test_retry_after_503 (test_v1fetch.RunTests.test_retry_after_503) ... /opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 503: 'Service Unavailable'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_synced_only_force_and_dry_run (test_v1fetch.RunTests.test_synced_only_force_and_dry_run) ... ok
+test_broken_files_do_not_raise (test_v1fetch.TagTests.test_broken_files_do_not_raise) ... ok
+test_flac (test_v1fetch.TagTests.test_flac) ... ok
+test_id3v1_and_file_name (test_v1fetch.TagTests.test_id3v1_and_file_name) ... ok
+test_lucene_and_jpeg (test_v1fetch.TagTests.test_lucene_and_jpeg) ... ok
+test_mp3_txxx_lyrics_like_ffmpeg (test_v1fetch.TagTests.test_mp3_txxx_lyrics_like_ffmpeg) ... ok
+test_mp3_v23_xing (test_v1fetch.TagTests.test_mp3_v23_xing) ... ok
+test_mp3_v24_lyrics_and_cbr (test_v1fetch.TagTests.test_mp3_v24_lyrics_and_cbr) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 5.225s
+
+OK
