@@ -142,5 +142,5 @@ the rootfs, and the kernel is unchanged.
 ## Corrections to hardware.md
 
 - The SoC is **X1600** (kernel module `x1600_tempotec_v1_sound_card`).
-- The DAC driver is `codec_cs43198_dual`, not CS43131 as reviews state. Check the chip marking.
+- The DAC driver is named `codec_cs43198_dual`, but the chips are **CS43131**: their device ID registers read `43 13 10` over i2c-3 (hardware.md, DAC registers).
 - The V1 **has Wi-Fi** (`cywdhd`, `wpa_supplicant`).

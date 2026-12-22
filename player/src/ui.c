@@ -11543,7 +11543,7 @@ static void draw_btdac(void)
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
     int live = b->state == BTD_READY;
-    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "A2DP SINK · CS43198", live ? C_SOFT : C_MUTED, 150);
+    text_mid(&font_g7, 14, HDR_H, BAR_H - 1, "A2DP SINK · CS43131", live ? C_SOFT : C_MUTED, 150);
     text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, btdac_state_text(b),
                    b->connected ? C_GOLD : C_MUTED);
 
