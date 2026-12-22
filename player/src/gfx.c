@@ -387,6 +387,22 @@ static int32_t utf8_next(const char **ps)
     return cp;
 }
 
+void gfx_utf8_trim_tail(char *s)
+{
+    size_t n = strlen(s), i = n, cont = 0;
+    while (i > 0 && cont < 4 && ((unsigned char)s[i - 1] & 0xC0) == 0x80) {
+        i--;
+        cont++;
+    }
+    if (i == 0)
+        return;
+    unsigned char lead = (unsigned char)s[i - 1];
+    size_t need = lead < 0x80 ? 0 : (lead & 0xE0) == 0xC0 ? 1 : (lead & 0xF0) == 0xE0 ? 2 :
+                  (lead & 0xF8) == 0xF0 ? 3 : cont;
+    if (lead >= 0x80 && cont < need)
+        s[i - 1] = '\0';
+}
+
 /* Combining marks, and Hangul vowel/final jamo (macOS splits syllables). */
 static int is_mark(int32_t cp)
 {

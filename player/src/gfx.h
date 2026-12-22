@@ -54,6 +54,10 @@ int gfx_text_width(const font_t *f, const char *s);
  * possible) that fits in max_w. For wrapping text over lines. */
 int gfx_text_fit(const font_t *f, const char *s, int max_w);
 
+/* Drops an incomplete UTF-8 sequence from the end of s (left by a byte cut
+ * such as snprintf into a short buffer), so it does not draw as U+FFFD. */
+void gfx_utf8_trim_tail(char *s);
+
 /* Writes the buffer as raw RGB565 little-endian (host tests only). */
 int gfx_dump_raw(const char *path);
 

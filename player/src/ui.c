@@ -469,6 +469,7 @@ const char *ui_toast_text(void) { return toast; }
 static void show_toast(const char *msg)
 {
     snprintf(toast, sizeof toast, "%s", msg);
+    gfx_utf8_trim_tail(toast);   /* a long file name cut mid-letter */
     toast_until = last_key_ms + TOAST_MS;
     dirty = 1;
 }
