@@ -403,6 +403,22 @@ void gfx_utf8_trim_tail(char *s)
         s[i - 1] = '\0';
 }
 
+char *gfx_utf8_prefix(char *dst, size_t cap, const char *src, size_t max_bytes)
+{
+    if (!cap)
+        return dst;
+    size_t n = strlen(src);
+    if (n > max_bytes)
+        n = max_bytes;
+    if (n > cap - 1)
+        n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+    if (src[n])
+        gfx_utf8_trim_tail(dst);
+    return dst;
+}
+
 /* Combining marks, and Hangul vowel/final jamo (macOS splits syllables). */
 static int is_mark(int32_t cp)
 {
