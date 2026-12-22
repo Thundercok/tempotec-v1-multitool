@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced by the run_*.sh checks: stops with the missing tool's name instead
 # of a bare "exit 127" (lame's error went to /dev/null).
 need_tools() {
