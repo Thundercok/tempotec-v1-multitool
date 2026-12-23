@@ -51,7 +51,7 @@ userspace version.
 From the repository root:
 
 ```sh
-# Host tests (requires a C compiler, ffmpeg and lame for decoder fixtures)
+# Host tests (requires a C compiler, ffmpeg and lame for decoder fixtures, python3 with Pillow for UI screenshots)
 make -C player clean
 make -C player test
 
