@@ -26,6 +26,7 @@
 #include "ui_theme.h"
 #include "ble_ui.h"
 #include "prof_ui.h"
+#include "chime.h"
 #include "tag_ui.h"
 #include "library.h"
 #include "bthp_stub.h"
@@ -472,8 +473,12 @@ static void test_profiler(const char *out, long *clock)
         step(&t, 1500);
     }
     check(b->n == 1, "Profiler: who falls silent leaves the map");
-    check(strcmp(profui_cursor_name(), "This place") == 0, "Profiler: the chosen one left, back to this place");
-    ui_action(ACT_NEXT);
+    for (int i = 0; i < 6 && !strstr(profui_cursor_name(), "4F03"); i++)
+        step(&t, 1500);
+    check(strstr(profui_cursor_name(), "4F03") != NULL, "Profiler: with no key pressed it looks around by itself");
+    step(&t, 700);
+    ui_draw();
+    shot(out, "97-profiler-alone");
     ui_action(ACT_PLAYPAUSE);
     step(&t, 2000);
     ui_draw();
@@ -506,6 +511,22 @@ static void test_profiler(const char *out, long *clock)
     check(strcmp(profui_screen_name(), "profiler:place") == 0, "Profiler: Play on this place tells what happened");
     ui_draw();
     shot(out, "94-profiler-place");
+    ui_action(ACT_PLAYPAUSE);
+    check(chime_on() && profui_singing(), "Profiler: Play lets them sing");
+    ui_action(ACT_BACK);
+    check(chime_on(), "Profiler: they sing on the map too");
+    for (int i = 0; i < 8 && !strstr(profui_cursor_name(), "4F"); i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(!chime_on() && blegeiger_on(), "Profiler: the clicks take the jack from them");
+    ui_action(ACT_BACK);
+    check(chime_on() && !blegeiger_on(), "Profiler: and give it back");
+    while (strcmp(profui_cursor_name(), "This place") != 0)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(!chime_on() && !profui_singing(), "Profiler: Play again: quiet");
     ui_action(ACT_BACK);
     ui_action(ACT_PREV);
     check(strcmp(profui_cursor_name(), "Hidden network") == 0, "Profiler: the networks come after the devices");
@@ -527,7 +548,7 @@ static void test_profiler(const char *out, long *clock)
     ui_action(ACT_BACK);
     check(!profui_on() && !blehw_on() && b->n == 0 && strcmp(ui_cursor_name(), "Profiler") == 0,
           "Profiler: Back turns the radio off and forgets everybody");
-    check(profui_events(&e) == 0, "Profiler: the news is forgotten too");
+    check(profui_events(&e) == 0 && !chime_on(), "Profiler: the news is forgotten too");
     ui_action(ACT_PLAYPAUSE);
     ui_home(0);
     step(&t, 100);
