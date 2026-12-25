@@ -26,7 +26,7 @@ SCRIPT = os.path.join(HERE, "../../firmware/sync/v1-sync")
 KEY = "00ff" + "5c36" * 15              # with bytes that turn into NUL in the HMAC pads
 CARD = "/usr/data/mnt/sd_0"
 SETUP = r'''
-rm -rf /r /shim; mkdir -p /r/tmp /r/run /r/dev /r/proc /r/usr/data/player /r/usr/data/mnt/sd_0 \
+rm -rf /r /shim; mkdir -p /r/tmp /r/run /r/dev /r/proc /r/usr/data/player/bin /r/usr/data/mnt/sd_0 \
   /r/sys/class/power_supply/ac /r/sys/class/power_supply/usb /shim
 ln -s /dev/urandom /r/dev/urandom
 echo "/dev/x /r/usr/data/mnt/sd_0 exfat rw,relatime 0 0" > /r/proc/mounts
@@ -55,7 +55,12 @@ cat > /shim/df <<'X'
 echo "Filesystem 1K-blocks Used Available Use% Mounted on"
 echo "/dev/x 9 9 $(cat /r/free 2>/dev/null || echo 90000000) 1% $2"
 X
-chmod +x /shim/*
+cat > /r/usr/data/player/bin/player <<'X'
+#!/bin/sh
+echo "$*" >> /r/player
+[ ! -e /r/old_player ] || { echo "err unknown command"; exit 2; }
+X
+chmod +x /shim/* /r/usr/data/player/bin/player
 '''
 
 
@@ -268,6 +273,39 @@ chmod +x /shim/wget""")
         self.sync(0)
         self.assertIn("No route", self.log)
         self.same(songs)
+
+    def rescans(self):
+        return self.sh("cat /r/player 2>/dev/null; rm -f /r/player").decode().splitlines()
+
+    def test_the_player_reads_the_card_again(self):
+        self.song("A/1.flac")
+        self.song("A/2.flac")
+        self.sync(0)
+        self.assertEqual(self.rescans(), ["--ctl rescan"])      # once for the round
+        self.sync(0)
+        self.assertEqual(self.rescans(), [])                    # nothing new
+        self.song("A/3.flac")
+        self.sync(0, "touch /r/old_player;")                    # a player without the command
+        self.assertIn("after its next start", self.log)
+        self.assertEqual(self.rescans(), ["--ctl rescan"])
+
+    def test_rescan_when_a_round_stops_early(self):
+        self.song("A/1.flac")
+        self.song("A/2.flac", 3000000)
+        self.srv.trouble = [("none", 0), ("slow", 0.2)]
+        self.sync(2, "(sleep 6; echo 0 > /r/sys/class/power_supply/ac/online) &")
+        self.assertIn("copied in", self.log)
+        self.assertIn("stopped", self.log)
+        self.assertEqual(self.rescans(), ["--ctl rescan"])
+
+    def test_no_rescan_when_the_player_stops_the_round(self):
+        self.song("A/1.flac")
+        self.song("A/2.flac", 3000000)
+        self.srv.trouble = [("none", 0), ("slow", 0.2)]
+        self.sync(2, "(sleep 6; kill -TERM $(pgrep -of 'sh /v1-sync$')) &")
+        self.assertIn("copied in", self.log)
+        self.assertEqual(self.rescans(), [])
+        self.assertEqual(self.sh("ls /r/tmp; pgrep wget; true"), b"")   # nothing left behind
 
     def test_cable_out_stops_and_the_next_run_goes_on(self):
         songs = {"A/1.flac": self.song("A/1.flac", 3000000)}
