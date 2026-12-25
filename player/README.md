@@ -81,6 +81,14 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
 - Tools > Profiler shows the Bluetooth LE devices around the V1 as a map
   (`src/prof_ui.c`): the middle is the V1, nearer to it is a stronger signal.
   The direction means nothing, the radio cannot know it.
+- The strongest 8 Wi-Fi networks are on the map too, as rings. The file of one
+  tells its lock, channel, and how many others share the channel. Profiler turns
+  Wi-Fi on; it goes off by itself later, like after the Wi-Fi screen. It scans
+  every 30 s: a scan every 7 s cost 14% of the Bluetooth messages (measured).
+- The V1 in the middle has a file as well: how many signals there were in the
+  last 18 min (red: in use), and what changed: a state, a new signal, one that is
+  gone. A device that changes its address counts as gone and new; Profiler does
+  not try to tie the two together, the address changes so that nobody can.
 - Next / Prev choose a device, Play opens its file: what it is, in use or idle,
   Wi-Fi, AirPods batteries, whether its address can be followed, and its last
   three states. Play again finds it by ear, with the clicks of the radar.

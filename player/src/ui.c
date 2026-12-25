@@ -5408,7 +5408,7 @@ static void battlog_write(void)
 /* Something is on the network, or about to be. */
 static int wifi_in_use(void)
 {
-    return mode == MODE_WIFI || mode == MODE_NETDIAG || cast_listening() || wifi_bg_active();
+    return mode == MODE_WIFI || mode == MODE_NETDIAG || mode == MODE_PROF || cast_listening() || wifi_bg_active();
 }
 
 static void wifi_save_tick(long now_ms)

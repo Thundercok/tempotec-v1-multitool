@@ -83,6 +83,7 @@ int ble_is_tag(int kind);                        /* something made to be found *
 /* The state in ble_dev_t.act. The codes are from the furiousMAC "continuity"
  * notes, found by watching devices; the others are shown as a number. */
 const char *ble_act_text(int act);
+int ble_act_known(int act);
 int ble_in_use(int act);                         /* somebody is at it now */
 /* Its name, or what kind it is, with the end of its address: "AirPods 4F2A". */
 void ble_label(const ble_dev_t *d, char *out, size_t cap);

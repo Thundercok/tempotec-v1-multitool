@@ -108,6 +108,11 @@ const char *ble_act_text(int act)
     return other;
 }
 
+int ble_act_known(int act)
+{
+    return act > 1 && strncmp(ble_act_text(act), "Unknown", 7) != 0;
+}
+
 int ble_in_use(int act)
 {
     int a = act - 1;

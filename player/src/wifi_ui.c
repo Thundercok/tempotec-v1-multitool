@@ -1130,6 +1130,11 @@ void wifi_open_radar(void)
 #endif
 }
 
+void wifi_listen(void)
+{
+    wifi_ensure_up();
+}
+
 void wifi_trigger_scan(void)
 {
     if (!s_scanning)
