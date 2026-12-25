@@ -7,7 +7,8 @@ Goal: drop an album into a folder on the Mac. The V1 fetches it by itself over
 Wi-Fi while it charges at home.
 
 **Verdict: yes, worth building.** The radio gives about 3 MB/s, the first trial
-1.6 MB/s overall. An album takes about 3 minutes, and music keeps playing.
+1.6 to 1.8 MB/s overall. An album of 300 MB takes about 3 minutes, and music
+keeps playing.
 
 **Where it helps:** when the V1 charges away from the Mac. On the Mac's own
 cable, `host/v1drop` already copies the same folder over USB.
@@ -42,7 +43,7 @@ Calculated from the speeds; **the trial below was slower.** The check reads each
 file back and takes its SHA-256: 13 MB/s from RAM, 12 MB/s from the card.
 
 **Not measured:** a weak signal, a Bluetooth headset playing at the same time,
-a run longer than 20 s, a wall charger.
+a wall charger.
 
 ## Trial on the V1
 
@@ -65,6 +66,23 @@ a made-up album: 10 FLACs of 16 MB, then one of 45 MB. All removed afterwards.
   request on a new address can fail, so it is tried three times.
 - Only tested in the container (`host/v1drop/test_v1wifi.py`, 17 tests), not on
   the V1: cable pulled out, damaged file, full card, read-only card, `rescan`.
+
+### A real album
+
+2026-12-25, *Rubber Soul* in 24 bit: 14 FLACs, 760 MB. Nothing was playing. The
+copy was removed afterwards, because the card already has this album.
+
+| Case | Result |
+|---|---|
+| 14 songs | all arrived, every SHA-256 the same as on the Mac |
+| Time | 737 MB in 6 min 59 s: **1.76 MB/s** with checks |
+| Cut | the ADB session closed at 23.3 of 53.1 MB; the next run went on from that byte |
+| Second run | "nothing new" |
+| Hidden file in the folder | not offered |
+| Installed player without `rescan` | said so, nothing broke |
+
+- `adb shell` sends HUP when it closes, and that stops the round. For a long
+  trial start it with `setsid`.
 
 ### Try it
 
@@ -181,13 +199,13 @@ needs an automatic start.
    address today; with one, anyone on the Wi-Fi could listen in during a sync.
 4. Later, if wanted: one line in Settings with the last sync.
 
-Points 1 to 3 come before it runs by itself. They are written, but not in the
-installed player: with that one, `v1-sync` says that new songs show after the
-next start.
+Points 1 to 3 come before it runs by itself. They are written and in the code
+since 2026-12-25 (`player/README.md`), but not in the installed player: with
+that one, `v1-sync` says that new songs show after the next start.
 
 ## Order of work
 
 1. ~~Mac server, pairing, `v1-sync` run by hand: one album.~~ Done 2026-12-25.
-2. Player: points 1 to 3.
+2. Player: points 1 to 3. Written, not tried on the V1.
 3. `v1-find`, start with the system, tests, one flash.
 4. A 10 GB run on a wall charger, with a cut in the middle.

@@ -222,8 +222,9 @@ No purchase is needed to complete the core roadmap.
 In order. Each is a round of its own.
 
 - [ ] **Music copies itself to the V1.** New albums in a Mac folder go over
-  Wi-Fi while the V1 charges. Resumes, only adds, paired devices only. First:
-  give the V1 an IP address and measure the speed.
+  Wi-Fi while the V1 charges. Resumes, only adds, paired devices only. A
+  760 MB album arrived in 7 min, started by hand (2026-12-25). Next: start by
+  itself, see [music-sync.md](music-sync.md).
 - [x] **Our own OS image.** Running on the V1 since 2026-12-25, see
   [own-os.md](own-os.md).
 - [ ] **`tool-lm` on the V1.** The C engine matches PyTorch and is measured on
