@@ -44,7 +44,16 @@ typedef struct {
     unsigned seen;                 /* messages */
     long first_ms, last_ms;
     char name[32];                 /* what it calls itself, "" if it does not say */
+    /* what an Apple device says about itself, 0 where it does not: */
+    uint8_t act;                   /* its state, 1 more than the code sent */
+    uint8_t wifi;                  /* it says its Wi-Fi is on */
+    uint8_t bat[3];                /* earbud, the other one, case: 1 more than the percent */
+    uint8_t says;                  /* BLE_SAYS_ */
 } ble_dev_t;
+
+#define BLE_SAYS_AIRPLAY 1
+#define BLE_SAYS_HANDOFF 2
+#define BLE_SAYS_HOTSPOT 4
 
 typedef struct {
     ble_dev_t d[BLE_MAX];
@@ -71,6 +80,11 @@ int ble_percent(int dbm);                        /* -100..-35 dBm: 0..100 */
 const char *ble_near_text(int dbm);
 const char *ble_kind_text(int kind);
 int ble_is_tag(int kind);                        /* something made to be found */
+/* The state in ble_dev_t.act. The codes are from the furiousMAC "continuity"
+ * notes, found by watching devices; the others are shown as a number. */
+const char *ble_act_text(int act);
+int ble_act_known(int act);
+int ble_in_use(int act);                         /* somebody is at it now */
 /* Its name, or what kind it is, with the end of its address: "AirPods 4F2A". */
 void ble_label(const ble_dev_t *d, char *out, size_t cap);
 

@@ -7,6 +7,7 @@
 
 #include "audio.h"
 #include "blescan.h"
+#include "chime.h"
 
 static int pass, fail;
 #define OK(c, m) do { if (c) pass++; else { fail++; printf("FAIL %s (line %d)\n", m, __LINE__); } } while (0)
@@ -224,6 +225,57 @@ int main(void)
     blegeiger_stop();
     blegeiger_stop();
     OK(!blegeiger_on(), "stop");
+
+    /* the notes of Profiler */
+    static chime_t bell;
+    static int16_t cs[2 * 48000];
+    chime_hit(&bell, 48000, 5, 1.0f, -1.0f, 100);
+    chime_fill(&bell, cs, 48000);
+    int early = 0, lp = 0, rp = 0, cross = 0, tail = 0;
+    for (int i = 0; i < 48000; i++) {
+        int l = abs(cs[2 * i]), r = abs(cs[2 * i + 1]);
+        early |= i < 4800 && (l || r);
+        lp = l > lp ? l : lp;
+        rp = r > rp ? r : rp;
+        cross += i > 4801 && i < 9600 && (cs[2 * i - 2] < 0) != (cs[2 * i] < 0);
+        tail |= i > 4800 + 24000 && l;
+    }
+    OK(!early && lp > 5000 && lp <= 7000 && rp == 0 && !tail, "a note waits, sounds on its side, and ends");
+    OK(cross >= 103 && cross <= 106, "note 5 is C5, 523 Hz");
+    for (int i = 0; i < 40; i++)
+        chime_hit(&bell, 48000, i, 1.0f, 0, 0);
+    chime_fill(&bell, cs, 48000);
+    lp = 0;
+    for (int i = 0; i < 96000; i++)
+        lp = abs(cs[i]) > lp ? abs(cs[i]) : lp;
+    OK(lp <= 14000, "a crowd stays below -7 dB");
+    OK(chime_start() == 0 && chime_on(), "the bells start");
+    chime_play(3, 0.5f, 0, 0);
+    chime_stop();
+    OK(!chime_on(), "and stop");
+
+    /* what Apple devices say about themselves */
+    blescan_init(&b);
+    SAY(&b, 1, -50, "\x0a\xff\x4c\x00\x10\x05\x3b\x1c\x02\x03\x04", 0);
+    const ble_dev_t *q = &b.d[0];
+    OK(b.n == 1 && q->act == 12 && q->wifi && !strcmp(ble_act_text(q->act), "In use") && ble_in_use(q->act), "in use, Wi-Fi on");
+    SAY(&b, 1, -50, "\x0a\xff\x4c\x00\x10\x05\x33\x18\x02\x03\x04", 10);
+    OK(q->act == 4 && !q->wifi && !strcmp(ble_act_text(q->act), "Idle") && !ble_in_use(q->act), "then idle, Wi-Fi not said");
+    SAY(&b, 1, -50, "\x07\xff\x4c\x00\x0c\x02\x01\x02", 20);
+    OK(q->act == 4 && q->says == BLE_SAYS_HANDOFF, "another message keeps the state");
+    SAY(&b, 2, -50, "\x0b\xff\x4c\x00\x09\x02\x01\x02\x10\x02\x34\x04", 0);
+    q = &b.d[1];
+    OK(q->says == BLE_SAYS_AIRPLAY && q->act == 5 && !strcmp(ble_act_text(q->act), "Unknown state 4"), "two in one; a code nobody knows is a number");
+    SAY(&b, 3, -50, "\x0f\xff\x4c\x00\x07\x0a\x01\x0e\x20\x55\x9a\x37\x01\x00\x00\x00", 0);
+    q = &b.d[2];
+    OK(q->bat[0] == 91 && q->bat[1] == 101 && q->bat[2] == 71, "AirPods: 90, 100, case 70");
+    SAY(&b, 4, -50, "\x0f\xff\x4c\x00\x07\x0a\x01\x0e\x20\x55\xf5\x0f\x01\x00\x00\x00", 0);
+    OK(b.d[3].bat[0] == 0 && b.d[3].bat[1] == 51 && b.d[3].bat[2] == 0, "AirPods: one in the ear, no case");
+    SAY(&b, 5, -50, "\x06\xff\x4c\x00\x10\x05\x3b", 0);
+    OK(b.n == 5 && b.d[4].act == 0 && b.d[4].wifi == 0, "a cut message says nothing");
+    SAY(&b, 6, -50, "\x0a\xff\x75\x00\x10\x05\x3b\x1c\x02\x03\x04", 0);
+    OK(b.d[5].act == 0, "not Apple: not read");
+    blescan_init(&b);
 
     /* our own OS: Bluetooth has to start first */
     char d[] = "/tmp/blescanXXXXXX", cmd[64], ready[64], line[256];
