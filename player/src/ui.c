@@ -261,6 +261,7 @@ static int nfav, fav_cursor, fav_top;
 
 static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
+static mode_t_ trk_back = MODE_ALBUMS;   /* and a list of tracks */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
 static int dirty = 1;
@@ -598,6 +599,13 @@ const char *ui_now_title_line(int i)
 const char *ui_now_title_note(void)
 {
     return now_note;
+}
+
+static int undo_ready(void);
+
+int ui_now_undo(void)
+{
+    return undo_ready();
 }
 
 int ui_now_shift(void)
@@ -1317,7 +1325,8 @@ static int decide_next(int at_end, char *path, unsigned size, int *pos)
  * each other and never out. */
 static void now_show(void)
 {
-    if (mode != MODE_NOW && !(mode == MODE_QUEUE && q_back == MODE_NOW))
+    if (mode != MODE_NOW && !(mode == MODE_QUEUE && q_back == MODE_NOW) &&
+        !(mode == MODE_TRACKS && trk_back == MODE_NOW))
         now_back = mode;
     mode = MODE_NOW;
 }
@@ -1343,6 +1352,8 @@ static int cue_jump_track(int track_idx, int show_msg);
 static int cue_skip(int dir);
 static void siggen_stop(void);
 
+static unsigned long long start_at_ms;  /* the next start_track begins here */
+
 /* Loads and plays `path`; show: switch to Now Playing. */
 static void start_track(const char *path, int show)
 {
@@ -1359,6 +1370,9 @@ static void start_track(const char *path, int show)
     unsigned long long at = 0;
     if (resume_path[0] && strcmp(resume_path, p) == 0 && opt_resume)
         at = resume_ms;
+    if (start_at_ms)
+        at = start_at_ms;
+    start_at_ms = 0;
     resume_path[0] = '\0';
     if (engine_play_at(p, at) == 0 && show) {
         now_show();
@@ -1610,9 +1624,10 @@ static int trk[IDX_MAX], ntrk;
 static char f_artist[TAG_MAX], f_album[TAG_MAX];   /* "" = all */
 static char f_aa[TAG_MAX];           /* the album's album artist, when f_aa_on */
 static int f_aa_on;
+static int f_whole;                  /* the whole album, not only f_artist's songs on it */
 static char f_genre[TAG_MAX];        /* Genres: the tracks of this genre; "" = none */
 static int art_cursor, art_top, alb_cursor, alb_top, trk_cursor, trk_top;
-static mode_t_ alb_back = MODE_HOME, trk_back = MODE_ALBUMS;
+static mode_t_ alb_back = MODE_HOME;
 static char menu_artist[TAG_MAX], menu_album[TAG_MAX], menu_aa[TAG_MAX], menu_genre[TAG_MAX];
 static int menu_aa_on;
 /* Artists list from the album artist tag (falls back to the track artist). */
@@ -1771,7 +1786,7 @@ static int select_ids(const char *artist, const char *album, int *out)
 /* The tracks of the screen's own filters (the Tracks list). */
 static int select_screen(int *out)
 {
-    sel_t s = {f_artist, f_album, f_aa_on ? f_aa : NULL, f_genre};
+    sel_t s = {f_whole ? "" : f_artist, f_album, f_aa_on ? f_aa : NULL, f_genre};
     return select_sel(&s, out);
 }
 
@@ -1890,7 +1905,7 @@ static void open_albums(const char *artist, mode_t_ back)
 {
     snprintf(f_artist, sizeof f_artist, "%s", artist);
     f_album[0] = f_genre[0] = '\0';
-    f_aa_on = 0;
+    f_aa_on = f_whole = 0;
     build_albums();
     alb_cursor = alb_top = 0;
     alb_back = back;
@@ -2185,6 +2200,7 @@ static void albums_action(action_t a)
         if (!nalb)
             break;
         f_genre[0] = '\0';
+        f_whole = 0;
         if (alb[alb_cursor].rep < 0) {
             f_album[0] = '\0';
             f_aa_on = 0;
@@ -2256,6 +2272,7 @@ static void genres_action(action_t a)
             break;
         snprintf(f_genre, sizeof f_genre, "%s", genre_of(ix(gen[gen_cursor].rep)));
         f_artist[0] = f_album[0] = '\0';
+        f_whole = 0;
         f_aa_on = 0;
         build_tracks();
         trk_cursor = trk_top = 0;
@@ -2462,6 +2479,53 @@ static void seek_by(int dir_sign)
     dirty = 1;
 }
 
+/* A skip can be a slip: Prev soon after Next goes back to the place the song
+ * was left at, not to its start. */
+#define UNDO_MS 10000
+static struct {
+    char path[LIB_PATH], next[LIB_PATH];  /* the song left, and the one that came */
+    char folder[LIB_PATH];                /* played as a folder: which; "" = another list */
+    int pos, from_queue, next_queued;
+    unsigned long long ms;                /* where it was left; 0 = nothing to undo */
+    long at;
+} undo;
+
+static int undo_in_list(void)
+{
+    char path[LIB_PATH];
+    return pl_path(undo.pos, path, sizeof path) == 0 && strcmp(path, undo.path) == 0;
+}
+
+static int undo_ready(void)
+{
+    if (!undo.ms || cue_playing || now_cache - undo.at > UNDO_MS || strcmp(undo.next, cur_path) != 0)
+        return 0;
+    if (undo.from_queue)
+        return 1;
+    if (undo.folder[0] && psrc == SRC_FOLDER)
+        return 1;                             /* the skip may have gone on to the next folder */
+    return undo_in_list();
+}
+
+static int skip_undo(int show)
+{
+    if (!undo_ready())
+        return 0;
+    if (undo.next_queued) {
+        q_insert(0, undo.next);               /* it still waits */
+        queue_changed();
+    }
+    if (!undo.from_queue && !undo_in_list())  /* another folder, or shuffled since */
+        enter_folder(undo.folder, strrchr(undo.path, '/') + 1);
+    else
+        pidx = undo.pos;
+    from_queue = undo.from_queue;
+    start_at_ms = undo.ms;
+    undo.ms = 0;
+    start_track(undo.path, show);
+    return 1;
+}
+
 /* Next (d > 0) or previous track. show: a previous track opens Now Playing
  * (the keys do; a remote command keeps the screen as it is). Returns 0 when
  * there was no next track. */
@@ -2474,11 +2538,30 @@ static int do_skip_show(int d, int show)
     if (d > 0) {
         char path[LIB_PATH];
         int pos, kind = decide_next(0, path, sizeof path, &pos);
+        unsigned long long el = engine_state() == ENG_STOPPED ? 0 : engine_elapsed_ms();
+        char left[LIB_PATH], left_dir[LIB_PATH];
+        int left_pos = pidx, left_queue = from_queue;
+        snprintf(left, sizeof left, "%s", cur_path);
+        snprintf(left_dir, sizeof left_dir, "%s", psrc == SRC_FOLDER ? pdir : "");
         if (!play_next_of(kind, path, pos)) {
             show_toast("End of the list");
             return 0;
         }
+        if (el > 3000) {
+            snprintf(undo.path, sizeof undo.path, "%s", left);
+            snprintf(undo.next, sizeof undo.next, "%s", cur_path);
+            snprintf(undo.folder, sizeof undo.folder, "%s", left_dir);
+            undo.pos = left_pos;
+            undo.from_queue = left_queue;
+            undo.next_queued = kind == NX_QUEUE;
+            undo.ms = el;
+            undo.at = now_cache;
+        } else if (now_cache - undo.at <= UNDO_MS) {
+            undo.at = now_cache;   /* Next twice: the place is still kept, two Prev away */
+        }
     } else {
+        if (skip_undo(show))
+            return 1;
         if (pidx < 0) {
             play_pos_show(0, show);   /* only queued tracks played so far */
             return 1;
@@ -2499,6 +2582,112 @@ static int do_skip_show(int d, int show)
 static void do_skip(int d)
 {
     (void)do_skip_show(d, 1);
+}
+
+/* Puts cursor *cur on row i, in the middle of the screen when it was not
+ * already on it. */
+static void show_row(int *cur, int *tp, int n, int i)
+{
+    if (i < 0 || i >= n || *cur == i)
+        return;
+    *cur = i;
+    *tp = i - rows() / 2;
+    if (*tp > n - rows())
+        *tp = n - rows();
+    if (*tp < 0)
+        *tp = 0;
+}
+
+static int row_playing(const char *(*get)(int), int n)
+{
+    for (int i = 0; i < n; i++)
+        if (strcmp(get(i), cur_path) == 0)
+            return i;
+    return -1;
+}
+
+static const char *trk_path(int i)
+{
+    return ix(trk[i])->path;
+}
+
+static const char *fav_path(int i)
+{
+    return favs[i];
+}
+
+/* Leaving Now Playing for the list the music came from: on the song that
+ * plays now, not the one it began with. A song from the queue is not in it. */
+static void list_follow(void)
+{
+    if (!cur_path[0] || from_queue || cue_playing)
+        return;
+    switch (mode) {
+    case MODE_BROWSE: {
+        char folder[LIB_PATH];
+        snprintf(folder, sizeof folder, "%s", cur_path);
+        char *slash = strrchr(folder, '/');
+        if (!slash || psrc != SRC_FOLDER)
+            break;
+        *slash = '\0';
+        if (strcmp(folder, dir) != 0) {        /* it went on to the next folder */
+            snprintf(dir, sizeof dir, "%s", folder);
+            reload(NULL);
+        }
+        for (int i = 0; i < nents; i++)
+            if (strcmp(ents[i].name, slash + 1) == 0)
+                show_row(&cursor, &top, nents, i);
+        break;
+    }
+    case MODE_TRACKS: show_row(&trk_cursor, &trk_top, ntrk, row_playing(trk_path, ntrk)); break;
+    case MODE_FAVS: show_row(&fav_cursor, &fav_top, nfav, row_playing(fav_path, nfav)); break;
+    case MODE_TOP: show_row(&top_cursor, &top_top, ntop, row_playing(top_path, ntop)); break;
+    case MODE_RECENT: show_row(&rec_cursor, &rec_top, nrecent, row_playing(recent_path, nrecent)); break;
+    case MODE_PLTRACKS: show_row(&plm_cursor, &plm_top, plm.n, row_playing(plm_path, plm.n)); break;
+    default: break;
+    }
+}
+
+/* The album of the song that plays, on that song; with no album tag, its
+ * folder. Back from the album is the song again. */
+static int album_of_song(void)
+{
+    const idx_t *x = index_get();
+    for (int i = 0; x && i < x->n; i++)
+        if (strcmp(ix(i)->path, cur_path) == 0)
+            return strcmp(ix(i)->album, "Unknown album") != 0 ? i : -1;
+    return -1;
+}
+
+static void open_album_of_song(void)
+{
+    int id = album_of_song();
+    if (id >= 0) {
+        const idx_track_t *t = ix(id);
+        f_genre[0] = '\0';
+        f_whole = 1;                          /* f_artist stays: the list of albums is by it */
+        snprintf(f_album, sizeof f_album, "%s", t->album);
+        snprintf(f_aa, sizeof f_aa, "%s", t->albumartist);
+        f_aa_on = 1;
+        build_tracks();
+        trk_cursor = trk_top = 0;
+        show_row(&trk_cursor, &trk_top, ntrk, row_playing(trk_path, ntrk));
+        /* Music from a list of tracks came from this very screen: Back from
+         * the song is then the list before it, or the two would circle. */
+        if (now_back == MODE_TRACKS)
+            now_back = trk_back;
+        trk_back = MODE_NOW;
+        mode = MODE_TRACKS;
+    } else {
+        snprintf(dir, sizeof dir, "%s", cur_path);
+        char *slash = strrchr(dir, '/');
+        if (!slash)
+            return;
+        *slash = '\0';
+        reload(slash + 1);
+        mode = MODE_BROWSE;
+    }
+    dirty = 1;
 }
 
 static void now_action(action_t a)
@@ -2534,6 +2723,7 @@ static void now_action(action_t a)
         break;
     case ACT_BACK:
         mode = now_back == MODE_NOW ? MODE_BROWSE : now_back;
+        list_follow();
         dirty = 1;
         break;
     default:
@@ -8351,15 +8541,27 @@ static void order_step(int d)
         order_apply(i & 1, i & 2 ? REP_ALL : REP_OFF);
 }
 
-enum { QP_FAV, QP_QUEUE, QP_ORDER, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, N_QP };
+enum { QP_FAV, QP_QUEUE, QP_ALBUM, QP_ORDER, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, N_QP };
 #define QP_VIS 6
 static int quick_cur, quick_top, quick_edit;
 static long quick_at;                 /* when it opened; it slides in from there */
 
+static int quick_used;                  /* the row set last: it opens there */
+
+static void quick_show(void)
+{
+    if (quick_top > quick_cur)
+        quick_top = quick_cur;
+    if (quick_top < quick_cur - QP_VIS + 1)
+        quick_top = quick_cur - QP_VIS + 1;
+}
+
 static void quick_open(void)
 {
     quick_on = 1;
-    quick_cur = quick_top = quick_edit = 0;
+    quick_cur = quick_used;
+    quick_top = quick_edit = 0;
+    quick_show();
     quick_at = now_cache;
     skip_pending = 0;
     dirty = 1;
@@ -8383,13 +8585,18 @@ static void ab_step(void)
 
 static const char *quick_text(int row, char *val, unsigned size)
 {
-    static const char *const l[N_QP] = {"Favourite", "Queue", "Order", "Equalizer", "Speed",
+    static const char *const l[N_QP] = {"Favourite", "Queue", "Same album", "Order", "Equalizer", "Speed",
                                         "Sleep timer", "View", "A-B repeat", "Delete song"};
     static const char *const views[N_VIEWS] = {"Spectrum", "Lyrics", "Cover", "Waves"};
     char a[16], b[16];
     switch (row) {
     case QP_FAV: snprintf(val, size, "%s", fav_index(cur_path) >= 0 ? "Yes" : "No"); break;
     case QP_QUEUE: snprintf(val, size, nq ? "%d up next ›" : "Empty ›", nq); break;
+    case QP_ALBUM: {
+        int id = cur_path[0] ? album_of_song() : -1;
+        snprintf(val, size, "%s ›", id >= 0 ? ix(id)->album : "Its folder");
+        break;
+    }
     case QP_ORDER: order_name(val, size); break;
     case QP_EQ: snprintf(val, size, "%s", sound_name()); break;
     case QP_SPEED: snprintf(val, size, "%s", speed_name()); break;
@@ -8430,6 +8637,8 @@ static void quick_action(action_t a)
         }
         if (key_repeats > 0)
             break;                            /* one press, one value */
+        /* What is set again and again; the others are done once. */
+        quick_used = quick_turns(quick_cur) || quick_cur == QP_AB ? quick_cur : 0;
         if (a == ACT_PLAYPAUSE && quick_turns(quick_cur)) {
             quick_edit = !quick_edit;
             break;
@@ -8443,6 +8652,12 @@ static void quick_action(action_t a)
             quick_on = 0;
             q_back = MODE_NOW;
             mode = MODE_QUEUE;
+            break;
+        case QP_ALBUM:
+            if (!cur_path[0])
+                break;
+            quick_on = 0;
+            open_album_of_song();
             break;
         case QP_ORDER: order_step(d); break;
         case QP_EQ: sound_step(d); break;
@@ -8474,10 +8689,7 @@ static void quick_action(action_t a)
     case ACT_PLAY_HOLD: quick_on = 0; break;
     default: break;
     }
-    if (quick_top > quick_cur)
-        quick_top = quick_cur;
-    if (quick_top < quick_cur - QP_VIS + 1)
-        quick_top = quick_cur - QP_VIS + 1;
+    quick_show();
     dirty = 1;
 }
 
@@ -8941,6 +9153,11 @@ static void trail_add(const vis_meter_t *m);
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
+    static int undo_shown;
+    if (undo_ready() != undo_shown) {         /* the hint goes in time, also when paused */
+        undo_shown = !undo_shown;
+        dirty = 1;
+    }
     if (uac2_active()) {
         if (last_uac2_tick_ms > 0 && now_ms > last_uac2_tick_ms)
             v1_uac2_tick(&uac2, (uint32_t)(now_ms - last_uac2_tick_ms));
@@ -11402,7 +11619,13 @@ static void draw_now(void)
     next_title(nt, sizeof nt);
     text_mid(&font_g9, nx, 266, 18, nt, C_FG, 228 - nx);
     volume_text(line, sizeof line);
-    draw_help2(vol_shown ? "" : "HOLD PLAY: QUICK", C_MUTED, line, vol_shown ? C_GOLD : C_FG);
+    char hint[40] = "HOLD PLAY: QUICK";
+    if (undo_ready()) {
+        char at[16];
+        mmss(at, sizeof at, undo.ms);
+        snprintf(hint, sizeof hint, "PREV: BACK TO %s", at);
+    }
+    draw_help2(vol_shown ? "" : hint, C_MUTED, line, vol_shown ? C_GOLD : C_FG);
     if (vol_shown) {
         gfx_rect(12, HELP_Y + 10, 140, 6, C_TRACK);
         gfx_rect(12, HELP_Y + 10, 140 * engine_volume() / VOL_MAX, 6, C_ACCENT);
@@ -11647,7 +11870,7 @@ static void draw_quick(void)
                                               : ab_b < 0 ? "PLAY: SET B"
                                                          : "PLAY: OFF")
                   : quick_cur == QP_DELETE ? "PLAY: ASKS FIRST"
-                  : quick_cur == QP_QUEUE  ? "PLAY: OPEN"
+                  : quick_cur == QP_QUEUE || quick_cur == QP_ALBUM ? "PLAY: OPEN"
                   : quick_turns(quick_cur) ? "PLAY: EDIT"
                                            : "PLAY: CHANGE");
 }

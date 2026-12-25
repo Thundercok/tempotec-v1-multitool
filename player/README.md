@@ -52,11 +52,20 @@ sections below are the old ones.
   (`ACT_HOME`). Each screen ends as Back ends it. In Now Playing it is the list
   behind the song, on Home the song.
 - The quick panel (hold Play in Now Playing) holds everything about the song:
-  Favourite, Queue, Order, Equalizer, Speed, Sleep timer, View, A-B repeat,
-  Delete. Its keys are those of every other screen: Prev / Next move, Play
+  Favourite, Queue, Same album, Order, Equalizer, Speed, Sleep timer, View, A-B
+  repeat, Delete. It opens on the row set last when that is one with values
+  (Order to A-B), else on Favourite. Its keys are those of every other screen: Prev / Next move, Play
   changes or opens, the volume keys are the volume (they moved here before).
   The menu behind it, "Song options", is gone. A-B is one row: Play
   sets A, then B, then turns it off.
+- Next by mistake: Prev within 10 s goes back to the place the song was left at
+  (`undo` in `ui.c`), not to its start; the help bar says so ("PREV: BACK TO
+  41:20"). Also after two slips (Prev twice), from the queue and when Next went
+  on to the next folder. A song left in its first 3 s has no place to keep.
+- Back from Now Playing puts the list on the song that plays (`list_follow`),
+  also when the music went on to another folder. It stood on the first one.
+- Quick panel > Same album: the whole album of the song, on that song; with no
+  album tag its folder. Back is the song again.
 - "If paused" (auto power off) and "Wi-Fi sleep" moved from the Battery page to
   cards beside it in Settings; the page only shows, with a taller chart. Start
   volume is there too, no longer in Sound.
@@ -894,7 +903,7 @@ Seen on the V1 (2026-12-09 17:45 to 18:05), 256 GB exFAT card:
 |---|---|---|
 | Play/Pause | open folder or play file | pause or resume |
 | Next | cursor down | next track |
-| Prev | cursor up | previous track (restarts after 3 s) |
+| Prev | cursor up | previous track (restarts after 3 s; within 10 s of a Next, back to the place left) |
 | Vol+ / Vol- | volume 0-20 | volume 0-20 |
 | Next / Prev held | faster, then a letter at a time (sorted lists) | seek |
 | Power | parent folder | short press: screen off (keeps playing), any key wakes it; hold 1 s: back to browser |
