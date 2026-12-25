@@ -591,6 +591,30 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
     return x;
 }
 
+/* w x h bytes, not 0 is ink, drawn at twice the size with the steps of slanted
+ * and round lines filled in (Scale2x), so they do not look like blocks. */
+void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t c)
+{
+#define AT(i, j) ((i) >= 0 && (i) < w && (j) >= 0 && (j) < h && px[(j) * w + (i)])
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            int p = AT(i, j), a = AT(i, j - 1), b = AT(i + 1, j), l = AT(i - 1, j), d = AT(i, j + 1);
+            int q[4] = {p, p, p, p};
+            if (l == a && l != d && a != b)
+                q[0] = a;
+            if (a == b && a != l && b != d)
+                q[1] = b;
+            if (d == l && d != b && l != a)
+                q[2] = l;
+            if (b == d && b != a && d != l)
+                q[3] = d;
+            for (int k = 0; k < 4; k++)
+                if (q[k])
+                    gfx_rect(x + i * 2 + (k & 1), y + j * 2 + (k >> 1), 1, 1, c);
+        }
+#undef AT
+}
+
 int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t c, int scale)
 {
     while (*s) {
@@ -600,10 +624,18 @@ int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t c, in
             continue;
         const uint8_t *bits = gf->bits + g->off;
         int rowbytes = (g->w + 7) / 8;
+        uint8_t px[32 * 32];
+        int smooth = scale == 2 && g->w <= 32 && g->h <= 32;
         for (int r = 0; r < g->h; r++)
-            for (int i = 0; i < g->w; i++)
-                if (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7)))
+            for (int i = 0; i < g->w; i++) {
+                int on = (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7))) != 0;
+                if (smooth)
+                    px[r * g->w + i] = (uint8_t)on;
+                else if (on)
                     gfx_rect(x + (g->xoff + i) * scale, y + (g->yoff + r) * scale, scale, scale, c);
+            }
+        if (smooth)
+            gfx_mask2x(px, g->w, g->h, x + g->xoff * 2, y + g->yoff * 2, c);
         x += g->adv * scale;
     }
     return x;

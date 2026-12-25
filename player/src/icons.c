@@ -699,28 +699,28 @@ int icon_has(const char *name)
     return 0;
 }
 
-/* k pixels for each one. The left edge of the ink is at x: narrow pictures
- * line up with the text under them. */
+/* k 1 or 2: 11 or 22 pixels, the larger one smoothed. The left edge of the ink
+ * is at x: narrow pictures line up with the text under them. */
 void icon_draw(const char *name, int x, int y, int k, uint32_t c)
 {
     for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++) {
+        uint8_t px[ICON_PX * ICON_PX];
         int left = ICON_PX;
         if (strcmp(icons[i].name, name) != 0)
             continue;
-        for (int r = 0; r < ICON_PX; r++) {
-            int n = (int)strspn(icons[i].row[r], ".");
-            if (n < left)
-                left = n;
-        }
-        for (int r = 0; r < ICON_PX; r++) {
-            const char *s = icons[i].row[r];
-            for (int from = 0; from < ICON_PX; from++) {
-                int n = (int)strspn(s + from, "#");
-                if (n)
-                    gfx_rect(x + (from - left) * k, y + r * k, n * k, k, c);
-                from += n;
+        for (int r = 0; r < ICON_PX; r++)
+            for (int n = 0; n < ICON_PX; n++) {
+                px[r * ICON_PX + n] = icons[i].row[r][n] == '#';
+                if (px[r * ICON_PX + n] && n < left)
+                    left = n;
             }
+        if (k == 2) {
+            gfx_mask2x(px, ICON_PX, ICON_PX, x - left * 2, y, c);
+            return;
         }
+        for (int n = 0; n < ICON_PX * ICON_PX; n++)
+            if (px[n])
+                gfx_rect(x + n % ICON_PX - left, y + n / ICON_PX, 1, 1, c);
         return;
     }
 }

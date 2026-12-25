@@ -221,7 +221,7 @@ static inline void ui_level_meter(int x, int y, int val, int max_val, int sel)
 {
     if (max_val <= 0)
         return;
-    uint32_t off_c = sel ? C_BLUE_DARK : C_TRACK;
+    uint32_t off_c = sel ? C_ON_DIM : C_TRACK;
     for (int i = 0; i < max_val; i++) {
         uint32_t c;
         if (i < val)

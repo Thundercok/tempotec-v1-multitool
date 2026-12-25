@@ -47,7 +47,9 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t rgb, int max
  * until gfx_text_noclip(). Only text is clipped. */
 void gfx_text_clip(int x0, int x1);
 void gfx_text_noclip(void);
-/* Text with each font pixel drawn as a scale x scale block (pixel art). */
+/* A picture of w x h bytes (not 0 is ink) at twice its size, steps smoothed. */
+void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t rgb);
+/* Larger text: twice the size is smoothed, more is in scale x scale blocks. */
 int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t rgb, int scale);
 /* Width in pixels that gfx_text would use (without max_w). */
 int gfx_text_width(const font_t *f, const char *s);
