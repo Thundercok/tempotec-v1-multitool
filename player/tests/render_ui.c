@@ -25,6 +25,7 @@
 #include "ui.h"
 #include "ui_theme.h"
 #include "ble_ui.h"
+#include "prof_ui.h"
 #include "tag_ui.h"
 #include "library.h"
 #include "bthp_stub.h"
@@ -387,6 +388,92 @@ static void test_tags(const char *out, long *clock)
           "Tag Watch: off forgets everything and frees the radio");
     ui_home(0);
     step(&t, 100);
+    *clock = t;
+}
+
+static void test_profiler(const char *out, long *clock)
+{
+    static const char lone[] = "\x1e\xff\x4c\x00\x12\x19\x10" "aaaaaaaaaaaaaaaaaaaaaaaa";
+    static const char pods[] = "\x0f\xff\x4c\x00\x07\x0a\x01\x0e\x20\x55\x9a\x37\x01\x00\x00\x00";
+    static const char used[] = "\x0a\xff\x4c\x00\x10\x05\x3b\x1c\x02\x03\x04";
+    static const char idle[] = "\x0a\xff\x4c\x00\x10\x05\x33\x1c\x02\x03\x04";
+    static const char call[] = "\x0a\xff\x4c\x00\x10\x05\x3e\x1c\x02\x03\x04";
+    blescan_t *b = profui_scan();
+    long t = *clock;
+    ui_mark(t);
+    ui_tick(t);
+    ui_home(0);
+    ui_action(ACT_BACK);
+    ui_home(38);
+    check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has the Profiler");
+    ui_action(ACT_PLAYPAUSE);
+    check(profui_on() && !bleui_on() && strcmp(ui_screen(), "profiler") == 0, "Profiler opens and listens");
+    step(&t, 1000);
+    ui_draw();
+    shot(out, "87-profiler-empty");
+    for (int k = 0; k < 4; k++) {
+        hear_in(b, 1, -47, used, sizeof used - 1, t);
+        hear_in(b, 2, -58, pods, sizeof pods - 1, t);
+        hear_in(b, 3, -84, lone, sizeof lone - 1, t);
+        hear_in(b, 4, -66, idle, sizeof idle - 1, t);
+        for (int i = 5; i < 20; i++)
+            hear_in(b, i, -60 - 2 * i, i % 3 ? "" : idle, i % 3 ? 0 : (int)sizeof idle - 1, t);
+        step(&t, 1500);
+    }
+    check(b->n == 19 && strstr(profui_cursor_name(), "4F01"), "Profiler: the nearest is chosen first");
+    ui_draw();
+    shot(out, "88-profiler-map");
+    ui_action(ACT_NEXT);
+    check(strstr(profui_cursor_name(), "4F02") != NULL, "Profiler: Next goes to the next one");
+    step(&t, 100);
+    ui_draw();
+    shot(out, "89-profiler-glitch");
+    prof_row_t r[PROF_ROWS];
+    int n = prof_rows(&b->d[1], t, r), bat = 0, box = 0;
+    for (int i = 0; i < n; i++) {
+        bat |= !strcmp(r[i].what, "Battery") && !strcmp(r[i].val, "90% and 100%");
+        box |= !strcmp(r[i].what, "Case") && !strcmp(r[i].val, "70%");
+    }
+    check(bat && box, "Profiler: AirPods say their batteries");
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(profui_screen_name(), "profiler:target") == 0 && !blegeiger_on() && profui_changes() == 1,
+          "Profiler: Play opens its file, silent");
+    hear_in(b, 1, -47, idle, sizeof idle - 1, t);
+    step(&t, 2000);
+    hear_in(b, 1, -47, call, sizeof call - 1, t);
+    step(&t, 2000);
+    check(profui_changes() == 3, "Profiler: the file keeps what it changed to");
+    ui_draw();
+    shot(out, "90-profiler-target");
+    ui_action(ACT_PLAYPAUSE);
+    check(blegeiger_on(), "Profiler: Play finds it by ear");
+    ui_action(ACT_BACK);
+    check(!blegeiger_on() && strcmp(profui_screen_name(), "profiler") == 0 && strstr(profui_cursor_name(), "4F01"),
+          "Profiler: Back is on the map again, on the same one");
+    hear_in(b, 3, -40, lone, sizeof lone - 1, t);
+    for (int i = 0; i < 20; i++) {
+        hear_in(b, 3, -40, lone, sizeof lone - 1, t);
+        step(&t, 1500);
+    }
+    check(b->n == 1, "Profiler: who falls silent leaves the map");
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 2000);
+    ui_draw();
+    shot(out, "91-profiler-tag");
+    for (int i = 0; i < 40; i++)
+        step(&t, 1000);
+    check(b->n == 1, "Profiler: an open file stays when the device falls silent");
+    ui_draw();
+    shot(out, "92-profiler-quiet");
+    ui_action(ACT_BACK);
+    ui_action(ACT_BACK);
+    check(!profui_on() && !blehw_on() && b->n == 0 && strcmp(ui_cursor_name(), "Profiler") == 0,
+          "Profiler: Back turns the radio off and forgets everybody");
+    ui_action(ACT_PLAYPAUSE);
+    ui_home(0);
+    step(&t, 100);
+    check(!profui_on() && !blehw_on(), "Profiler: leaving another way stops it too");
     *clock = t;
 }
 
@@ -933,7 +1020,7 @@ static void test_map(const char *out)
         snprintf(name, sizeof name, "75-group-%d-end", card);
         shot(out, name);
     }
-    check(n == 32 && !twice, "Home's groups: 32 screens, none in two places");
+    check(n == 33 && !twice, "Home's groups: 33 screens, none in two places");
     ui_home(7);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "queue") == 0, "the Queue tile opens the queue");
@@ -3527,6 +3614,7 @@ int main(int argc, char **argv)
     test_headphones(out, &t);
     test_battery(out, &t);
     test_radar(out, &t);
+    test_profiler(out, &t);
     test_tags(out, &t);
 
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");

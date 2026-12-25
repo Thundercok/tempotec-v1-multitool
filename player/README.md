@@ -76,6 +76,22 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   (`docs/music-sync.md`). USB storage during a sync and the listen link's key
   were not tried there.
 
+## 2026-12-26: Profiler
+
+- Tools > Profiler shows the Bluetooth LE devices around the V1 as a map
+  (`src/prof_ui.c`): the middle is the V1, nearer to it is a stronger signal.
+  The direction means nothing, the radio cannot know it.
+- Next / Prev choose a device, Play opens its file: what it is, in use or idle,
+  Wi-Fi, AirPods batteries, whether its address can be followed, and its last
+  three states. Play again finds it by ear, with the clicks of the radar.
+- The states are what Apple devices broadcast unencrypted (`apple_state()` in
+  `src/blescan.c`). The codes were found by watching devices (furiousMAC
+  "continuity" notes), not published by Apple; an unknown one shows its number.
+- It only listens, never connects, and forgets everything when it closes. The
+  music stops while it is open, as with the radar.
+- Drawn in the style of the V1, like every other screen. On the map red is in
+  use, a triangle is a tag without its owner, hollow says nothing about itself.
+
 ## 2026-12-25: Tag Watch
 
 - Tools > Tag Watch warns when a tracker tag travels with you. Off until it is
