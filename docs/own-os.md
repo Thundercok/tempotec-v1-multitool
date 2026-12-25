@@ -148,9 +148,9 @@ over ADB; nobody has listened yet.
 3. Song titles on Bluetooth headsets without `sys_server`.
 4. Long use: hours of playing, battery, card swaps.
 
-**Known gap:** the Bluetooth LE scan opens the chip directly, so it reports no
-chip until Bluetooth has been on once. The fix is one call in the player
-(`/usr/bin/v1-radio bt-wait` before the scan starts).
+The Bluetooth LE scan opens the chip directly, so Bluetooth Radar runs
+`/usr/bin/v1-radio bt-wait` first (tried on the V1 2026-12-25: ready after
+12.6 s).
 
 ## The kernel is rewritten
 
