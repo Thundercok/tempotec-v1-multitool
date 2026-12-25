@@ -93,10 +93,13 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   address is always the same one, a new address a new one. Eyes open: in use.
   Asleep: idle. One eye: a tag. Pale: says nothing about itself. Red: in use, or
   a tag without its owner.
-- Each message really heard makes it jump and sends a dot to the V1. With the
-  sound on (Play on the V1 in the middle, then Play) it is a note as well, one
-  per device, louder when near (`src/chime.c`). New: two notes up. Gone: down.
-- After 8 s without a key the frame goes around by itself, first to who has news.
+- The map stands still. Only the chosen creature jumps when it is heard, at most
+  every 1.5 s. One moves when its signal has clearly changed, not at every wobble.
+  Flying dots, jumps by all and a frame that wandered by itself gave the owner a
+  headache; do not bring them back.
+- With the sound on (Play on the V1 in the middle, then Play) each message is a
+  note, one per device, louder when near (`src/chime.c`). New: two notes up.
+  Gone: down.
 - Next / Prev choose a device, Play opens its file: what it is, in use or idle,
   Wi-Fi, AirPods batteries, whether its address can be followed, and its last
   three states. Play again finds it by ear, with the clicks of the radar.
