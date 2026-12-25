@@ -1,0 +1,9 @@
+REM Opt-in diagnostic demo: opens Terminal on macOS and prints host summary.
+REM Requires an unlocked screen and focused desktop. Only run on your own laptop.
+REM For automatic non-disruptive diagnostics, use tools/v1_laptop_diag.py over ADB.
+DEFAULTDELAY 300
+GUI SPACE
+DELAY 500
+STRINGLN Terminal
+DELAY 1200
+STRINGLN hostname; sw_vers -productVersion; sysctl -n hw.ncpu; df -h / | tail -n 1

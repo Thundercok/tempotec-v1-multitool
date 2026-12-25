@@ -7,8 +7,28 @@
 /* Opens output for `rate` Hz and `channels` (always 2 from the engine).
  * Reopens only when the format changes. Returns 0 on success. */
 int audio_open(unsigned rate, unsigned channels);
+/* The same for the music, which goes where audio_set_bt last said. The tools
+ * that make their own signals (modem, IR, generator) always use the jack. */
+int audio_open_music(unsigned rate, unsigned channels);
+/* Music to Bluetooth headphones at `mac`, whose link runs at `rate` Hz with
+ * `bits` 16 or 24; NULL or "": back to the jack. Takes effect at the next
+ * audio_open_music. Audio never falls back to the jack by itself. */
+void audio_set_bt(const char *mac, unsigned rate, unsigned bits);
+int audio_is_bt(void);
 /* Writes interleaved S16 frames, blocking until they are queued. */
 int audio_write(const int16_t *buf, unsigned frames);
+/* The same for 32-bit full-scale frames (pcm.h). Goes out as 24-bit where the
+ * DAC takes it, else as 16-bit, dithered. */
+int audio_write32(const int32_t *buf, unsigned frames);
+/* The output is about to run dry on purpose (pause, seek): not an underrun. */
+void audio_expect_gap(void);
+typedef struct {
+    unsigned underruns;            /* the sound broke off */
+    unsigned errors;               /* the output would not open or write */
+    unsigned bits;                 /* sent to the DAC: 24 or 16; 0 not opened yet */
+    unsigned rate;                 /* 0: closed */
+} audio_stats_t;
+void audio_get_stats(audio_stats_t *s);        /* counts since the start */
 void audio_close(void);
 /* Device: sets the DAC output port to headphones, unmutes, DSD off. Call once
  * before the first audio_open. Host: does nothing. */

@@ -47,7 +47,7 @@ EOF
 stub bluetoothctl <<'EOF'
 f=$STUB_BT
 case "$*" in
-    show) echo "Controller 4C:BC:98:B0:36:E3 (public)"; echo "	Name: BlueZ 5.54"; echo "	Alias: TempoTec V1"
+    show) echo "Controller 02:00:00:00:00:01 (public)"; echo "	Name: BlueZ 5.54"; echo "	Alias: TempoTec V1"
           echo "	Powered: $(cat "$f")"; echo "	Discoverable: $(cat "$f.disc" 2>/dev/null || echo no)"; echo "	Pairable: yes" ;;
     "power on") echo yes > "$f"; echo "Changing power on succeeded" ;;
     "power off") echo no > "$f"; echo "Changing power off succeeded" ;;

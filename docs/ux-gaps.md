@@ -26,7 +26,7 @@ the code (`v1_dac.c`, Tools card), but no doc records a try on the V1.
 ## Gaps, in the suggested order
 
 Effort is a guess from the code, not measured. V1 limits that drive it:
-240x320, 5 keys, 64 MB RAM, MIPS32r2 without an FPU (soft-float).
+240x320, 5 keys, 64 MB RAM, MIPS32r2 with an FPU (hard-float).
 
 | # | HiBy has | Sonix claims | We have | Effort | Note |
 |---|---|---|---|---|---|
@@ -41,7 +41,7 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 | 9 | Lyrics (.lrc, embedded or beside the file) | Not listed | Done on host 2026-12-13: `.lrc` beside the file or embedded, synced or plain | medium | Already in the owner's backlog (2026-12-11). A lead over Sonix |
 | 10 | EQ, MSEB | 10-band EQ, 10-band PEQ (loads Equalizer APO files), MSEB, crossfeed, width | PEQ done on host 2026-12-13: 5 bands (low/high shelf, peak), preamp, presets, Playback > Equalizer; AutoEQ/APO ParametricEQ.txt import (fitted onto 5 bands) and crossfeed done on host the same day. Left: more bands, MSEB, width | large | Owner's backlog; fixed-point filters because there is no FPU; measure CPU |
 | 11 | Theme colour, UI themes, font size | Dark, light and three palettes; six fonts plus your own; boot screens | One look | large | Theme engine idea in `docs/overhaul-plan.md`, not approved. Look is where the owner wants to differ from Sonix |
-| 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | Out: none. In: Bluetooth DAC mode (A2DP sink: phone plays through the V1), `tools/bt-dac.sh` + Tools screen, host-tested only (see `docs/bt-dac.md`) | unknown | The stock firmware already runs `bluealsa -p a2dp-source` (docs/bt-dac.md); our player does not use it yet |
+| 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | Out: BT Headphones screen, 2026-12-25 (`docs/bt-headphones.md`; no real headphones tried yet). In: Bluetooth DAC mode (A2DP sink: phone plays through the V1), `tools/bt-dac.sh` + Tools screen, host-tested only (see `docs/bt-dac.md`) | unknown | The stock firmware already runs `bluealsa -p a2dp-source` (docs/bt-dac.md); our player does not use it yet |
 | 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC, MP3, WAV, AIFF; CUE sheets for single-file FLAC/WAV albums | unknown | No DSD, Opus, AAC/ALAC, APE, WavPack yet |
 | 14 | Button settings | Remap the three media keys and two volume keys | Done on host 2026-12-13: Settings > Buttons (Now Playing only) | small | Fits the 5-key V1 well |
 | 15 | Battery care | Charge limit 80 to 100 %; show or hide percent | Percent shown | unknown | Needs a charger register or sysfs knob on the V1; not found yet |

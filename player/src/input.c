@@ -6,8 +6,12 @@ action_t power_release(long held_ms)
 }
 
 #ifdef PLAYER_DEVICE
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -44,6 +48,8 @@ static const char *const devices[] = {
 
 static int fds[NDEV];
 static int nfd;
+static int bt_fd = -1;               /* the headphones' buttons */
+static long bt_next;                 /* when to look for them again */
 
 int input_open(void)
 {
@@ -61,7 +67,60 @@ int input_fds(int *out, int max)
     int n = nfd < max ? nfd : max;
     for (int i = 0; i < n; i++)
         out[i] = fds[i];
+    if (bt_fd >= 0 && n < max)
+        out[n++] = bt_fd;
     return n;
+}
+
+void input_bt(int on)
+{
+    if (!on || bt_fd >= 0) {
+        if (!on && bt_fd >= 0) {
+            close(bt_fd);
+            bt_fd = -1;
+        }
+        return;
+    }
+    if (now_ms() < bt_next)
+        return;
+    bt_next = now_ms() + 3000;
+    for (int i = 0; i < 16 && bt_fd < 0; i++) {
+        char path[32], name[128] = "";
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) > 0 && strstr(name, "(AVRCP)"))
+            bt_fd = fd;
+        else
+            close(fd);
+    }
+}
+
+static action_t bt_read(void)
+{
+    struct input_event ev;
+    ssize_t n;
+    while (bt_fd >= 0 && (n = read(bt_fd, &ev, sizeof ev)) != 0) {
+        if (n < 0) {
+            if (errno != EAGAIN) {   /* the headphones went */
+                close(bt_fd);
+                bt_fd = -1;
+            }
+            return ACT_NONE;
+        }
+        if (n != (ssize_t)sizeof ev || ev.type != EV_KEY || ev.value != 1)
+            continue;
+        switch (ev.code) {
+        case KEY_PLAYCD:
+        case KEY_PAUSECD:
+        case KEY_PLAYPAUSE:    return ACT_BT_PLAY;
+        case KEY_STOPCD:       return ACT_BT_STOP;
+        case KEY_NEXTSONG:     return ACT_BT_NEXT;
+        case KEY_PREVIOUSSONG: return ACT_BT_PREV;
+        }
+    }
+    return ACT_NONE;
 }
 
 static action_t map_key(unsigned code, int *repeatable)
@@ -101,6 +160,10 @@ int input_wait_ms(void)
 int input_read(action_t *act)
 {
     struct input_event ev;
+    if ((*act = bt_read()) != ACT_NONE) {
+        repeats = 0;
+        return 1;
+    }
     for (int i = 0; i < nfd; i++) {
         while (read(fds[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
             if (ev.type != EV_KEY)
@@ -182,5 +245,6 @@ int input_read(action_t *act) { (void)act; return 0; }
 int input_repeats(void) { return 0; }
 int input_wait_ms(void) { return 200; }
 void input_close(void) {}
+void input_bt(int on) { (void)on; }
 
 #endif

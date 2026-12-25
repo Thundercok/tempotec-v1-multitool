@@ -104,6 +104,18 @@ make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
 make elf-report OUT=build/player.v1
 ```
 
+On the Mac (Colima/Docker), use the wrappers instead; they run the same
+scripts in an Ubuntu 24.04 container, with `X` (default `~/x-tools`) as the
+work folder:
+
+```sh
+sh player/tools/toolchain/docker_build.sh              # toolchain -> $X/v1
+sh player/tools/toolchain/docker_make.sh device elf-report   # player.v1
+```
+
+The toolchain's binaries are Linux with `/work/v1` baked in, so run them only
+through `docker_make.sh`.
+
 Host packages (Ubuntu 24.04): `build-essential gawk bison flex texinfo m4
 autoconf automake libtool libgmp-dev libmpfr-dev libmpc-dev
 binutils-mipsel-linux-gnu git`.
@@ -114,7 +126,7 @@ binutils-mipsel-linux-gnu git`.
 | glibc | 2.22, `--enable-kernel=3.2` | `bminor/glibc` tag `glibc-2.22` |
 | Linux headers | 4.4.94 (the V1's kernel) | `gregkh/linux` tag `v4.4.94` |
 | alsa-lib | 1.0.26 (as the Rockbox sysroot) | `alsa-project/alsa-lib` tag `v1.0.26` |
-| binutils | 2.42 | Ubuntu `binutils-mipsel-linux-gnu` |
+| binutils | 2.26 | built from the release tarball (glibc 2.22's ld.so does not link with 2.42); Ubuntu's `binutils-mipsel-linux-gnu` is only the bootstrap |
 
 ABI: o32, hard-float, FP32, `-march=mips32r2`. Reason: the Rockbox toolchain
 (`rockboxdev.sh` target `y`) passes no float or arch option, so it is a

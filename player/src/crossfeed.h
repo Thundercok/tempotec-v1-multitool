@@ -12,7 +12,7 @@
  * treble. Sound in both channels (L = R) passes unchanged, bit for bit: the
  * two low-passes cancel and S + S G is exactly 1 in Q15.
  *
- * Fixed point on interleaved stereo S16, in place: samples held at Q12, the
+ * Fixed point on interleaved stereo 32-bit samples (pcm.h), in place: held as 28-bit, the
  * low-pass coefficient Q30, gains Q15, 64-bit products. Off by default; off
  * leaves the buffer untouched. Turning it on, off or to another level fades
  * between dry and crossfed over XF_RAMP_MS (a change of level fades out and
@@ -49,6 +49,6 @@ void xf_set(xf_t *x, int level, unsigned rate);
 void xf_reset(xf_t *x);
 /* 1 while it changes samples (crossfeed on, or fading). */
 int xf_active(const xf_t *x);
-void xf_process(xf_t *x, int16_t *buf, unsigned frames);
+void xf_process(xf_t *x, int32_t *buf, unsigned frames);
 
 #endif

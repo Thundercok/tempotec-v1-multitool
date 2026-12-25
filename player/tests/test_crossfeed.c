@@ -6,6 +6,23 @@
 #include <time.h>
 
 #include "crossfeed.h"
+#include "pcm.h"
+
+/* The filters work on 32-bit samples; these checks compare 16-bit ones. */
+static void xf16(xf_t *x, int16_t *b, unsigned frames)
+{
+    static int32_t t[2048];
+    while (frames) {
+        unsigned n = frames < 1024 ? frames : 1024;
+        for (unsigned i = 0; i < n * 2; i++)
+            t[i] = b[i] * 65536;
+        xf_process(x, t, n);
+        for (unsigned i = 0; i < n * 2; i++)
+            b[i] = pcm_s16(t[i]);
+        b += n * 2;
+        frames -= n;
+    }
+}
 
 static int fails;
 
@@ -41,7 +58,7 @@ static double rms(int ch)
 static void run(xf_t *x, unsigned chunk)
 {
     for (unsigned i = 0; i < N; i += chunk)
-        xf_process(x, buf + i * 2, i + chunk <= N ? chunk : N - i);
+        xf16(x, buf + i * 2, i + chunk <= N ? chunk : N - i);
 }
 
 int main(void)
@@ -136,7 +153,7 @@ int main(void)
                     b[i * 2] = (int16_t)lrint(20000 * sin(2 * M_PI * 1000 * (n + i) / rate));
                     b[i * 2 + 1] = (int16_t)lrint(5000 * sin(2 * M_PI * 1000 * (n + i) / rate + 1));
                 }
-                xf_process(&x, b, 512);
+                xf16(&x, b, 512);
                 for (int i = 0; i < 512; i++) {
                     for (int ch = 0; ch < 2; ch++) {
                         int d = abs(b[i * 2 + ch] - prev[ch]);
@@ -153,7 +170,7 @@ int main(void)
         for (int i = 0; i < 256; i++)
             buf[i] = (int16_t)(i * 97);
         memcpy(ref, buf, 512);
-        xf_process(&x, buf, 128);
+        xf16(&x, buf, 128);
         check(memcmp(buf, ref, 512) == 0, "and samples are untouched again");
     }
 

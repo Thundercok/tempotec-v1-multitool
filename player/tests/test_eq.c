@@ -9,6 +9,23 @@
 #include <time.h>
 
 #include "eq.h"
+#include "pcm.h"
+
+/* The filters work on 32-bit samples; these checks compare 16-bit ones. */
+static void eq16(eq_t *x, int16_t *b, unsigned frames)
+{
+    static int32_t t[2048];
+    while (frames) {
+        unsigned n = frames < 1024 ? frames : 1024;
+        for (unsigned i = 0; i < n * 2; i++)
+            t[i] = b[i] * 65536;
+        eq_process(x, t, n);
+        for (unsigned i = 0; i < n * 2; i++)
+            b[i] = pcm_s16(t[i]);
+        b += n * 2;
+        frames -= n;
+    }
+}
 
 static int fails;
 
@@ -181,13 +198,13 @@ static void test_bypass(void)
     eq_init(&e);
     eq_setup(&e, &p, 44100);
     memcpy(b, a, sizeof a);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     check(!eq_active(&e) && memcmp(a, b, sizeof a) == 0, "off: output is bit-exact");
 
     p.on = 1;
     eq_setup(&e, &p, 44100);
     memcpy(b, a, sizeof a);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     check(!eq_active(&e) && memcmp(a, b, sizeof a) == 0, "on, Flat, preamp 0: bit-exact");
 
     eq_apply_preset(&p, 3);
@@ -196,14 +213,14 @@ static void test_bypass(void)
         p.band[k].gain_hd = 0;      /* other freqs and Qs, still 0 dB */
     eq_setup(&e, &p, 96000);
     memcpy(b, a, sizeof a);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     check(!eq_active(&e) && memcmp(a, b, sizeof a) == 0, "on, every band 0 dB: bit-exact");
 
     /* Preamp alone: one rounding of s x 10^(dB/20). */
     p.preamp_hd = -12;
     eq_setup(&e, &p, 44100);
     memcpy(b, a, sizeof a);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     int ok = eq_active(&e) && e.nact == 0;
     double k = pow(10, -6.0 / 20);
     for (int i = 0; i < N * 2; i++)
@@ -306,7 +323,7 @@ static void test_precision(void)
             double fc[EQ_BANDS][5];
             int nb = fixed_coefs(&e, fc);
             memcpy(buf, in, sizeof in);
-            eq_process(&e, buf, N);
+            eq16(&e, buf, N);
             for (int ch = 0; ch < 2; ch++) {
                 ref_cascade(e.pre_q16 / 65536.0, fc, nb, in, ref, N, ch);
                 for (unsigned i = 0; i < N; i++) {
@@ -381,7 +398,7 @@ static void test_response(void)
                 eq_setup(&e, &p, rates[r]);
                 sine(buf, N, probe[k], rates[r], 6000);
                 double before = rms(buf, N / 2, N, 0);
-                eq_process(&e, buf, N);
+                eq16(&e, buf, N);
                 double got = 20 * log10(rms(buf, N / 2, N, 0) / before);
                 double d = fabs(got - response_db(&p, rates[r], probe[k]));
                 worst = d > worst ? d : worst;
@@ -398,7 +415,7 @@ static void test_response(void)
     eq_init(&e);
     eq_setup(&e, &p, 44100);
     sine(buf, N, 1000, 44100, 6000);
-    eq_process(&e, buf, N);
+    eq16(&e, buf, N);
     double g = 20 * log10(rms(buf, N / 2, N, 0) / (6000 / sqrt(2)));
     check(fabs(g - 6) < 0.05, "peak +6 dB at its own frequency gives +6 dB");
     double gr = 20 * log10(rms(buf, N / 2, N, 1) / (6000 / sqrt(2)));
@@ -484,7 +501,7 @@ static void test_clip_and_state(void)
     eq_init(&e);
     eq_setup(&e, &p, 44100);
     memcpy(b, a, sizeof a);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     static double ref[N];
     ref_filter(&p, 44100, a, ref, N, 0);
     int ok = 1, clipped = 0;
@@ -504,17 +521,17 @@ static void test_clip_and_state(void)
     memcpy(b, a, sizeof a);
     eq_init(&e);
     eq_setup(&e, &p, 48000);
-    eq_process(&e, b, N);
+    eq16(&e, b, N);
     static int16_t c[N * 2];
     memcpy(c, a, sizeof a);
     eq_t f;
     eq_init(&f);
     eq_setup(&f, &p, 48000);
-    eq_process(&f, c, 1);
-    eq_process(&f, c + 2, 999);
+    eq16(&f, c, 1);
+    eq16(&f, c + 2, 999);
     eq_setup(&f, &p, 48000);
-    eq_process(&f, c + 2000, 3001);
-    eq_process(&f, c + 8002, N - 4001);
+    eq16(&f, c + 2000, 3001);
+    eq16(&f, c + 8002, N - 4001);
     check(memcmp(b, c, sizeof b) == 0, "1 + 999 + re-setup + 3001 + rest = one call");
 
     /* Silence after a burst: back to exact zero, no limit cycle. */
@@ -525,10 +542,10 @@ static void test_clip_and_state(void)
     sine(z, 4800, 25, 192000, 20000);
     memset(z + 4800 * 2, 0, sizeof z - 4800 * 2 * sizeof z[0]);
     for (int i = 0; i < 10; i++) {
-        eq_process(&e, z, 192000);
+        eq16(&e, z, 192000);
         memset(z, 0, sizeof z);
     }
-    eq_process(&e, z, 192000);
+    eq16(&e, z, 192000);
     int zero = 1;
     for (int i = 0; i < 192000 * 2; i++)
         zero &= z[i] == 0;
@@ -578,7 +595,7 @@ static void bench(void)
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int i = 0; i < 5; i++)
-        eq_process(&e, buf, N);
+        eq16(&e, buf, N);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double s = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
     printf("INFO host: 5 bands, stereo, %.1f ns/frame (%.2f%% of one core at 192 kHz)\n",

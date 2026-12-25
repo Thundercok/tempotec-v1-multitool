@@ -237,6 +237,26 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
             buf[(size_t)yy * W + xx] = c;
 }
 
+void gfx_dim(int x, int y, int w, int h)
+{
+    if (!buf)
+        return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
+    for (int yy = y0; yy < y1; yy++)
+        for (int xx = x0; xx < x1; xx++) {
+            uint32_t c = buf[(size_t)yy * W + xx];
+            if (ui_theme_accent != 0) {       /* a dark style: 3/8 of its light */
+                buf[(size_t)yy * W + xx] = ((c >> 2) & 0x3F3F3F) + ((c >> 3) & 0x1F1F1F);
+                continue;
+            }
+            /* paper: all of it moves towards one warm grey, ink too */
+            unsigned r = 168 + ((c >> 16 & 0xFF) * 56 >> 8), g = 160 + ((c >> 8 & 0xFF) * 56 >> 8),
+                     b = 150 + ((c & 0xFF) * 56 >> 8);
+            buf[(size_t)yy * W + xx] = (r & 0xF8) << 16 | (g & 0xFC) << 8 | (b & 0xF8);
+        }
+}
+
 void gfx_blit(int x, int y, int w, int h, const uint32_t *px)
 {
     if (!buf || !px)
@@ -560,6 +580,8 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
         if (cut_w >= 0 && x - x0 + g->adv > cut_w)
             break;
         draw_glyph(gf, g, x, y, c);
+        if (gf != f && f == &font_g11b)       /* kana and Han have no bold: strike twice */
+            draw_glyph(gf, g, x + 1, y, c);
         x += g->adv;
     }
     if (cut_w >= 0 && ell) {

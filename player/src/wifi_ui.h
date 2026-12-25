@@ -13,6 +13,12 @@
 /* Start background auto-join on boot if a saved wifi.txt file exists. */
 void wifi_init(void);
 
+/* Radio off, chip and all. wifi_init() or wifi_open() bring it back. */
+void wifi_off(void);
+
+/* Non-zero while the radio is on. */
+int wifi_radio_on(void);
+
 /* Non-zero while background startup scan/join is running. */
 int wifi_bg_active(void);
 

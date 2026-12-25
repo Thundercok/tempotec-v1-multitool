@@ -32,9 +32,9 @@ int main(void)
     /* agent lines */
     OK(btdac_parse_agent_line("[agent] Confirm passkey 123456 (yes/no): ", mac) == BTD_L_YES, "confirm");
     OK(btdac_parse_agent_line("\x1b[0;94m[agent]\x1b[0m Authorize service 0000110b-0000-1000-8000-00805f9b34fb (yes/no): ", mac) == BTD_L_YES, "authorize, colour codes");
-    OK(btdac_parse_agent_line("[CHG] Device B4:56:E3:A2:9D:C5 Paired: yes", mac) == BTD_L_TRUST && !strcmp(mac, "B4:56:E3:A2:9D:C5"), "paired");
-    OK(btdac_parse_agent_line("[bluetooth]# [CHG] Device B4:56:E3:A2:9D:C5 Connected: yes\r", mac) == BTD_L_CONN && !strcmp(mac, "B4:56:E3:A2:9D:C5"), "connected, prompt");
-    OK(btdac_parse_agent_line("[CHG] Device B4:56:E3:A2:9D:C5 Connected: no", mac) == BTD_L_DISC, "disconnected");
+    OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:02 Paired: yes", mac) == BTD_L_TRUST && !strcmp(mac, "02:00:00:00:00:02"), "paired");
+    OK(btdac_parse_agent_line("[bluetooth]# [CHG] Device 02:00:00:00:00:02 Connected: yes\r", mac) == BTD_L_CONN && !strcmp(mac, "02:00:00:00:00:02"), "connected, prompt");
+    OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:02 Connected: no", mac) == BTD_L_DISC, "disconnected");
     OK(btdac_parse_agent_line("[CHG] Controller 00:11:22:33:44:55 Discoverable: yes", mac) == BTD_L_NONE, "controller line");
     OK(btdac_parse_agent_line("[CHG] Device zz Paired: yes", mac) == BTD_L_NONE && !mac[0], "bad mac");
     OK(btdac_parse_agent_line(NULL, mac) == BTD_L_NONE, "NULL");
@@ -42,13 +42,13 @@ int main(void)
     /* bluealsa-aplay -L */
     char name[40], codec[16], m[18];
     unsigned rate;
-    const char *l1 = "bluealsa:SRV=org.bluealsa,DEV=B4:56:E3:A2:9D:C5,PROFILE=a2dp,DELAY=10000\n"
+    const char *l1 = "bluealsa:SRV=org.bluealsa,DEV=02:00:00:00:00:02,PROFILE=a2dp,DELAY=10000\n"
                      "    Galaxy S21, trusted, A2DP (AAC), 44100 Hz\n";
     OK(btdac_parse_list(l1, name, sizeof name, m, codec, sizeof codec, &rate) == 1, "list found");
-    OK(!strcmp(name, "Galaxy S21") && !strcmp(m, "B4:56:E3:A2:9D:C5") && !strcmp(codec, "AAC") && rate == 44100, "list fields");
+    OK(!strcmp(name, "Galaxy S21") && !strcmp(m, "02:00:00:00:00:02") && !strcmp(codec, "AAC") && rate == 44100, "list fields");
     OK(btdac_parse_list("x\n    p, A2DP (LDAC), 96 kHz\n", name, sizeof name, m, codec, sizeof codec, &rate) == 0, "no DEV line");
-    OK(btdac_parse_list("bluealsa:DEV=B4:56:E3:A2:9D:C5,PROFILE=a2dp\n    Pixel, A2DP (SBC), 48.0 kHz\n", name, sizeof name, m, codec, sizeof codec, &rate) == 1 && rate == 48000 && !strcmp(codec, "SBC"), "kHz");
-    OK(btdac_parse_list("bluealsa:DEV=B4:56:E3:A2:9D:C5,PROFILE=sco\n    Pixel, HFP\n", name, sizeof name, m, codec, sizeof codec, &rate) == 0, "sco only");
+    OK(btdac_parse_list("bluealsa:DEV=02:00:00:00:00:02,PROFILE=a2dp\n    Pixel, A2DP (SBC), 48.0 kHz\n", name, sizeof name, m, codec, sizeof codec, &rate) == 1 && rate == 48000 && !strcmp(codec, "SBC"), "kHz");
+    OK(btdac_parse_list("bluealsa:DEV=02:00:00:00:00:02,PROFILE=sco\n    Pixel, HFP\n", name, sizeof name, m, codec, sizeof codec, &rate) == 0, "sco only");
     OK(btdac_parse_list("", NULL, 0, NULL, NULL, 0, NULL) == 0, "empty, NULL outs");
 
     /* lifecycle against stubs */
@@ -63,7 +63,7 @@ int main(void)
     chmod(p, 0755);
     setenv("BTDAC_BTCTL", p, 1);
     snprintf(p, sizeof p, "%s/aplay", d);
-    put(p, "#!/bin/sh\n[ -e \"$BTDAC_TMP/phone\" ] && printf 'bluealsa:DEV=B4:56:E3:A2:9D:C5,PROFILE=a2dp\\n    Pixel 8, trusted, A2DP (AAC), 44100 Hz\\n'\nexit 0\n");
+    put(p, "#!/bin/sh\n[ -e \"$BTDAC_TMP/phone\" ] && printf 'bluealsa:DEV=02:00:00:00:00:02,PROFILE=a2dp\\n    Pixel 8, trusted, A2DP (AAC), 44100 Hz\\n'\nexit 0\n");
     chmod(p, 0755);
     setenv("BTDAC_APLAY", p, 1);
     setenv("BTDAC_TMP", d, 1);
@@ -84,6 +84,17 @@ int main(void)
         usleep(10000);
     }
     OK(b.connected && !strcmp(b.name, "Pixel 8") && !strcmp(b.codec, "AAC") && b.rate == 44100, "phone shown");
+
+    /* The stub is a shell script: give it time to write down what it was told. */
+    snprintf(p, sizeof p, "%s/btctl.in", d);
+    for (int i = 0; i < 300; i++) {
+        char got[256] = "";
+        FILE *g = fopen(p, "r");
+        if (g) { size_t n = fread(got, 1, sizeof got - 1, g); got[n] = '\0'; fclose(g); }
+        if (strstr(got, "discoverable on"))
+            break;
+        usleep(10000);
+    }
 
     btdac_stop(&b);
     OK(b.state == BTD_STOPPING && b.agent == 0, "stopping, agent gone");

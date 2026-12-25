@@ -17,8 +17,8 @@ void ui_set_lock(int on);            /* key lock with the screen off (tests) */
 void ui_set_battery(int pct, int charging); /* simulated battery & charging state (host sim/tests) */
 const char *ui_device_name(void);    /* active device name (default: "THUNDERCOCK") */
 int ui_set_device_name(const char *name); /* updates & persists device name */
-int ui_accent(void);                 /* 0=Ice Blue, 1=Amber Pager, 2=Monochrome */
-int ui_set_accent(int accent);       /* updates & persists OLED accent colorway */
+int ui_accent(void);                 /* 0=Paper, 1=Ice Blue, 2=Amber Pager, 3=Monochrome */
+int ui_set_accent(int accent);       /* updates & persists the style */
 void ui_dac_open(void);              /* opens the USB DAC screen directly */
 int ui_dac_set_streaming(int on);    /* toggles UAC2 async streaming */
 int ui_dac_set_rate(uint32_t hz);    /* switches PCM rate (44.1kHz..384kHz) */
@@ -39,6 +39,14 @@ int ui_usb_set_ro(int ro);           /* updates configfs lun.0/ro mode (persiste
 void ui_sim_plug(int charging);
 int ui_plug_shown(void);             /* 1 while the plug screen shows */
 const char *ui_plug_row(void);       /* plug screen: label of the row under the cursor */
+/* Automatic USB Inspector overlay: auto-opens on USB peripheral connect,
+ * closes cleanly on disconnect without blocking the UI thread. */
+void ui_usb_inspect_set_root(const char *root); /* overrides sysfs root (tests) */
+int  ui_usb_inspect_poll(void);      /* polls once; returns 1 if state changed */
+int  ui_usb_inspect_shown(void);     /* 1 while the USB Inspector overlay shows */
+int  ui_usb_inspect_tab(void);       /* active tab: 0=ID, 1=CAPS, 2=IFACE, 3=NOTES */
+int  ui_usb_inspect_has_device(void);/* 1 if a valid device profile is active */
+void ui_usb_inspect_close(void);     /* dismisses overlay (tests) */
 #include <stddef.h>
 
 /* Audio FSK Modem TX (Tools > Modem, loads /card/modem.txt or built-in default) */
@@ -202,6 +210,9 @@ const char *ui_screen(void);         /* "home", "browse", "now"... (tests) */
 const char *ui_setting_row(void);    /* settings pages: "Label: value" of the row under the cursor (tests) */
 const char *ui_now_path(void);       /* the track loaded, "" if none (tests) */
 const char *ui_toast_text(void);     /* the toast shown now, "" if none (tests) */
+void ui_say(const char *msg);         /* shows msg as a toast; "" clears it (tests) */
+const char *ui_quick_row(void);      /* quick panel: "Label: value" of the row under the cursor, "" when closed (tests) */
+const char *ui_now_title_line(int i); /* Now Playing's title as last drawn: line 0 or 1, "" if none (tests) */
 void ui_set_card_missing(int missing); /* 1: no card mounted at start; empty lists say so */
 const char *ui_library_empty_text(void); /* what an empty Artists list says now (tests) */
 const char *ui_now_title(void);      /* active Now Playing title (includes CUE chapter) */

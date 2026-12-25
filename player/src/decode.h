@@ -1,5 +1,5 @@
 /* Audio decoding for the V1 player: FLAC and MP3, streamed from a file.
- * Output is interleaved signed 16-bit PCM. Nothing is written to disk. */
+ * Output is interleaved signed 32-bit PCM at full scale. Nothing is written to disk. */
 #ifndef PLAYER_DECODE_H
 #define PLAYER_DECODE_H
 
@@ -22,9 +22,9 @@ unsigned long long dec_length_frames(const dec_t *d);
  * offset, so the position is an estimate for VBR files. */
 unsigned long long dec_seek(dec_t *d, unsigned long long frame);
 
-/* Reads up to `frames` frames into `buf` (frames * channels int16 values).
+/* Reads up to `frames` frames into `buf` (frames * channels values).
  * Returns the number of frames read; 0 at end of file; -1 on error. */
-long dec_read(dec_t *d, int16_t *buf, unsigned frames);
+long dec_read(dec_t *d, int32_t *buf, unsigned frames);
 
 void dec_close(dec_t *d);
 

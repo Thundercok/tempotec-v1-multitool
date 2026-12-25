@@ -18,6 +18,7 @@
 #include "audio.h"
 #include "backlight.h"
 #include "engine.h"
+#include "faults.h"
 #include "gfx.h"
 #include "input.h"
 #include "remote.h"
@@ -191,6 +192,7 @@ int main(int argc, char **argv)
     if (settings_load_volume(&volume) != 0)
         volume = 10;
 
+    signal(SIGPIPE, SIG_IGN);           /* a helper child can go away mid-write */
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
 
@@ -206,6 +208,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    faults_init();
     backlight_init();
     /* Start screen while the card is read, shown at least SPLASH_MS. */
     long t0 = now_ms();
@@ -271,6 +274,7 @@ int main(int argc, char **argv)
             rcfd = -1;
         }
         ui_tick(now_ms());
+        faults_tick(now_ms());
 
         if (engine_advanced())
             ui_track_advanced();
