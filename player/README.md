@@ -20,6 +20,26 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-25: ready for the Wi-Fi music sync
+
+What `docs/music-sync.md` asks of the player before the sync runs by itself.
+
+- `player --ctl rescan` reads the card again: the open folder at once, the tags
+  in the background. The track, its position, the screen and the cursor stay.
+  It answers before the reading is done. Refused while the card is on USB.
+- The folder that plays keeps the list it started with; new songs in it join
+  when it is started again.
+- USB storage first ends a running `v1-sync` (`src/musicsync.c`): TERM to
+  every process that holds `/run/v1-sync.lock`, the script before its
+  commands, KILL after 3 s. The player keeps the lock until the card is back,
+  so no new round starts meanwhile.
+- The listen link wants its key (`?k=`) for the page and `/live` too, not only
+  for the buttons; without it the answer is 403. `player --ctl status` shows the
+  whole link. The key is new each time the link is switched on or the player
+  starts, so an old bookmark stops working.
+- Tests: `tests/test_musicsync.c`, `test_cast.c`, `test_remote.c`, and the
+  `rescan` and `sync` blocks in `render_ui.c`. Not tried on the V1.
+
 ## 2026-12-25: Bluetooth Radar
 
 - Tools > Bluetooth Radar lists the Bluetooth LE devices around the V1,

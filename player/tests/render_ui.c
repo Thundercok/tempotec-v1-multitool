@@ -25,7 +25,9 @@
 #include "ui.h"
 #include "ui_theme.h"
 #include "ble_ui.h"
+#include "library.h"
 #include "bthp_stub.h"
+#include "sync_stub.h"
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
 
@@ -1092,6 +1094,30 @@ static void test_style(const char *out)
     ui_home(0);
 }
 
+static int copy_file(const char *from, const char *to)
+{
+    FILE *a = fopen(from, "rb"), *b = a ? fopen(to, "wb") : NULL;
+    char buf[8192];
+    size_t n;
+    int ok = b != NULL;
+    while (ok && (n = fread(buf, 1, sizeof buf, a)) > 0)
+        ok = fwrite(buf, 1, n, b) == n;
+    if (a)
+        fclose(a);
+    if (b)
+        ok &= fclose(b) == 0;
+    return ok ? 0 : -1;
+}
+
+static int in_index(const char *path)
+{
+    const idx_t *x = index_get();
+    for (int i = 0; i < x->n; i++)
+        if (strcmp(x->t[i].path, path) == 0)
+            return 1;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);                 /* as main.c: a helper child can go away */
@@ -1849,6 +1875,43 @@ int main(int argc, char **argv)
         ui_home(0);
     }
 
+    /* A music sync with a file open on the card: it is stopped before
+     * v1-usbdisk runs, and none starts until the card is back. */
+    {
+        char sroot[1100], open_mark[1100], need[1200];
+        snprintf(sroot, sizeof sroot, "%s/sync-root", out);
+        snprintf(open_mark, sizeof open_mark, "%s/sync-has-the-card", out);
+        snprintf(need, sizeof need, "%s/fake-usbdisk-umount", out);
+        FILE *nf = fopen(need, "w");
+        fprintf(nf, "#!/bin/sh\n[ \"$1\" = on ] && [ -e '%s' ] && { echo 'card still busy'; exit 1; }\n"
+                    "exec '%s' \"$@\"\n", open_mark, tool);
+        fclose(nf);
+        chmod(need, 0755);
+        setenv("PLAYER_USBDISK", need, 1);
+        setenv("PLAYER_SYSROOT", sroot, 1);
+        sync_stub_tree(sroot);
+        pid_t sync = sync_stub_start(sroot, open_mark, 0);
+        check(sync > 0 && access(open_mark, F_OK) == 0, "sync: one runs with a file open on the card");
+        ui_home(12);
+        ui_mark(t += 1000);
+        ui_action(ACT_PLAYPAUSE);
+        ui_tick(t += 1000);
+        check(ui_usb_state() == 2 && access(open_mark, F_OK) != 0, "sync: stopped before USB storage takes the card");
+        check(sync_stub_end(sync) == 2, "sync: it ended by itself");
+        check(sync_stub_lock(sroot) < 0, "sync: none can start while the computer has the card");
+        tf = fopen(lun, "w");
+        fclose(tf);
+        ui_tick(t += 1500);
+        ui_tick(t += 1500);
+        int lk = sync_stub_lock(sroot);
+        check(ui_usb_state() == 0 && lk >= 0, "sync: it can run again once the card is back");
+        if (lk >= 0)
+            close(lk);
+        unsetenv("PLAYER_SYSROOT");
+        setenv("PLAYER_USBDISK", tool, 1);
+        ui_home(0);
+    }
+
     /* Plug screen: a cable going in (discharging -> Charging) opens it over
      * Now Playing; Back closes it with the music still playing. A fake
      * sysfs/configfs//proc tree stands in for the V1's. */
@@ -2111,6 +2174,45 @@ int main(int argc, char **argv)
         sleep_ms(250);
         unsigned long long el = engine_elapsed_ms();
         check(r == 0 && el >= 2000 && el < 2900, "remote seek 2: two seconds in");
+        /* rescan: new songs show, the music and the cursor stay. */
+        {
+            char from[600], fresh[600], nowp[LIB_PATH];
+            snprintf(from, sizeof from, "%s/01 Sine.flac", one);
+            snprintf(fresh, sizeof fresh, "%s/00 New.flac", one);
+            snprintf(nowp, sizeof nowp, "%s", ui_now_path());
+            snprintf(cur, sizeof cur, "%s", ui_cursor_name());
+            ui_index_wait();
+            int had = index_get()->n;
+            check(copy_file(from, fresh) == 0 && !in_index(fresh), "rescan: a new song on the card, not seen yet");
+            unsigned long long was = engine_elapsed_ms();
+            r = REMOTE("rescan");
+            check(r == 0 && engine_state() == ENG_PLAYING && strcmp(ui_now_path(), nowp) == 0 &&
+                      engine_elapsed_ms() >= was,
+                  "rescan: the track plays on");
+            check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), cur) == 0,
+                  "rescan: screen and cursor stay");
+            ui_index_wait();
+            check(in_index(fresh) && index_get()->n == had + 1, "rescan: the new song is in the library");
+            check(engine_state() == ENG_PLAYING && strcmp(ui_now_path(), nowp) == 0 &&
+                      engine_elapsed_ms() >= was && engine_elapsed_ms() < was + 2500,
+                  "rescan: same track, same place, when it is done");
+            for (int i = 0; i < 20; i++)
+                ui_action(ACT_PREV);
+            int listed = 0;
+            for (int i = 0; i < 20 && !listed; i++) {
+                listed = strcmp(ui_cursor_name(), "00 New.flac") == 0;
+                if (!listed)
+                    ui_action(ACT_NEXT);
+            }
+            check(listed, "rescan: the open folder lists it");
+            unlink(fresh);
+            r = REMOTE("rescan");
+            ui_index_wait();
+            check(r == 0 && index_get()->n == had && !in_index(fresh), "rescan: a song taken off goes away");
+            ui_browse(one);
+            r = REMOTE("play");
+            check(r == 0 && engine_state() == ENG_PLAYING, "rescan: still playing afterwards");
+        }
         r = REMOTE("seek 9999");
         sleep_ms(150);
         el = engine_elapsed_ms();

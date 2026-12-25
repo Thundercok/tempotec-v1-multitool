@@ -118,7 +118,7 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
     static const struct { const char *name; rc_verb_t v; } bare[] = {
         {"toggle", RC_TOGGLE}, {"play", RC_PLAY}, {"pause", RC_PAUSE},
         {"next", RC_NEXT},     {"prev", RC_PREV}, {"now", RC_SHOW_NOW},
-        {"status", RC_STATUS}, {"art", RC_ART},
+        {"status", RC_STATUS}, {"art", RC_ART}, {"rescan", RC_RESCAN},
     };
     for (size_t i = 0; i < sizeof bare / sizeof bare[0]; i++) {
         if (strcmp(verb, bare[i].name) == 0) {
@@ -469,6 +469,7 @@ static const char rc_help[] =
     "  screen on|off|toggle\n"
     "  cast on|off|toggle      Wi-Fi listen link\n"
     "  seek S                  S seconds into the track\n"
+    "  rescan                  read the card again\n"
     "  now | art | status\n";
 
 int rc_client(const char *fifo_path, const char *state_path, const char *command,
