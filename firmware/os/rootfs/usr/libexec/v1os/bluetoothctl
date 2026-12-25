@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in front of the real bluetoothctl for the player (v1-ui puts this
+# folder first in PATH): starts Bluetooth if it is not running yet.
+#
+# Interactive (no arguments): do not wait. bluetoothctl itself waits for
+# bluetoothd, and the player sends nothing before /tmp/bt_init_ok exists.
+# With a command: wait, or the command would find no bluetoothd.
+# The radio script must not read this stdin: it carries the player's commands.
+R=${V1_ROOT:-}
+if [ $# -gt 0 ]; then how=bt-wait; else how=bt; fi
+"$R/usr/bin/v1-radio" $how < /dev/null > /dev/null 2>&1
+exec "$R/usr/bin/bluetoothctl" "$@"

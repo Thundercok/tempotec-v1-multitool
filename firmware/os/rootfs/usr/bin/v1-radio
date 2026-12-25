@@ -1,0 +1,58 @@
+#!/bin/sh
+# Starts the radio parts when something needs them.
+#
+#   v1-radio load      Wi-Fi driver and MAC address; wlan0 exists, radio off
+#   v1-radio bt        the same, then Bluetooth in the background (about 8 s)
+#   v1-radio bt-wait   the same, and wait until Bluetooth is ready (up to 25 s)
+#
+# Bluetooth needs the Wi-Fi driver: cywdhd owns the Bluetooth power pin
+# (gpio_bt_reg_on=PA18), and bt_init reads the chip type from its SDIO card.
+# Any number of callers at once: one works, the others wait for it.
+R=${V1_ROOT:-}
+RUN=$R/run
+READY=$R/tmp/bt_init_ok          # bt_init makes it at its end
+log() { echo "v1-radio: $*"; }
+
+load() {
+  [ -e "$RUN/v1-wifi-ready" ] && return 0
+  (
+    flock 9
+    [ -e "$RUN/v1-wifi-ready" ] && exit 0
+    if [ ! -e "$R/sys/class/net/wlan0" ]; then
+      cd "$R/module_driver" && sh cywdhd.sh 9>&-
+    fi
+    "$R/etc/init.d/S43wifi_bcm_init_config" start 9>&-     # waits for wlan0, sets the MAC
+    [ -e "$R/sys/class/net/wlan0" ] || { log "no wlan0"; exit 1; }
+    touch "$RUN/v1-wifi-ready"
+  ) 9> "$RUN/v1-wifi.lock"
+}
+
+bt() {
+  [ -e "$READY" ] && return 0
+  load || log "going on without the Wi-Fi driver"
+  (
+    flock 9
+    if [ -e "$RUN/v1-bt.pid" ]; then
+      kill -0 "$(cat "$RUN/v1-bt.pid")" 2>/dev/null && exit 0      # on its way
+      [ -e "$READY" ] && exit 0
+      log "the last start failed, trying again"
+      killall bluealsa bt-agent bluetoothd brcm_patchram_plus 2>/dev/null
+    fi
+    pidof dbus-daemon > /dev/null || "$R/etc/init.d/S30dbus" start 9>&-
+    setsid "$R/usr/bin/bt_init" < /dev/null > "$R/tmp/bt_init.log" 2>&1 9>&- &
+    echo $! > "$RUN/v1-bt.pid"
+  ) 9> "$RUN/v1-bt.lock"
+}
+
+case "$1" in
+  load) load ;;
+  bt) bt ;;
+  bt-wait)
+    bt
+    i=0
+    until [ -e "$READY" ]; do
+      [ $i -ge 250 ] && { log "Bluetooth did not start"; exit 1; }
+      sleep 0.1; i=$((i + 1))
+    done ;;
+  *) echo "usage: v1-radio load|bt|bt-wait" >&2; exit 2 ;;
+esac

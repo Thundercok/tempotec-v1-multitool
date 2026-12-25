@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in front of the real wpa_supplicant for the player (v1-ui puts this
+# folder first in PATH): loads the Wi-Fi driver if it is not there yet.
+R=${V1_ROOT:-}
+"$R/usr/bin/v1-radio" load < /dev/null > /dev/null 2>&1
+ip link set wlan0 up      # the player's own try came before the driver
+exec "$R/usr/sbin/wpa_supplicant" "$@"

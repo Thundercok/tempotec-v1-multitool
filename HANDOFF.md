@@ -10,10 +10,10 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
 - **Direction changed on 2026-12-09.** Rockbox (flashed 2026-12-04, last
   build `mod-rockbox-blankfix`) was replaced by our own player in C, with no
   Rockbox code. Rockbox work is kept in `archive/rockbox/`.
-- **Flashed now:** `v1.3/mod-player-exfat/v1.upt`, md5 `656524e9…`, running
-  since 2026-12-09 18:13. A copy is on the card as
-  `mod-player-exfat-v1.upt.bak`. The previous image is `mod-player`
-  (`6c290d53…`, FAT only).
+- **Flashed now:** `v1.3/own-os-2/v1.upt`, md5 `723eaa4a…`, running since
+  2026-12-25 04:18: our own start-up, see `docs/own-os.md`. The previous image
+  is `mod-player-exfat` (`656524e9…`); a copy is on the card as
+  `mod-player-exfat-v1.upt.bak`.
 - **The player binary is not in the image.** The launcher runs
   `/usr/data/player/bin/player` (internal flash). New player builds are
   pushed there over ADB; no reflash is needed. The 2026-12-10 features run

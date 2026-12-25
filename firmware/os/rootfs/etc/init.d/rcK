@@ -1,0 +1,22 @@
+#!/bin/sh
+# Shutdown and reboot (inittab). Stops the player first, so that the card and
+# userdata can be unmounted instead of being cut off while in use.
+R=${V1_ROOT:-}
+touch "$R/run/v1-stopping"      # v1-ui: do not start the spare player now
+"$R/usr/bin/v1-guard" cancel < /dev/null       # needs the player still running
+
+killall -TERM player v1-player 2>/dev/null
+i=0
+while pidof player v1-player > /dev/null 2>&1 && [ $i -lt 100 ]; do sleep 0.02; i=$((i + 1)); done
+
+killall wpa_supplicant 2>/dev/null
+if [ -e "$R/run/v1-bt.pid" ]; then
+  killall bluealsa bt-agent bluetoothd brcm_patchram_plus 2>/dev/null
+fi
+
+sync
+umount "$R/usr/data/mnt/sd_0" 2>/dev/null
+# Still busy: read-only is as good for the file system.
+umount "$R/usr/data" 2>/dev/null || mount -o remount,ro "$R/usr/data" 2>/dev/null
+sync
+exit 0

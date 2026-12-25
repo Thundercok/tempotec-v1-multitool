@@ -1,0 +1,43 @@
+# Vendor files that do not go into our OS image, one path per line (read by
+# build.sh and check.py). Each was looked for by name in every script and
+# binary of the 1.3 rootfs (2026-12-25); only files in this list use them.
+
+# The player app, its resources and the service it talked to.
+/usr/bin/hiby_player
+/usr/resource/fonts
+/usr/resource/litegui
+/usr/resource/str
+/usr/resource/layout
+/usr/resource/unicode
+/usr/resource/hl_json
+/usr/resource/coordinate
+/usr/bin/sys_server
+
+# Start-up scripts that rcS replaces.
+/etc/init.d/S10mdev
+/etc/init.d/S11jpeg_display_shell
+/etc/init.d/S11module_driver_default
+/etc/init.d/S20urandom
+/etc/init.d/S21mount_ubifs
+/etc/init.d/S39_recovery.recovery
+/etc/init.d/S40network
+/etc/init.d/S50sys_server
+/etc/init.d/S80_bt_init
+/etc/init.d/S92_03_start_music_player
+/etc/init.d/T90adb
+
+# Can erase userdata: on a mount error, and on the vendor's reset flag.
+/usr/bin/mount_ubifs.sh
+/usr/bin/recovery_all.sh
+
+# Services only sys_server or nothing started.
+/usr/bin/bsa_server
+/usr/bin/bt_enable_bsa.sh
+/usr/bin/shairport
+/usr/bin/shairport_on.sh
+/usr/bin/shairport_off.sh
+/usr/bin/dmrd
+
+# The vendor's other boot pictures.
+/etc/logo1.jpeg
+/etc/logo2.jpeg
