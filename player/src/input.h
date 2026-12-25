@@ -12,6 +12,7 @@ typedef enum {
     ACT_VOL_UP,
     ACT_VOL_DOWN,
     ACT_PLAY_HOLD,  /* Play held PLAY_HOLD_MS: add or remove a favourite */
+    ACT_HOME,       /* Power held: Home; player: as ACT_BACK */
     /* Buttons on Bluetooth headphones: the music, on any screen. */
     ACT_BT_PLAY,
     ACT_BT_NEXT,
@@ -23,8 +24,8 @@ typedef enum {
  * while still held. */
 #define PLAY_HOLD_MS 700
 
-/* Power is released after `held_ms`: a hold of POWER_HOLD_MS or more is
- * ACT_BACK (to the browser), a short press is ACT_POWER (screen off or on). */
+/* Power held for POWER_HOLD_MS or more is ACT_HOME, sent while still held; a
+ * shorter press is ACT_POWER, on release. */
 #define POWER_HOLD_MS 1000
 action_t power_release(long held_ms);
 

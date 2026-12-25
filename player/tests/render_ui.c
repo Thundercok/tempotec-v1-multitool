@@ -100,7 +100,7 @@ static void quick_to(const char *want)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 6 && strncmp(ui_quick_row(), want, n) != 0; i++)
+    for (int i = 0; i < 9 && strncmp(ui_quick_row(), want, n) != 0; i++)
         ui_action(ACT_VOL_DOWN);
     for (int i = 0; i < 10 && strcmp(ui_quick_row(), want) != 0; i++)
         ui_action(ACT_NEXT);
@@ -111,11 +111,35 @@ static void quick_to(const char *want)
     ui_action(ACT_PLAY_HOLD);
 }
 
-/* Now Playing: the song's menu, by way of the quick panel's last row. */
-static void song_menu(void)
+/* Now Playing: the quick panel open, on the row called label. */
+static void quick_row_to(const char *label)
 {
+    size_t n = strlen(label);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_VOL_UP);                    /* wraps to Song options */
+    for (int i = 0; i < 9 && strncmp(ui_quick_row(), label, n) != 0; i++)
+        ui_action(ACT_VOL_DOWN);
+    if (strncmp(ui_quick_row(), label, n) != 0) {
+        printf("FAIL quick panel: no row \"%s\"\n", label);
+        fails++;
+    }
+}
+
+/* Play on a row of the quick panel, and the panel closed again. */
+static void quick_play(const char *label)
+{
+    quick_row_to(label);
+    ui_action(ACT_PLAYPAUSE);
+    if (ui_quick_row()[0])
+        ui_action(ACT_PLAY_HOLD);
+}
+
+/* A setting with more than two values, the cursor on it: n steps to the next
+ * value (n < 0: to the one before), kept. */
+static void turn(int n)
+{
+    ui_action(ACT_PLAYPAUSE);
+    for (int i = 0; i < (n < 0 ? -n : n); i++)
+        ui_action(n < 0 ? ACT_PREV : ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
 }
 
@@ -430,7 +454,7 @@ static void test_radar(const char *out, long *clock)
     ui_home(0);
     ui_action(ACT_BACK);                      /* wakes the screen if it is off */
     ui_home(35);
-    check(strcmp(ui_cursor_name(), "Bluetooth Radar") == 0, "Tools has the Bluetooth Radar");
+    check(strcmp(ui_cursor_name(), "BT Radar") == 0, "Tools has the BT Radar");
     ui_mark(t);
     ui_tick(t);
     ui_action(ACT_PLAYPAUSE);
@@ -491,7 +515,7 @@ static void test_radar(const char *out, long *clock)
     ui_action(ACT_BACK);
     check(!blegeiger_on() && strcmp(ui_screen(), "radar") == 0, "Radar: Back ends the hunt");
     ui_action(ACT_BACK);
-    check(!bleui_on() && bleui_scan()->n == 0 && strcmp(ui_cursor_name(), "Bluetooth Radar") == 0,
+    check(!bleui_on() && bleui_scan()->n == 0 && strcmp(ui_cursor_name(), "BT Radar") == 0,
           "Radar: Back turns the radio off, forgets everybody, and is in Tools");
     ui_action(ACT_PLAYPAUSE);
     ui_home(0);
@@ -562,10 +586,6 @@ static void test_battery(const char *out, long *t)
         fclose(f);
     }
     check(strncmp(text, "1 1 1 ", 6) == 0, "battery: the run is saved");
-    int wifisave = settings_load_int("wifisave", 1);
-    ui_action(ACT_PLAYPAUSE);
-    check(settings_load_int("wifisave", -1) == !wifisave, "battery: Play changes a row");
-    ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_BACK);
     check(strcmp(ui_screen(), "group") == 0 && row_is("Battery"), "battery: Back is Settings, on Battery");
     ui_draw();
@@ -769,8 +789,8 @@ static void test_quick(const char *out, const char *song_dir)
     shot(out, "70-quick-before");
     ui_tick(955000);
     ui_action(ACT_PLAY_HOLD);
-    check(strcmp(ui_quick_row(), "Sound: Off") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
-          "quick: hold Play opens it on Sound, the song goes on");
+    check(strcmp(ui_quick_row(), "Favourite: No") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
+          "quick: hold Play opens it on Favourite, the song goes on");
     ui_draw();                                /* the first frame: still below the screen */
     static unsigned char s0[SCR_MAX], s1[SCR_MAX];
     size_t n0 = screen_read(out, s0);
@@ -781,23 +801,30 @@ static void test_quick(const char *out, const char *song_dir)
           "quick: the panel slides up over the lower part, the top stays");
     check(help_bar_ok(out), "quick: it has the help bar");
     shot(out, "70-quick");
+    int nf = ui_favorites();
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_quick_row(), "Favourite: Yes") == 0 && ui_favorites() == nf + 1, "quick: Play marks the song");
+    ui_action(ACT_PREV);
+    check(strcmp(ui_quick_row(), "Favourite: No") == 0 && ui_favorites() == nf, "quick: and unmarks it");
+    ui_action(ACT_PLAY_HOLD);
+    quick_row_to("Equalizer: Off");
 
     ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Sound: Bass") == 0 && eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1,
-          "quick: Next on Sound is Bass, heard and saved at once");
+    check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0 && eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1,
+          "quick: Next on Equalizer is Bass, heard and saved at once");
     ui_set_repeat(5);
     ui_action(ACT_NEXT);
     ui_set_repeat(0);
-    check(strcmp(ui_quick_row(), "Sound: Bass") == 0, "quick: a held Next changes one value only");
+    check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0, "quick: a held Next changes one value only");
     ui_draw();
     shot(out, "71-quick-sound");
     ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "Sound: Off") == 0 && eq_saved(&ep) == 0 && !ep.on, "quick: Prev is Off again");
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0 && eq_saved(&ep) == 0 && !ep.on, "quick: Prev is Off again");
     ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "Sound: Test Phones") == 0 && eq_saved(&ep) == 0 && ep.on,
+    check(strcmp(ui_quick_row(), "Equalizer: Test Phones") == 0 && eq_saved(&ep) == 0 && ep.on,
           "quick: Prev from Off wraps to the owner's own bands, by their name");
     ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Sound: Off") == 0, "quick: Next from there wraps to Off");
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Next from there wraps to Off");
 
     int v = engine_volume();
     ui_action(ACT_VOL_DOWN);
@@ -810,7 +837,8 @@ static void test_quick(const char *out, const char *song_dir)
     check(strcmp(ui_quick_row(), "Speed: 0.75x") == 0, "quick: speed wraps to 0.75x");
     ui_action(ACT_NEXT);
 
-    ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_VOL_UP);
+    ui_action(ACT_VOL_UP);
     check(strcmp(ui_quick_row(), "Order: In order") == 0, "quick: Order");
     static const struct { const char *row; int shuffle, repeat; } ord[] = {
         {"Order: Shuffle", 1, 0}, {"Order: Repeat all", 0, 1}, {"Order: Shuffle + repeat", 1, 1},
@@ -827,8 +855,8 @@ static void test_quick(const char *out, const char *song_dir)
         }
     }
 
-    ui_action(ACT_VOL_DOWN);
-    check(strcmp(ui_quick_row(), "Sleep timer: Off") == 0, "quick: Sleep timer");
+    ui_action(ACT_PLAY_HOLD);
+    quick_row_to("Sleep timer: Off");
     ui_action(ACT_NEXT);
     int m, rem;
     ui_sleep_status(&m, &rem, NULL);
@@ -843,8 +871,8 @@ static void test_quick(const char *out, const char *song_dir)
 
     /* The queue opens from here, and Back leads out again: to the song, then
      * to where the song was started, also after a song is played from it. */
-    ui_action(ACT_VOL_DOWN);
-    check(strncmp(ui_quick_row(), "Queue: ", 7) == 0, "quick: Queue");
+    ui_action(ACT_PLAY_HOLD);
+    quick_row_to("Queue: ");
     ui_draw();
     shot(out, "72-quick-queue");
     ui_action(ACT_PREV);
@@ -861,8 +889,7 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_VOL_UP);
-    ui_action(ACT_VOL_UP);
+    ui_action(ACT_VOL_DOWN);
     check(strcmp(ui_quick_row(), "Queue: 1 up next ›") == 0, "quick: Queue says how many wait");
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* plays the song in it */
@@ -874,28 +901,34 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_VOL_UP);
-    check(strncmp(ui_quick_row(), "Song options", 12) == 0, "quick: Song options is the last row");
+    check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is the last row");
+    ui_tick(965000);
+    ui_draw();
+    shot(out, "73-quick-end");
+    ui_action(ACT_NEXT);
+    check(ui_quick_row()[0] && !ui_menu_open(), "quick: Next does nothing on Delete");
     ui_action(ACT_VOL_DOWN);
-    check(strncmp(ui_quick_row(), "Sound", 5) == 0, "quick: Vol- on the last row wraps to the first");
+    check(strncmp(ui_quick_row(), "Favourite", 9) == 0, "quick: Vol- on the last row wraps to the first");
     ui_action(ACT_POWER);                     /* a short Power press is Back */
     check(ui_quick_row()[0] == '\0' && strcmp(ui_screen(), "now") == 0 && ui_wants_draw(),
           "quick: Back closes it, the screen stays on in Now Playing");
 
-    song_menu();
-    check(ui_menu_open() && ui_quick_row()[0] == '\0', "quick: Song options opens the song's menu");
-    ui_draw();
-    shot(out, "73-song-options");
-    ui_action(ACT_BACK);
-    check(!ui_menu_open() && strcmp(ui_screen(), "now") == 0, "Back from the song's menu is Now Playing");
+    quick_row_to("View: Spectrum");
+    ui_action(ACT_PREV);
+    check(strcmp(ui_quick_row(), "View: Waves") == 0 && settings_load_int("np_view", 0) == 3, "quick: View, Prev is Waves");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_quick_row(), "View: Spectrum") == 0 && settings_load_int("np_view", 9) == 0,
+          "quick: View, Next is the spectrum again");
+    ui_action(ACT_PLAY_HOLD);
 
     /* The keys keep their printed jobs in the panel, whatever Buttons says. */
     set_open("Buttons", "Vol - key");
-    ui_action(ACT_PLAYPAUSE);                 /* Play/Pause */
+    turn(1);                                  /* Play/Pause */
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_VOL_DOWN);
-    check(strncmp(ui_quick_row(), "Speed", 5) == 0 && engine_state() == ENG_PLAYING,
+    check(strncmp(ui_quick_row(), "Queue", 5) == 0 && engine_state() == ENG_PLAYING,
           "quick: a remapped key keeps its printed job here");
     ui_action(ACT_PLAY_HOLD);
     check(ui_quick_row()[0] == '\0' && !ui_menu_open(), "quick: hold Play again closes it");
@@ -909,18 +942,18 @@ static void test_quick(const char *out, const char *song_dir)
 static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
-        {"Music", "Folders,Artists,Albums,Genres,Search,"
-                  "Favourites,Playlists,Recently Added,Recently Played,Most Played,Unplayed,Shuffle all"},
-        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Volume at start,Fade"},
-        {"Connect", "Wi-Fi,BT Headphones,Bluetooth DAC,USB storage,Computer access,USB DAC"},
-        {"Settings", "Screen timeout,Brightness,Battery,Buttons,"
-                     "Next folder,Resume position,At sleep end,Stop if no key,Device name,Style,Artists list"},
-        {"Tools", "Bluetooth Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Modem,Signal Gen,"
-                  "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA-256,System Info,Storage"},
+        {"Music", "Folders,Artists,Albums,Genres,Search,Favourites,Playlists,Shuffle all,"
+                  "New songs,History,Most played,Unplayed"},
+        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Fade,Max volume,Start volume"},
+        {"Connect", "Wi-Fi,Wi-Fi sleep,Headphones,BT DAC,USB storage,Card access,USB DAC"},
+        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Off if idle,Off if no key,After sleep,"
+                     "Next folder,Resume,Artists list,Device name"},
+        {"Tools", "BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Modem,Signal Gen,"
+                  "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,System Info,Storage"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
     static char seen[64][48];
-    int n = 0, twice = 0;
+    int n = 0, twice = 0, bare = 0;
     for (int c = 0; c < 6; c++) {
         char got[512] = "", first[64], row[64], what[128], name[64];
         int start = n;
@@ -936,6 +969,10 @@ static void test_map(const char *out)
                     printf("  twice: %s\n", row);
                     twice = 1;
                 }
+            if (c < 5 && !ui_card_ok()) {
+                printf("  no picture or line: %s\n", row);
+                bare = 1;
+            }
             if (n < 64)
                 snprintf(seen[n++], sizeof seen[0], "%s", row);
             size_t l = strlen(got);
@@ -957,6 +994,7 @@ static void test_map(const char *out)
         check(strcmp(got, want[c].rows) == 0, what);
     }
     check(!twice, "nothing is in two places");
+    check(!bare, "every card has a picture and a line about it");
 
     /* One step back each time, and a list keeps its row. */
     set_open("Buttons", NULL);
@@ -969,7 +1007,7 @@ static void test_map(const char *out)
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "Bluetooth Radar") == 0, "Tools has a row of its own to remember");
+    check(strcmp(ui_cursor_name(), "BT Radar") == 0, "Tools has a row of its own to remember");
     ui_home(8);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "favs") == 0, "Favourites opens the favourites");
@@ -1020,8 +1058,9 @@ static void put_file(const char *root, const char *name, const char *text)
 static int is_setting(const char *name)
 {
     static const char *const l[] = {
-        "Crossfeed", "Balance", "ReplayGain", "Max volume", "Volume at start", "Fade", "Computer access",
-        "Screen timeout", "Brightness", "Next folder", "Resume position", "At sleep end", "Stop if no key",
+        "Crossfeed", "Balance", "ReplayGain", "Max volume", "Start volume", "Fade", "Card access",
+        "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "Off if no key", "Off if idle",
+        "Wi-Fi sleep",
         "Device name", "Style", "Artists list"};
     for (unsigned i = 0; i < sizeof l / sizeof l[0]; i++)
         if (strcmp(l[i], name) == 0)
@@ -1083,6 +1122,88 @@ static void test_screens(const char *out, const char *root)
     rmdir(p);
     snprintf(p, sizeof p, "%s/ducky-examples", root);
     rmdir(p);
+    ui_home(0);
+}
+
+/* A setting changed in place: both ways, saved at once, kept by Play or Back. */
+static void test_turn(const char *out)
+{
+    settings_save_int("brightness", 3);
+    set_open("Settings", "Brightness");
+    int was = settings_load_int("brightness", -1);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_setting_row(), "Brightness: < 4/6 >") == 0, "in place: Play opens the change, the value stays");
+    ui_action(ACT_NEXT);
+    check(row_is("Brightness") && settings_load_int("brightness", -1) == was + 1, "in place: Next is one more, saved");
+    ui_say("");
+    ui_draw();
+    shot(out, "79-turn");
+    ui_action(ACT_PREV);
+    ui_action(ACT_PREV);
+    check(settings_load_int("brightness", -1) == was - 1, "in place: Prev goes back down");
+    int v = engine_volume();
+    ui_action(ACT_VOL_DOWN);
+    ui_action(ACT_VOL_UP);
+    check(engine_volume() == v && strstr(ui_setting_row(), "< 3/6 >") != NULL, "in place: the volume keys stay the volume");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_BACK);
+    check(strcmp(ui_setting_row(), "Brightness: 4/6") == 0, "in place: Back keeps the value and stays on the card");
+    ui_action(ACT_NEXT);
+    check(row_is("Style"), "in place: then Next moves on");
+    set_open("Settings", "Resume");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_setting_row(), "Resume: Off") == 0, "two values: Play swaps them at once");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_setting_row(), "Resume: On") == 0, "two values: and back");
+    ui_home(0);
+}
+
+/* Power held: Home from anywhere, each screen ended as Back ends it. */
+static void test_go_home(const char *song_dir)
+{
+    static const struct { const char *card, *row; } deep[] = {
+        {"Music", "Artists"}, {"Music", "Search"}, {"Connect", "Wi-Fi"}, {"Sound", "Equalizer"}, {"Settings", "Battery"},
+        {"Tools", "BT Radar"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "Storage"}};
+    char what[128];
+    for (unsigned i = 0; i < sizeof deep / sizeof deep[0]; i++) {
+        set_open(deep[i].card, deep[i].row);
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PLAYPAUSE);             /* one deeper, where there is one */
+        ui_action(ACT_HOME);
+        snprintf(what, sizeof what, "hold Power: Home from %s", deep[i].row);
+        check(strcmp(ui_screen(), "home") == 0 && !ui_menu_open(), what);
+    }
+    set_open("Buttons", "Play key");
+    ui_action(ACT_PLAYPAUSE);                 /* while a value is changed */
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0, "hold Power: Home from Buttons");
+    set_open("Sound", "Balance");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0 && settings_load_int("balance", 0) == 1,
+          "hold Power: Home from a change in place, the value kept");
+    set_open("Sound", "Balance");
+    turn(-1);
+    ui_browse(song_dir);
+    ui_action(ACT_NEXT);
+    char at[256];
+    snprintf(at, sizeof at, "%s", ui_cursor_name());
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "home") == 0 && !ui_menu_open(), "hold Power: Home from a menu over a folder");
+    set_open("Music", "Folders");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_dir(), song_dir) == 0 && strcmp(ui_cursor_name(), at) == 0, "Folders opens where it was left");
+    ui_action(ACT_PLAYPAUSE);
+    sleep_ms(200);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "browse") == 0, "hold Power in Now Playing: the list of the song");
+    ui_action(ACT_HOME);
+    ui_action(ACT_HOME);
+    check(strcmp(ui_screen(), "now") == 0, "hold Power on Home: the song");
+    engine_halt();
+    sleep_ms(100);
     ui_home(0);
 }
 
@@ -1233,7 +1354,7 @@ static void test_style(const char *out)
     set_open("Settings", "Style");
     check(strcmp(ui_setting_row(), "Style: Paper") == 0, "style: Paper is the first choice");
     for (int i = 0; i < 4; i++) {
-        ui_action(ACT_PLAYPAUSE);
+        turn(1);
         ui_say("");
         ui_draw();
         snprintf(row, sizeof row, "Style: %s", names[i]);
@@ -1425,7 +1546,7 @@ int main(int argc, char **argv)
 
     /* 5b. Power: a short press is screen off, a hold of 1 s is back to the browser. */
     check(power_release(200) == ACT_POWER, "short Power press is ACT_POWER");
-    check(power_release(POWER_HOLD_MS) == ACT_BACK, "1 s Power hold is ACT_BACK");
+    check(power_release(POWER_HOLD_MS) == ACT_HOME, "1 s Power hold is ACT_HOME");
 
     /* 7. Saved volume is written to the settings folder. */
     int saved = -1;
@@ -1558,8 +1679,8 @@ int main(int argc, char **argv)
     check(settings_load_int("repeat", 0) == 1, "repeat All saved");
     quick_to("Order: Shuffle");               /* repeat off, so the queue test ends */
     set_open("Settings", NULL);
-    check(row_is("Screen timeout"), "Settings opens on Screen timeout");
-    ui_action(ACT_PLAYPAUSE);                 /* timeout 30 s -> 1 min */
+    check(row_is("Screen off"), "Settings opens on Screen off");
+    turn(1);                                  /* 30 s -> 1 min */
     check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
     ui_mark(400000);
     ui_tick(400000 + SCREEN_TIMEOUT_MS + 1);
@@ -1899,13 +2020,11 @@ int main(int argc, char **argv)
           "Shuffle all plays and opens Now Playing");
     check(settings_load_int("shuffle", 0) == 1, "Shuffle all turns shuffle on");
 
-    /* Delete: Play held in Now Playing, the last item, then a confirm that
+    /* Delete: the last row of the quick panel, then a confirm that
      * starts on Cancel. */
     char gone[1024];
     snprintf(gone, sizeof gone, "%s", ui_now_path());
-    song_menu();
-    ui_action(ACT_PREV);                      /* wraps to "Delete..." */
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("Delete song");
     ui_draw();
     shot(out, "26-delete-confirm");
     ui_action(ACT_PLAYPAUSE);                 /* Cancel */
@@ -1918,9 +2037,7 @@ int main(int argc, char **argv)
         FILE *tf = fopen(tr, "w");               /* a file where the folder goes */
         if (tf)
             fclose(tf);
-        song_menu();
-        ui_action(ACT_PREV);
-        ui_action(ACT_PLAYPAUSE);
+        quick_play("Delete song");
         ui_action(ACT_PREV);                  /* "Move to trash" */
         ui_action(ACT_PLAYPAUSE);
         check(access(gone, F_OK) == 0 && strncmp(ui_toast_text(), "Could not delete: ", 18) == 0 &&
@@ -1936,9 +2053,7 @@ int main(int argc, char **argv)
         if (had)
             rename(keep, tr);
     }
-    song_menu();
-    ui_action(ACT_PREV);
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("Delete song");
     ui_action(ACT_PREV);                      /* "Move to trash" */
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
@@ -1995,11 +2110,11 @@ int main(int argc, char **argv)
     check(settings_load_int("keylock", 1) == 0, "key lock off saved");
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("keylock", 0) == 1, "key lock on saved");
-    set_open("Connect", "Computer access");
-    check(strcmp(ui_setting_row(), "Computer access: Read and write") == 0,
+    set_open("Connect", "Card access");
+    check(strcmp(ui_setting_row(), "Card access: Read and write") == 0,
           "Connect: the computer may read and write by default");
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_setting_row(), "Computer access: Read-only") == 0 &&
+    check(strcmp(ui_setting_row(), "Card access: Read-only") == 0 &&
               ui_usb_get_ro() == 1 && settings_load_int("usb_ro", 0) == 1,
           "Connect: read-only toggled and saved");
     unlink(rof);                              /* confirm v1-usbdisk writes ro=1 on export */
@@ -2227,12 +2342,12 @@ int main(int argc, char **argv)
         sleep_ms(300);
         check(engine_gain_cb() == -654, "ReplayGain: the track gain by default");
         set_open("Sound", "ReplayGain");
-        ui_action(ACT_PLAYPAUSE);             /* Track -> Album */
+        turn(1);                              /* Track -> Album */
         check(settings_load_int("replaygain", 1) == 2 && engine_gain_cb() == -800,
               "ReplayGain: Album saved and used");
         ui_draw();
         shot(out, "34-replaygain");
-        ui_action(ACT_PLAYPAUSE);             /* Album -> Off */
+        turn(1);                              /* Album -> Off */
         check(engine_gain_cb() == 0, "ReplayGain: Off");
         ui_action(ACT_BACK);
         engine_halt();
@@ -2247,7 +2362,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PLAYPAUSE);
     check(settings_load_int("chain", 0) == 1 && settings_load_int("shuffle", 1) == 0,
           "next folder on saved (shuffle off)");
-    row_to("Artists list");                   /* the last row: the list scrolls */
+    row_to("Device name");                    /* the last card: the page scrolls */
     ui_draw();
     shot(out, "35-playback-scrolled");
     ui_action(ACT_BACK);
@@ -2261,9 +2376,12 @@ int main(int argc, char **argv)
     check(engine_state() == ENG_PLAYING && strstr(ui_now_path(), "02 Tone.mp3") != NULL,
           "plays the last file of Album One");
     if (ui_queue_len() > 0) {                 /* the queue would play first */
-        song_menu();
-        ui_action(ACT_NEXT);                  /* Clear queue */
+        quick_play("Queue");
+        ui_action(ACT_PLAY_HOLD);
+        ui_action(ACT_PREV);                  /* Clear queue, the last */
         ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_BACK);
+        check(strcmp(ui_screen(), "now") == 0, "Queue: its own menu clears it, Back is the song");
     }
     check(ui_queue_len() == 0, "queue empty for the next-folder check");
     (void)engine_advanced();                  /* an old switch, if any */
@@ -2437,23 +2555,26 @@ int main(int argc, char **argv)
 #undef REMOTE
     }
 
-    /* A-B repeat from the Now Playing menu, on the 5 s 01 Sine.flac. */
+    /* A-B repeat from the quick panel, on the 5 s 01 Sine.flac. */
     ui_browse(one);
     ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
     sleep_ms(300);
     check(strcmp(ui_screen(), "now") == 0 && strstr(ui_now_path(), "01 Sine") != NULL,
           "Now Playing for A-B");
-    song_menu();
-    ui_action(ACT_PREV);
-    ui_action(ACT_PREV);                      /* A-B repeat: set A */
-    ui_action(ACT_PLAYPAUSE);
+    quick_row_to("A-B repeat: Off");
+    ui_action(ACT_NEXT);
+    check(strcmp(ui_quick_row(), "A-B repeat: Off") == 0, "A-B: Next does nothing, only Play sets a point");
+    ui_action(ACT_PLAYPAUSE);                 /* A */
+    check(strcmp(ui_quick_row(), "A-B repeat: 0:00 - ?") == 0, "A-B: Play sets A, the panel stays open for B");
     unsigned long long a_ms = engine_elapsed_ms();
     for (int i = 0; i < 100 && engine_elapsed_ms() < a_ms + 1300; i++)
         sleep_ms(30);                         /* of music: a busy host plays slower */
-    song_menu();
-    ui_action(ACT_PREV);
-    ui_action(ACT_PREV);                      /* A-B repeat: set B */
-    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);                 /* B */
+    check(strcmp(ui_quick_row(), "A-B repeat: 0:00 - 0:01") == 0, "A-B: Play again sets B");
+    ui_tick(949000);
+    ui_draw();
+    shot(out, "37-ab-quick");
+    ui_action(ACT_PLAY_HOLD);
     sleep_ms(100);
     check(engine_elapsed_ms() < a_ms + 600, "setting B jumps back to A");
     ui_draw();
@@ -2471,10 +2592,7 @@ int main(int argc, char **argv)
             maxel = el;
     }
     check(wrapped >= 2 && maxel < a_ms + 1300 + 600, "A-B: plays A to B again and again");
-    song_menu();
-    ui_action(ACT_PREV);
-    ui_action(ACT_PREV);                      /* A-B repeat off */
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("A-B repeat");                 /* off */
     for (int i = 0; i < 25 && engine_elapsed_ms() <= a_ms + 1600; i++) {
         sleep_ms(100);
         ui_tick(951000);
@@ -2483,7 +2601,7 @@ int main(int argc, char **argv)
 
     /* Max volume -6 dB: Vol+ stops at 18 of 20, and the cap is saved. */
     set_open("Sound", "Max volume");
-    ui_action(ACT_PLAYPAUSE);
+    turn(1);
     check(settings_load_int("maxvol", 0) == 1, "max volume -6 dB saved");
     int vol_before = engine_volume();
     for (int i = 0; i < 25; i++)
@@ -2491,8 +2609,7 @@ int main(int argc, char **argv)
     check(engine_volume() == VOL_MAX - 2, "Vol+ stops at the max volume");
     ui_draw();
     shot(out, "38-maxvol");
-    for (int i = 0; i < 4; i++)
-        ui_action(ACT_PLAYPAUSE);             /* -12, -18, -24 dB, Off */
+    turn(4);                                  /* -12, -18, -24 dB, Off */
     check(settings_load_int("maxvol", 1) == 0 && engine_volume() == VOL_MAX - 8,
           "a lower cap turns the volume down; Off saved");
     while (engine_volume() > vol_before)
@@ -2526,8 +2643,7 @@ int main(int argc, char **argv)
 
     /* Fade 0.6 s: play fades in, pause fades out (state paused at once). */
     set_open("Sound", "Fade");
-    ui_action(ACT_PLAYPAUSE);                 /* 0.3 s */
-    ui_action(ACT_PLAYPAUSE);                 /* 0.6 s */
+    turn(2);                                  /* 0.3 s, 0.6 s */
     check(settings_load_int("fade", 0) == 2, "fade 0.6 s saved");
     ui_draw();
     shot(out, "40-fade");
@@ -2565,8 +2681,7 @@ int main(int argc, char **argv)
     sleep_ms(500);
     check(engine_state() == ENG_STOPPED, "stop with fade on: stops after the fade");
     set_open("Sound", "Fade");
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_PLAYPAUSE);             /* 1 s, 2 s, Off */
+    turn(-2);                                 /* back through 0.3 s to Off */
     check(settings_load_int("fade", 1) == 0, "fade off saved");
     ui_action(ACT_BACK);
 
@@ -2594,9 +2709,8 @@ int main(int argc, char **argv)
     check(engine_balance() == 0 && settings_load_int("balance", 1) == 0, "balance back to centre");
 
     /* Volume at start: -24 dB is used at the next start, whatever was saved. */
-    set_open("Sound", "Volume at start");
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_PLAYPAUSE);             /* -12, -18, -24 dB */
+    set_open("Sound", "Start volume");
+    turn(3);                                  /* -12, -18, -24 dB */
     check(settings_load_int("bootvol", 0) == 3, "volume at start -24 dB saved");
     ui_action(ACT_BACK);
     int vol_keep = engine_volume();
@@ -2612,7 +2726,7 @@ int main(int argc, char **argv)
     {
         eq_params_t ep;
         set_open("Sound", "Equalizer");
-        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Sound: Equalizer row, Off at first");
+        check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Equalizer: Equalizer row, Off at first");
         ui_action(ACT_PLAYPAUSE);
         check(strcmp(ui_setting_row(), "Equalizer: Off") == 0, "Play opens the EQ page on its switch");
         ui_mark(2100000);                     /* past the A-B test's clock (t = 2000000) */
@@ -2620,11 +2734,13 @@ int main(int argc, char **argv)
         ui_draw();
         shot(out, "55-eq");
         ui_action(ACT_NEXT);                  /* Preset */
-        ui_action(ACT_PLAYPAUSE);             /* Flat -> Bass */
-        check(strcmp(ui_setting_row(), "Preset: Bass") == 0, "Preset: Flat -> Bass");
+        ui_action(ACT_PLAYPAUSE);             /* edit */
+        ui_action(ACT_NEXT);                  /* Flat -> Bass */
+        check(strcmp(ui_setting_row(), "Preset: < Bass >") == 0, "Preset: Play edits it, Next is Bass, heard at once");
+        ui_action(ACT_PLAYPAUSE);
+        check(strcmp(ui_setting_row(), "Preset: Bass") == 0, "Preset: Play keeps it");
         check(eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1, "Bass saved, and picking it turned the EQ on");
-        for (int i = 0; i < EQ_N_PRESETS - 1; i++)
-            ui_action(ACT_PLAYPAUSE);         /* ... Warm, then Flat (no Custom yet) */
+        turn(EQ_N_PRESETS - 1);               /* ... Warm, then Flat (no Custom yet) */
         check(strcmp(ui_setting_row(), "Preset: Flat") == 0, "presets come round to Flat");
         ui_action(ACT_NEXT);
         check(strcmp(ui_setting_row(), "AutoEQ: Pick file") == 0, "AutoEQ row under Preset, nothing loaded");
@@ -2691,10 +2807,9 @@ int main(int argc, char **argv)
         check(strcmp(ui_setting_row(), "Preset: Custom") == 0, "an edited band shows Custom");
 
         /* Preset row leaves Custom for Flat, and comes back to it after Warm. */
-        ui_action(ACT_PLAYPAUSE);
+        turn(1);
         check(strcmp(ui_setting_row(), "Preset: Flat") == 0, "Custom -> Flat");
-        for (int i = 0; i < EQ_N_PRESETS; i++)
-            ui_action(ACT_PLAYPAUSE);
+        turn(EQ_N_PRESETS);
         check(strcmp(ui_setting_row(), "Preset: Custom") == 0 && eq_saved(&ep) == 0 &&
                   memcmp(ep.band, mine.band, sizeof ep.band) == 0 && ep.preamp_hd == mine.preamp_hd,
               "after Warm the Preset row brings the Custom bands back");
@@ -2848,7 +2963,7 @@ int main(int argc, char **argv)
     {
         const char *xff = getenv("XF_FILE");
         set_open("Sound", "Crossfeed");
-        check(strcmp(ui_setting_row(), "Crossfeed: Off") == 0, "Sound: Crossfeed row, Off by default");
+        check(strcmp(ui_setting_row(), "Crossfeed: Off") == 0, "Equalizer: Crossfeed row, Off by default");
         if (xff) {
             engine_play(xff);
             sleep_ms(400);
@@ -2857,8 +2972,7 @@ int main(int argc, char **argv)
             sleep_ms(400);
             int l0 = audio_host_peak_ch(0), r0 = audio_host_peak_ch(1);
             check(l0 > 1000 && r0 == 0 && !engine_xf_active(), "crossfeed off: the right stays silent");
-            for (int i = 0; i < 3; i++)
-                ui_action(ACT_PLAYPAUSE);     /* Low, Medium, High */
+            turn(-1);                         /* back from Off: High */
             check(strcmp(ui_setting_row(), "Crossfeed: High") == 0 && settings_load_int("crossfeed", 0) == 3,
                   "Crossfeed High saved");
             sleep_ms(300);
@@ -2871,7 +2985,7 @@ int main(int argc, char **argv)
             check(engine_xf_active() && l1 > 1000 && r1 > 0.45 * l1 && r1 < 0.55 * l1, what);
             ui_draw();
             shot(out, "61-crossfeed");
-            ui_action(ACT_PLAYPAUSE);         /* Off */
+            turn(1);                          /* Off */
             sleep_ms(300);
             audio_host_peak_ch(1);
             sleep_ms(300);
@@ -2887,6 +3001,8 @@ int main(int argc, char **argv)
     test_quick(out, one);
     test_map(out);
     test_screens(out, root);
+    test_turn(out);
+    test_go_home(one);
     test_strip(out, one);
     test_titles(out, root);
     test_style(out);
@@ -2894,10 +3010,9 @@ int main(int argc, char **argv)
 
     /* Buttons: swap the volume keys in Now Playing; menus keep them. */
     set_open("Buttons", "Vol + key");
-    ui_action(ACT_PLAYPAUSE);                 /* Volume - */
+    turn(1);                                  /* Volume - */
     ui_action(ACT_NEXT);                      /* Vol - key */
-    for (int i = 0; i < 4; i++)
-        ui_action(ACT_PLAYPAUSE);             /* Play, Prev, Next, Volume + */
+    turn(-1);                                 /* Volume + */
     check(settings_load_int("key_volup", 3) == 4 && settings_load_int("key_voldown", 4) == 3,
           "volume keys swapped and saved");
     ui_draw();
@@ -2916,8 +3031,7 @@ int main(int argc, char **argv)
     check(engine_volume() == v0, "Now Playing: Vol - key turns it up");
     /* Prev key to Play/Pause: a press pauses, a held repeat does nothing. */
     set_open("Buttons", "Prev key");
-    for (int i = 0; i < 4; i++)
-        ui_action(ACT_PLAYPAUSE);             /* Next, Vol +, Vol -, Play/Pause */
+    turn(-1);                                 /* Play/Pause */
     check(settings_load_int("key_prev", 1) == 0, "Prev key does Play/Pause, saved");
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);                 /* the Now Playing card */
@@ -3025,10 +3139,7 @@ int main(int argc, char **argv)
     ui_browse(one);
     ui_action(ACT_PLAYPAUSE);                 /* 01 Sine.flac */
     sleep_ms(200);
-    song_menu();
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_PREV);                  /* Show lyrics */
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("View");                       /* Show lyrics */
     check(settings_load_int("np_view", 0) == 1, "Show lyrics saved");
     engine_seek(200);
     sleep_ms(150);
@@ -3053,10 +3164,7 @@ int main(int argc, char **argv)
 
     /* Cover: Album One has cover.jpg (made by run_ui.sh), Album Two none,
      * Sơn Tùng M-TP a corrupt folder.jpg the decoder refuses. */
-    song_menu();
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_PREV);                  /* Show cover */
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("View");                       /* Show cover */
     check(settings_load_int("np_view", 0) == 2, "Show cover saved");
     check(ui_cover_wait() == COVER_OK, "Album One's cover.jpg decodes");
     ui_draw();
@@ -3079,10 +3187,7 @@ int main(int argc, char **argv)
     }
     /* Waves (from the meters), then the spectrum, on Sơn Tùng's 01 (a 550 Hz sine at 1/8 of
      * full scale, turned down by the test's volume). */
-    song_menu();
-    for (int i = 0; i < 3; i++)
-        ui_action(ACT_PREV);                  /* Show waves */
-    ui_action(ACT_PLAYPAUSE);
+    quick_play("View");                       /* Show waves */
     check(settings_load_int("np_view", 0) == 3, "Show waves saved");
     {
         long vt = 3000000;
@@ -3100,10 +3205,7 @@ int main(int argc, char **argv)
                   !ui_meter_over(0) && !ui_meter_over(1),
               what);
         shot(out, "62-waves");
-        song_menu();
-        for (int i = 0; i < 3; i++)
-            ui_action(ACT_PREV);              /* Show spectrum */
-        ui_action(ACT_PLAYPAUSE);
+        quick_play("View");                       /* Show spectrum */
         check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
         for (int i = 0; i < 4; i++) {
             sleep_ms(150);
@@ -3443,20 +3545,19 @@ int main(int argc, char **argv)
         ui_action(ACT_BACK);
     }
 
-    /* Stop if no key (2 h by default): music left playing on battery with
+    /* Off if no key (2 h by default): music left playing on battery with
      * no key. This fake poweroff fails, so the keys must come back. */
     tf = fopen(poff, "w");
     fprintf(tf, "#!/bin/sh\ntouch '%s'\nexit 1\n", marker);
     fclose(tf);
     ui_set_battery(60, 0);
-    set_open("Settings", "Stop if no key");
+    set_open("Settings", "Off if no key");
     ui_draw();
     shot(out, "33b-playidle");
-    ui_action(ACT_PLAYPAUSE);                 /* 2 h -> 3 h */
-    check(settings_load_int("playidle", 0) == 3, "stop if no key: 3 h saved");
-    for (int i = 0; i < 4; i++)
-        ui_action(ACT_PLAYPAUSE);             /* 4 h, Off, 1 h, 2 h */
-    check(settings_load_int("playidle", 0) == 2, "stop if no key: back to 2 h");
+    turn(1);                                  /* 2 h -> 3 h */
+    check(settings_load_int("playidle", 0) == 3, "off if no key: 3 h saved");
+    turn(-1);
+    check(settings_load_int("playidle", 0) == 2, "off if no key: back to 2 h");
     ui_action(ACT_BACK);
     char song[1024];
     snprintf(song, sizeof song, "%s/Album One/01 Sine.flac", root);
@@ -3486,7 +3587,7 @@ int main(int argc, char **argv)
     sleep_ms(100);                            /* the engine thread stops */
     unlink(marker);
 
-    /* Sleep timer 15 min, "At sleep end: Power off" (the default): pauses,
+    /* Sleep timer 15 min, "After sleep: Power off" (the default): pauses,
      * warns 30 s, then powers off, even on the charger. A key in the 30 s
      * keeps it on, paused. */
     long q = p + 2 * h2 + 10000;
@@ -3557,10 +3658,8 @@ int main(int argc, char **argv)
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");
 
     /* Auto power off: 10 min after the last key with nothing playing. */
-    set_open("Settings", "Battery");
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_NEXT);                      /* Auto power off */
-    ui_action(ACT_PLAYPAUSE);
+    set_open("Settings", "Off if idle");
+    turn(1);
     check(settings_load_int("autooff", 0) == 1, "auto power off 10 min saved");
     ui_draw();
     shot(out, "32-autooff");
