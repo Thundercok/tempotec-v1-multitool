@@ -217,6 +217,18 @@ static size_t read_proc_file(const char *path, char *buf, size_t cap)
     return rd;
 }
 
+void v1_netdiag_pick_primary(v1_netdiag_snapshot_t *snap)
+{
+    snap->primary_ip[0] = snap->primary_iface[0] = '\0';
+    for (int i = 0; i < snap->n_ifaces; i++) {
+        if (!snap->ifaces[i].loopback && snap->ifaces[i].up) {
+            snprintf(snap->primary_ip, sizeof snap->primary_ip, "%s", snap->ifaces[i].ip);
+            snprintf(snap->primary_iface, sizeof snap->primary_iface, "%s", snap->ifaces[i].name);
+            break;
+        }
+    }
+}
+
 void v1_netdiag_refresh(v1_netdiag_snapshot_t *snap)
 {
     if (!snap)
@@ -226,17 +238,7 @@ void v1_netdiag_refresh(v1_netdiag_snapshot_t *snap)
     snap->last_probe = prev_probe;
 
     snap->n_ifaces = v1_netdiag_read_ifaces(snap->ifaces, V1_NET_MAX_IFACES);
-    for (int i = 0; i < snap->n_ifaces; i++) {
-        if (!snap->ifaces[i].loopback && snap->ifaces[i].up) {
-            snprintf(snap->primary_ip, sizeof snap->primary_ip, "%s", snap->ifaces[i].ip);
-            snprintf(snap->primary_iface, sizeof snap->primary_iface, "%s", snap->ifaces[i].name);
-            break;
-        }
-    }
-    if (!snap->primary_ip[0] && snap->n_ifaces > 0) {
-        snprintf(snap->primary_ip, sizeof snap->primary_ip, "%.19s", snap->ifaces[0].ip);
-        snprintf(snap->primary_iface, sizeof snap->primary_iface, "%.19s", snap->ifaces[0].name);
-    }
+    v1_netdiag_pick_primary(snap);
 
     char proc_buf[8192];
     if (read_proc_file("/proc/net/route", proc_buf, sizeof proc_buf) > 0) {

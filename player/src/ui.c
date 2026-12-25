@@ -9575,13 +9575,46 @@ void draw_header(const char *title)
     battery(208, (HDR_H - 1 - 9) / 2);
 }
 
-/* The library row text: folders show their name over "Folder"; files
+/* The tracks under a folder, from the index; 0 when it does not know. The
+ * rows on screen are kept, as a marquee draws them many times a second. */
+static int folder_tracks(const char *name)
+{
+    static struct { char path[LIB_PATH]; int n; } seen[8];
+    static const idx_track_t *seen_t;
+    static int seen_n, at;
+    const idx_t *idx = index_get();
+    char path[LIB_PATH];
+    if (!idx || !idx->t || !idx->n || lib_join(path, sizeof path, dir, name) != 0)
+        return 0;
+    if (seen_t != idx->t || seen_n != idx->n) {
+        memset(seen, 0, sizeof seen);
+        seen_t = idx->t;
+        seen_n = idx->n;
+    }
+    for (int i = 0; i < 8; i++)
+        if (strcmp(seen[i].path, path) == 0)
+            return seen[i].n;
+    size_t len = strlen(path);
+    int n = 0;
+    for (int i = 0; i < idx->n; i++)
+        n += strncmp(idx->t[i].path, path, len) == 0 && idx->t[i].path[len] == '/';
+    snprintf(seen[at].path, sizeof seen[at].path, "%s", path);
+    seen[at].n = n;
+    at = (at + 1) % 8;
+    return n;
+}
+
+/* The library row text: folders show their name over what is in them; files
  * named "Artist - Title" split in two lines, else one line. */
 static void row_text(const lib_entry_t *e, char *l1, unsigned s1, char *l2, unsigned s2)
 {
     if (e->is_dir) {
         snprintf(l1, s1, "%s", e->name);
-        snprintf(l2, s2, "Folder");
+        int n = folder_tracks(e->name);
+        if (n)
+            snprintf(l2, s2, "%d track%s", n, n == 1 ? "" : "s");
+        else
+            snprintf(l2, s2, "Folder");
         return;
     }
     char base[LIB_NAME];
@@ -9681,6 +9714,15 @@ static void draw_mini(void)
     }
 }
 
+/* What an empty list says: "what is missing", or with "\n" and what to do. */
+static void draw_empty(const char *s)
+{
+    char what[64];
+    const char *nl = strchr(s, '\n');
+    snprintf(what, sizeof what, "%.*s", nl ? (int)(nl - s) : (int)strlen(s), s);
+    draw_none(LIST_Y, what, nl ? nl + 1 : NULL);
+}
+
 static void draw_list(const char *title, const char *info, const char *hint, int n, int cur, int *tp,
                       void (*get)(int, row_t *), const char *empty)
 {
@@ -9692,7 +9734,7 @@ static void draw_list(const char *title, const char *info, const char *hint, int
     if (cur < *tp)
         *tp = cur;
     if (n == 0)
-        text_mid(&font_g11, 12, LIST_Y + 12, 24, empty, C_MUTED, 212);
+        draw_empty(empty);
     int scroll = n > nrows;
     int right = SCREEN_W - (scroll ? 6 : 0);
     int off = slide_offset(now_cache);
@@ -9936,7 +9978,7 @@ static void draw_playlists(void)
     char info[64];
     snprintf(info, sizeof info, "%d PLAYLIST%s · .M3U ON THE CARD", nm3u, nm3u == 1 ? "" : "S");
     draw_list("PLAYLISTS", info, "PLAY: OPEN", nm3u, m3u_cursor, &m3u_top, playlist_row,
-              card_missing ? "No card found" : "No .m3u files on the card");
+              card_missing ? "No card found" : "No playlists on the card\nPut .m3u files on it");
 }
 
 static void draw_pltracks(void)
@@ -9955,7 +9997,7 @@ static void draw_favs(void)
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s", nfav, nfav == 1 ? "" : "S");
     draw_list("FAVOURITES", info, "PLAY: START · HOLD: OPTIONS", nfav, fav_cursor, &fav_top, fav_row,
-              "Hold Play on a track to add it");
+              "No favourites yet\nHold Play on a track to add it");
 }
 
 /* ---- Home: the Now Playing card, four cards, Tools ---- */
@@ -10468,6 +10510,55 @@ const char *ui_setting_row(void)
     return row;
 }
 
+#define EQ_PLOT_H 70               /* six rows are left under it */
+
+/* What the five bands do to the sound, low notes left: an ink line around
+ * 0 dB over a light fill, 8 dB to each side, or 16 when a band needs it; the
+ * corner says which. The band under the cursor has its mark on the line.
+ * Grey while the equaliser is off. */
+static void draw_eq_plot(void)
+{
+    enum { GX = 12, GY = 62, GW = 216, GH = 49, MID = GY + GH / 2 };
+    static int db[GW], have, span;
+    static eq_params_t of;
+    if (!have || memcmp(&of, &eq_cfg, sizeof of) != 0) {
+        eq_curve(&eq_cfg, 44100, db, GW);
+        of = eq_cfg;
+        have = 1;
+        span = 80;
+        for (int x = 0; x < GW; x++)
+            if (db[x] > 80 || db[x] < -80)
+                span = 160;
+    }
+    static const struct { int hz; const char *name; } tick[] = {
+        {63, "63"}, {250, "250"}, {1000, "1k"}, {4000, "4k"}, {16000, "16k"}};
+    gfx_rect(GX, GY, GW, GH, C_WELL);
+    int ys[GW];
+    for (int x = 0; x < GW; x++) {
+        int d = db[x] > span ? span : db[x] < -span ? -span : db[x];
+        ys[x] = MID - (d * (GH / 2 - 1) + (d < 0 ? -span : span) / 2) / span;
+        if (ys[x] != MID)
+            gfx_rect(GX + x, ys[x] < MID ? ys[x] : MID, 1, ys[x] < MID ? MID - ys[x] : ys[x] - MID, C_TRACK);
+    }
+    for (int i = 0; i < 5; i++) {
+        int x = GX + eq_curve_at(tick[i].hz, GW), w = gfx_text_width(&font_g7, tick[i].name);
+        for (int y = GY; y < GY + GH; y += 4)
+            gfx_rect(x, y, 1, 2, C_BG);
+        text_mid(&font_g7, x - w / 2, GY + GH + 1, 12, tick[i].name, C_DIM, 0);
+    }
+    gfx_rect(GX, MID, GW, 1, C_HAIR);
+    for (int x = 0; x < GW; x++) {
+        int from = x ? ys[x - 1] : ys[x], lo = from < ys[x] ? from : ys[x], hi = from < ys[x] ? ys[x] : from;
+        gfx_rect(GX + x, lo, 1, hi - lo + 2, eq_cfg.on ? C_CYAN : C_MUTED);
+    }
+    text_mid_right(&font_g7, GX + GW - 4, GY + 1, 11, span == 80 ? "8 dB" : "16 dB", C_DIM);
+    int b = set_cursor - EQ_ROW_BAND;
+    if (b >= 0 && b < EQ_BANDS) {
+        int x = eq_curve_at(eq_cfg.band[b].freq, GW);
+        gfx_rect(GX + (x < 3 ? 0 : x > GW - 4 ? GW - 7 : x - 3), ys[x] - 3, 7, 7, C_ACCENT);
+    }
+}
+
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
@@ -10495,7 +10586,10 @@ static void draw_settings(void)
         draw_help("");
         return;
     }
-    int vis = (list_bottom() - LIST_Y) / ROW1_H;
+    int y0 = LIST_Y + (page == PAGE_EQ ? EQ_PLOT_H : 0);
+    if (page == PAGE_EQ)
+        draw_eq_plot();
+    int vis = (list_bottom() - y0) / ROW1_H;
     if (set_cursor < set_top)
         set_top = set_cursor;
     if (set_cursor >= set_top + vis)
@@ -10509,13 +10603,13 @@ static void draw_settings(void)
         char val[64];
         int editable;
         set_row(i, &label, val, sizeof val, &editable);
-        int y = LIST_Y + (i - set_top) * ROW1_H;
+        int y = y0 + (i - set_top) * ROW1_H;
         draw_row1(y, i == set_cursor, label, val, editable);
         if (page == PAGE_SCREEN && set_topics[page].rows[i] == R_BRIGHT)
             ui_level_meter(182 - N_BRIGHT * 6, y + (ROW1_H - 1 - 7) / 2, opt_bright + 1, N_BRIGHT,
                            i == set_cursor);
     }
-    draw_scroll(LIST_Y, vis * ROW1_H, set_top, vis, n);
+    draw_scroll(y0, vis * ROW1_H, set_top, vis, n);
     if (mini_on())
         draw_mini();
     draw_help(bal_edit || eq_edit ? (eq_edit >= EQ_ROW_BAND ? "PREV / NEXT: SET · PLAY: NEXT FIELD"
@@ -11052,7 +11146,7 @@ static void draw_recent(void)
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · NEWEST FIRST", nrecent, nrecent == 1 ? "" : "S");
     draw_list("RECENT", info, "PLAY: START · HOLD: OPTIONS", nrecent, rec_cursor, &rec_top, recent_row,
-              "Tracks you play show here");
+              "Nothing played yet\nTracks you play show here");
 }
 
 static void draw_top(void)
@@ -11060,7 +11154,7 @@ static void draw_top(void)
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · MOST PLAYS FIRST", ntop, ntop == 1 ? "" : "S");
     draw_list("MOST PLAYED", info, "PLAY: START · HOLD: OPTIONS", ntop, top_cursor, &top_top, top_row,
-              "A track counts after 30 s");
+              "Nothing counted yet\nA track counts after 30 s");
 }
 
 static const char *pick_label(int k, char *buf)
@@ -11187,7 +11281,7 @@ static void draw_queue(void)
     char info[64];
     snprintf(info, sizeof info, "%d UP NEXT", nq);
     draw_list("QUEUE", info, "PLAY: START · HOLD: OPTIONS", nq, q_cursor, &q_top, queue_row,
-              "Empty. Hold Play on a track");
+              "Nothing in the queue\nHold Play on a track to add it");
 }
 
 /* The Play-hold menu: a sheet over the dimmed screen, titled with the song.
@@ -11641,27 +11735,29 @@ static void draw_hex(void)
     draw_help(hex_file_size > HEX_PAGE_BYTES ? "PREV / NEXT: FILE · PLAY: MORE" : "PREV / NEXT: FILE · PLAY: CHECK");
 }
 
+static void cue_row(int i, row_t *r)
+{
+    static char at[20];
+    const cue_track_t *t = &active_cue.tracks[i];
+    memset(r, 0, sizeof *r);
+    if (t->title[0])
+        snprintf(r->l1, sizeof r->l1, "%s", t->title);
+    else
+        snprintf(r->l1, sizeof r->l1, "Track %d", t->number);
+    snprintf(r->l2, sizeof r->l2, "%s", t->performer);
+    mmss(at, sizeof at, t->start_ms);
+    r->right = at;
+    r->playing = cue_playing && cue_track_idx == i && is_current(cur_path);
+    r->number = t->number;
+}
+
 static void draw_cue(void)
 {
-    gfx_clear(C_BG);
-    draw_header("CUE ALBUM");
-    char v[20];
-    snprintf(v, sizeof v, "%d / %d", active_cue.ntracks ? cue_cursor + 1 : 0, active_cue.ntracks);
-    draw_info(active_cue.title[0] ? active_cue.title : active_cue.file, C_SOFT, v, C_MUTED);
-    int vis = rows();
-    for (int k = 0; k < vis && cue_top + k < active_cue.ntracks; k++) {
-        int i = cue_top + k;
-        const cue_track_t *tr = &active_cue.tracks[i];
-        char line1[64];
-        snprintf(line1, sizeof line1, "%02d. %s", tr->number, tr->title);
-        mmss(v, sizeof v, tr->start_ms);
-        draw_row2(LIST_Y + k * ROW_H, i == cue_cursor, line1,
-                  tr->performer[0] ? tr->performer : active_cue.file, C_MUTED, v, C_MUTED);
-    }
-    draw_scroll(LIST_Y, vis * ROW_H, cue_top, vis, active_cue.ntracks);
-    if (mini_on())
-        draw_mini();
-    draw_help("PLAY: START");
+    char info[64];
+    int n = active_cue.ntracks;
+    snprintf(info, sizeof info, "%d TRACK%s IN ONE FILE", n, n == 1 ? "" : "S");
+    draw_list(active_cue.title[0] ? active_cue.title : "CUE ALBUM", info, "PLAY: START", n, cue_cursor,
+              &cue_top, cue_row, "No tracks in this sheet");
 }
 
 static void fmt_iso_size(uint64_t bytes, char *out, size_t cap)
@@ -11701,11 +11797,16 @@ static void draw_netdiag(void)
         draw_fact(y + FACT_H, "Router", net_snap.default_gw[0] ? net_snap.default_gw : "None",
                   net_snap.default_gw[0] ? C_FG : C_DIM);
         y += 2 * FACT_H + 8;
-        draw_head(y, "INTERFACES");
-        y += HEAD_H;
-        for (int i = 0; i < net_snap.n_ifaces && i < 3; i++, y += FACT_H) {
+        for (int i = 0, k = 0; i < net_snap.n_ifaces && k < 3; i++) {
             const v1_net_iface_t *inf = &net_snap.ifaces[i];
+            if (inf->loopback)
+                continue;
+            if (!k++) {
+                draw_head(y, "INTERFACES");
+                y += HEAD_H;
+            }
             draw_fact(y, inf->name, inf->up ? inf->ip : "Down", inf->up ? C_FG : C_DIM);
+            y += FACT_H;
         }
         y += 8;
         if (net_snap.n_routes > 0) {
@@ -12185,47 +12286,35 @@ static void draw_duck(void)
     draw_help2(running_now ? "PLAY: STOP" : "PLAY: RUN", C_MUTED, running_now ? "BACK: STOP" : "BACK", C_FG);
 }
 
+static void smart_row(int i, row_t *r)
+{
+    const char *path = smart_get_path(i);
+    const idx_t *idx = index_get();
+    memset(r, 0, sizeof *r);
+    if (!path[0])
+        return;
+    const idx_track_t *t = &idx->t[smart_ids[i]];
+    int n = smart_kind == SMART_TOP_25 ? ui_plays_of(path) : 0;
+    snprintf(r->l1, sizeof r->l1, "%s", t->title);
+    if (n)
+        snprintf(r->l2, sizeof r->l2, "%d play%s · %s", n, n == 1 ? "" : "s", t->artist);
+    else
+        snprintf(r->l2, sizeof r->l2, "%s", t->artist);
+    r->right = file_codec(path);
+    r->playing = is_current(path);
+    r->number = i + 1;
+}
+
 static void draw_smart(void)
 {
-    gfx_clear(C_BG);
-    draw_header(smart_kind == SMART_RECENT_ADDED ? "RECENTLY ADDED"
-                : smart_kind == SMART_UNPLAYED   ? "UNPLAYED"
-                                                 : "TOP 25");
-    char inf[32], cnt[32] = "";
-    snprintf(inf, sizeof inf, "%d TRACK%s", smart_n, smart_n == 1 ? "" : "S");
-    if (smart_n)
-        snprintf(cnt, sizeof cnt, "%d / %d", smart_cursor + 1, smart_n);
-    draw_info(inf, C_DIM, cnt, C_MUTED);
-
-    const idx_t *idx = index_get();
-    if (smart_n == 0 || !idx) {
-        draw_none(LIST_Y, "No tracks here yet", smart_kind == SMART_TOP_25 ? "Play a few, then look again" : NULL);
-    } else {
-        int vis = 5;
-        for (int k = 0; k < vis && smart_top + k < smart_n; k++) {
-            int i = smart_top + k;
-            int tid = smart_ids[i];
-            if (tid < 0 || tid >= idx->n) continue;
-            const idx_track_t *t = &idx->t[tid];
-            int sel = (i == smart_cursor);
-            int y = LIST_Y + k * ROW_H;
-
-            int pc = t->path ? ui_plays_of(t->path) : 0;
-            char badge[20];
-            if (smart_kind == SMART_UNPLAYED)
-                snprintf(badge, sizeof badge, "NEW");
-            else if (pc > 0)
-                snprintf(badge, sizeof badge, "%dx", pc);
-            else
-                snprintf(badge, sizeof badge, "#%d", i + 1);
-
-            draw_row2(y, sel, t->title ? t->title : "Track", t->artist ? t->artist : "",
-                      C_MUTED, badge, C_MUTED);
-        }
-        draw_scroll(LIST_Y, vis * ROW_H, smart_top, vis, smart_n);
-    }
-
-    draw_help("PLAY: START · VOL+: SWITCH");
+    static const char *const head[] = {"RECENTLY ADDED", "UNPLAYED", "TOP 25"};
+    static const char *const what[] = {"NEWEST FIRST", "NEVER PLAYED", "MOST PLAYS FIRST"};
+    static const char *const none[] = {"No music on the card", "You have played everything",
+                                       "Nothing counted yet\nPlay a few, then look again"};
+    char info[64];
+    snprintf(info, sizeof info, "%d TRACK%s · %s", smart_n, smart_n == 1 ? "" : "S", what[smart_kind]);
+    draw_list(head[smart_kind], info, "PLAY: START · VOL+: SWITCH", smart_n, smart_cursor, &smart_top,
+              smart_row, index_get()->n ? none[smart_kind] : lib_empty("No music on the card"));
 }
 
 static void draw_usb(void)
