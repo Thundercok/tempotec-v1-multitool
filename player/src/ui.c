@@ -34,6 +34,7 @@
 #include "ui_theme.h"
 #include "usb_inspector.h"
 #include "ble_ui.h"
+#include "tag_ui.h"
 #include "ui_parts.h"
 #include "v1_dac.h"
 #include "vis.h"
@@ -69,7 +70,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_PLAYLISTS, MODE_PLTRACKS, MODE_MODEM, MODE_IR,
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
-               MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_BLE } mode_t_;
+               MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_BLE, MODE_TAGS } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
@@ -94,7 +95,7 @@ typedef enum { PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, PAGE_BUTTONS, PAGE_THISV1
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 35  /* numbers of the screens in the groups (open_tile): 1-35, some unused */
+#define N_TILES 36  /* numbers of the screens in the groups (open_tile): 1-36, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
 #define HOME_SETTINGS 4
@@ -107,9 +108,9 @@ enum { GRP_LIBRARY, GRP_LISTS, GRP_TOOLS, GRP_AUDIOLAB };
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4}},                     /* Folders, Artists, Albums, Genres, Search */
     {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28}},       /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
-    {"TOOLS", 13, {12, 24, 31, 22,                        /* USB: storage, Serial, Ducky Script, Rescue ISO */
+    {"TOOLS", 14, {12, 24, 31, 22,                        /* USB: storage, Serial, Ducky Script, Rescue ISO */
                    23, 21,                                /* Network: Wi-Fi Radar, Net Diag */
-                   35, 16, 17,                                /* Signals: Bluetooth Radar, Modem, IR Blaster */
+                   35, 36, 16, 17,                        /* Signals: Bluetooth Radar, Tag Watch, Modem, IR Blaster */
                    19, 20, 32, 33}},                      /* Files & system: Vault, Hex/SHA, System Info, Storage */
     {"AUDIO LAB", 5, {34, 29, 11, 30, 18}},               /* BT Headphones, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen */
 };
@@ -122,6 +123,7 @@ static const char *const tile_names[N_TILES + 1] = {
     [23] = "Wi-Fi Radar", [24] = "USB Serial", [25] = "Recently Added", [26] = "Unplayed",
     [27] = "Top 25", [28] = "Shuffle all", [29] = "AutoEQ Profiles", [30] = "Bluetooth DAC",
     [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "BT Headphones", [35] = "Bluetooth Radar",
+    [36] = "Tag Watch",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -5332,6 +5334,7 @@ static void hp_start(void)
 {
     char mac[18];
     hp_last(mac, sizeof mac);
+    tagui_pause();
     if (bthp_start(&hp, mac, now_cache) != 0)
         show_toast("Bluetooth did not start");
 }
@@ -5645,6 +5648,7 @@ static void btdac_begin(void)
     }
     engine_halt();
     audio_close();
+    tagui_pause();
     if (btdac_start(&bt_dac) != 0)
         show_toast(bt_dac.msg[0] ? bt_dac.msg : "Bluetooth DAC failed");
     dirty = 1;
@@ -5961,6 +5965,9 @@ static void open_settings(void)
 }
 
 /* Open one of the screens in the groups on Home. */
+static mode_t_ tag_back;             /* where Back leaves Tag Watch to */
+static int tag_alert;                /* it has something to show */
+
 /* Bluetooth Radar (ble_ui.c). The music stops: the clicks need the jack, and
  * the radio does one thing at a time. */
 static void open_radar(void)
@@ -5982,6 +5989,7 @@ static void open_radar(void)
     }
     engine_halt();
     audio_close();
+    tagui_pause();
     if (bleui_open(now_cache) != 0) {
         show_toast(blehw_error());
         return;
@@ -6032,6 +6040,11 @@ static void open_tile(int t)
     case 33: open_storage(); return;
     case 34: open_bthp(); return;
     case 35: open_radar(); return;
+    case 36:
+        tag_back = MODE_HOME;
+        tagui_open(now_cache);
+        mode = MODE_TAGS;
+        break;
     default: return;
     }
     dirty = 1;
@@ -8062,6 +8075,8 @@ void ui_init(const char *r)
     last_uac2_draw_ms = 0;
     usb_ro = settings_load_int("usb_ro", 0) != 0;
     usb_apply_ro_sysfs(usb_ro);
+    if (settings_load_int("tagwatch", 0))
+        tagui_restore();
     vault_load_entries();
     favs_load();
     recent_load();
@@ -8116,6 +8131,7 @@ void ui_init(const char *r)
 void ui_shutdown(void)
 {
     bleui_close();
+    tagui_pause();
     usbi_close(&usbi_mon);
     siggen_stop();
     if (hp.state != HP_OFF)
@@ -8179,6 +8195,8 @@ const char *ui_cursor_name(void)
     }
     case MODE_BLE:
         return bleui_cursor_name();
+    case MODE_TAGS:
+        return tagui_cursor_name();
     case MODE_SIGGEN: {
         static const char *const sr[5] = { "Waveform", "Frequency", "L/R Phase", "Output Level", "Emit Burst" };
         return sig_cursor >= 0 && sig_cursor < 5 ? sr[sig_cursor] : "";
@@ -8211,7 +8229,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "radar"};
+                                        "storage", "bthp", "battery", "radar", "tags"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -8588,6 +8606,15 @@ static void ui_action_(action_t a)
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
+    case MODE_TAGS: {
+        int save = 0;
+        if (tagui_action(a, now_cache, &save))
+            mode = tag_back == MODE_HOME && home_group >= 0 ? MODE_GROUP : tag_back;
+        if (save)
+            settings_save_int("tagwatch", tagui_on());
+        dirty = 1;
+        break;
+    }
     case MODE_SMART: smart_action(a); break;
     default: settings_action(a); break;
     }
@@ -8740,6 +8767,8 @@ int ui_wait_ms(long now_ms)
     }
     if (bleui_on() && w > bleui_wait_ms())
         w = bleui_wait_ms();
+    if (tagui_on() && w > tagui_wait_ms())
+        w = tagui_wait_ms();
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
         if (w > 250)
             w = 250;
@@ -8750,6 +8779,36 @@ int ui_wait_ms(long now_ms)
             w = d < 5 ? 5 : (int)d;
     }
     return w;
+}
+
+/* Tag Watch, behind the music and with the screen off. An alert lights the
+ * screen and comes up over Home, a list of tools or Now Playing; anywhere else
+ * it waits until you are done there. */
+static void tags_tick(long now_ms)
+{
+    int bt = bleui_on() || hp.state != HP_OFF || mode == MODE_BTHP ||
+             (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED);
+    int r = tagui_tick(now_ms, !bt && !powering_off);
+    if ((r & TAGUI_CHANGED) && screen_on && (mode == MODE_TAGS || mode == MODE_GROUP))
+        dirty = 1;
+    if (r & TAGUI_ALERT)
+        tag_alert = 1;
+    if (!tagui_on())
+        tag_alert = 0;
+    if (!tag_alert || powering_off || menu_on || quick_on || plug_on || usbi_on)
+        return;
+    if (mode != MODE_HOME && mode != MODE_GROUP && mode != MODE_NOW && mode != MODE_TAGS)
+        return;
+    tag_alert = 0;
+    if (mode != MODE_TAGS)
+        tag_back = mode;
+    mode = MODE_TAGS;
+    if (!screen_on) {
+        screen_on = 1;
+        backlight_set(1);
+    }
+    last_key_ms = now_ms;                    /* the screen timeout counts from here */
+    dirty = 1;
 }
 
 void ui_tick(long now_ms)
@@ -8778,6 +8837,7 @@ void ui_tick(long now_ms)
         else if (bleui_tick(now_ms) && screen_on)
             dirty = 1;
     }
+    tags_tick(now_ms);
     if (((screen_on && mode == MODE_WIFI) || wifi_bg_active()) && wifi_tick(now_ms)) {
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_SETTINGS))
             dirty = 1;
@@ -10142,6 +10202,7 @@ static void home_subs(void)
     snprintf(subs[31], sizeof subs[31], "How it runs");
     snprintf(subs[32], sizeof subs[32], "Files on the card");
     snprintf(subs[34], sizeof subs[34], "Find things");
+    snprintf(subs[35], sizeof subs[35], "%s", tagui_state());
     snprintf(subs[33], sizeof subs[33], "%s", hp.state == HP_ON ? hp_name(hp.mac) : bthp_state_text(&hp));
 }
 
@@ -12606,6 +12667,7 @@ void ui_draw(void)
     case MODE_SYSINFO: draw_sysinfo(); break;
     case MODE_STORAGE: draw_storage(); break;
     case MODE_BLE: bleui_draw(); break;
+    case MODE_TAGS: tagui_draw(); break;
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
     case MODE_BTDAC: draw_btdac(); break;
