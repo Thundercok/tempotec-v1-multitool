@@ -114,85 +114,82 @@ typedef enum { R_CHAIN, R_RESUME, R_FADE, R_SLEEPEND, R_PLAYIDLE,
  * or a setting, SET(row). */
 #define SET_BASE 100
 #define SET(r) (SET_BASE + (r))
-#define GRP_ITEMS 14
+#define GRP_ITEMS 18
 typedef struct { const char *name; int n; int items[GRP_ITEMS]; } hgroup_t;
 enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, N_GRP };
+#define NEXT_PAGE 0                    /* in items: the rest is on the next page */
 static const hgroup_t hgroups[N_GRP] = {
-    {"MUSIC", 12,
-     {1, 2, 3, 14,                                         /* Folders, Artists, Albums, Genres */
-      4, 8, 15, 28,                                        /* Search, Favourites, Playlists, Shuffle all */
-      25, 5, 6, 26}},                                      /* New songs, History, Most played, Unplayed */
-    {"SOUND", 7,
-     {36, SET(R_XFEED), SET(R_BALANCE),                    /* 36: Equalizer */
-      SET(R_RG), SET(R_FADE), SET(R_MAXVOL), SET(R_BOOTVOL)}},
-    {"CONNECT", 7,
-     {38, SET(R_WIFISAVE), 34, 30,                         /* Wi-Fi, Headphones, BT DAC */
-      12, SET(R_USBRO), 11}},                              /* USB storage, what the computer may do, USB DAC */
-    {"SETTINGS", 12,
-     {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40,    /* 40: Buttons */
-      39, SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), /* 39: Battery */
-      SET(R_CHAIN), SET(R_RESUME), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"TOOLS", 14,
-     {35, 37, 23, 21,                                      /* BT Radar, Tag Watch, Wi-Fi Radar, Net Diag */
-      17, 16, 18,                                          /* IR Blaster, Modem, Signal Gen */
-      24, 31, 22,                                          /* USB Serial, Ducky Script, Rescue ISO */
-      19, 20, 32, 33}},                                    /* 2FA Vault, Hex / SHA, System Info, Storage */
+    {"MUSIC", 13,
+     {1, 2, 3, 14, 15, 4, NEXT_PAGE,                       /* Folders, Artists, Albums, Genres, Playlists, Search */
+      28, 8, 25, 5, 6, 26}},                               /* Shuffle all, Favourites, New songs, History, Most played, Unplayed */
+    {"SOUND", 6,
+     {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_FADE)}},     /* 36: Equalizer */
+    {"CONNECT", 6,
+     {38, 34, 30, 11, 12, SET(R_USBRO)}},                  /* Wi-Fi, Headphones, BT DAC, USB DAC, USB storage */
+    {"SETTINGS", 16,
+     {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, NEXT_PAGE,                   /* 40: Buttons */
+      39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), SET(R_BOOTVOL), NEXT_PAGE,  /* 39: Battery */
+      SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
+    {"TOOLS", 16,
+     {35, 37, 23, 21, NEXT_PAGE,                           /* BT Radar, Tag Watch, Wi-Fi Radar, Net Diag */
+      17, 18, 16, 24, 31, 22, NEXT_PAGE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
+      19, 20, 33, 32}},                                    /* 2FA Vault, Hex / SHA, Storage, System Info */
 };
-/* Each item's picture (icons.c) and, for the bar under the header, what it
- * is or does. */
-static const struct { int item; const char *icon, *about; } item_about[] = {
-    {1, "folder", "THE CARD, FOLDER BY FOLDER"},
-    {2, "person", "EVERY ARTIST, A TO Z"},
-    {3, "disc", "EVERY ALBUM, A TO Z"},
-    {14, "shapes", "MUSIC BY ITS KIND"},
-    {4, "search", "FIND A SONG BY A FEW LETTERS"},
-    {8, "heart", "THE SONGS YOU MARKED"},
-    {15, "playlist", "M3U FILES ON THE CARD"},
-    {28, "shuffle", "PLAYS ALL SONGS, MIXED, NOW"},
-    {25, "plus", "LAST PUT ON THE CARD"},
-    {5, "clock", "WHAT YOU PLAYED LAST"},
-    {6, "star", "WHAT YOU PLAY THE MOST"},
-    {26, "empty", "SONGS YOU NEVER PLAYED"},
-    {36, "sliders", "BASS, TREBLE AND FIVE BANDS"},
-    {SET(R_XFEED), "cross", "HEADPHONES SOUND LIKE SPEAKERS"},
-    {SET(R_BALANCE), "balance", "LOUDER LEFT, OR LOUDER RIGHT"},
-    {SET(R_RG), "gain", "ALL SONGS EQUALLY LOUD"},
-    {SET(R_FADE), "fade", "SOFT START AND STOP"},
-    {SET(R_MAXVOL), "speaker", "THE KEYS GO NO LOUDER"},
-    {SET(R_BOOTVOL), "power", "HOW LOUD AFTER SWITCHING ON"},
-    {38, "wifi", "JOIN A NETWORK"},
-    {SET(R_WIFISAVE), "moon", "WI-FI RESTS WHEN NOT USED"},
-    {34, "phones", "PLAY TO BLUETOOTH HEADPHONES"},
-    {30, "btdac", "THE PHONE PLAYS, THE V1 SOUNDS"},
-    {12, "usb", "COPY MUSIC FROM A COMPUTER"},
-    {SET(R_USBRO), "lock", "WHAT THE COMPUTER MAY DO"},
-    {11, "dac", "SOUND CARD FOR A COMPUTER"},
-    {SET(R_TIMEOUT), "screen", "GOES DARK WITHOUT A KEY"},
-    {SET(R_BRIGHT), "sun", "LIGHT OF THE SCREEN"},
-    {SET(R_ACCENT), "style", "COLOURS OF THE SCREEN"},
-    {40, "buttons", "WHAT EACH KEY DOES"},
-    {39, "battery", "HOW LONG IT LASTS, AND WHY"},
-    {SET(R_AUTOOFF), "pause", "TURNS OFF WHEN NOTHING PLAYS"},
-    {SET(R_PLAYIDLE), "hourglass", "MUSIC ON, NO KEY: TURNS OFF"},
-    {SET(R_SLEEPEND), "moon", "WHEN THE SLEEP TIMER ENDS"},
-    {SET(R_CHAIN), "next", "THEN PLAYS THE NEXT FOLDER"},
-    {SET(R_RESUME), "resume", "GOES ON WHERE YOU STOPPED"},
-    {SET(R_AALIST), "person", "WHICH NAME ARTISTS SHOWS"},
-    {SET(R_DEVNAME), "name", "THE NAME OTHERS SEE"},
-    {35, "radar", "FIND THINGS THAT SEND BLUETOOTH"},
-    {37, "tag", "WARNS IF A TAG FOLLOWS YOU"},
-    {23, "bars", "NETWORKS AND BUSY CHANNELS"},
-    {21, "net", "WHO ANSWERS ON THE NETWORK"},
-    {17, "remote", "REMOTE CONTROL FOR A TV"},
-    {16, "modem", "SENDS TEXT AS SOUND"},
-    {18, "wave", "TEST TONES"},
-    {24, "serial", "CONSOLE OF A BOARD, BY CABLE"},
-    {31, "keyboard", "TYPES A SCRIPT ON A COMPUTER"},
-    {22, "cdrom", "STARTS A COMPUTER FROM AN ISO"},
-    {19, "key", "LOGIN CODES"},
-    {20, "hash", "BYTES AND CHECKSUM OF A FILE"},
-    {32, "info", "CHIP, MEMORY, VERSION"},
-    {33, "card", "WHAT FILLS THE CARD"},
+/* Each item's picture (icons.c); what it is or does, for the bar under the
+ * header; and what its card says when it has nothing to report. */
+static const struct { int item; const char *icon, *about, *idle; } item_about[] = {
+    {1, "folder", "THE CARD, FOLDER BY FOLDER", ""},
+    {2, "person", "EVERY ARTIST, A TO Z", ""},
+    {3, "disc", "EVERY ALBUM, A TO Z", ""},
+    {14, "shapes", "MUSIC BY ITS KIND", ""},
+    {4, "search", "FIND A SONG BY A FEW LETTERS", "By letters"},
+    {8, "heart", "THE SONGS YOU MARKED", ""},
+    {15, "playlist", "M3U FILES ON THE CARD", "On the card"},
+    {28, "shuffle", "PLAYS ALL SONGS, MIXED, NOW", "Starts at once"},
+    {25, "plus", "LAST PUT ON THE CARD", ""},
+    {5, "clock", "WHAT YOU PLAYED LAST", ""},
+    {6, "star", "WHAT YOU PLAY THE MOST", ""},
+    {26, "empty", "SONGS YOU NEVER PLAYED", ""},
+    {36, "sliders", "BASS, TREBLE AND FIVE BANDS", ""},
+    {SET(R_XFEED), "cross", "HEADPHONES SOUND LIKE SPEAKERS", ""},
+    {SET(R_BALANCE), "balance", "LOUDER LEFT, OR LOUDER RIGHT", ""},
+    {SET(R_RG), "level", "ALL SONGS EQUALLY LOUD", ""},
+    {SET(R_FADE), "fade", "SOFT START AND STOP", ""},
+    {SET(R_MAXVOL), "cap", "THE KEYS GO NO LOUDER", ""},
+    {SET(R_BOOTVOL), "power", "HOW LOUD AFTER SWITCHING ON", ""},
+    {38, "wifi", "JOIN A NETWORK", ""},
+    {SET(R_WIFISAVE), "zz", "WI-FI RESTS WHEN NOT USED", ""},
+    {34, "phones", "PLAY TO BLUETOOTH HEADPHONES", ""},
+    {30, "btdac", "THE PHONE PLAYS, THE V1 SOUNDS", ""},
+    {12, "usb", "COPY MUSIC FROM A COMPUTER", ""},
+    {SET(R_USBRO), "lock", "WHAT THE COMPUTER MAY DO", ""},
+    {11, "dac", "SOUND CARD FOR A COMPUTER", ""},
+    {SET(R_TIMEOUT), "screen", "GOES DARK WITHOUT A KEY", ""},
+    {SET(R_BRIGHT), "sun", "LIGHT OF THE SCREEN", ""},
+    {SET(R_ACCENT), "style", "COLOURS OF THE SCREEN", ""},
+    {40, "buttons", "WHAT EACH KEY DOES", ""},
+    {39, "battery", "HOW LONG IT LASTS, AND WHY", ""},
+    {SET(R_AUTOOFF), "pause", "NOTHING PLAYS, NO KEY PRESSED", ""},
+    {SET(R_PLAYIDLE), "hourglass", "MUSIC PLAYS, NO KEY PRESSED", ""},
+    {SET(R_SLEEPEND), "moon", "WHEN THE SLEEP TIMER ENDS", ""},
+    {SET(R_CHAIN), "next", "THEN PLAYS THE NEXT FOLDER", ""},
+    {SET(R_RESUME), "resume", "GOES ON WHERE YOU STOPPED", ""},
+    {SET(R_AALIST), "person", "WHICH NAME ARTISTS SHOWS", ""},
+    {SET(R_DEVNAME), "name", "THE NAME OTHERS SEE", ""},
+    {35, "radar", "FIND THINGS THAT SEND BLUETOOTH", "Find things"},
+    {37, "tag", "WARNS IF A TAG FOLLOWS YOU", ""},
+    {23, "bars", "NETWORKS AND BUSY CHANNELS", "Networks near"},
+    {21, "net", "WHO ANSWERS ON THE NETWORK", "Who answers"},
+    {17, "remote", "REMOTE CONTROL FOR A TV", ""},
+    {16, "modem", "SENDS TEXT AS SOUND", "Text as sound"},
+    {18, "wave", "TONES TO TEST WITH", "Test tones"},
+    {24, "serial", "CONSOLE OF A BOARD, BY CABLE", ""},
+    {31, "keyboard", "TYPES A SCRIPT ON A COMPUTER", "Types for you"},
+    {22, "cdrom", "STARTS A COMPUTER FROM AN ISO", "Starts a PC"},
+    {19, "key", "LOGIN CODES", ""},
+    {20, "hash", "BYTES AND CHECKSUM OF A FILE", "Look in a file"},
+    {32, "info", "CHIP, MEMORY, VERSION", "Chip, memory"},
+    {33, "card", "WHAT FILLS THE CARD", "Card space"},
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
@@ -209,7 +206,7 @@ static int home_group = -1;           /* the group open (or left for a screen), 
 static int grp_cursor;
 static int list_bottom(void);
 static void mmss(char *out, unsigned size, unsigned long long ms);
-static int grp_top;                   /* the section at the top of the page */
+static int grp_top;                   /* the page that shows */
 static int grp_was[N_GRP];            /* the card each group was left on */
 static mode_t_ wifi_back = MODE_HOME;
 static v1_bookmark_store_t bm_store;
@@ -464,7 +461,7 @@ static int opt_rg = 1;      /* ReplayGain: 0 off, 1 track, 2 album */
 static int opt_lock = 1;    /* with the screen off, only Power acts (wakes it) */
 static const char *const rg_names[] = {"Off", "Track", "Album"};
 static const int autooff_min[] = {0, 10, 20, 30, 60};
-static const char *const autooff_names[] = {"Off", "10 min", "20 min", "30 min", "60 min"};
+static const char *const autooff_names[] = {"Stay on", "Off in 10 min", "Off in 20 min", "Off in 30 min", "Off in 1 h"};
 #define N_AUTOOFF 5
 #define AUTOOFF_WARN_MS 30000
 static long active_ms;              /* last time something played */
@@ -476,7 +473,7 @@ static int powering_off;
  * powers off (Home shows RESUME at the next start). Never while charging. */
 static int opt_playidle = 2;
 static const int playidle_min[] = {0, 60, 120, 180, 240};
-static const char *const playidle_names[] = {"Off", "1 h", "2 h", "3 h", "4 h"};
+static const char *const playidle_names[] = {"Stay on", "Off in 1 h", "Off in 2 h", "Off in 3 h", "Off in 4 h"};
 #define N_PLAYIDLE 5
 
 /* USB storage: the card goes to the computer over the cable (v1-usbdisk adds
@@ -630,7 +627,8 @@ static char cur_path[LIB_PATH];      /* the track now loaded */
 
 static int mini_on(void)
 {
-    return cur_path[0] && engine_state() != ENG_STOPPED;
+    /* A page of cards has no bar: its cards would change size with the song. */
+    return mode != MODE_GROUP && cur_path[0] && engine_state() != ENG_STOPPED;
 }
 
 static int rows(void)
@@ -6112,84 +6110,29 @@ static void open_tile(int t)
     dirty = 1;
 }
 
-/* A small heading starts a section at these items. */
-static const struct { int item; const char *text; } grp_heads[] = {
-    {1, "BROWSE"}, {4, "PICK"}, {25, "BY HISTORY"},
-    {36, "TONE"}, {SET(R_RG), "LOUDNESS"},
-    {38, "WIRELESS"}, {12, "USB CABLE"},
-    {SET(R_TIMEOUT), "SCREEN & KEYS"}, {39, "BATTERY & POWER"}, {SET(R_CHAIN), "PLAYER"},
-    {35, "RADIO & NETWORK"}, {17, "SIGNALS"}, {24, "USB"}, {19, "FILES & SYSTEM"},
-};
-
-static const char *grp_head(int item)
+/* The page of a group that an item is on, or how many it has (i = n). */
+static int grp_page(const hgroup_t *g, int i)
 {
-    for (unsigned i = 0; i < sizeof grp_heads / sizeof grp_heads[0]; i++)
-        if (grp_heads[i].item == item)
-            return grp_heads[i].text;
-    return NULL;
-}
-
-/* Where a group's cards are: two in a row, and in a section with an odd
- * number the first one is wide. Pixels, from the top of the whole page. */
-typedef struct { short x, y, w, sec; } gcard_t;
-typedef struct {
-    gcard_t c[GRP_ITEMS];
-    short sec_y[GRP_ITEMS + 1];       /* where each section starts; then the end */
-    int nsec, card_h;
-} gpage_t;
-
-static void grp_place(const hgroup_t *g, int h, gpage_t *p)
-{
-    int pitch = (h - 2 * HEAD_H) / 4;            /* two sections of two rows fill the screen */
-    int y = 0;
-    p->card_h = pitch - 6;
-    p->nsec = 0;
-    for (int i = 0; i < g->n;) {
-        int n = 1;
-        while (i + n < g->n && !grp_head(g->items[i + n]))
-            n++;
-        p->sec_y[p->nsec] = (short)y;
-        y += HEAD_H;
-        for (int k = 0; k < n; k++) {
-            int slot = k + (k && n % 2);         /* a wide card takes two places */
-            gcard_t *c = &p->c[i + k];
-            c->x = (short)(12 + slot % 2 * 112);
-            c->y = (short)(y + slot / 2 * pitch);
-            c->w = k == 0 && n % 2 ? 216 : 104;
-            c->sec = (short)p->nsec;
-        }
-        y += (n + 1) / 2 * pitch;
-        i += n;
-        p->nsec++;
-    }
-    p->sec_y[p->nsec] = (short)y;
-}
-
-/* The page moves by whole sections, so that the one with the cursor shows. */
-static void grp_scroll(const gpage_t *p, int h)
-{
-    int sec = p->c[grp_cursor].sec;
-    if (grp_top > sec)
-        grp_top = sec;
-    while (grp_top < sec && p->sec_y[sec + 1] - p->sec_y[grp_top] > h)
-        grp_top++;
-    while (grp_top > 0 && p->sec_y[p->nsec] - p->sec_y[grp_top - 1] <= h)
-        grp_top--;
+    int p = 0;
+    for (int k = 0; k < i; k++)
+        p += g->items[k] == NEXT_PAGE;
+    return i == g->n ? p + 1 : p;
 }
 
 static void grp_move(const hgroup_t *g, int d)
 {
-    gpage_t p;
-    int h = list_bottom() - LIST_Y, was;
-    grp_place(g, h, &p);
-    grp_scroll(&p, h);
-    was = grp_top;
-    grp_cursor = (grp_cursor + d + g->n) % g->n;
-    grp_scroll(&p, h);
+    int was = grp_page(g, grp_cursor), now;
+    do
+        grp_cursor = (grp_cursor + d + g->n) % g->n;
+    while (g->items[grp_cursor] == NEXT_PAGE);
+    now = grp_page(g, grp_cursor);
     slide_from = 0;
-    if (key_repeats == 0 && (grp_top - was == 1 || was - grp_top == 1)) {
-        slide_from = p.sec_y[grp_top] - p.sec_y[was];
-        slide_at = last_key_ms;
+    if (now != was) {
+        grp_top = was;                       /* it slides out */
+        if (key_repeats == 0) {
+            slide_from = d * SCREEN_W;
+            slide_at = last_key_ms;
+        }
     }
 }
 
@@ -9458,63 +9401,6 @@ static void icon_star(int cx, int cy, int filled, uint32_t c)
     }
 }
 
-/* Crisp 11x9 Home command pixel icons (pure integer gfx_rect). */
-static void icon_library(int x, int y, uint32_t c)
-{
-    gfx_rect(x, y,     11, 2, c);
-    gfx_rect(x, y + 4, 9,  2, c);
-    gfx_rect(x, y + 8, 7,  2, c);
-}
-
-/* Four rising bars, as for a signal. */
-static void icon_connect(int x, int y, uint32_t c)
-{
-    for (int b = 0; b < 4; b++)
-        gfx_rect(x + b * 3, y + 7 - b * 2, 2, 3 + b * 2, c);
-}
-
-static void icon_audiolab(int x, int y, uint32_t c)
-{
-    /* Crisp 11x10 acoustic waveform / DSP lab glyph */
-    gfx_rect(x,     y + 4, 2, 2, c);
-    gfx_rect(x + 2, y + 2, 1, 6, c);
-    gfx_rect(x + 4, y,     1, 10, c);
-    gfx_rect(x + 6, y + 2, 1, 6, c);
-    gfx_rect(x + 8, y + 1, 1, 8, c);
-    gfx_rect(x + 10, y + 4, 1, 2, c);
-}
-
-static void icon_sliders(int x, int y, uint32_t c)
-{
-    gfx_rect(x + 1, y,     1, 10, c);
-    gfx_rect(x,     y + 2, 3, 2,  c);
-    gfx_rect(x + 5, y,     1, 10, c);
-    gfx_rect(x + 4, y + 6, 3, 2,  c);
-    gfx_rect(x + 9, y,     1, 10, c);
-    gfx_rect(x + 8, y + 3, 3, 2,  c);
-}
-
-/* Crisp 12x12 Dual CS43131 DAC / USB-C hardware bridge glyph. */
-static void icon_dac(int x, int y, uint32_t c)
-{
-    /* Top & bottom IC pins */
-    gfx_rect(x + 3, y,      1, 2, c);
-    gfx_rect(x + 6, y,      1, 2, c);
-    gfx_rect(x + 9, y,      1, 2, c);
-    gfx_rect(x + 3, y + 10, 1, 2, c);
-    gfx_rect(x + 6, y + 10, 1, 2, c);
-    gfx_rect(x + 9, y + 10, 1, 2, c);
-    /* Left & right pins */
-    gfx_rect(x,      y + 3, 2, 1, c);
-    gfx_rect(x,      y + 7, 2, 1, c);
-    gfx_rect(x + 11, y + 3, 2, 1, c);
-    gfx_rect(x + 11, y + 7, 2, 1, c);
-    /* Crisp hollow DAC package frame + dual-mono core bars */
-    ui_outline(x + 2, y + 2, 9, 8, c);
-    gfx_rect(x + 4, y + 4, 2, 4, c);
-    gfx_rect(x + 7, y + 4, 2, 4, c);
-}
-
 /* The spectrum and the meters from what the engine wrote (vis.c): read at
  * most every 60 ms. Bars rise at once and fall SPEC_FALL_DB_S; caps hold
  * SPEC_HOLD_MS. Not playing: bars and meters go to the floor. */
@@ -10365,6 +10251,12 @@ static void home_subs(void)
     snprintf(subs[33], sizeof subs[33], "%s", hp.state == HP_ON ? hp_name(hp.mac) : bthp_state_text(&hp));
 }
 
+static void draw_menucard(int x, int y, int w, int h, int sel, const char *icon, const char *name, const char *val,
+                      uint32_t valc);
+#ifndef ICON_K
+#define ICON_K 2                       /* pixels for each one of a card's picture */
+#endif
+
 static void draw_home(void)
 {
     gfx_clear(C_BG);
@@ -10472,33 +10364,21 @@ static void draw_home(void)
     snprintf(cs[3], sizeof cs[3], "%s", batt_pct < 0 ? "Screen, power, keys" : subs[38]);
 
     static const char *const labels[4] = {"Music", "Sound", "Connect", "Settings"};
+    static const char *const icons[4] = {"note", "speaker", "plug", "gear"};
     for (int i = 0; i < 4; i++) {
         int cx = 12 + (i & 1) * 112, cy = 95 + (i >> 1) * 70, cw = 104, ch = 64;
         int sel = i + 1 == home_cursor;
-        ui_tile_card(cx, cy, cw, ch, sel);
-
-        uint32_t ic = sel ? C_ON_ACC : C_FG;
-        int ix0 = cx + 10, iy0 = cy + 9;
-        if (i == 0)
-            icon_library(ix0, iy0, ic);
-        else if (i == 1)
-            icon_audiolab(ix0, iy0, ic);
-        else if (i == 2)
-            icon_connect(ix0, iy0, ic);
-        else
-            icon_sliders(ix0, iy0, ic);
-        text_mid(&font_g11b, cx + 10, cy + 27, 16, labels[i], sel ? C_ON : C_FG, cw - 18);
-        text_mid(&font_g7, cx + 10, cy + 45, 12, cs[i],
-                 sel ? C_ON_SOFT : i == 2 && (dac_live || dac_muted) ? C_GOLD : C_MUTED, cw - 18);
+        draw_menucard(cx, cy, cw, ch, sel, icons[i], labels[i], cs[i],
+                  sel ? C_ON_SOFT : i == 2 && (dac_live || dac_muted) ? C_GOLD : C_MUTED);
     }
 
     /* Cursor 5: the Tools card. */
     int tools_sel = home_cursor == 1 + GRP_TOOLS;
     int dx = 12, dy = 236, dw = 216, dh = 48;
     ui_tile_card(dx, dy, dw, dh, tools_sel);
-    icon_dac(dx + 10, dy + 18, tools_sel ? C_ON_ACC : C_FG);
-    text_mid(&font_g11b, dx + 32, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 175);
-    text_mid(&font_g7, dx + 32, dy + 27, 13, "Radio, signals, USB, files", tools_sel ? C_ON_SOFT : C_MUTED, 175);
+    icon_draw("wrench", dx + 10, dy + (dh - ICON_PX * ICON_K) / 2, ICON_K, tools_sel ? C_ON_ACC : C_FG);
+    text_mid(&font_g11b, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 160);
+    text_mid(&font_g7, dx + 21 + ICON_PX * ICON_K, dy + 27, 13, "Radio, signals, USB, files", tools_sel ? C_ON_SOFT : C_MUTED, 160);
 
     /* The help bar: the sound that goes out and its volume, or the keys. */
     char khz[16];
@@ -10523,13 +10403,13 @@ static void setting_text(int r, const char **label, char *val, unsigned size)
 {
     static const char *const l[] = {
         [R_CHAIN] = "Next folder", [R_RESUME] = "Resume", [R_FADE] = "Fade",
-        [R_SLEEPEND] = "After sleep", [R_PLAYIDLE] = "Off if no key",
+        [R_SLEEPEND] = "After sleep", [R_PLAYIDLE] = "If playing",
         [R_MAXVOL] = "Max volume", [R_BOOTVOL] = "Start volume", [R_BALANCE] = "Balance",
         [R_RG] = "ReplayGain", [R_XFEED] = "Crossfeed",
         [R_TIMEOUT] = "Screen off", [R_BRIGHT] = "Brightness", [R_LOCK] = "Key lock",
         [R_KEYRESET] = "Reset keys", [R_DEVNAME] = "Device name", [R_ACCENT] = "Style",
         [R_AALIST] = "Artists list", [R_USBRO] = "Card access",
-        [R_AUTOOFF] = "Off if idle", [R_WIFISAVE] = "Wi-Fi sleep",
+        [R_AUTOOFF] = "If paused", [R_WIFISAVE] = "Wi-Fi sleep",
     };
     const char *v = "";
     char b[24];
@@ -10580,35 +10460,65 @@ static const char *item_name(int it)
     return label;
 }
 
-/* One card of a group: its picture, what it holds now, and its name. */
+static const char *item_icon(int it, const char **about, const char **idle)
+{
+    for (unsigned i = 0; i < sizeof item_about / sizeof item_about[0]; i++)
+        if (item_about[i].item == it) {
+            *about = item_about[i].about;
+            *idle = item_about[i].idle;
+            return item_about[i].icon;
+        }
+    *about = *idle = "";
+    return "";
+}
+
+/* A card, on Home and behind it: picture, name, and what it holds now. */
+static void draw_menucard(int x, int y, int w, int h, int sel, const char *icon, const char *name, const char *val,
+                      uint32_t valc)
+{
+    int k = ICON_K, ih = ICON_PX * k, gap = (h - ih - 27) / 3;
+    ui_tile_card(x, y, w, h, sel);
+    icon_draw(icon, x + 10, y + gap + 1, k, sel ? C_ON_ACC : C_FG);
+    text_mid(&font_g11b, x + 10, y + h - gap - 28, 16, name, sel ? C_ON : C_FG, w - 18);
+    text_mid(&font_g7, x + 10, y + h - gap - 11, 12, val, valc, w - 18);
+}
+
+/* One card of a group. */
 static void draw_gcard(int it, int x, int y, int w, int h, int sel)
 {
-    const char *name = "", *icon = "", *val;
+    const char *name = "", *val, *about, *idle, *icon = item_icon(it, &about, &idle);
     char set[64];
     int editing = it >= SET_BASE && row_edit == it - SET_BASE + 1;
-    ui_tile_card(x, y, w, h, sel);
-    for (unsigned i = 0; i < sizeof item_about / sizeof item_about[0]; i++)
-        if (item_about[i].item == it)
-            icon = item_about[i].icon;
     if (it < SET_BASE) {
         name = tile_names[it];
-        val = subs[it - 1];
+        val = subs[it - 1][0] ? subs[it - 1] : idle;
     } else {
         setting_text(it - SET_BASE, &name, set, sizeof set);
         val = set;
     }
-    int top = y + (h > 40 ? 7 : 5), rx = x + w - 9, room = w - 10 - ICON_PX - 6 - 9;
-    icon_draw(icon, x + 10, top, sel ? C_ON_ACC : C_FG);
-    if (it == SET(R_BRIGHT) && !editing) {
-        ui_level_meter(rx - N_BRIGHT * 6 + 2, top + 2, opt_bright + 1, N_BRIGHT, sel);
-    } else {
-        int vw = gfx_text_width(&font_g7, val);
-        if (vw > room)
-            vw = room;
-        text_mid(&font_g7, rx - vw, top, ICON_PX, val,
-                 editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED, room);
+    if (it == SET(R_BRIGHT)) {
+        int gap = (h - ICON_PX * ICON_K - 27) / 3, my = y + h - gap - 9, mx = x + 10;
+        draw_menucard(x, y, w, h, sel, icon, name, editing ? "<" : "", C_ON_ACC);
+        if (editing) {
+            mx += 9;
+            text_mid(&font_g7, mx + N_BRIGHT * 6 + 3, y + h - gap - 11, 12, ">", C_ON_ACC, 0);
+        }
+        ui_level_meter(mx, my, opt_bright + 1, N_BRIGHT, sel);
+        return;
     }
-    text_mid(&font_g11b, x + 10, y + h - (h > 40 ? 22 : 19), 16, name, sel ? C_ON : C_FG, w - 16);
+    draw_menucard(x, y, w, h, sel, icon, name, val, editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED);
+}
+
+/* One page of a group, its left edge at x. */
+static void draw_gpage(const hgroup_t *g, int page, int x, int h)
+{
+    int pitch = (h - 6) / 3, k = 0;
+    for (int i = 0; i < g->n; i++) {
+        if (grp_page(g, i) != page || g->items[i] == NEXT_PAGE)
+            continue;
+        draw_gcard(g->items[i], x + 12 + k % 2 * 112, LIST_Y + 8 + k / 2 * pitch, 104, pitch - 8, i == grp_cursor);
+        k++;
+    }
 }
 
 int ui_card_ok(void)
@@ -10621,42 +10531,29 @@ int ui_card_ok(void)
     return 0;
 }
 
-/* A group: its screens and settings as cards, in sections. */
+/* A group: its screens and settings as cards, six on a page. */
 static void draw_group(void)
 {
     const hgroup_t *g = &hgroups[home_group];
-    int h = list_bottom() - LIST_Y, cur = g->items[grp_cursor];
-    const char *about = "";
-    char cnt[20];
-    gpage_t p;
+    int h = HELP_Y - LIST_Y, cur = g->items[grp_cursor];
+    int page = grp_page(g, grp_cursor), pages = grp_page(g, g->n);
+    int off = slide_offset(now_cache);
+    const char *about, *idle;
     home_subs();
-    grp_place(g, h, &p);
-    grp_scroll(&p, h);
-    int y0 = LIST_Y - p.sec_y[grp_top] + slide_offset(now_cache);
+    (void)item_icon(cur, &about, &idle);
     gfx_clear(C_BG);
-    for (int i = 0; i < g->n; i++) {
-        const gcard_t *c = &p.c[i];
-        const char *head = grp_head(g->items[i]);
-        int y = y0 + c->y;
-        if (y + p.card_h <= LIST_Y || y - HEAD_H >= LIST_Y + h)
-            continue;
-        if (head)
-            draw_head(y - HEAD_H, head);
-        draw_gcard(g->items[i], c->x, y, c->w, p.card_h, i == grp_cursor);
-    }
+    draw_gpage(g, page, off, h);
+    if (off)
+        draw_gpage(g, grp_top, off > 0 ? off - SCREEN_W : off + SCREEN_W, h);
     draw_header(g->name);
-    snprintf(cnt, sizeof cnt, "%d / %d", grp_cursor + 1, g->n);
-    for (unsigned i = 0; i < sizeof item_about / sizeof item_about[0]; i++)
-        if (item_about[i].item == cur)
-            about = item_about[i].about;
-    draw_info(about, C_MUTED, cnt, C_MUTED);
-    draw_scroll(LIST_Y, h, p.sec_y[grp_top], h, p.sec_y[p.nsec]);
-    if (mini_on())
-        draw_mini();
-    draw_help(row_edit                                          ? "PREV / NEXT: SET · PLAY: KEEP"
-              : cur < SET_BASE                                  ? "PLAY: OPEN"
-              : row_values(cur - SET_BASE) > 2                  ? "PLAY: EDIT"
-                                                                : "PLAY: CHANGE");
+    draw_info(about, C_MUTED, "", C_MUTED);
+    for (int i = 0; pages > 1 && i < pages; i++)             /* which page this is */
+        gfx_rect(SCREEN_W - 12 - (pages - i) * 11 + 3, HDR_H + 8, 8, 4, i == page ? C_ACCENT : C_TRACK);
+    draw_help(row_edit                         ? "PREV / NEXT: SET · PLAY: KEEP"
+              : cur == 28                      ? "PLAY: START"
+              : cur < SET_BASE                 ? "PLAY: OPEN"
+              : row_values(cur - SET_BASE) > 2 ? "PLAY: EDIT"
+                                               : "PLAY: CHANGE");
 }
 
 /* A band's frequency with its unit: "250 Hz", "4 kHz". */

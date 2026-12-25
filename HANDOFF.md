@@ -45,15 +45,15 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | Card | exFAT or FAT; the player mounts it itself if nothing is mounted |
 | Resume | Position saved every 30 s, on pause and on exit; Home shows RESUME |
 | USB storage | Settings: card to the computer; back by itself on eject (not tried on the V1) |
-| Auto power off | Settings > Off if idle: Off/10-60 min idle, not while charging (tried on the V1 2026-12-10) |
-| Off if no key | Settings: Off/1-4 h (default 2 h) of playing with no key, then power off; not while charging (2026-12-13, not tried on the V1) |
+| Auto power off | Settings > If paused: Stay on/10-60 min idle, not while charging (tried on the V1 2026-12-10) |
+| If playing | Settings: Stay on/1-4 h (default 2 h) of playing with no key, then power off; not while charging (2026-12-13, not tried on the V1) |
 | Sleep timer end | Settings > After sleep: Power off (default) or Pause; 30 s warning, any key cancels (2026-12-13, not tried on the V1) |
 | Next folder | Playback: Off/On; at a folder's end (repeat off) the next folder with music, gapless (2026-12-13, not tried on the V1) |
 | A-B repeat | Quick panel (hold Play in Now Playing); cleared on a new track (2026-12-13, not tried on the V1) |
 | Max volume | Playback: Off/-6 to -24 dB (2026-12-13, not tried on the V1) |
 | Fade | Playback: Off/0.3 to 2 s on play, pause, resume, skip (2026-12-13, not tried on the V1) |
 | Balance | Playback: ±10 dB in 0.5 dB steps via DAC Left/Right volume (2026-12-13, not tried on the V1) |
-| Start volume | Sound: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
+| Start volume | Settings: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
 | Buttons | Settings: remap the 5 keys in Now Playing (2026-12-13, not tried on the V1) |
 | Lyrics | Quick panel > View > Lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
 | Playlists | Music > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |

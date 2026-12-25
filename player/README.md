@@ -25,11 +25,14 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 Not on the V1 yet. Checked on the computer only. Menu paths in the older
 sections below are the old ones.
 
-- Music, Sound, Connect, Settings and Tools are pages of cards, two in a row,
-  in sections (`hgroups[]`, `grp_place` in `ui.c`). Each card has a picture
-  (`icons.c`), what it holds now, and its name; the bar under the header says
-  what the marked one is for. Prev / Next go card by card and the page moves
-  by a whole section. Buttons and Equalizer stay rows.
+- Music, Sound, Connect, Settings and Tools are pages of cards, six at most on
+  a page (`hgroups[]` in `ui.c`, `NEXT_PAGE` ends one). A card is the same as on
+  Home (`draw_menucard`): a picture (`icons.c`, 11 x 11 drawn twice as large),
+  the name, and what it holds now. The bar under the header says what the marked
+  one is for and which page this is. Prev / Next go card by card and on to the
+  next page. No picture stands for two different things. Buttons and Equalizer stay rows.
+- A page of cards has no mini bar, so the cards keep their size when a song
+  starts; the song is on Home.
 - A setting with more than two values is changed in place: Play, then Prev /
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.
@@ -40,12 +43,13 @@ sections below are the old ones.
   Favourite, Queue, Order, Equalizer, Speed, Sleep timer, View, A-B repeat,
   Delete. The menu behind it, "Song options", is gone. A-B is one row: Play
   sets A, then B, then turns it off.
-- "Off if idle" (auto power off) and "Wi-Fi sleep" moved from the Battery page
-  to Settings and Connect; the page only shows, with a taller chart.
+- "If paused" (auto power off) and "Wi-Fi sleep" moved from the Battery page to
+  cards beside it in Settings; the page only shows, with a taller chart. Start
+  volume is there too, no longer in Sound.
 - Shorter names, the same on the card and on the screen: New songs (was
   Recently Added), History (Recently Played), Folders (Library), Headphones,
-  BT DAC, BT Radar, Hex / SHA, Screen off (timeout), Resume, After sleep, Off
-  if no key, Start volume, Card access (Computer access).
+  BT DAC, BT Radar, Hex / SHA, Screen off (timeout), Resume, After sleep, If
+  playing (Stop if no key), Start volume, Card access (Computer access).
 - The saved settings keep their files and values.
 
 ## 2026-12-25: five lists, one place for each thing
