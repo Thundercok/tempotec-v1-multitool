@@ -1,0 +1,202 @@
+#!/bin/sh
+# Fetches new music from the paired Mac over Wi-Fi (docs/music-sync.md).
+#
+#   v1-sync            one round, started by hand; the V1 must be charging
+#
+# The V1 asks and the Mac (host/v1drop/v1wifi.py) answers. Only adds files:
+# nothing on the card is replaced or deleted except our own unfinished copies
+# in <card>/.v1-sync. A song shows up under its name only when it is complete
+# and its SHA-256 is the one in the signed list.
+#
+# Exit: 0 all there, 1 some files not copied, 2 not now (cable, Wi-Fi, card),
+#       3 no Mac or no pairing, 4 the card is full, 5 already running.
+#
+# udhcpc calls this same file to set the address: no default route, no DNS, so
+# the V1 reaches the home network but not the internet.
+if [ -n "$interface" ] && [ -n "$1" ]; then
+  case "$1" in
+    bound|renew) ifconfig "$interface" "$ip" ${subnet:+netmask "$subnet"} ;;
+  esac
+  exit 0
+fi
+
+R=${V1_ROOT:-}                     # a fake root for the tests; empty on the V1
+KEY=$R/usr/data/player/sync.key    # line 1: the key, line 2: the Mac's address
+CARD=$R/usr/data/mnt/sd_0
+DEST="$CARD/From Mac"
+PARTS=$CARD/.v1-sync
+KEEP_FREE=1048576                  # KB
+TRIES=3
+W=$(mktemp -d "$R/tmp/v1-sync.XXXXXX") || exit 2
+own_address=
+wget_pid=
+
+log() { echo "v1-sync: $*"; }
+finish() {
+  [ -n "$wget_pid" ] && kill "$wget_pid" 2>/dev/null
+  rmdir "$PARTS" 2>/dev/null       # only when empty
+  [ -n "$own_address" ] && ifconfig wlan0 0.0.0.0
+  rm -rf "$W"
+}
+trap finish EXIT
+trap 'exit 2' HUP INT TERM
+stop() { code=$1; shift; log "$*"; exit "$code"; }
+
+# ---- may it run, and may it go on
+
+charging() {
+  for f in ac usb; do
+    [ "$(cat "$R/sys/class/power_supply/$f/online" 2>/dev/null)" = 1 ] && return 0
+  done
+  return 1
+}
+card() { grep -q " $CARD [^ ]* rw[, ]" "$R/proc/mounts"; }
+may_run() {
+  charging || { log "not charging"; return 1; }
+  card || { log "no writable card"; return 1; }
+}
+
+# ---- the key. It never appears in a command line: printf is part of the shell.
+
+pad() { # $1: hex key, $2: the HMAC pad byte; prints the padded key as \ooo
+  k=$1 n=0
+  while [ $n -lt 64 ]; do
+    b=0
+    if [ -n "$k" ]; then b=$((0x${k%"${k#??}"})); k=${k#??}; fi
+    printf '\\%03o' $((b ^ $2))
+    n=$((n + 1))
+  done
+}
+hmac() { # of stdin
+  in=$({ printf "$IPAD"; cat; } | sha256sum)
+  in=${in%% *}
+  bytes=
+  while [ -n "$in" ]; do bytes=$bytes$(printf '\\%03o' $((0x${in%"${in#??}"}))); in=${in#??}; done
+  out=$({ printf "$OPAD"; printf "$bytes"; } | sha256sum)
+  echo "${out%% *}"
+}
+nonce() { head -c 16 "$R/dev/urandom" | hexdump -v -e '1/1 "%02x"'; }
+url() { # $1: path; sets NONCE and URL
+  NONCE=$(nonce)
+  URL="http://$MAC_AT$1?n=$NONCE&a=$(printf 'ask\n%s\n%s' "$1" "$NONCE" | hmac)"
+}
+
+sha_of() { s=$(nice -n 10 sha256sum < "$1") && echo "${s%% *}"; }
+size_of() { if [ -f "$1" ]; then wc -c < "$1"; else echo 0; fi; }
+
+# ---- one file
+
+fetch() { # $1: id, $2: .part, $3: size. 0: all bytes are there, 2: must stop
+  [ "$(size_of "$2")" -le "$3" ] || rm -f "$2"
+  [ "$(size_of "$2")" -eq "$3" ] && [ -e "$2" ] && return 0
+  url "/file/$1"
+  nice -n 10 wget -q -c -T 20 -O "$2" "$URL" &
+  wget_pid=$!
+  while kill -0 $wget_pid 2>/dev/null; do
+    if ! may_run; then
+      kill $wget_pid; wait $wget_pid 2>/dev/null; wget_pid=
+      return 2
+    fi
+    sleep 1
+  done
+  wait $wget_pid; wget_pid=
+  [ "$(size_of "$2")" -eq "$3" ]
+}
+
+mac_there() { url /alive; wget -q -T 20 -O /dev/null "$URL" 2>/dev/null; }
+
+tell() { # $1: id, $2: result. The Mac keeps the record.
+  url "/done/$1/$2"
+  wget -q -T 20 -O /dev/null "$URL" || log "the Mac did not take the result"
+}
+
+get() { # $1: id, $2: sha, $3: size, $4: path under From Mac
+  to="$DEST/$4" part=$PARTS/$1-$2.part
+  if [ -e "$to" ] || [ -L "$to" ]; then
+    if [ -f "$to" ] && [ "$(size_of "$to")" -eq "$3" ] && [ "$(sha_of "$to")" = "$2" ]; then
+      log "already there: $4"; tell "$1" have; return 0
+    fi
+    log "NOT COPIED, a different file has this name: $4"; tell "$1" differs; return 1
+  fi
+  free=$(df -k "$CARD" | awk 'END { print $(NF - 2) }')
+  [ $((free - $3 / 1024)) -ge $KEEP_FREE ] || stop 4 "the card is full: 1 GB must stay free"
+  try=1 damaged=
+  while [ $try -le $TRIES ]; do
+    had=$(size_of "$part") t0=$(cut -d. -f1 "$R/proc/uptime")
+    [ "$had" -gt 0 ] && log "going on at $had of $3 bytes: $4"
+    fetch "$1" "$part" "$3"
+    case $? in
+      0)
+        # Only a complete file is judged; a cut one is continued.
+        sync
+        if [ "$(sha_of "$part")" = "$2" ]; then
+          mkdir -p "${to%/*}" || return 1
+          [ ! -e "$to" ] || return 1
+          mv "$part" "$to" && sync || return 1
+          log "copied in $(($(cut -d. -f1 "$R/proc/uptime") - t0)) s: $4"
+          tell "$1" ok
+          return 0
+        fi
+        log "damaged, starting again: $4"; rm -f "$part"; damaged=1 ;;
+      2) stop 2 "stopped; the next run goes on from here" ;;
+      *)
+        log "cut off: $4"
+        [ "$(size_of "$part")" -le "$had" ] || try=0      # it moved: not a failed try
+        sleep 2 ;;
+    esac
+    try=$((try + 1))
+  done
+  mac_there || stop 3 "the Mac is gone; the next run goes on from here"
+  [ -z "$damaged" ] || tell "$1" bad   # a cut is not the file's fault
+  log "NOT COPIED: $4"
+  return 1
+}
+
+# ---- the round
+
+exec 9> "$R/run/v1-sync.lock"
+flock -n 9 || stop 5 "already running"
+may_run || exit 2
+{ read -r key; read -r MAC_AT; } 2>/dev/null < "$KEY" || stop 3 "not paired"
+case "$key" in *[!0-9a-f]*|'') stop 3 "the key is damaged" ;; esac
+[ ${#key} -eq 64 ] || stop 3 "the key is damaged"
+IPAD=$(pad "$key" 0x36) OPAD=$(pad "$key" 0x5c)
+
+wpa_cli -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED' || stop 2 "not on Wi-Fi"
+if ! ifconfig wlan0 | grep -q 'inet addr'; then
+  own_address=1
+  udhcpc -i wlan0 -s "$0" -n -q -f -t 5 -T 3 > /dev/null 2>&1      # runs $0 itself: keep it executable
+  ifconfig wlan0 | grep -q 'inet addr' || stop 2 "no address on this Wi-Fi"
+fi
+
+try=1
+until url /list; wget -q -T 120 -O "$W/reply" "$URL"; do      # the first request on a new address can fail
+  [ $try -lt $TRIES ] || stop 3 "the Mac does not answer at $MAC_AT, or not to this key"
+  try=$((try + 1)); sleep 2
+done
+head -n 1 "$W/reply" > "$W/sign"
+tail -n +2 "$W/reply" > "$W/list"
+[ "$(cat "$W/sign")" = "$({ printf 'list\n%s\n' "$NONCE"; cat "$W/list"; } | hmac)" ] ||
+  stop 3 "the list is not signed by the paired Mac"
+total=$(wc -l < "$W/list")
+[ "$total" -gt 0 ] || { log "nothing new"; exit 0; }
+log "$total to copy"
+mkdir -p "$PARTS" "$DEST" || stop 2 "cannot write to the card"
+
+failed=0
+while read -r id sha size path <&3; do
+  case "$id$sha$size" in *[!0-9a-f]*) stop 3 "bad line in the list" ;; esac
+  case "$size" in *[!0-9]*|'') stop 3 "bad line in the list" ;; esac
+  case "/$path/" in *//*|*/./*|*/../*) stop 3 "bad path in the list: $path" ;; esac
+  get "$id" "$sha" "$size" "$path" 3<&- || failed=$((failed + 1))
+  may_run || exit 2
+done 3< "$W/list"
+
+# Unfinished copies of files the Mac no longer offers.
+for p in "$PARTS"/*-*.part; do
+  [ -e "$p" ] || continue
+  n=${p##*/}
+  grep -q "^${n%%-*} " "$W/list" || rm -f "$p"
+done
+log "done, $failed not copied"
+[ $failed -eq 0 ]
