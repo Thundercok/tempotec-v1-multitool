@@ -5,6 +5,7 @@
 
 #include "gfx.h"
 #include "wifi_ui.h"
+#include "ui_parts_stub.h"
 #include "v1_dac.h"
 #include "v1_display.h"
 

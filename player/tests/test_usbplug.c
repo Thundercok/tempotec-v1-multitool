@@ -95,7 +95,7 @@ int main(void)
     check(!s.udc_ok && s.host == UP_HOST_UNKNOWN && s.gadget_bound == -1 &&
               s.adbd_pid == 0 && s.adb_shells == 0 && !s.blk_ok,
           "empty tree: everything unknown");
-    check(strcmp(usbplug_host_text(&s), "CABLE IN · HOST UNKNOWN") == 0, "empty tree: host unknown text");
+    check(strcmp(usbplug_host_text(&s), "THE CABLE IS IN") == 0, "empty tree: host unknown text");
 
     put(root, "/sys/class/udc/13500000.otg_new/state", "configured\n");
     put(root, "/sys/kernel/config/usb_gadget/adb_demo/UDC", "13500000.otg_new\n");
@@ -112,7 +112,7 @@ int main(void)
     check(s.gadget_bound == 1, "adb_demo bound");
     check(s.adbd_pid == 412 && s.adb_shells == 2, "adbd found, 2 children");
     check(s.blk_ok && s.sect_read == 800 && s.sect_written == 4096, "card stat read");
-    check(strcmp(usbplug_host_text(&s), "COMPUTER · ADB SHELL OPEN") == 0, "host text: adb shell wins");
+    check(strcmp(usbplug_host_text(&s), "COMPUTER, WITH A SHELL OPEN") == 0, "host text: adb shell wins");
 
     put(root, "/proc/900/stat", "900 (sh) S 1 900 900 0 -1\n");
     put(root, "/proc/901/stat", "901 (player) S 1 901 901 0 -1\n");
@@ -121,7 +121,7 @@ int main(void)
     usbplug_sample(root, &s);
     check(s.adb_shells == 0 && s.host == UP_HOST_NONE && s.gadget_bound == 0,
           "no children, not attached, gadget unbound");
-    check(strcmp(usbplug_host_text(&s), "NO DATA LINK (CHARGER?)") == 0, "host text: no data link");
+    check(strcmp(usbplug_host_text(&s), "NO COMPUTER, MAYBE A CHARGER") == 0, "host text: no data link");
 
     char cmd[1100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

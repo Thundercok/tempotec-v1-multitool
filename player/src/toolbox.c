@@ -1368,9 +1368,9 @@ static int vault_parse_otpauth(const char *s, v1_vault_entry_t *e)
 
     memset(e, 0, sizeof *e);
     utf8_copy(e->label, sizeof e->label, *raw_label ? raw_label : "Account");
-    utf8_copy(e->issuer, sizeof e->issuer, *issuer_raw ? issuer_raw : "RFC 6238 · SHA1");
+    utf8_copy(e->issuer, sizeof e->issuer, *issuer_raw ? issuer_raw : "A new code every 30 s");
     snprintf(e->b32_secret, sizeof e->b32_secret, "%s", clean_sec);
-    snprintf(e->qr_title, sizeof e->qr_title, "TOTP Provision");
+    snprintf(e->qr_title, sizeof e->qr_title, "To add it to a phone");
     if (strlen(s) <= V1_QR_MAX_BYTES)
         snprintf(e->qr_payload, sizeof e->qr_payload, "%s", s);
     else
@@ -1435,14 +1435,14 @@ int v1_vault_parse(const char *text, v1_vault_entry_t *out, int max_out)
         memset(&e, 0, sizeof e);
         utf8_copy(e.label, sizeof e.label, fields[0]);
         snprintf(e.b32_secret, sizeof e.b32_secret, "%s", clean_sec);
-        utf8_copy(e.issuer, sizeof e.issuer, (nf >= 3 && *fields[2]) ? fields[2] : "RFC 6238 · SHA1");
+        utf8_copy(e.issuer, sizeof e.issuer, (nf >= 3 && *fields[2]) ? fields[2] : "A new code every 30 s");
         if (nf >= 4 && *fields[3]) {
             snprintf(e.qr_payload, sizeof e.qr_payload, "%s", fields[3]);
             snprintf(e.qr_title, sizeof e.qr_title, "%s",
                      (nf >= 5 && *fields[4]) ? fields[4] : e.label);
         } else {
             snprintf(e.qr_title, sizeof e.qr_title, "%s",
-                     (nf >= 5 && *fields[4]) ? fields[4] : "TOTP Provision");
+                     (nf >= 5 && *fields[4]) ? fields[4] : "To add it to a phone");
             vault_default_qr_payload(e.label, e.b32_secret, e.qr_payload, sizeof e.qr_payload);
         }
         out[count++] = e;

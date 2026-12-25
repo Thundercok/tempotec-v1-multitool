@@ -19,6 +19,13 @@ void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
 void draw_scroll(int y, int h, int top_row, int vis, int n);
 void draw_help(const char *hint);
 
+#define FACT_H 22                  /* a fact, with the line under it */
+#define HEAD_H 16                  /* a small heading */
+void draw_card(int y, int h);
+void draw_fact(int y, const char *label, const char *val, uint32_t c);
+void draw_head(int y, const char *s);
+void draw_none(int y, const char *what, const char *hint);
+
 #define PART_TOP 56                /* first row, under the info bar */
 #define PART_ROW2 46               /* a two-line row */
 #define PART_END 294               /* the help bar begins */

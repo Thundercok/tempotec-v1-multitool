@@ -321,7 +321,7 @@ static int agent_read(btdac_t *b)
         }
         if (n == 0) {   /* the agent exited */
             agent_stop(b);
-            snprintf(b->msg, sizeof b->msg, "pairing agent stopped");
+            snprintf(b->msg, sizeof b->msg, "Pairing stopped");
             return 1;
         }
         break;   /* EAGAIN */
@@ -347,7 +347,7 @@ int btdac_start(btdac_t *b)
                     "start", NULL};
     b->job = spawn_to_file(argv, log);
     if (b->job < 0) {
-        snprintf(b->msg, sizeof b->msg, "cannot run bt-dac.sh");
+        snprintf(b->msg, sizeof b->msg, "Its script did not run");
         b->state = BTD_FAILED;
         return -1;
     }
@@ -402,7 +402,7 @@ int btdac_tick(btdac_t *b, long now_ms)
             read_file(log, text, sizeof text);
             last_line(text, b->msg, sizeof b->msg);
             if (!b->msg[0])
-                snprintf(b->msg, sizeof b->msg, ok ? "no pairing agent" : "bt-dac.sh failed");
+                snprintf(b->msg, sizeof b->msg, ok ? "Pairing did not start" : "Its script failed");
             if (ok) {   /* sink is up but nothing can pair: undo it */
                 char *argv[] = {"sh", (char *)env_or("BTDAC_SCRIPT", "/usr/data/player/bin/bt-dac.sh"),
                                 "stop", NULL};
