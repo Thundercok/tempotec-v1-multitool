@@ -278,6 +278,11 @@ static long wifi_used_ms;
 static long batt_next_ms;
 static int key_repeats;             /* of the action being handled */
 static long jump_until_ms;
+#define SEEK_SHOW_MS 900
+static long seek_until_ms;              /* held Next / Prev: the time shows large */
+static long long seek_from_ms;          /* where the hold began */
+static int now_shift;                   /* how far off the name stood when last drawn */
+static int now_dir;                     /* a song followed another: 1 the next, -1 the one before */
 #define JUMP_SHOW_MS 700
 #define LETTER_REPEATS 20   /* a key held this long jumps a letter at a time */
 
@@ -582,11 +587,27 @@ void ui_set_lock(int on)
 
 const char *ui_toast_text(void) { return toast; }
 static int now_scale = 1;              /* its size, 1 or 2 */
+static char now_note[LIB_PATH];        /* what stood in brackets after it */
 static char now_lines[2][LIB_PATH];  /* Now Playing's title as drawn */
 
 const char *ui_now_title_line(int i)
 {
     return now_lines[i == 1];
+}
+
+const char *ui_now_title_note(void)
+{
+    return now_note;
+}
+
+int ui_now_shift(void)
+{
+    return now_shift;
+}
+
+int ui_now_seek_shown(void)
+{
+    return seek_until_ms != 0;
 }
 
 int ui_now_title_scale(void)
@@ -1378,6 +1399,7 @@ static void play_queued(int i, int show)
 /* Starts what decide_next() chose. Returns 0 when there is nothing. */
 static int play_next_of(int kind, const char *path, int pos)
 {
+    now_dir = 1;
     switch (kind) {
     case NX_SAME:
         start_track(path, 0);
@@ -2427,6 +2449,9 @@ static void favs_action(action_t a)
 static void seek_by(int dir_sign)
 {
     unsigned long long el = engine_elapsed_ms(), len = engine_length_ms();
+    if (!seek_until_ms)
+        seek_from_ms = (long long)el;
+    seek_until_ms = last_key_ms + SEEK_SHOW_MS;
     long long step = key_repeats < 15 ? 3000 : key_repeats < 40 ? 8000 : 20000;
     long long to = (long long)el + dir_sign * step;
     if (to < 0)
@@ -2442,6 +2467,8 @@ static void seek_by(int dir_sign)
  * there was no next track. */
 static int do_skip_show(int d, int show)
 {
+    now_dir = d > 0 ? 1 : -1;
+    seek_until_ms = 0;
     if (cue_playing)
         return cue_skip(d) == 0;
     if (d > 0) {
@@ -8277,8 +8304,8 @@ int ui_plays_of(const char *path)
 
 /* ---- the quick panel ----
  * Hold Play in Now Playing: the settings wanted while a song plays, heard as
- * they change, and what can be done with that song. Vol+ and Vol- move, Next
- * and Prev change the value. */
+ * they change, and what can be done with that song. The keys are those of
+ * every other screen. */
 
 /* What the Equalizer row steps through: Off, the EQ presets (Flat is Off), then
  * the owner's own bands when there are any. */
@@ -8909,6 +8936,8 @@ static void tags_tick(long now_ms)
     dirty = 1;
 }
 
+static void trail_add(const vis_meter_t *m);
+
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
@@ -8984,6 +9013,10 @@ void ui_tick(long now_ms)
         jump_until_ms = 0;
         dirty = 1;
     }
+    if (seek_until_ms && now_ms >= seek_until_ms) {
+        seek_until_ms = 0;
+        dirty = 1;
+    }
     if (vol_shown && now_ms >= vol_until_ms) {
         vol_shown = 0;
         dirty = 1;
@@ -9037,6 +9070,13 @@ void ui_tick(long now_ms)
         engine_seek((unsigned long long)ab_a);
     if (cue_playing)
         cue_sync_live();
+    /* Heard elsewhere than in Now Playing, or with the screen off. */
+    if (cur_path[0] && engine_state() == ENG_PLAYING && now_ms - spec_at >= 1000) {
+        vis_meter_t m;
+        vis_meters(&m);
+        trail_add(&m);
+        spec_at = now_ms;
+    }
     if (cur_path[0] && !counted && engine_state() == ENG_PLAYING) {
         unsigned long long need = PLAY_COUNT_MS, len = engine_length_ms();
         if (len && len / 2 < need)
@@ -9452,6 +9492,80 @@ static int spec_level(int db10)
     return (db10 - SPEC_FLOOR_DB10) * 100 / -SPEC_FLOOR_DB10;
 }
 
+/* The place in the song, of a CUE track when one plays. */
+static void np_span(unsigned long long *el, unsigned long long *len)
+{
+    *len = engine_length_ms();
+    *el = engine_elapsed_ms();
+    if (cue_playing && cue_loaded && cue_track_idx >= 0 && cue_track_idx < active_cue.ntracks) {
+        const cue_track_t *ct = &active_cue.tracks[cue_track_idx];
+        unsigned long long cend = ct->end_ms > ct->start_ms ? (unsigned long long)ct->end_ms : *len;
+        if (cend > ct->start_ms) {
+            *el = *el > ct->start_ms ? *el - ct->start_ms : 0;
+            *len = cend - ct->start_ms;
+            if (*el > *len)
+                *el = *len;
+        }
+    }
+}
+
+/* How loud the song was where it has been heard: the progress bar takes its
+ * shape from this. Nothing is read ahead; what was not heard stays flat. */
+#define TRAIL_N 72
+static struct {
+    char path[LIB_PATH];
+    int cue, at;                      /* the CUE track; the last slot */
+    unsigned long long el;            /* the last place, and when that was */
+    long ms, since;
+    double sq[TRAIL_N], n[TRAIL_N];   /* sum of squares, frames */
+} trail;
+
+static void trail_add(const vis_meter_t *m)
+{
+    unsigned long long el, len;
+    np_span(&el, &len);
+    int cue = cue_playing ? cue_track_idx : -1;
+    if (cue != trail.cue || strcmp(trail.path, cur_path) != 0) {
+        memset(&trail, 0, sizeof trail);
+        snprintf(trail.path, sizeof trail.path, "%s", cur_path);
+        trail.cue = cue;
+        trail.since = now_cache;
+    }
+    /* Just after a skip the engine still gives the place in the song before. */
+    if (!len || engine_state() != ENG_PLAYING || now_cache - trail.since < 400)
+        return;
+    int at = (int)(el * TRAIL_N / len);
+    if (at >= TRAIL_N)
+        at = TRAIL_N - 1;
+    /* One reading can cover a stretch (the screen was off): it all gets the
+     * average. Not after a seek. */
+    int from = el >= trail.el && el - trail.el <= (unsigned long long)(now_cache - trail.ms) + 1500 ? trail.at : at;
+    if (from > at || from < 0)
+        from = at;
+    for (int i = from; i <= at && m->frames; i++) {
+        trail.sq[i] += (double)(m->sumsq[0] + m->sumsq[1]) / 2 / (at - from + 1);
+        trail.n[i] += (double)m->frames / (at - from + 1);
+    }
+    trail.at = at;
+    trail.el = el;
+    trail.ms = now_cache;
+}
+
+/* Slot i in pixels, 3 to 15; 0 when it was not heard. */
+static int trail_h(int i)
+{
+    if (trail.n[i] < 1)
+        return 0;
+    int db = vis_db10(trail.sq[i] / trail.n[i] / (32768.0 * 32768.0));   /* tenths */
+    int h = 3 + (db + 360) * 12 / 280;                                    /* -36 to -8 dB */
+    return h < 3 ? 3 : h > 15 ? 15 : h;
+}
+
+int ui_now_trail(int i)
+{
+    return i >= 0 && i < TRAIL_N ? trail_h(i) : -1;
+}
+
 static void spec_step(void)
 {
     if (spec_at && now_cache - spec_at < 60 && now_cache >= spec_at)
@@ -9460,6 +9574,7 @@ static void spec_step(void)
     spec_at = now_cache;
     vis_meter_t m;
     vis_meters(&m);                       /* always read, so it starts afresh */
+    trail_add(&m);
     if (engine_state() != ENG_PLAYING) {
         for (int b = 0; b < SPEC_BANDS; b++)
             spec_cur[b] = spec_peak[b] = 0;
@@ -10874,12 +10989,12 @@ static void next_title(char *out, unsigned size)
         snprintf(out, size, "End of list");
 }
 
-/* The lyrics stage: the line now sung in bold white on the third row, the
+/* The lyrics stage: the line now sung in bold white on the fourth row, the
  * ones before it dim, the next ones grey. Long lines wrap. */
 static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
                         unsigned long long len)
 {
-    const int row_h = 16, top_y = sy + 2, nrows = (sh - 2) / row_h;
+    const int row_h = lyr.n ? 18 : 16, top_y = sy + 2, nrows = (sh - 2) / row_h;
     int cur = lyr_line(el, len);
     drawn_lyr = cur;
     if (!lyr.n) {
@@ -10917,7 +11032,7 @@ static void draw_lyrics(int sx, int sy, int sw, int sh, unsigned long long el,
                 t++;
         }
     }
-    int first = lyr.synced ? anchor_row - 2 : anchor_row;
+    int first = lyr.synced ? anchor_row - 3 : anchor_row;
     if (first > nr - nrows)
         first = nr - nrows;
     if (first < 0)
@@ -11062,14 +11177,32 @@ static void draw_waves(int sx, int sy, int sw, int sh)
     }
 }
 
-/* The title as large as it goes: twice the size on one line or two broken
- * between words, else the normal size. Gives the scale. */
-static int fit_title(const char *title)
+/* The title as large as it goes: twice the size on one line, or on two
+ * lines broken between words; else the normal size. What stands in brackets at
+ * its end ("Remastered 2011") goes to the artist's line when that lets the name
+ * be large. Gives the scale. */
+static int title_large(const char *title)
 {
     split_title(title, 108);
     int whole = !now_lines[1][0] || strlen(now_lines[0]) + strlen(now_lines[1]) < strlen(title);
-    if (whole && gfx_text_width(&font_g11b, now_lines[0]) <= 108 &&
-        gfx_text_width(&font_g11b, now_lines[1]) <= 108)
+    return whole && gfx_text_width(&font_g11b, now_lines[0]) <= 108 &&
+           gfx_text_width(&font_g11b, now_lines[1]) <= 108;
+}
+
+static int fit_title(const char *title)
+{
+    size_t n = strlen(title);
+    const char *open = strstr(title, " (") ? strstr(title, " (") : strstr(title, " [");
+    now_note[0] = '\0';
+    if (open && open > title && (title[n - 1] == ')' || title[n - 1] == ']')) {
+        char name[LIB_PATH];
+        snprintf(name, sizeof name, "%.*s", (int)(open - title), title);
+        if (title_large(name)) {
+            snprintf(now_note, sizeof now_note, "%.*s", (int)(title + n - 1 - (open + 2)), open + 2);
+            return 2;
+        }
+    }
+    if (title_large(title))
         return 2;
     split_title(title, 216);
     return 1;
@@ -11078,28 +11211,39 @@ static int fit_title(const char *title)
 /* Now Playing: an ink panel with what the music does, and on the ground under
  * it the song, how far it is and what comes next. */
 #define NP_PANEL 136
+#define NP_TALL 176                    /* with lyrics in it */
 
 static void draw_now(void)
 {
     eng_state_t st = engine_state();
     char line[TAG_MAX + 64], khz[16];
     gfx_clear(C_BG);
-    gfx_rect(0, 0, SCREEN_W, NP_PANEL, C_SURFHI);
     spec_step();
     if (cue_playing)
         cue_sync_live();
-    unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
-    unsigned long long disp_el = el, disp_len = len;
-    if (cue_playing && cue_loaded && cue_track_idx >= 0 && cue_track_idx < active_cue.ntracks) {
-        const cue_track_t *ct = &active_cue.tracks[cue_track_idx];
-        unsigned long long cend = ct->end_ms > ct->start_ms ? (unsigned long long)ct->end_ms : len;
-        if (cend > ct->start_ms) {
-            disp_el = el > ct->start_ms ? el - ct->start_ms : 0;
-            disp_len = cend - ct->start_ms;
-            if (disp_el > disp_len)
-                disp_el = disp_len;
+    unsigned long long len = engine_length_ms(), el = engine_elapsed_ms(), disp_el, disp_len;
+    np_span(&disp_el, &disp_len);
+
+    /* Another song while this screen shows: its name comes in from the side
+     * the skip went to. */
+    static char shown[LIB_PATH];
+    static long shown_at;
+    if (strcmp(shown, cur_path) != 0) {
+        if (now_dir && now_cache - shown_at < 1500 && now_cache >= shown_at) {
+            slide_from = now_dir * 48;
+            slide_at = now_cache;
         }
+        now_dir = 0;
+        snprintf(shown, sizeof shown, "%s", cur_path);
     }
+    shown_at = now_cache;
+    int dx = now_shift = slide_offset(now_cache);
+
+    if (opt_view == VIEW_LYRICS)
+        lyr_sync();
+    /* Lyrics take the room of the large title. */
+    const int tall = opt_view == VIEW_LYRICS && lyr.n > 0, panel = tall ? NP_TALL : NP_PANEL;
+    gfx_rect(0, 0, SCREEN_W, panel, C_SURFHI);
 
     /* Top row: the state as a picture, which song of how many, what is set
      * for a while (sleep, speed, A-B), the clock. */
@@ -11142,8 +11286,15 @@ static void draw_now(void)
 
     /* The panel: 20 live bands, lyrics, cover or waves. */
     if (opt_view == VIEW_LYRICS) {
-        lyr_sync();
-        draw_lyrics(12, 28, 216, NP_PANEL - 32, el, len);
+        draw_lyrics(12, 28, 216, panel - 32, el, len);
+    } else if (seek_until_ms && disp_len) {
+        /* Next or Prev held: where it is now, and how far that is. */
+        long long d = (long long)el - seek_from_ms;
+        mmss(line, sizeof line, disp_el);
+        gfx_text_scaled(&font_g11, (SCREEN_W - 2 * gfx_text_width(&font_g11, line)) / 2, 82, line, C_ON, 2);
+        line[0] = d < 0 ? '-' : '+';
+        mmss(line + 1, sizeof line - 1, (unsigned long long)(d < 0 ? -d : d));
+        text_mid_center(&font_g9, 12, 216, 92, 16, line, C_ON_ACC);
     } else if (opt_view == VIEW_COVER) {
         cover_sync();
         draw_cover(12, 28, 216, COVER_BOX, len);
@@ -11169,34 +11320,43 @@ static void draw_now(void)
     /* The song: its name large, who, and the album where there is room. */
     char title[LIB_PATH];
     track_title(title, sizeof title);
-    int k = now_scale = fit_title(title), two = now_lines[1][0] != '\0';
+    if (tall) {
+        snprintf(now_lines[0], sizeof now_lines[0], "%s", title);
+        now_lines[1][0] = '\0';
+        now_note[0] = '\0';
+    }
+    int k = now_scale = tall ? 1 : fit_title(title), two = now_lines[1][0] != '\0';
     int lh = k == 2 ? 30 : 18, th = lh * (1 + two);
     const char *art_s = track_artist();
-    int album = !(k == 2 && two) && cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0;
-    int y = NP_PANEL + 2 + (88 - th - 18 - album * 14) / 2;
+    int album = !tall && !(k == 2 && two) && cur_tags.album[0] && strcmp(cur_tags.album, art_s) != 0;
+    int y = panel + 2 + (220 - panel - 2 - th - 18 - album * 14) / 2;
     for (int i = 0; i <= two; i++) {
         if (k == 2)
-            gfx_text_scaled(&font_g11, 12, y + i * lh + 25, now_lines[i], C_FG, 2);
+            gfx_text_scaled(&font_g11, 12 + dx, y + i * lh + 25, now_lines[i], C_FG, 2);
         else
-            marquee_mid(MQ_NOW, &font_g11b, 12, y + i * lh, lh, now_lines[i], C_FG, 216);
+            marquee_mid(MQ_NOW, &font_g11b, 12 + dx, y + i * lh, lh, now_lines[i], C_FG, 216);
     }
     y += th + 2;
     int fav = cur_path[0] && fav_index(cur_path) >= 0;
-    text_mid(&font_g9, 12, y, 16, art_s, C_MUTED, fav ? 196 : 216);
-    if (fav)
+    snprintf(line, sizeof line, now_note[0] ? "%s · %s" : "%s", art_s, now_note);
+    text_mid(&font_g9, 12 + dx, y, 16, line, C_MUTED, fav ? 196 : 216);
+    if (fav && !dx)
         icon_star(223, y + 8, 1, C_GOLD);
     if (album)
-        text_mid(&font_g7, 12, y + 16, 13, cur_tags.album, C_DIM, 216);
+        text_mid(&font_g7, 12 + dx, y + 16, 13, cur_tags.album, C_DIM, 216);
 
     /* How far it is. */
-    const int by = 230, bh = 3;
-    gfx_rect(12, by, 216, bh, C_TRACK);
+    const int by = 222, bh = 15, mid = by + bh / 2;
+    int here = disp_len ? (int)(disp_el * TRAIL_N / disp_len) : -1;
+    for (int i = 0; i < TRAIL_N; i++) {
+        int h = trail_h(i);
+        uint32_t c = i <= here ? C_ACCENT : h ? C_DIM : C_TRACK;
+        if (!h)
+            h = 3;
+        gfx_rect(12 + i * 3, mid - h / 2, 2, h, c);
+    }
     if (disp_len) {
-        int fw = (int)(disp_el * 216ULL / disp_len);
-        if (fw > 216)
-            fw = 216;
-        gfx_rect(12, by, fw, bh, C_ACCENT);
-        gfx_rect(12 + (fw > 213 ? 213 : fw), by - 3, 3, bh + 6, C_ACCENT);   /* where it is */
+        gfx_rect(12 + (here >= TRAIL_N ? TRAIL_N - 1 : here) * 3, by, 2, bh, C_FG);   /* where it is */
         if (ab_a >= 0 && len > 0) {
             int ax = 12 + (int)((unsigned long long)ab_a * 216ULL / len), bx = ax;
             if (ab_b > ab_a)
@@ -11213,10 +11373,10 @@ static void draw_now(void)
             }
         }
         mmss(line, sizeof line, disp_len);
-        text_mid_right(&font_g9, 228, by + 10, 16, line, C_MUTED);
+        text_mid_right(&font_g9, 228, by + 18, 16, line, C_MUTED);
     }
     mmss(line, sizeof line, disp_el);
-    text_mid(&font_g9, 12, by + 10, 16, line, C_FG, 0);
+    text_mid(&font_g9, 12, by + 18, 16, line, C_FG, 0);
 
     /* In the middle: the order when it is not the plain one, else the file. */
     rate_text(khz, sizeof khz);
@@ -11232,7 +11392,7 @@ static void draw_now(void)
         snprintf(line, sizeof line, "%s %s · %lluK", cur_codec, khz, kbps);
     else
         snprintf(line, sizeof line, "%s %s", cur_codec, khz);
-    text_mid_center(&font_g7, 52, 136, by + 10, 16, line, order ? C_GOLD : C_DIM);
+    text_mid_center(&font_g7, 52, 136, by + 18, 16, line, order ? C_GOLD : C_DIM);
 
     /* What comes next, then the help bar. While the volume changes it is a
      * bar there too. */
