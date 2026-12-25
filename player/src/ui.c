@@ -94,7 +94,7 @@ typedef enum { PAGE_PLAYING, PAGE_VOLUME, PAGE_SCREEN, PAGE_BUTTONS, PAGE_THISV1
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 35  /* numbers of the screens in the groups (open_tile): 1-35, some unused */
+#define N_TILES 36  /* numbers of the screens in the groups (open_tile): 1-36, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 #define HOME_AUDIOLAB 3
 #define HOME_SETTINGS 4
@@ -106,22 +106,23 @@ typedef struct { const char *name; int n; int tiles[14]; } hgroup_t;
 enum { GRP_LIBRARY, GRP_LISTS, GRP_TOOLS, GRP_AUDIOLAB };
 static const hgroup_t hgroups[] = {
     {"LIBRARY", 5, {1, 2, 3, 14, 4}},                     /* Folders, Artists, Albums, Genres, Search */
-    {"LISTS", 9, {25, 26, 27, 8, 15, 7, 5, 6, 28}},       /* Recently Added, Unplayed, Top 25, Favourites, Playlists, Queue, Recent, Top plays, Shuffle all */
+    {"LISTS", 8, {25, 26, 5, 6, 8, 15, 7, 28}},           /* Recently Added, Unplayed, Recently Played, Most Played, Favourites, Playlists, Queue, Shuffle all */
     {"TOOLS", 13, {12, 24, 31, 22,                        /* USB: storage, Serial, Ducky Script, Rescue ISO */
                    23, 21,                                /* Network: Wi-Fi Radar, Net Diag */
                    35, 16, 17,                                /* Signals: Bluetooth Radar, Modem, IR Blaster */
                    19, 20, 32, 33}},                      /* Files & system: Vault, Hex/SHA, System Info, Storage */
-    {"AUDIO LAB", 5, {34, 29, 11, 30, 18}},               /* BT Headphones, AutoEQ Profiles, USB DAC, Bluetooth DAC, Signal Gen */
+    {"AUDIO LAB", 5, {36, 34, 11, 30, 18}},               /* Equalizer, BT Headphones, USB DAC, Bluetooth DAC, Signal Gen */
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
-    [1] = "Folders", [2] = "Artists", [3] = "Albums", [4] = "Search", [5] = "Recent",
-    [6] = "Top plays", [7] = "Queue", [8] = "Favourites", [11] = "USB DAC", [12] = "USB storage",
+    [1] = "Folders", [2] = "Artists", [3] = "Albums", [4] = "Search", [5] = "Recently Played",
+    [6] = "Most Played", [7] = "Queue", [8] = "Favourites", [11] = "USB DAC", [12] = "USB storage",
     [14] = "Genres", [15] = "Playlists", [16] = "Modem", [17] = "IR Blaster", [18] = "Signal Gen",
     [19] = "2FA Vault", [20] = "Hex / SHA-256", [21] = "Net Diag", [22] = "Rescue ISO",
     [23] = "Wi-Fi Radar", [24] = "USB Serial", [25] = "Recently Added", [26] = "Unplayed",
-    [27] = "Top 25", [28] = "Shuffle all", [29] = "AutoEQ Profiles", [30] = "Bluetooth DAC",
+    [28] = "Shuffle all", [30] = "Bluetooth DAC",
     [31] = "Ducky Script", [32] = "System Info", [33] = "Storage", [34] = "BT Headphones", [35] = "Bluetooth Radar",
+    [36] = "Equalizer",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -180,7 +181,7 @@ static mode_t_ mode = MODE_BROWSE;
 static mode_t_ now_back = MODE_BROWSE;   /* where Back leaves Now Playing to */
 static page_t page;
 static int home_cursor, set_cursor, set_top;
-static int set_direct;                /* the EQ pages were opened from Audio Lab: Back goes there */
+static int set_direct;                /* the Equalizer was opened from Audio Lab: Back goes there */
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
 static long last_key_ms;            /* time of the last key */
@@ -5248,13 +5249,6 @@ static void order_name(char *out, unsigned size);
 static void aeq_open(void);
 static void aeq_pick(int i);
 
-void ui_autoeq_open(void)
-{
-    mode = MODE_SETTINGS;
-    aeq_open();
-    dirty = 1;
-}
-
 int ui_autoeq_count(void)
 {
     char folder[LIB_PATH];
@@ -5960,6 +5954,8 @@ static void open_settings(void)
     dirty = 1;
 }
 
+static void set_goto(page_t p, int cursor);
+
 /* Open one of the screens in the groups on Home. */
 /* Bluetooth Radar (ble_ui.c). The music stops: the clicks need the jack, and
  * the radio does one thing at a time. */
@@ -6020,18 +6016,21 @@ static void open_tile(int t)
     case 24: open_serial(); return;
     case 25: ui_smart_open(SMART_RECENT_ADDED); return;
     case 26: ui_smart_open(SMART_UNPLAYED); return;
-    case 27: ui_smart_open(SMART_TOP_25); return;
     case 28:
         menu_mode = MODE_HOME;   /* the whole card, not the current folder */
         shuffle_play();
         return;
-    case 29: ui_autoeq_open(); set_direct = 1; return;
     case 30: open_btdac(); return;
     case 31: open_ducky(); return;
     case 32: open_sysinfo(); return;
     case 33: open_storage(); return;
     case 34: open_bthp(); return;
     case 35: open_radar(); return;
+    case 36:
+        mode = MODE_SETTINGS;
+        set_goto(PAGE_EQ, EQ_ROW_ON);
+        set_direct = 1;
+        break;
     default: return;
     }
     dirty = 1;
@@ -7220,7 +7219,7 @@ static void settings_action(action_t a)
         set_change();
         break;
     case ACT_BACK:
-        if (page == PAGE_TOPICS || (set_direct && (page == PAGE_EQ || page == PAGE_AUTOEQ)))
+        if (page == PAGE_TOPICS || (set_direct && page == PAGE_EQ))
             mode = MODE_HOME;                 /* ui_action: the group, when it came from one */
         else if (page == PAGE_EQ)
             set_goto(PAGE_VOLUME, set_index(PAGE_VOLUME, R_EQ));
@@ -8220,7 +8219,7 @@ const char *ui_now_path(void)
     return cur_path;
 }
 
-static void strip_ext(char *out, unsigned size, const char *name);
+static void song_title(const char *path, char *out, unsigned size);
 
 const char *ui_now_title(void)
 {
@@ -8230,7 +8229,7 @@ const char *ui_now_title(void)
     if (cur_tags.title[0])
         snprintf(buf, sizeof buf, "%s", cur_tags.title);
     else if (cur_path[0])
-        strip_ext(buf, sizeof buf, base_name(cur_path));
+        song_title(cur_path, buf, sizeof buf);
     else
         buf[0] = '\0';
     return buf;
@@ -9120,13 +9119,69 @@ static void strip_ext(char *out, unsigned size, const char *name)
         *dot = '\0';
 }
 
-/* The title to show: the tag, else the file name without its extension. */
+/* Past the track number a file name starts with: "01 Name", "01. Name",
+ * "12 - Name". A number that may belong to the title ("99 Luftballons")
+ * stays, unless it is the track's place in its folder (`pos`, 0: not known). */
+static const char *past_number(const char *s, int pos)
+{
+    const char *p = s;
+    int v = 0;
+    while (*p >= '0' && *p <= '9' && p - s < 3)
+        v = v * 10 + *p++ - '0';
+    if (p == s)
+        return s;
+    int sure = s[0] == '0' || v == pos;
+    const char *q = p + strspn(p, " ._-)");
+    if (!strncmp(p, ". ", 2) || !strncmp(p, ") ", 2) || !strncmp(p, " - ", 3))
+        sure = 1;
+    return q > p && *q && sure ? q : s;
+}
+
+/* What a track is called on every list: its title and artist from the tags,
+ * else from a name like "01 - Artist - Title". The artist is "" when neither
+ * tells. `pos`: its place in the folder, or 0. */
+static void song_names(const char *path, int pos, char *title, unsigned ts, char *artist, unsigned as)
+{
+    const idx_track_t *t = index_find(path);
+    char stem[LIB_PATH];
+    strip_ext(stem, sizeof stem, base_name(path));
+    int tagged = t && strcmp(t->artist, "Unknown artist") != 0;
+    /* The index takes the end of the file name when there is no title tag. */
+    size_t tl = t ? strlen(t->title) : 0, sl = strlen(stem);
+    int own = t && !(tl <= sl && strcmp(stem + sl - tl, t->title) == 0);
+    snprintf(artist, as, "%s", tagged ? t->artist : "");
+    if (own || (tagged && strcmp(t->title, stem) != 0)) {
+        snprintf(title, ts, "%s", t->title);
+        return;
+    }
+    const char *name = past_number(stem, pos);
+    if (strncmp(name, " - ", 3) == 0 && name[3])
+        name += 3;
+    const char *sep = strstr(name, " - ");
+    if (sep && sep != name && sep[3]) {
+        if (!tagged)
+            snprintf(artist, as, "%.*s", (int)(sep - name), name);
+        name = sep + 3;
+    }
+    snprintf(title, ts, "%s", name);
+}
+
+static void song_title(const char *path, char *out, unsigned size)
+{
+    char artist[LIB_PATH];
+    if (lib_is_audio(path))
+        song_names(path, 0, out, size, artist, sizeof artist);
+    else
+        strip_ext(out, size, base_name(path));
+}
+
+/* The title to show: the tag, else what the file name says. */
 static void track_title(char *out, unsigned size)
 {
     if (cur_tags.title[0])
         snprintf(out, size, "%s", cur_tags.title);
     else
-        strip_ext(out, size, base_name(cur_path));
+        song_title(cur_path, out, size);
 }
 
 static const char *track_artist(void)
@@ -9382,7 +9437,7 @@ int ui_meter_over(int ch)
     return met_over_until[ch & 1] > now_cache;
 }
 
-/* Battery: crisp monochrome outline & fill; surgical P4 gold bolt + fill when charging. */
+/* Battery: outline and fill; red only when low. A red bolt beside it while charging. */
 static void battery(int x, int y)
 {
     if (batt_pct < 0)
@@ -9395,13 +9450,14 @@ static void battery(int x, int y)
         gfx_rect(bx + 3, y + 5, 2, 2, C_GOLD);
         gfx_rect(bx + 2, y + 7, 2, 2, C_GOLD);
     }
-    uint32_t frame_c = batt_charging ? C_GOLD : C_MUTED;
+    int low = !batt_charging && batt_pct <= 15;
+    uint32_t frame_c = low ? C_GOLD : C_MUTED;
     outline(x, y, 18, 9, frame_c);
     gfx_rect(x + 18, y + 3, 2, 3, frame_c);
     int fw = batt_pct * 14 / 100;
     if (fw < 1)
         fw = 1;
-    uint32_t fill_c = (batt_charging || batt_pct <= 15) ? C_GOLD : C_FG;
+    uint32_t fill_c = low ? C_GOLD : C_FG;
     gfx_rect(x + 2, y + 2, fw, 5, fill_c);
 }
 
@@ -9626,35 +9682,15 @@ static int folder_tracks(const char *name)
     return n;
 }
 
-/* The library row text: folders show their name over what is in them; files
- * named "Artist - Title" split in two lines, else one line. */
-static void row_text(const lib_entry_t *e, char *l1, unsigned s1, char *l2, unsigned s2)
+/* A folder's row: its name over what is in it. */
+static void folder_text(const char *name, char *l1, unsigned s1, char *l2, unsigned s2)
 {
-    if (e->is_dir) {
-        snprintf(l1, s1, "%s", e->name);
-        int n = folder_tracks(e->name);
-        if (n)
-            snprintf(l2, s2, "%d track%s", n, n == 1 ? "" : "s");
-        else
-            snprintf(l2, s2, "Folder");
-        return;
-    }
-    char base[LIB_NAME];
-    strip_ext(base, sizeof base, e->name);
-    char *sep = strstr(base, " - ");
-    if (sep) {
-        *sep = '\0';
-        const char *lead = base;
-        int digits = 1;
-        for (const char *p = lead; *p; p++)
-            if (*p < '0' || *p > '9')
-                digits = 0;
-        snprintf(l1, s1, "%s", sep + 3);
-        snprintf(l2, s2, "%s", digits ? "" : lead);
-        return;
-    }
-    snprintf(l1, s1, "%s", base);
-    l2[0] = '\0';
+    int n = folder_tracks(name);
+    snprintf(l1, s1, "%s", name);
+    if (n)
+        snprintf(l2, s2, "%d track%s", n, n == 1 ? "" : "s");
+    else
+        snprintf(l2, s2, "%s", index_get()->n && !index_busy() ? "No music" : "Folder");
 }
 
 /* ---- lists: the library and the favourites share one row layout ---- */
@@ -9670,36 +9706,48 @@ static int is_current(const char *path)
     return mini_on() && strcmp(cur_path, path) == 0;
 }
 
-static void browse_row(int i, row_t *r)
+/* A track's row on every list but its own folder's: title over artist, or
+ * over the folder when nobody is named. */
+static void path_row(const char *path, row_t *r)
 {
-    row_text(&ents[i], r->l1, sizeof r->l1, r->l2, sizeof r->l2);
-    r->is_dir = ents[i].is_dir;
-    r->right = r->is_dir ? NULL : file_codec(ents[i].name);
-    char path[LIB_PATH];
-    r->playing = !r->is_dir && lib_join(path, sizeof path, dir, ents[i].name) == 0 && is_current(path);
-    int nd = 0;
-    while (nd < nents && ents[nd].is_dir)
-        nd++;
-    r->number = i - nd + 1;
-}
-
-static void fav_row(int i, row_t *r)
-{
-    lib_entry_t e;
-    snprintf(e.name, sizeof e.name, "%s", base_name(favs[i]));
-    e.is_dir = 0;
-    row_text(&e, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
+    song_names(path, 0, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
     if (!r->l2[0]) {
         char d[LIB_PATH];
-        snprintf(d, sizeof d, "%s", favs[i]);
+        snprintf(d, sizeof d, "%s", path);
         char *sl = strrchr(d, '/');
         if (sl)
             *sl = '\0';
         snprintf(r->l2, sizeof r->l2, "%s", base_name(d));
     }
     r->is_dir = 0;
-    r->right = file_codec(favs[i]);
-    r->playing = is_current(favs[i]);
+    r->right = file_codec(path);
+    r->playing = is_current(path);
+}
+
+static void browse_row(int i, row_t *r)
+{
+    int nd = 0;
+    while (nd < nents && ents[nd].is_dir)
+        nd++;
+    r->is_dir = ents[i].is_dir;
+    r->number = i - nd + 1;
+    r->right = r->is_dir ? NULL : file_codec(ents[i].name);
+    r->playing = 0;
+    char path[LIB_PATH];
+    if (r->is_dir) {
+        folder_text(ents[i].name, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
+    } else if (lib_join(path, sizeof path, dir, ents[i].name) == 0 && lib_is_audio(path)) {
+        song_names(path, r->number, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
+        r->playing = is_current(path);
+    } else {
+        strip_ext(r->l1, sizeof r->l1, ents[i].name);
+        r->l2[0] = '\0';
+    }
+}
+
+static void fav_row(int i, row_t *r)
+{
+    path_row(favs[i], r);
     r->number = i + 1;
 }
 
@@ -9944,8 +9992,6 @@ static void playlist_row(int i, row_t *r)
     r->number = i + 1;
 }
 
-static void path_row(const char *path, row_t *r);
-
 static void pltrack_row(int i, row_t *r)
 {
     path_row(plm_path(i), r);
@@ -10051,7 +10097,7 @@ static void draw_status_row(const char *centre, uint32_t centre_c)
         char bp[12];
         snprintf(bp, sizeof bp, "%d%%", batt_pct);
         text_mid_right(&font_g7, batt_charging ? 196 : 204, 0, 28, bp,
-                       batt_charging ? C_GOLD : C_MUTED);
+                       !batt_charging && batt_pct <= 15 ? C_GOLD : C_MUTED);
     }
     battery(208, 9);
 }
@@ -10074,7 +10120,7 @@ static void home_subs(void)
     else
         snprintf(subs[3], sizeof subs[3], "Find a track");
     if (nrecent)
-        strip_ext(subs[4], sizeof subs[4], base_name(recent[0]));
+        song_title(recent[0], subs[4], sizeof subs[4]);
     else
         snprintf(subs[4], sizeof subs[4], "None yet");
     if (ntop)
@@ -10127,13 +10173,13 @@ static void home_subs(void)
     {
         int sc[3];
         ui_smart_counts(sc);
-        for (int i = 0; i < 3; i++) {
-            int c = sc[i == 0 ? SMART_RECENT_ADDED : i == 1 ? SMART_UNPLAYED : SMART_TOP_25];
+        for (int i = 0; i < 2; i++) {
+            int c = sc[i == 0 ? SMART_RECENT_ADDED : SMART_UNPLAYED];
             snprintf(subs[24 + i], sizeof subs[24], "%d track%s", c, c == 1 ? "" : "s");
         }
     }
     snprintf(subs[27], sizeof subs[27], "All songs");
-    snprintf(subs[28], sizeof subs[28], "%s", aeq_has_cur ? aeq_cur_name : "No profile");
+    snprintf(subs[35], sizeof subs[35], "%s", sound_name());
     snprintf(subs[29], sizeof subs[29], "%s", bt_inited ? btdac_state_text(&bt_dac) : "From a phone");
     if (duck_n == 0)
         snprintf(subs[30], sizeof subs[30], "Types for you");
@@ -10186,12 +10232,15 @@ static void draw_home(void)
     } else if (resume_path[0]) {
         char at[16];
         tag = "GO ON WITH";
-        strip_ext(np_title, sizeof np_title, base_name(resume_path));
+        char who[LIB_PATH] = "";
+        if (lib_is_audio(resume_path))
+            song_names(resume_path, 0, np_title, sizeof np_title, who, sizeof who);
+        else
+            strip_ext(np_title, sizeof np_title, base_name(resume_path));
         mmss(at, sizeof at, resume_ms);
         if (resume_ms < 1000)
-            snprintf(np_sub, sizeof np_sub, "From the start");
-        else
-            snprintf(np_sub, sizeof np_sub, "From %s", at);
+            snprintf(at, sizeof at, "the start");
+        snprintf(np_sub, sizeof np_sub, "From %s%s%.400s", at, who[0] ? " · " : "", who);
     } else {
         tag = "NOTHING ON";
         snprintf(np_title, sizeof np_title, "Pick some music");
@@ -10312,7 +10361,7 @@ static void draw_group(void)
     snprintf(cnt, sizeof cnt, "%d / %d", grp_cursor + 1, g->n);
     draw_info(home_group == GRP_LIBRARY    ? "THE MUSIC ON THE CARD"
               : home_group == GRP_LISTS    ? "READY TO PLAY"
-              : home_group == GRP_AUDIOLAB ? "WHERE THE SOUND GOES"
+              : home_group == GRP_AUDIOLAB ? "HOW IT SOUNDS, WHERE IT GOES"
                                            : "USB, NETWORK, SIGNALS, FILES",
               C_DIM, cnt, C_MUTED);
     int vis = grp_fit(g, grp_top, h), y = LIST_Y;
@@ -10694,7 +10743,7 @@ static void next_title(char *out, unsigned size)
     char path[LIB_PATH];
     int pos, kind = decide_next(1, path, sizeof path, &pos);
     if (kind != NX_NONE)
-        strip_ext(out, size, base_name(path));
+        song_title(path, out, size);
     else
         snprintf(out, size, "End of list");
 }
@@ -11117,25 +11166,6 @@ static void draw_now(void)
     draw_help2("HOLD PLAY: QUICK", C_MUTED, line, vol_shown ? C_GOLD : C_FG);
 }
 
-static void path_row(const char *path, row_t *r)
-{
-    lib_entry_t e;
-    snprintf(e.name, sizeof e.name, "%s", base_name(path));
-    e.is_dir = 0;
-    row_text(&e, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
-    if (!r->l2[0]) {
-        char d[LIB_PATH];
-        snprintf(d, sizeof d, "%s", path);
-        char *sl = strrchr(d, '/');
-        if (sl)
-            *sl = '\0';
-        snprintf(r->l2, sizeof r->l2, "%s", base_name(d));
-    }
-    r->is_dir = 0;
-    r->right = file_codec(path);
-    r->playing = is_current(path);
-}
-
 static void recent_row(int i, row_t *r)
 {
     path_row(recent[i], r);
@@ -11167,7 +11197,7 @@ static void draw_recent(void)
 {
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s · NEWEST FIRST", nrecent, nrecent == 1 ? "" : "S");
-    draw_list("RECENT", info, "PLAY: START · HOLD: OPTIONS", nrecent, rec_cursor, &rec_top, recent_row,
+    draw_list("RECENTLY PLAYED", info, "PLAY: START · HOLD: OPTIONS", nrecent, rec_cursor, &rec_top, recent_row,
               "Nothing played yet\nTracks you play show here");
 }
 
@@ -11280,22 +11310,32 @@ static void draw_jump(int letter)
 
 static void queue_row(int i, row_t *r)
 {
-    lib_entry_t e;
-    snprintf(e.name, sizeof e.name, "%s", base_name(uq[i]));
-    e.is_dir = 0;
-    row_text(&e, r->l1, sizeof r->l1, r->l2, sizeof r->l2);
-    if (!r->l2[0]) {
-        char d[LIB_PATH];
-        snprintf(d, sizeof d, "%s", uq[i]);
-        char *sl = strrchr(d, '/');
-        if (sl)
-            *sl = '\0';
-        snprintf(r->l2, sizeof r->l2, "%s", base_name(d));
-    }
-    r->is_dir = 0;
-    r->right = file_codec(uq[i]);
+    path_row(uq[i], r);
     r->playing = 0;
     r->number = i + 1;
+}
+
+const char *ui_song_names(const char *path, int pos)
+{
+    static char out[2 * LIB_PATH + 4];
+    char title[LIB_PATH], artist[LIB_PATH];
+    song_names(path, pos, title, sizeof title, artist, sizeof artist);
+    snprintf(out, sizeof out, "%s | %s", title, artist);
+    return out;
+}
+
+/* The first line of the row under the cursor, on the lists of tracks. */
+const char *ui_cursor_title(void)
+{
+    static row_t r;
+    memset(&r, 0, sizeof r);
+    if (mode == MODE_BROWSE && nents)
+        browse_row(cursor, &r);
+    else if (mode == MODE_QUEUE && nq)
+        queue_row(q_cursor, &r);
+    else if (mode == MODE_FAVS && nfav)
+        fav_row(fav_cursor, &r);
+    return r.l1;
 }
 
 static void draw_queue(void)
@@ -11319,7 +11359,7 @@ static void draw_menu(void)
     if (menu_group)
         snprintf(name, sizeof name, "%s", menu_path);
     else
-        strip_ext(name, sizeof name, base_name(menu_path));
+        song_title(menu_path, name, sizeof name);
     snprintf(title, sizeof title, menu_confirm ? "Delete %s?" : "%s", name);
     text_mid(&font_g9, x + 12, y, hdr, title, C_INK_DARK, w - 24);
     for (int i = 0; i < menu_n; i++) {
@@ -12311,19 +12351,16 @@ static void draw_duck(void)
 static void smart_row(int i, row_t *r)
 {
     const char *path = smart_get_path(i);
-    const idx_t *idx = index_get();
     memset(r, 0, sizeof *r);
     if (!path[0])
         return;
-    const idx_track_t *t = &idx->t[smart_ids[i]];
+    path_row(path, r);
     int n = smart_kind == SMART_TOP_25 ? ui_plays_of(path) : 0;
-    snprintf(r->l1, sizeof r->l1, "%s", t->title);
-    if (n)
-        snprintf(r->l2, sizeof r->l2, "%d play%s · %s", n, n == 1 ? "" : "s", t->artist);
-    else
-        snprintf(r->l2, sizeof r->l2, "%s", t->artist);
-    r->right = file_codec(path);
-    r->playing = is_current(path);
+    if (n) {
+        char who[400];
+        snprintf(who, sizeof who, "%.399s", r->l2);
+        snprintf(r->l2, sizeof r->l2, "%d play%s · %s", n, n == 1 ? "" : "s", who);
+    }
     r->number = i + 1;
 }
 
@@ -12378,7 +12415,7 @@ static void draw_plug(void)
         snprintf(v, sizeof v, batt_charging ? "%d%%, charging" : "%d%%, not charging", batt_pct);
     else
         snprintf(v, sizeof v, batt_charging ? "Charging" : "Not charging");
-    draw_fact_in(ty + 4, "Battery", v, batt_charging ? C_GOLD : C_FG);
+    draw_fact_in(ty + 4, "Battery", v, C_FG);
     draw_fact_in(ty + 4 + FACT_H, "Computer", !io_s.udc_ok || !up[0] ? "Unknown"
                  : strcmp(up, "configured") == 0 ? "Connected" : strcmp(up, "suspended") == 0 ? "Asleep"
                  : strcmp(up, "not attached") == 0 ? "None" : up, C_FG);

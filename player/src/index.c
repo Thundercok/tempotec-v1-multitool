@@ -375,6 +375,11 @@ const idx_t *index_get(void)
     return &held;
 }
 
+const idx_track_t *index_find(const char *path)
+{
+    return find(&held, path);
+}
+
 int index_forget(const char *path)
 {
     for (int i = 0; i < held.n; i++) {

@@ -27,6 +27,8 @@ void index_start(const char *root);
 int index_poll(void);
 /* The index the main thread holds (n = 0 before the first one). */
 const idx_t *index_get(void);
+/* Main thread: the track at `path` in the held index, or NULL. */
+const idx_track_t *index_find(const char *path);
 /* Main thread: drops a track from the held index (it was deleted).
  * Returns 1 if it was there. Indexes into the list after it shift down. */
 int index_forget(const char *path);

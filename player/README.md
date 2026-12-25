@@ -20,6 +20,24 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-25: songs by their own names
+
+Not on the V1 yet. Checked on the computer only.
+
+- Folders, Queue, Favourites, Recently Played, Most Played, playlists, "Go on
+  with", "Next" and the Play-hold menu call a track by its tags: title over
+  artist. Before, they showed the file name while Now Playing showed the title.
+  Without tags the file name is read as "01 - Artist - Title"; a number that
+  may belong to the title stays ("99 Luftballons").
+- The library hides what a computer or phone leaves on the card (System
+  Volume Information, LOST.DIR, FOUND.000 and the like).
+- Lists fits on one page: "Recent" is now Recently Played, "Top plays" is Most
+  Played, and Top 25, nearly the same list, is no longer in the menu (Vol+ in
+  Recently Added or Unplayed still reaches it).
+- Audio Lab starts with the Equalizer, as its card on Home says "EQ". AutoEQ
+  profiles are on the Equalizer page.
+- The battery is red only when it is low, no longer while it charges.
+
 ## 2026-12-25: the equaliser drawn, and the last odd lists
 
 On the V1 since 21:47, together with the music sync part. There, Home, the
