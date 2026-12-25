@@ -1162,8 +1162,52 @@ static void q_remove(int i)
     memmove(uq[i], uq[i + 1], (size_t)(nq - i - 1) * LIB_PATH);
     nq--;
     q_dirty = 1;
-    if (q_cursor >= nq && q_cursor > 0)
-        q_cursor = nq - 1;
+}
+
+static int cue_playing = 0;
+
+/* What plays next, one after the other: the songs added by hand, then the rest
+ * of the list that plays, in its order (shuffled or not). With repeat it goes
+ * round to the song before this one. The Queue screen shows exactly this. */
+static int up_n(void)
+{
+    if (cue_playing)
+        return 0;
+    return nq + (nplist < 1 ? 0 : opt_repeat != REP_OFF && pidx >= 0 ? nplist - 1 : nplist - 1 - pidx);
+}
+
+static int up_pos(int i)
+{
+    return (pidx + 1 + i - nq) % nplist;
+}
+
+static int up_path(int i, char *out, unsigned size)
+{
+    if (i < 0 || i >= up_n())
+        return -1;
+    if (i >= nq)
+        return pl_path(up_pos(i), out, size);
+    snprintf(out, size, "%s", uq[i]);
+    return 0;
+}
+
+static void up_clamp(void)
+{
+    int n = up_n();
+    if (q_cursor >= n)
+        q_cursor = n > 0 ? n - 1 : 0;
+    if (q_top > q_cursor)
+        q_top = q_cursor;
+}
+
+/* The first one plays now: the cursor stays on the song it was on. */
+static void up_shift(void)
+{
+    if (q_cursor > 0)
+        q_cursor--;
+    if (q_top > 0)
+        q_top--;
+    up_clamp();
 }
 
 /* The queue is kept in the settings folder (file "queue"), one path a
@@ -1344,7 +1388,6 @@ static void queue_next(void)
     engine_set_next(next_kind != NX_NONE ? next_ui_path : NULL);
 }
 
-static int cue_playing = 0;
 static int cue_track_idx = -1;
 static char cue_audio_path[LIB_PATH];
 static void cue_sync_live(void);
@@ -1420,11 +1463,13 @@ static int play_next_of(int kind, const char *path, int pos)
         return 1;
     case NX_QUEUE:
         play_queued(0, 0);
+        up_shift();
         return 1;
     case NX_LIST:
         pidx = pos;
         from_queue = 0;
         start_track(path, 0);
+        up_shift();
         return 1;
     case NX_FOLDER:
         enter_folder(chain_dir, chain_first);
@@ -1624,7 +1669,17 @@ static int trk[IDX_MAX], ntrk;
 static char f_artist[TAG_MAX], f_album[TAG_MAX];   /* "" = all */
 static char f_aa[TAG_MAX];           /* the album's album artist, when f_aa_on */
 static int f_aa_on;
-static int f_whole;                  /* the whole album, not only f_artist's songs on it */
+static int f_whole;                  /* 1: the whole album, not only f_artist's songs; 2: all by f_by */
+static char f_by[TAG_MAX];
+
+/* More like the song that plays: its album; when it is alone on it (a single),
+ * all by its artist; else its folder. Kept, as the quick panel asks at every
+ * frame. */
+enum { LIKE_FOLDER, LIKE_ALBUM, LIKE_ARTIST };
+static struct {
+    char path[LIB_PATH], name[TAG_MAX];
+    int n, kind;
+} like;
 static char f_genre[TAG_MAX];        /* Genres: the tracks of this genre; "" = none */
 static int art_cursor, art_top, alb_cursor, alb_top, trk_cursor, trk_top;
 static mode_t_ alb_back = MODE_HOME;
@@ -1786,7 +1841,7 @@ static int select_ids(const char *artist, const char *album, int *out)
 /* The tracks of the screen's own filters (the Tracks list). */
 static int select_screen(int *out)
 {
-    sel_t s = {f_whole ? "" : f_artist, f_album, f_aa_on ? f_aa : NULL, f_genre};
+    sel_t s = {f_whole == 2 ? f_by : f_whole ? "" : f_artist, f_album, f_aa_on ? f_aa : NULL, f_genre};
     return select_sel(&s, out);
 }
 
@@ -1887,6 +1942,7 @@ static void search_run(int keep_cursor);
 /* A newer index: rebuild every list, keep the cursors where they can be. */
 static void index_refresh(void)
 {
+    like.path[0] = '\0';
     search_run(1);
     build_artists();
     build_genres();
@@ -2648,27 +2704,46 @@ static void list_follow(void)
     }
 }
 
-/* The album of the song that plays, on that song; with no album tag, its
- * folder. Back from the album is the song again. */
-static int album_of_song(void)
+static int like_song(void)
 {
     const idx_t *x = index_get();
-    for (int i = 0; x && i < x->n; i++)
-        if (strcmp(ix(i)->path, cur_path) == 0)
-            return strcmp(ix(i)->album, "Unknown album") != 0 ? i : -1;
-    return -1;
+    if (like.n == x->n && strcmp(like.path, cur_path) == 0)
+        return like.kind;
+    snprintf(like.path, sizeof like.path, "%s", cur_path);
+    like.n = x->n;
+    like.kind = LIKE_FOLDER;
+    const idx_track_t *t = index_find(cur_path);
+    if (!t)
+        return like.kind;
+    if (strcmp(t->album, "Unknown album") != 0) {
+        sel_t s = {"", t->album, t->albumartist, ""};
+        if (select_sel(&s, v_ids) > 1) {
+            snprintf(like.name, sizeof like.name, "%s", t->album);
+            return like.kind = LIKE_ALBUM;
+        }
+    }
+    if (strcmp(t->artist, "Unknown artist") != 0)
+        for (int c = 0; c < ncred; c++)
+            if (ix(cred[c].id) == t && select_ids(cname(c), "", v_ids) > 1) {
+                snprintf(like.name, sizeof like.name, "%s", cname(c));
+                return like.kind = LIKE_ARTIST;
+            }
+    return like.kind;
 }
 
-static void open_album_of_song(void)
+/* Opens it on the song. Back from there is the song again. */
+static void open_like_song(void)
 {
-    int id = album_of_song();
-    if (id >= 0) {
-        const idx_track_t *t = ix(id);
+    int kind = like_song();
+    const idx_track_t *t = index_find(cur_path);
+    if (kind != LIKE_FOLDER && t) {
         f_genre[0] = '\0';
-        f_whole = 1;                          /* f_artist stays: the list of albums is by it */
-        snprintf(f_album, sizeof f_album, "%s", t->album);
+        /* f_artist stays: the list of albums is by it */
+        f_whole = kind == LIKE_ALBUM ? 1 : 2;
+        snprintf(f_by, sizeof f_by, "%s", like.name);
+        snprintf(f_album, sizeof f_album, "%s", kind == LIKE_ALBUM ? t->album : "");
         snprintf(f_aa, sizeof f_aa, "%s", t->albumartist);
-        f_aa_on = 1;
+        f_aa_on = kind == LIKE_ALBUM;
         build_tracks();
         trk_cursor = trk_top = 0;
         show_row(&trk_cursor, &trk_top, ntrk, row_playing(trk_path, ntrk));
@@ -5554,7 +5629,6 @@ int ui_bookmark_clear(int idx)
 
 static void eq_changed(int save);
 static const char *sound_name(void);
-static void order_name(char *out, unsigned size);
 static void aeq_open(void);
 static void aeq_pick(int i);
 
@@ -6469,16 +6543,37 @@ static void group_action(action_t a)
     }
 }
 
+static void queue_open(mode_t_ back)
+{
+    q_back = back;
+    q_cursor = q_top = 0;
+    mode = MODE_QUEUE;
+}
+
+/* Row i now; the rows before it in the list are passed over. */
+static void up_play(int i)
+{
+    char path[LIB_PATH];
+    if (up_path(i, path, sizeof path) != 0)
+        return;
+    if (i < nq) {
+        play_queued(i, 1);
+        return;
+    }
+    pidx = up_pos(i);
+    from_queue = 0;
+    start_track(path, 1);
+}
+
 static void queue_action(action_t a)
 {
     switch (a) {
     case ACT_NEXT:
     case ACT_PREV:
-        list_move(&q_cursor, &q_top, nq, rows(), a);
+        list_move(&q_cursor, &q_top, up_n(), rows(), a);
         break;
     case ACT_PLAYPAUSE:
-        if (nq > 0)
-            play_queued(q_cursor, 1);
+        up_play(q_cursor);
         break;
     case ACT_BACK:
         mode = q_back == MODE_QUEUE ? MODE_HOME : q_back;
@@ -6622,14 +6717,15 @@ static int menu_open(void)
         menu_add(M_DELETE);
         break;
     case MODE_QUEUE:
-        if (nq == 0)
+        if (up_path(q_cursor, menu_path, sizeof menu_path) != 0)
             return 0;
         menu_index = q_cursor;
-        snprintf(menu_path, sizeof menu_path, "%s", uq[q_cursor]);
         menu_add(M_PLAY_NOW);
         menu_add(M_MOVE_TOP);
+        menu_add(M_FAV);
         menu_add(M_REMOVE);
-        menu_add(M_CLEAR);
+        if (nq)
+            menu_add(M_CLEAR);
         break;
     default:
         return 0;
@@ -6649,7 +6745,7 @@ static const char *menu_label(mitem_t m)
     case M_SHOW_QUEUE: return "Show queue";
     case M_ADD_ALL: return "Add all to queue";
     case M_PLAY_NOW: return "Play now";
-    case M_MOVE_TOP: return "Play next (move to top)";
+    case M_MOVE_TOP: return "Play next";
     case M_REMOVE: return "Remove from queue";
     case M_SHUFFLE:
         if (menu_mode == MODE_HOME)
@@ -6777,6 +6873,25 @@ static void shuffle_play(void)
 /* ---- delete: the file moves to <root>/.trash, keeping its folders ---- */
 
 /* Drops `path` from the play list, keeping the order of the rest. */
+static void pl_drop(int li)
+{
+    if (psrc == SRC_PATHS)
+        memmove(ppaths[li], ppaths[li + 1], (size_t)(nplist - li - 1) * LIB_PATH);
+    else
+        memmove(&plist[li], &plist[li + 1], (size_t)(nplist - li - 1) * sizeof plist[0]);
+    int k = 0;
+    while (k < nplist && order[k] != li)
+        k++;
+    if (k < nplist)
+        memmove(&order[k], &order[k + 1], (size_t)(nplist - k - 1) * sizeof order[0]);
+    nplist--;
+    for (int j = 0; j < nplist; j++)
+        if (order[j] > li)
+            order[j]--;
+    if (k <= pidx)
+        pidx--;       /* the current one gone: pidx + 1 is the one after it */
+}
+
 static void pl_remove(const char *path)
 {
     for (int li = 0; li < nplist; li++) {
@@ -6785,25 +6900,30 @@ static void pl_remove(const char *path)
             snprintf(p, sizeof p, "%s", ppaths[li]);
         else if (lib_join(p, sizeof p, pdir, plist[li].name) != 0)
             continue;
-        if (strcmp(p, path) != 0)
-            continue;
-        if (psrc == SRC_PATHS)
-            memmove(ppaths[li], ppaths[li + 1], (size_t)(nplist - li - 1) * LIB_PATH);
-        else
-            memmove(&plist[li], &plist[li + 1], (size_t)(nplist - li - 1) * sizeof plist[0]);
-        int k = 0;
-        while (k < nplist && order[k] != li)
-            k++;
-        if (k < nplist)
-            memmove(&order[k], &order[k + 1], (size_t)(nplist - k - 1) * sizeof order[0]);
-        nplist--;
-        for (int j = 0; j < nplist; j++)
-            if (order[j] > li)
-                order[j]--;
-        if (k <= pidx)
-            pidx--;   /* the current one gone: pidx + 1 is the one after it */
-        return;
+        if (strcmp(p, path) == 0) {
+            pl_drop(li);
+            return;
+        }
     }
+}
+
+/* The row the open menu of the queue is about. A song may have ended since it
+ * was opened, and then the rows have moved up. -1: it is no longer there. */
+static int up_menu_row(void)
+{
+    char p[LIB_PATH];
+    for (int i = menu_index; i >= 0 && i > menu_index - 3; i--)
+        if (up_path(i, p, sizeof p) == 0 && strcmp(p, menu_path) == 0)
+            return i;
+    return -1;
+}
+
+static void up_drop(int i)
+{
+    if (i < nq)
+        q_remove(i);
+    else
+        pl_drop(order[up_pos(i)]);            /* from what plays now, not from the card */
 }
 
 static int trash_move(const char *path)
@@ -6937,11 +7057,10 @@ static void menu_run(mitem_t m)
         break;
     }
     case M_SHOW_QUEUE:
-        q_back = mode;
-        mode = MODE_QUEUE;
+        queue_open(mode);
         break;
     case M_PLAY_NOW:
-        play_queued(menu_index, 1);
+        up_play(up_menu_row());
         break;
     case M_SHUFFLE:
         shuffle_play();
@@ -6960,25 +7079,33 @@ static void menu_run(mitem_t m)
         break;
     case M_DEL_NO:
         break;
-    case M_MOVE_TOP:
-        if (menu_index > 0) {
-            char p[LIB_PATH];
-            snprintf(p, sizeof p, "%s", uq[menu_index]);
-            q_remove(menu_index);
-            q_insert(0, p);
-            q_cursor = 0;
-            queue_next();
+    case M_MOVE_TOP: {
+        int i = up_menu_row();
+        if (i >= nq && nq >= Q_MAX) {
+            show_toast("Queue is full");
+            break;
         }
-        break;
-    case M_REMOVE:
-        q_remove(menu_index);
+        if (i >= 0)
+            up_drop(i);
+        q_insert(0, menu_path);
+        q_cursor = q_top = 0;
+        show_toast("Plays next");
         queue_next();
         break;
+    }
+    case M_REMOVE: {
+        int i = up_menu_row();
+        if (i >= 0)
+            up_drop(i);
+        up_clamp();
+        queue_next();
+        break;
+    }
     default:
         nq = 0;
         q_cursor = q_top = 0;
         q_dirty = 1;
-        show_toast("Queue cleared");
+        show_toast("Added songs cleared");
         queue_next();
         break;
     }
@@ -8518,35 +8645,10 @@ static const char *sound_name(void)
     return eq_cfg.on && aeq_in_use() ? aeq_cur_name : eq_name();
 }
 
-/* Shuffle and repeat as one choice. */
-static const char *const order_names[] = {"In order", "Shuffle", "Repeat all", "Shuffle + repeat", "Repeat one"};
-#define N_ORDER 5
-
-static int order_index(void)
-{
-    return opt_repeat == REP_ONE ? 4 : (opt_repeat == REP_ALL ? 2 : 0) + (opt_shuffle ? 1 : 0);
-}
-
-static void order_name(char *out, unsigned size)
-{
-    snprintf(out, size, "%s", order_names[order_index()]);
-}
-
-static void order_step(int d)
-{
-    int i = (order_index() + d + N_ORDER) % N_ORDER;
-    if (i == 4)
-        order_apply(opt_shuffle, REP_ONE);
-    else
-        order_apply(i & 1, i & 2 ? REP_ALL : REP_OFF);
-}
-
-enum { QP_FAV, QP_QUEUE, QP_ALBUM, QP_ORDER, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, N_QP };
+enum { QP_SHUFFLE, QP_REPEAT, QP_QUEUE, QP_FAV, QP_ALBUM, QP_EQ, QP_SPEED, QP_SLEEP, QP_VIEW, QP_AB, QP_DELETE, N_QP };
 #define QP_VIS 6
-static int quick_cur, quick_top, quick_edit;
+static int quick_cur, quick_top;
 static long quick_at;                 /* when it opened; it slides in from there */
-
-static int quick_used;                  /* the row set last: it opens there */
 
 static void quick_show(void)
 {
@@ -8559,9 +8661,7 @@ static void quick_show(void)
 static void quick_open(void)
 {
     quick_on = 1;
-    quick_cur = quick_used;
-    quick_top = quick_edit = 0;
-    quick_show();
+    quick_cur = quick_top = 0;
     quick_at = now_cache;
     skip_pending = 0;
     dirty = 1;
@@ -8585,19 +8685,29 @@ static void ab_step(void)
 
 static const char *quick_text(int row, char *val, unsigned size)
 {
-    static const char *const l[N_QP] = {"Favourite", "Queue", "Same album", "Order", "Equalizer", "Speed",
+    static const char *const l[N_QP] = {"Shuffle", "Repeat", "Queue", "Favourite", "Same album", "Equalizer", "Speed",
                                         "Sleep timer", "View", "A-B repeat", "Delete song"};
     static const char *const views[N_VIEWS] = {"Spectrum", "Lyrics", "Cover", "Waves"};
     char a[16], b[16];
     switch (row) {
     case QP_FAV: snprintf(val, size, "%s", fav_index(cur_path) >= 0 ? "Yes" : "No"); break;
-    case QP_QUEUE: snprintf(val, size, nq ? "%d up next ›" : "Empty ›", nq); break;
+    case QP_QUEUE: snprintf(val, size, up_n() ? "%d up next ›" : "Last song ›", up_n()); break;
     case QP_ALBUM: {
-        int id = cur_path[0] ? album_of_song() : -1;
-        snprintf(val, size, "%s ›", id >= 0 ? ix(id)->album : "Its folder");
-        break;
+        int kind = cur_path[0] ? like_song() : LIKE_FOLDER;
+        if (kind == LIKE_FOLDER && cur_path[0]) {
+            snprintf(like.name, sizeof like.name, "%s", cur_path);
+            char *sl = strrchr(like.name, '/');
+            if (sl)
+                *sl = '\0';
+            snprintf(val, size, "%s ›", base_name(like.name));
+        } else
+            snprintf(val, size, "%s ›", kind == LIKE_FOLDER ? "" : like.name);
+        return kind == LIKE_ALBUM ? "Same album" : kind == LIKE_ARTIST ? "Same artist" : "Same folder";
     }
-    case QP_ORDER: order_name(val, size); break;
+    case QP_SHUFFLE: snprintf(val, size, "%s", opt_shuffle ? "On" : "Off"); break;
+    case QP_REPEAT:
+        snprintf(val, size, "%s", opt_repeat == REP_ONE ? "This song" : opt_repeat == REP_ALL ? "All" : "Off");
+        break;
     case QP_EQ: snprintf(val, size, "%s", sound_name()); break;
     case QP_SPEED: snprintf(val, size, "%s", speed_name()); break;
     case QP_SLEEP: sleep_text(val, size); break;
@@ -8617,13 +8727,6 @@ static const char *quick_text(int row, char *val, unsigned size)
     return l[row];
 }
 
-/* The rows with more than two values: Play, then Prev and Next, as in
- * Settings. The others act on Play. */
-static int quick_turns(int row)
-{
-    return row == QP_ORDER || row == QP_EQ || row == QP_SPEED || row == QP_SLEEP || row == QP_VIEW;
-}
-
 static void quick_action(action_t a)
 {
     int d = a == ACT_PREV ? -1 : 1;
@@ -8631,18 +8734,12 @@ static void quick_action(action_t a)
     case ACT_NEXT:
     case ACT_PREV:
     case ACT_PLAYPAUSE:
-        if (a != ACT_PLAYPAUSE && !quick_edit) {
+        if (a != ACT_PLAYPAUSE) {
             quick_cur = (quick_cur + d + N_QP) % N_QP;
             break;
         }
         if (key_repeats > 0)
             break;                            /* one press, one value */
-        /* What is set again and again; the others are done once. */
-        quick_used = quick_turns(quick_cur) || quick_cur == QP_AB ? quick_cur : 0;
-        if (a == ACT_PLAYPAUSE && quick_turns(quick_cur)) {
-            quick_edit = !quick_edit;
-            break;
-        }
         switch (quick_cur) {
         case QP_FAV:
             if (cur_path[0])
@@ -8650,16 +8747,18 @@ static void quick_action(action_t a)
             break;
         case QP_QUEUE:
             quick_on = 0;
-            q_back = MODE_NOW;
-            mode = MODE_QUEUE;
+            queue_open(MODE_NOW);
             break;
         case QP_ALBUM:
             if (!cur_path[0])
                 break;
             quick_on = 0;
-            open_album_of_song();
+            open_like_song();
             break;
-        case QP_ORDER: order_step(d); break;
+        case QP_SHUFFLE: order_apply(!opt_shuffle, opt_repeat); break;
+        case QP_REPEAT:
+            order_apply(opt_shuffle, opt_repeat == REP_OFF ? REP_ALL : opt_repeat == REP_ALL ? REP_ONE : REP_OFF);
+            break;
         case QP_EQ: sound_step(d); break;
         case QP_SPEED: speed_step(d); break;
         case QP_SLEEP: sleep_step(d); break;
@@ -8681,10 +8780,7 @@ static void quick_action(action_t a)
         }
         break;
     case ACT_BACK:
-        if (quick_edit)
-            quick_edit = 0;
-        else
-            quick_on = 0;
+        quick_on = 0;
         break;
     case ACT_PLAY_HOLD: quick_on = 0; break;
     default: break;
@@ -8744,6 +8840,16 @@ const char *ui_lyric_now(void)
 {
     lyr_sync();
     return lrc_text(&lyr, lyr_line(engine_elapsed_ms(), engine_length_ms()));
+}
+
+int ui_up_next(void)
+{
+    return up_n();
+}
+
+int ui_up_next_path(int i, char *out, unsigned size)
+{
+    return up_path(i, out, size);
 }
 
 int ui_queue_len(void)
@@ -8971,10 +9077,12 @@ void ui_track_advanced(void)
             }
         }
         from_queue = 1;
+        up_shift();
         break;
     case NX_LIST:
         pidx = queued;
         from_queue = 0;
+        up_shift();
         break;
     case NX_FOLDER:
         enter_folder(chain_dir, chain_first);
@@ -9602,7 +9710,14 @@ static void track_title(char *out, unsigned size)
 
 static const char *track_artist(void)
 {
-    return cur_tags.artist[0] ? cur_tags.artist : cur_tags.album;
+    if (cur_tags.artist[0])
+        return cur_tags.artist;
+    /* No tag: who the lists say it is ("SZA - Special.flac"). */
+    static char title[TAG_MAX], who[TAG_MAX];
+    who[0] = '\0';
+    if (cur_path[0] && !cur_tags.title[0])
+        song_names(cur_path, 0, title, sizeof title, who, sizeof who);
+    return who[0] ? who : cur_tags.album;
 }
 
 static void clock_text(char *out, unsigned size)
@@ -10465,7 +10580,7 @@ static void draw_tracks(void)
 {
     char info[64];
     snprintf(info, sizeof info, "%d TRACK%s", ntrk, ntrk == 1 ? "" : "S");
-    draw_list(f_genre[0] ? f_genre : f_album[0] ? f_album : f_artist[0] ? f_artist : "TRACKS", info,
+    draw_list(f_whole == 2 ? f_by : f_genre[0] ? f_genre : f_album[0] ? f_album : f_artist[0] ? f_artist : "TRACKS", info,
               "PLAY: START · HOLD: OPTIONS", ntrk, trk_cursor, &trk_top, track_row, "No tracks");
 }
 
@@ -11555,7 +11670,7 @@ static void draw_now(void)
     }
     y += th + 2;
     int fav = cur_path[0] && fav_index(cur_path) >= 0;
-    snprintf(line, sizeof line, now_note[0] ? "%s · %s" : "%s", art_s, now_note);
+    snprintf(line, sizeof line, art_s[0] && now_note[0] ? "%s · %s" : "%s%s", art_s, now_note);
     text_mid(&font_g9, 12 + dx, y, 16, line, C_MUTED, fav ? 196 : 216);
     if (fav && !dx)
         icon_star(223, y + 8, 1, C_GOLD);
@@ -11619,7 +11734,7 @@ static void draw_now(void)
     next_title(nt, sizeof nt);
     text_mid(&font_g9, nx, 266, 18, nt, C_FG, 228 - nx);
     volume_text(line, sizeof line);
-    char hint[40] = "HOLD PLAY: QUICK";
+    char hint[40] = "HOLD PLAY: CONTROLS";
     if (undo_ready()) {
         char at[16];
         mmss(at, sizeof at, undo.ms);
@@ -11776,9 +11891,14 @@ static void draw_jump(int letter)
 
 static void queue_row(int i, row_t *r)
 {
-    path_row(uq[i], r);
+    char path[LIB_PATH];
+    if (up_path(i, path, sizeof path) != 0)
+        return;
+    path_row(path, r);
     r->playing = 0;
     r->number = i + 1;
+    if (i < nq)
+        r->right = "ADDED";
 }
 
 const char *ui_song_names(const char *path, int pos)
@@ -11797,7 +11917,7 @@ const char *ui_cursor_title(void)
     memset(&r, 0, sizeof r);
     if (mode == MODE_BROWSE && nents)
         browse_row(cursor, &r);
-    else if (mode == MODE_QUEUE && nq)
+    else if (mode == MODE_QUEUE && up_n())
         queue_row(q_cursor, &r);
     else if (mode == MODE_FAVS && nfav)
         fav_row(fav_cursor, &r);
@@ -11807,9 +11927,19 @@ const char *ui_cursor_title(void)
 static void draw_queue(void)
 {
     char info[64];
-    snprintf(info, sizeof info, "%d UP NEXT", nq);
-    draw_list("QUEUE", info, "PLAY: START · HOLD: OPTIONS", nq, q_cursor, &q_top, queue_row,
-              "Nothing in the queue\nHold Play on a track to add it");
+    int n = up_n();
+    up_clamp();
+    if (opt_repeat == REP_ONE)
+        snprintf(info, sizeof info, "REPEAT ONE IS ON");
+    else if (nq)
+        snprintf(info, sizeof info, "%d UP NEXT · %d ADDED", n, nq);
+    else
+        snprintf(info, sizeof info, "%d UP NEXT%s", n, opt_shuffle ? " · SHUFFLED" : "");
+    draw_list("QUEUE", info, "PLAY: START · HOLD: OPTIONS", n, q_cursor, &q_top, queue_row,
+              cue_playing      ? "A CUE sheet plays\nits own tracks in order"
+              : next_kind == NX_FOLDER ? "The last song of this folder\nThe next folder plays after it"
+              : nplist && pidx >= 0 ? "This is the last song\nTo go round: Repeat, in Controls"
+                                    : "Nothing plays yet\nStart a song: the next ones show here");
 }
 
 /* The Play-hold menu: a sheet over the dimmed screen, titled with the song.
@@ -11848,30 +11978,27 @@ static void draw_quick(void)
     int y = SCREEN_H - QUICK_H + quick_offset();
     gfx_dim(0, 0, SCREEN_W, y);
     gfx_rect(0, y, SCREEN_W, SCREEN_H - y, C_SURF);
-    int qw = gfx_text_width(&font_g11b, "QUICK") + 24;
+    int qw = gfx_text_width(&font_g11b, "CONTROLS") + 24;
     gfx_rect(0, y, SCREEN_W, 1, C_FG);
     gfx_rect(0, y, qw, 28, C_FG);
     gfx_rect(qw + 3, y, 3, 28, C_ACCENT);
     gfx_rect(0, y + 28, SCREEN_W, 1, C_FG);
-    text_mid(&font_g11b, 12, y, 28, "QUICK", C_INK_DARK, 0);
-    char val[112], v[112];
+    text_mid(&font_g11b, 12, y, 28, "CONTROLS", C_INK_DARK, 0);
+    char val[112], v[24];
     snprintf(v, sizeof v, "%d / %d", quick_cur + 1, N_QP);
     text_mid_right(&font_g7, 228, y, 28, v, C_MUTED);
     for (int k = 0; k < QP_VIS; k++) {
         int i = quick_top + k, sel = i == quick_cur;
         const char *l = quick_text(i, val, sizeof val);
-        snprintf(v, sizeof v, sel && quick_edit ? "‹ %.90s ›" : "%.100s", val);
-        draw_row1(y + 29 + k * ROW1_H, sel, l, v, 1);
+        draw_row1(y + 29 + k * ROW1_H, sel, l, val, 1);
     }
     draw_scroll(y + 29, QP_VIS * ROW1_H, quick_top, QP_VIS, N_QP);
     if (y + QUICK_H <= SCREEN_H)
-        draw_help(quick_edit               ? "PREV / NEXT: SET · PLAY: KEEP"
-                  : quick_cur == QP_AB     ? (ab_a < 0   ? "PLAY: SET A"
+        draw_help(quick_cur == QP_AB       ? (ab_a < 0   ? "PLAY: SET A"
                                               : ab_b < 0 ? "PLAY: SET B"
                                                          : "PLAY: OFF")
                   : quick_cur == QP_DELETE ? "PLAY: ASKS FIRST"
                   : quick_cur == QP_QUEUE || quick_cur == QP_ALBUM ? "PLAY: OPEN"
-                  : quick_turns(quick_cur) ? "PLAY: EDIT"
                                            : "PLAY: CHANGE");
 }
 

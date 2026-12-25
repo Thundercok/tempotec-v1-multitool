@@ -3,7 +3,7 @@
 #define PLAYER_LIBRARY_H
 
 #define LIB_MAX 4096       /* entries per folder; more are dropped (counted in lib_dropped) */
-#define LIB_NAME 128       /* names longer than this are cut */
+#define LIB_NAME 256       /* the longest name Linux gives: a cut one would lose its .flac */
 #define LIB_PATH 512
 
 typedef struct {

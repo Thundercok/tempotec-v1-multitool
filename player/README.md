@@ -51,21 +51,33 @@ sections below are the old ones.
 - Power held for 1 s goes to Home from any screen, sent while it is still held
   (`ACT_HOME`). Each screen ends as Back ends it. In Now Playing it is the list
   behind the song, on Home the song.
-- The quick panel (hold Play in Now Playing) holds everything about the song:
-  Favourite, Queue, Same album, Order, Equalizer, Speed, Sleep timer, View, A-B
-  repeat, Delete. It opens on the row set last when that is one with values
-  (Order to A-B), else on Favourite. Its keys are those of every other screen: Prev / Next move, Play
-  changes or opens, the volume keys are the volume (they moved here before).
-  The menu behind it, "Song options", is gone. A-B is one row: Play
-  sets A, then B, then turns it off.
+- Controls (hold Play in Now Playing; it was called Quick) holds everything
+  about the song: Shuffle, Repeat, Queue, Favourite, Same album, Equalizer,
+  Speed, Sleep timer, View, A-B repeat, Delete. It always opens on Shuffle, and
+  one press of Play is the next value (Repeat: Off, All, This song), saved at
+  once: hold Play, Play is shuffle. There is no edit state here. Prev / Next
+  move and the volume keys are the volume, as on every other screen. A-B is one
+  row: Play sets A, then B, then turns it off.
+- Queue is what plays next, all of it (`up_n`, `up_path`): the songs added by
+  hand first (marked ADDED), then the rest of the folder or list in its play
+  order, shuffled or not, round again with Repeat. It held only the added songs
+  before, so it was empty for anyone who never added one. Play on a row plays
+  it. Hold: Play now, Play next, favourite, Remove from queue (not from the
+  card), Clear queue (the added ones).
+- File names up to 255 bytes (`LIB_NAME`). They were cut at 127, so a long
+  Japanese or Vietnamese name lost its ".flac" and the song was shown in the
+  folder but never played.
 - Next by mistake: Prev within 10 s goes back to the place the song was left at
   (`undo` in `ui.c`), not to its start; the help bar says so ("PREV: BACK TO
   41:20"). Also after two slips (Prev twice), from the queue and when Next went
   on to the next folder. A song left in its first 3 s has no place to keep.
 - Back from Now Playing puts the list on the song that plays (`list_follow`),
   also when the music went on to another folder. It stood on the first one.
-- Quick panel > Same album: the whole album of the song, on that song; with no
-  album tag its folder. Back is the song again.
+- Controls > Same album: the whole album of the song, on that song. A song
+  alone on its album (a single) has Same artist there, and one alone by its
+  artist Same folder. Back is the song again.
+- With no artist tag Now Playing takes the artist from the file name, as the
+  lists do.
 - "If paused" (auto power off) and "Wi-Fi sleep" moved from the Battery page to
   cards beside it in Settings; the page only shows, with a taller chart. Start
   volume is there too, no longer in Sound.

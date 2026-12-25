@@ -93,19 +93,17 @@ static void set_open(const char *card, const char *label)
 }
 
 /* The quick panel over Now Playing: Next until its row reads `want`
- * ("Order: Shuffle"), then closed again. */
+ * ("Shuffle: On"), then closed again. */
 static void quick_to(const char *want)
 {
     size_t n = strcspn(want, ":");
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 10 && strncmp(ui_quick_row(), want, n) != 0; i++)
+    for (int i = 0; i < 12 && strncmp(ui_quick_row(), want, n) != 0; i++)
         ui_action(ACT_NEXT);
-    if (strcmp(ui_quick_row(), want) != 0)
+    for (int i = 0; i < 12 && strcmp(ui_quick_row(), want) != 0; i++)
         ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 10 && strcmp(ui_quick_row(), want) != 0; i++)
-        ui_action(ACT_NEXT);
     if (strcmp(ui_quick_row(), want) != 0) {
         printf("FAIL quick panel: wanted \"%s\", got \"%s\"\n", want, ui_quick_row());
         fails++;
@@ -113,12 +111,18 @@ static void quick_to(const char *want)
     ui_action(ACT_PLAY_HOLD);
 }
 
+static void order_to(int shuffle, const char *repeat)
+{
+    quick_to(shuffle ? "Shuffle: On" : "Shuffle: Off");
+    quick_to(repeat);
+}
+
 /* Now Playing: the quick panel open, on the row called label. */
 static void quick_row_to(const char *label)
 {
     size_t n = strlen(label);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 10 && strncmp(ui_quick_row(), label, n) != 0; i++)
+    for (int i = 0; i < 12 && strncmp(ui_quick_row(), label, n) != 0; i++)
         ui_action(ACT_NEXT);
     if (strncmp(ui_quick_row(), label, n) != 0) {
         printf("FAIL quick panel: no row \"%s\"\n", label);
@@ -140,7 +144,6 @@ static void quick_next(const char *label)
 {
     quick_row_to(label);
     ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_NEXT);
     ui_action(ACT_PLAY_HOLD);
 }
 
@@ -782,6 +785,113 @@ static void test_headphones(const char *out, long *t)
     check(same_file(seen, p), "headphones: the list is redrawn once they are off");
 }
 
+static void run_ms(long *t, int ms);
+
+/* What the Queue screen shows is what plays next. */
+static void test_up_next(const char *out, const char *root)
+{
+    char dir[1024], p[1024], q[1024], a[1024], b[1024];
+    long t = 3600000;
+    snprintf(dir, sizeof dir, "%s/Album Two", root);
+    /* A name longer than 127 bytes has to keep its ending, or it is no song. */
+    char lname[1024], from[1200];
+    int n = snprintf(lname, sizeof lname, "%s/", dir);
+    for (int i = 0; i < 80; i++)
+        n += snprintf(lname + n, sizeof lname - (size_t)n, "\xe6\xad\x8c");
+    snprintf(lname + n, sizeof lname - (size_t)n, ".flac");
+    snprintf(from, sizeof from, "%s/Duet.flac", dir);
+    int linked = link(from, lname) == 0;
+    ui_mark(t);
+    ui_home(0);
+    ui_browse(dir);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    order_to(0, "Repeat: Off");
+    check(linked && ui_up_next() == 3, "queue: in order, the 3 songs after the first of 4 (one with a 245 byte name)");
+    check(ui_up_next_path(2, p, sizeof p) == 0 && ui_up_next_path(3, p, sizeof p) != 0, "queue: and no more");
+    ui_draw();
+    quick_play("Queue");
+    ui_action(ACT_PLAY_HOLD);                 /* closed by the panel helper: open again */
+    if (ui_menu_open())
+        ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "queue") == 0, "queue: opens");
+    ui_draw();
+    shot(out, "80-queue-list");
+    /* Next in the queue moves the cursor only; Play is that very song. */
+    ui_action(ACT_NEXT);
+    ui_up_next_path(1, p, sizeof p);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    check(strcmp(ui_now_path(), p) == 0 && ui_up_next() == 1, "queue: Play on the second row is that song, one is left");
+    /* The long name plays too. */
+    ui_home(0);
+    ui_browse(dir);
+    for (int i = 0; i < 9 && strlen(ui_cursor_name()) < 200; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    check(strcmp(ui_now_path(), lname) == 0 && engine_state() == ENG_PLAYING, "a file with a 245 byte name plays");
+    /* Repeat goes round; what is shown is what Next gives, shuffled too. */
+    for (int sh = 0; sh < 2; sh++) {
+        order_to(sh, "Repeat: All");
+        int ok = ui_up_next() == 3;
+        for (int i = 0; i < 6; i++) {
+            ok &= ui_up_next_path(0, p, sizeof p) == 0;
+            ui_action(ACT_NEXT);
+            run_ms(&t, 600);
+            ok &= strcmp(ui_now_path(), p) == 0;
+        }
+        check(ok, sh ? "queue: shuffled, Next gives the first row, six times" : "queue: repeat all goes round, Next gives the first row");
+    }
+    /* Its menu: play next, take out, and songs added by hand come first. */
+    order_to(0, "Repeat: All");
+    ui_up_next_path(0, a, sizeof a);
+    ui_up_next_path(2, b, sizeof b);
+    quick_row_to("Queue");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);                      /* wraps to the last row */
+    ui_action(ACT_PLAY_HOLD);
+    ui_draw();
+    shot(out, "80-queue-menu");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* Play next */
+    ui_up_next_path(0, p, sizeof p);
+    ui_up_next_path(1, q, sizeof q);
+    check(strcmp(p, b) == 0 && strcmp(q, a) == 0 && ui_up_next() == 3 && ui_queue_len() == 1,
+          "queue: Play next brings the last song to the top, once");
+    run_ms(&t, 2500);
+    ui_draw();
+    shot(out, "80-queue-added");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 3; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);                 /* Remove from queue: a */
+    int gone = ui_up_next() == 2;
+    for (int i = 0; i < 2; i++)
+        gone &= ui_up_next_path(i, p, sizeof p) == 0 && strcmp(p, a) != 0;
+    check(gone && access(a, F_OK) == 0, "queue: Remove takes it out of what plays, the file stays");
+    ui_action(ACT_BACK);
+    /* The last song: it says so. */
+    order_to(0, "Repeat: Off");
+    ui_home(0);
+    ui_browse(dir);
+    ui_action(ACT_PREV);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
+    ui_action(ACT_NEXT);                      /* the added song is used up first */
+    run_ms(&t, 600);
+    quick_row_to("Queue");
+    printf("INFO last: %s\n", ui_quick_row());
+    ui_action(ACT_PLAYPAUSE);
+    ui_draw();
+    shot(out, "80-queue-last");
+    unlink(lname);
+    engine_halt();
+    sleep_ms(100);
+    ui_home(0);
+}
+
 /* The quick panel over Now Playing (hold Play). The EQ is off and its bands
  * are the Test Phones profile's here, crossfeed off, speed 1x. */
 static void test_quick(const char *out, const char *song_dir)
@@ -792,11 +902,7 @@ static void test_quick(const char *out, const char *song_dir)
     ui_browse(song_dir);
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(300);
-    quick_to("Order: In order");
-    quick_row_to("Order");
-    ui_action(ACT_PLAYPAUSE);                 /* edit */
-    ui_action(ACT_PLAYPAUSE);                 /* and keep */
-    ui_action(ACT_PLAY_HOLD);
+    order_to(0, "Repeat: Off");
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);                 /* Now Playing */
     check(strcmp(ui_screen(), "now") == 0 && ui_quick_row()[0] == '\0', "quick: closed at first");
@@ -804,16 +910,8 @@ static void test_quick(const char *out, const char *song_dir)
     shot(out, "70-quick-before");
     ui_tick(955000);
     ui_action(ACT_PLAY_HOLD);
-    check(strcmp(ui_quick_row(), "Order: In order") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
-          "quick: hold Play opens it on the row set last, the song goes on");
-    ui_action(ACT_PLAY_HOLD);
-    quick_row_to("Favourite: No");
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PLAY_HOLD);
-    ui_tick(957000);
-    ui_action(ACT_PLAY_HOLD);
-    check(strcmp(ui_quick_row(), "Favourite: No") == 0, "quick: after a row that is done once, on Favourite");
+    check(strcmp(ui_quick_row(), "Shuffle: Off") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
+          "quick: hold Play opens it on Shuffle, the song goes on");
     ui_draw();                                /* the first frame: still below the screen */
     static unsigned char s0[SCR_MAX], s1[SCR_MAX];
     size_t n0 = screen_read(out, s0);
@@ -825,33 +923,29 @@ static void test_quick(const char *out, const char *song_dir)
     check(help_bar_ok(out), "quick: it has the help bar");
     shot(out, "70-quick");
     int nf = ui_favorites();
+    ui_action(ACT_PLAY_HOLD);
+    quick_row_to("Favourite: No");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_quick_row(), "Favourite: Yes") == 0 && ui_favorites() == nf + 1, "quick: Play marks the song");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_quick_row(), "Favourite: No") == 0 && ui_favorites() == nf, "quick: and unmarks it");
     ui_action(ACT_PLAY_HOLD);
     quick_row_to("Equalizer: Off");
-    ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Play on Equalizer changes nothing yet");
-    ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0 && eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1,
-          "quick: Next on Equalizer is Bass, heard and saved at once");
     ui_set_repeat(5);
-    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
     ui_set_repeat(0);
-    check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0, "quick: a held Next changes one value only");
+    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: a held Play changes nothing");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_quick_row(), "Equalizer: Bass") == 0 && eq_saved(&ep) == 0 && ep.on && eq_preset_of(&ep) == 1,
+          "quick: Play on Equalizer is Bass, heard and saved at once");
     ui_draw();
     shot(out, "71-quick-sound");
-    ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0 && eq_saved(&ep) == 0 && !ep.on, "quick: Prev is Off again");
-    ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "Equalizer: Test Phones") == 0 && eq_saved(&ep) == 0 && ep.on,
-          "quick: Prev from Off wraps to the owner's own bands, by their name");
-    ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Next from there wraps to Off");
-
-    ui_action(ACT_BACK);
-    check(strcmp(ui_quick_row(), "Equalizer: Off") == 0, "quick: Back keeps the value, the panel stays");
+    int own = 0;
+    for (int i = 0; i < 20 && strcmp(ui_quick_row(), "Equalizer: Off") != 0; i++) {
+        ui_action(ACT_PLAYPAUSE);
+        own |= strcmp(ui_quick_row(), "Equalizer: Test Phones") == 0;
+    }
+    check(own && eq_saved(&ep) == 0 && !ep.on, "quick: Play goes on to the owner's own bands, then Off");
     int v = engine_volume();
     ui_action(ACT_VOL_DOWN);
     check(strcmp(ui_quick_row(), "Equalizer: Off") == 0 && engine_volume() == v - 1,
@@ -860,28 +954,30 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Speed: 1x") == 0 && engine_volume() == v, "quick: Next is the row below");
     ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Speed: 1.25x") == 0 && settings_load_int("speed_pct", 0) == 125 && ui_speed_get() == 125,
           "quick: speed 1.25x saved");
-    ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Speed: 0.75x") == 0, "quick: speed wraps to 0.75x");
-    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_quick_row(), "Speed: 0.75x") == 0, "quick: speed goes round to 0.75x");
     ui_action(ACT_PLAYPAUSE);
 
-    ui_action(ACT_PREV);
-    ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "Order: In order") == 0, "quick: Order");
+    ui_action(ACT_PLAY_HOLD);
+    ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_PLAYPAUSE);
-    static const struct { const char *row; int shuffle, repeat; } ord[] = {
-        {"Order: Shuffle", 1, 0}, {"Order: Repeat all", 0, 1}, {"Order: Shuffle + repeat", 1, 1},
-        {"Order: Repeat one", 1, 2}, {"Order: In order", 0, 0}};
-    for (int i = 0; i < 5; i++) {
-        ui_action(ACT_NEXT);
+    check(strcmp(ui_quick_row(), "Shuffle: On") == 0 && settings_load_int("shuffle", -1) == 1,
+          "quick: hold Play, then Play: shuffle is on, saved");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_quick_row(), "Shuffle: Off") == 0 && settings_load_int("shuffle", -1) == 0,
+          "quick: Play again: shuffle is off");
+    ui_action(ACT_NEXT);
+    static const struct { const char *row; int repeat; } rp[] = {
+        {"Repeat: All", 1}, {"Repeat: This song", 2}, {"Repeat: Off", 0}};
+    for (int i = 0; i < 3; i++) {
+        ui_action(ACT_PLAYPAUSE);
         char what[96];
-        snprintf(what, sizeof what, "quick: %s, saved", ord[i].row);
-        check(strcmp(ui_quick_row(), ord[i].row) == 0 && settings_load_int("shuffle", -1) == ord[i].shuffle &&
-                  settings_load_int("repeat", -1) == ord[i].repeat, what);
-        if (i == 2) {
+        snprintf(what, sizeof what, "quick: %s, one Play, saved", rp[i].row);
+        check(strcmp(ui_quick_row(), rp[i].row) == 0 && settings_load_int("shuffle", -1) == 0 &&
+                  settings_load_int("repeat", -1) == rp[i].repeat, what);
+        if (i == 0) {
             ui_draw();
             shot(out, "72-quick-order");
         }
@@ -890,15 +986,14 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAY_HOLD);
     quick_row_to("Sleep timer: Off");
     ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_NEXT);
     int m, rem;
     ui_sleep_status(&m, &rem, NULL);
     check(strcmp(ui_quick_row(), "Sleep timer: 15 min") == 0 && m == 15 && rem == 900, "quick: sleep in 15 min");
-    ui_action(ACT_PREV);
-    ui_action(ACT_PREV);
+    for (int i = 0; i < 5; i++)
+        ui_action(ACT_PLAYPAUSE);
     ui_sleep_status(&m, NULL, NULL);
     check(strcmp(ui_quick_row(), "Sleep timer: End of track") == 0 && m == -1, "quick: sleep at the end of the track");
-    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
     ui_sleep_status(&m, NULL, NULL);
     check(strcmp(ui_quick_row(), "Sleep timer: Off") == 0 && m == 0, "quick: sleep timer off");
 
@@ -921,7 +1016,9 @@ static void test_quick(const char *out, const char *song_dir)
     sleep_ms(200);
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "Queue: 1 up next ›") == 0, "quick: Queue says how many wait");
+    ui_action(ACT_NEXT);
+    check(strncmp(ui_quick_row(), "Queue: ", 7) == 0 && atoi(ui_quick_row() + 7) == ui_up_next() && ui_up_next() >= 1,
+          "quick: Queue says how many follow");
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);                 /* plays the song in it */
     sleep_ms(200);
@@ -937,18 +1034,17 @@ static void test_quick(const char *out, const char *song_dir)
     ui_draw();
     shot(out, "73-quick-end");
     ui_action(ACT_NEXT);
-    check(strncmp(ui_quick_row(), "Favourite", 9) == 0 && !ui_menu_open(), "quick: Next on the last row wraps to the first");
+    check(strncmp(ui_quick_row(), "Shuffle", 7) == 0 && !ui_menu_open(), "quick: Next on the last row wraps to the first");
     ui_action(ACT_POWER);                     /* a short Power press is Back */
     check(ui_quick_row()[0] == '\0' && strcmp(ui_screen(), "now") == 0 && ui_wants_draw(),
           "quick: Back closes it, the screen stays on in Now Playing");
 
     quick_row_to("View: Spectrum");
-    ui_action(ACT_PLAYPAUSE);
-    ui_action(ACT_PREV);
-    check(strcmp(ui_quick_row(), "View: Waves") == 0 && settings_load_int("np_view", 0) == 3, "quick: View, Prev is Waves");
-    ui_action(ACT_NEXT);
-    check(strcmp(ui_quick_row(), "View: Spectrum") == 0 && settings_load_int("np_view", 9) == 0,
-          "quick: View, Next is the spectrum again");
+    int nv = 0;
+    do
+        ui_action(ACT_PLAYPAUSE);
+    while (++nv < 8 && strcmp(ui_quick_row(), "View: Spectrum") != 0);
+    check(nv == 4 && settings_load_int("np_view", 9) == 0, "quick: View, Play goes through all four");
     ui_action(ACT_PLAY_HOLD);
 
     /* The keys keep their printed jobs in the panel, whatever Buttons says. */
@@ -1092,14 +1188,14 @@ static void test_shortcuts(const char *out, const char *root)
     run_ms(&t, 100);
     ui_action(ACT_NEXT);
     run_ms(&t, 600);
-    quick_to("Order: Shuffle");
+    order_to(1, "Repeat: Off");
     ui_action(ACT_PREV);
     run_ms(&t, 600);
     check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400, "undo: also with Shuffle set in between");
-    quick_to("Order: In order");
+    order_to(0, "Repeat: Off");
 
     /* Two slips: the place waits two Prev away. */
-    quick_to("Order: Repeat all");            /* so that two songs follow */
+    order_to(0, "Repeat: All");            /* so that two songs follow */
     ui_home(2);                               /* Test Band, all tracks */
     ui_action(ACT_PLAYPAUSE);
     for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Test Band") != 0; i++)
@@ -1125,7 +1221,7 @@ static void test_shortcuts(const char *out, const char *root)
     ui_action(ACT_PREV);
     run_ms(&t, 600);
     check(strcmp(ui_now_path(), first) == 0 && engine_elapsed_ms() >= 3400, "undo: Prev twice takes Next twice back");
-    quick_to("Order: In order");
+    order_to(0, "Repeat: Off");
     /* The last song of a folder: Next goes on to the next folder. */
     int chain = settings_load_int("chain", 0);
     if (!chain) {
@@ -1169,24 +1265,41 @@ static void test_shortcuts(const char *out, const char *root)
     check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), want) == 0,
           "Back: the list is on the song that plays");
 
-    /* Same album, and out again. */
+    /* Same album, and out again. This song has no album: its folder. */
     ui_action(ACT_PLAYPAUSE);
-    quick_row_to("Same album");
+    quick_row_to("Same ");
     run_ms(&t, 200);
     ui_draw();
     shot(out, "79-quick-album");
-    check(strcmp(ui_quick_row(), "Same album: Its folder ›") == 0, "Same album: no album tag, its folder");
+    check(strcmp(ui_quick_row(), "Same artist: Test Band ›") == 0, "Same artist: for a song with no album");
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), want) == 0 && ui_quick_row()[0] == '\0',
-          "Same album: opens the folder, on the song");
+    check(strcmp(ui_screen(), "tracks") == 0, "Same artist: all by them");
+    ui_draw();
+    shot(out, "79-same-artist");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(strrchr(ui_now_path(), '/') + 1, want) == 0, "Same artist: the cursor is on the song that plays");
     ui_home(0);
     snprintf(dir, sizeof dir, "%s/S\xc6\xa1n T\xc3\xb9ng M-TP", root);
     ui_browse(dir);
     ui_action(ACT_PLAYPAUSE);
     run_ms(&t, 200);
+    snprintf(want, sizeof want, "%s", strrchr(ui_now_path(), '/') + 1);
+    quick_row_to("Same ");
+    check(strcmp(ui_quick_row(), "Same folder: S\xc6\xa1n T\xc3\xb9ng M-TP ›") == 0,
+          "Same folder: the only song of its album and artist");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "browse") == 0 && strcmp(ui_cursor_name(), want) == 0 && ui_quick_row()[0] == '\0',
+          "Same folder: opens it, on the song");
+    ui_home(0);
+    snprintf(dir, sizeof dir, "%s/Album Two", root);
+    ui_browse(dir);
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Duet.flac") != 0; i++)
+        ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    run_ms(&t, 200);
     snprintf(first, sizeof first, "%s", ui_now_path());
-    quick_row_to("Same album");
-    check(strcmp(ui_quick_row(), "Same album: Its folder ›") != 0, "Same album: names the album");
+    quick_row_to("Same ");
+    check(strcmp(ui_quick_row(), "Same album: Duets ›") == 0, "Same album: names the album");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "tracks") == 0 && strcmp(ui_cursor_name(), "") != 0, "Same album: its tracks");
     ui_draw();
@@ -1194,7 +1307,7 @@ static void test_shortcuts(const char *out, const char *root)
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "now") == 0 && strcmp(ui_now_path(), first) == 0,
           "Same album: the cursor is on the song that plays");
-    quick_row_to("Same album");
+    quick_row_to("Same ");
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_BACK);
     check(strcmp(ui_screen(), "now") == 0, "Same album: Back is the song again");
@@ -1204,7 +1317,7 @@ static void test_shortcuts(const char *out, const char *root)
     /* The same from an artist's album: the list of albums is still theirs. */
     ui_home(2);
     ui_action(ACT_PLAYPAUSE);
-    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Sơn Tùng M-TP") != 0; i++)
+    for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "Test Band") != 0; i++)
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_NEXT);
@@ -1212,7 +1325,7 @@ static void test_shortcuts(const char *out, const char *root)
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAYPAUSE);
     run_ms(&t, 200);
-    quick_row_to("Same album");
+    quick_row_to("Same ");
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "tracks") == 0, "Same album: from an artist's album");
     ui_action(ACT_BACK);
@@ -1965,12 +2078,12 @@ int main(int argc, char **argv)
     /* Playback settings: shuffle and repeat are saved. */
     ui_action(ACT_BACK);                      /* to Favourites */
     ui_action(ACT_BACK);                      /* to Music */
-    quick_to("Order: Shuffle + repeat");
+    order_to(1, "Repeat: All");
     ui_draw();
     shot(out, "15-playback");
     check(settings_load_int("shuffle", 0) == 1, "shuffle saved");
     check(settings_load_int("repeat", 0) == 1, "repeat All saved");
-    quick_to("Order: Shuffle");               /* repeat off, so the queue test ends */
+    order_to(1, "Repeat: Off");               /* repeat off, so the queue test ends */
     set_open("Settings", NULL);
     check(row_is("Screen off"), "Settings opens on Screen off");
     turn(1);                                  /* 30 s -> 1 min */
@@ -2648,7 +2761,7 @@ int main(int argc, char **argv)
     }
     /* Next folder: at the end of Album One (repeat off, shuffle off) the
      * player goes on to Album Two, gapless. */
-    quick_to("Order: In order");
+    order_to(0, "Repeat: Off");
     engine_halt();
     sleep_ms(100);
     set_open("Settings", "Next folder");
@@ -3298,6 +3411,7 @@ int main(int argc, char **argv)
     test_titles(out, root);
     test_trail(root);
     test_shortcuts(out, root);
+    test_up_next(out, root);
     test_style(out);
     test_contrast();
 
