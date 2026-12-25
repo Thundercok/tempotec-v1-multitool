@@ -512,6 +512,11 @@ int profui_takes_volume(void)
     return on && target && file == ON_MAC && macui_takes_volume();
 }
 
+int profui_keeps_light(void)
+{
+    return on && target && file == ON_MAC && macui_keeps_light();
+}
+
 int profui_singing(void)
 {
     return sing;
@@ -629,6 +634,8 @@ static int spot_of(const uint8_t *addr)
             s = c;
         }
     }
+    if (memcmp(addr, mac_id, 6) == 0)
+        s = SLOTS / 4;                           /* straight down */
     memcpy(spot[room].addr, addr, 6);
     spot[room].slot = (uint8_t)s;
     spot[room].used = 1;
@@ -664,6 +671,8 @@ static void glide(void)
         if (spot[at].r < 0 || fabsf(r - spot[at].r) >= DRIFT)
             spot[at].r = r;                      /* the signal always shakes a little */
         float dx = CX + cosf(a) * spot[at].r * 1.25f - spot[at].x, dy = CY + sinf(a) * spot[at].r - spot[at].y;
+        if (kind == ON_MAC)                      /* always there, on a short cable */
+            dx = CX - spot[at].x, dy = CY + 25 - spot[at].y;
         spot[at].x += dx * k;
         spot[at].y += dy * k;
         gliding |= !far && fabsf(dx) + fabsf(dy) > 1.0f;

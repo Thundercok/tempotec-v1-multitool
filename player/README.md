@@ -76,6 +76,23 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   (`docs/music-sync.md`). USB storage during a sync and the listen link's key
   were not tried there.
 
+## 2026-12-26: Breach, the owner's Mac in the Profiler
+
+- With `v1breach` running on the Mac (`host/v1breach`) and the V1 on its cable,
+  the Mac stands under the V1 on the Profiler map. Nothing is installed on either
+  side for the line between them; `docs/breach.md` has the protocol.
+- Its file has three pages (Next, Prev): what it is, what it does (processor,
+  memory, which app was in front for how long), and the ways in.
+- Play: break in, at three depths. The puzzle is made from the programs that run
+  on the Mac at that moment. The volume keys belong to it. The best time of each
+  depth is kept (`breach_easy`, `breach_normal`, `breach_hard`).
+- After a win: a list of what the Mac does for the V1, and the takeover of its
+  screen, which ends with Back, the cable out, Esc on the Mac, or after 90 s.
+- Unplugged, or the Profiler closed: control ends, and a new break-in is needed.
+- `src/maclink.c` is the line (two FIFOs in `/tmp`, only while the Profiler is
+  open), `src/mac_ui.c` the screens. `UI_ONLY=mac tests/render_ui CARD OUT` runs
+  only the Profiler's part of the screen test.
+
 ## 2026-12-26: Profiler
 
 - Tools > Profiler shows the Bluetooth LE devices around the V1 as a map
