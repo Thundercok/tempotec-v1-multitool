@@ -1,6 +1,6 @@
 # v1fetch: lyrics and covers for the V1 card
 
-Runs on the computer, with the V1's card mounted (Settings > USB storage on
+Runs on the computer, with the V1's card mounted (Connect > USB storage on
 the V1, or a card reader). Python 3.8 or newer, standard library only, so
 nothing to install.
 

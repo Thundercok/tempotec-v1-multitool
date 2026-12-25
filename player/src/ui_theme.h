@@ -9,7 +9,7 @@
 #include "font_data.h"
 #include "gfx.h"
 
-/* The style, Settings > This V1 > Style:
+/* The style, Settings > Style:
  *   0 = Paper        ink on warm paper, one red (the default)
  *   1 = Ice Blue     cobalt, ice cyan and gold on black
  *   2 = Amber Pager  amber on black

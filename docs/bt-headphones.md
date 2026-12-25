@@ -1,6 +1,6 @@
 # Bluetooth headphones (A2DP source)
 
-Audio Lab > BT Headphones (tile 34). Code: `player/src/bthp.c` (radio, search,
+Connect > BT Headphones (tile 34). Code: `player/src/bthp.c` (radio, search,
 pairing, reconnect), `audio.c` (output), `engine.c` (switching), `resample.c`.
 
 ## Use

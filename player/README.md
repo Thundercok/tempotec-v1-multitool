@@ -15,10 +15,35 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
   physical keys work (2026-12-10).
 - **Not yet confirmed:** sound over a long session heard by the owner,
   card hot swap, CPU and RAM against HiBy.
-- **Bluetooth headphones** (2026-12-25): Audio Lab > BT Headphones, see
+- **Bluetooth headphones** (2026-12-25): Connect > BT Headphones, see
   `docs/bt-headphones.md`. Not tried with real headphones yet.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
+
+## 2026-12-25: five lists, one place for each thing
+
+Not on the V1 yet. Checked on the computer only. Menu paths in the older
+sections below are the old ones.
+
+- Home's cards are Music, Sound, Connect, Settings and Tools. Each opens one
+  list with small headings (`hgroups[]` in `ui.c`), and a setting can stand in
+  it beside the screens. Only Equalizer (with AutoEQ) and Buttons are pages
+  under a list; Settings has no topics any more.
+- Music has Library and Lists together. Sound has what was under Settings >
+  Volume, and Fade. Connect has Wi-Fi, Bluetooth and the USB cable: storage,
+  what the computer may do with the card ("Computer access"), DAC.
+- Speed, order (shuffle, repeat) and the sleep timer are only in the quick
+  panel (hold Play in Now Playing). Queue is there too, in place of Crossfeed,
+  which is in Sound. The song's own menu lost its "Show queue" for that.
+- Card space is only in Tools > Storage, the build date only on System Info's
+  row.
+- Back is always one step. A list opens again on the row it was left on, until
+  the player starts again. A song played from a queue that was opened over Now
+  Playing goes back to where the first song came from; before, the queue and
+  Now Playing led to each other.
+- Home's top line shows the sleep timer while it runs, the Connect card the
+  USB DAC, the headphones or Wi-Fi.
+- The saved settings keep their files and values.
 
 ## 2026-12-25: songs by their own names
 

@@ -34,7 +34,7 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | Decode and playback | FLAC, MP3, WAV, AIFF through ALSA; gapless; files over 2 GiB |
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
 | Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
-| Home | Now Playing card and five group cards: Library, Lists, Settings, Tools, Audio Lab; each opens a list of its screens |
+| Home | Now Playing card and five cards: Music, Sound, Connect, Settings, Tools; each opens one list of its screens and settings (`hgroups[]` in `ui.c`) |
 | Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
 | Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
 | Search | Letter strip, live results over title, artist, album, file name |
@@ -56,8 +56,8 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | Volume at start | Playback: Last used or a fixed -12 to -36 dB (2026-12-13, not tried on the V1) |
 | Buttons | Settings: remap the 5 keys in Now Playing (2026-12-13, not tried on the V1) |
 | Lyrics | Now Playing > Show lyrics: `.lrc` beside the file or embedded, synced (2026-12-13, not tried on the V1) |
-| Playlists | Lists > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
-| Genres, album artist | Library > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
+| Playlists | Music > Playlists: `.m3u`/`.m3u8` from the card, read-only (2026-12-13, not tried on the V1) |
+| Genres, album artist | Music > Genres; albums by album artist; Settings > Artists list (2026-12-13, not tried on the V1) |
 | Equalizer | Playback > Equalizer: 5-band PEQ (shelves, peaks), preamp, 6 presets + Custom; integer biquads, bit-exact when off (2026-12-13, not tried on the V1) |
 | AutoEQ import | Equalizer > AutoEQ: `ParametricEQ.txt` from `EQ/` on the card, fitted onto the 5 bands with a safe preamp (2026-12-13, host tests only, not tried on the V1) |
 | Crossfeed | Playback > Crossfeed: Off/Low/Medium/High, integer, bit-exact when off or mono (2026-12-13, host tests only, not tried on the V1) |
