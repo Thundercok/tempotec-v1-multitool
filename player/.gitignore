@@ -24,6 +24,7 @@ tests/test_bthp
 tests/test_resample
 tests/test_battlog
 tests/test_blescan
+tests/test_tagwatch
 tests/test_bookmark
 tests/test_netdiag
 tests/test_serial

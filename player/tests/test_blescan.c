@@ -83,6 +83,30 @@ int main(void)
     SAY(&b, 11, -60, "\x1f\x09" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xe1", 0);
     OK(strlen(b.d[10].name) == 29, "a letter cut by the packet is left out");
 
+    /* tags and their owners */
+    static const struct { const char *adv; int n, kind, away; } tg[] = {
+        { "\x04\x16\x5a\xfd\x13", 5, BLE_SMARTTAG, 1 },
+        { "\x04\x16\x5a\xfd\x12", 5, BLE_SMARTTAG, 0 },
+        { "\x04\x16\x5a\xfd\x15", 5, BLE_SMARTTAG, 0 },
+        { "\x04\x16\xaa\xfe\x41", 5, BLE_GOOGLE, 1 },
+        { "\x04\x16\xaa\xfe\x40", 5, BLE_GOOGLE, 0 },
+        { "\x04\x16\xaa\xfe\x10", 5, BLE_BEACON, 0 },
+        { "\x05\x16\xb2\xfc\x02\x00", 6, BLE_TRACKER, 1 },
+        { "\x05\x16\xb2\xfc\x02\x01", 6, BLE_TRACKER, 0 },
+        { "\x03\x16\xb2\xfc", 4, BLE_TRACKER, 0 },
+        { "\x03\x03\xed\xfe\x05\x16\xed\xfe\x02\x00", 10, BLE_TILE, 1 },
+        { "\x05\x16\x33\xfe\x00\x01", 6, BLE_CHIPOLO, 1 },
+    };
+    blescan_t g;
+    blescan_init(&g);
+    for (unsigned i = 0; i < sizeof tg / sizeof tg[0]; i++) {
+        say(&g, (int)i, -60, tg[i].adv, tg[i].n, 0);
+        OK(g.d[i].kind == tg[i].kind && g.d[i].away == tg[i].away, ble_kind_text(tg[i].kind));
+    }
+    OK(b.d[0].away && !b.d[1].away && ble_is_tag(BLE_TAG) && !ble_is_tag(BLE_FINDMY), "Find My: away, near");
+    say(&g, 0, -60, tg[1].adv, tg[1].n, 0);
+    OK(!g.d[0].away, "its owner came back");
+
     /* broken packets */
     int n = b.n;
     OK(say(&b, 20, 127, "", 0, 0) == 0 && b.n == n, "no strength: ignored");

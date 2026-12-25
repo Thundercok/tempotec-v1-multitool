@@ -25,6 +25,7 @@
 #include "ui.h"
 #include "ui_theme.h"
 #include "ble_ui.h"
+#include "tag_ui.h"
 #include "library.h"
 #include "bthp_stub.h"
 #include "sync_stub.h"
@@ -267,11 +268,126 @@ static void hear(int id, int rssi, const char *adv, int n, long t)
     blescan_packet(bleui_scan(), p, (size_t)n + 15, t);
 }
 
+static void hear_in(blescan_t *b, int id, int rssi, const char *adv, int n, long t)
+{
+    /* an address that never changes: public (type 0) */
+    uint8_t p[64] = { 4, 0x3e, (uint8_t)(12 + n), 2, 1, 3, 0, (uint8_t)id, 0x4f, 3, 4, 5, 6, (uint8_t)n };
+    memcpy(p + 14, adv, (size_t)n);
+    p[14 + n] = (uint8_t)rssi;
+    blescan_packet(b, p, (size_t)n + 15, t);
+}
+
 static void step(long *t, long ms)
 {
     *t += ms;
     ui_mark(*t);                       /* the screen stays on */
     ui_tick(*t);
+}
+
+/* Is the screen lit? A dark one never wants to draw. */
+static int light(void)
+{
+    ui_say("");
+    return ui_wants_draw();
+}
+
+/* n checks of Tag Watch at one place, with the tags 1..tags near. */
+static void tag_checks(long *t, int place, int tags, int n)
+{
+    static const char tag[] = "\x1e\xff\x4c\x00\x12\x19\x10" "aaaaaaaaaaaaaaaaaaaaaaaa";
+    for (int k = 0; k < n; k++) {
+        for (int i = 0; i < 200 && !tagui_listening(); i++)
+            ui_tick(*t += 1000);
+        for (int i = 0; i < 4; i++)
+            hear_in(tagui_scan(), 10 * place + i, -70, "", 0, *t);
+        for (int i = 1; i <= tags; i++)
+            hear_in(tagui_scan(), i, -60 - i, tag, sizeof tag - 1, *t);
+        for (int i = 0; i < 20 && tagui_listening(); i++)
+            ui_tick(*t += 1000);
+    }
+}
+
+static void test_tags(const char *out, long *clock)
+{
+    long t = *clock;
+    ui_mark(t);
+    ui_tick(t);
+    ui_home(0);
+    ui_action(ACT_BACK);
+    ui_home(37);
+    check(strcmp(ui_cursor_name(), "Tag Watch") == 0, "Tools has Tag Watch");
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 100);
+    check(strcmp(ui_screen(), "tags") == 0 && !tagui_on() && !tagui_listening(), "Tag Watch: off until asked");
+    ui_draw();
+    shot(out, "87-tags-off");
+    ui_action(ACT_PLAYPAUSE);
+    step(&t, 100);
+    check(tagui_on() && tagui_listening() && settings_load_int("tagwatch", 0) == 1, "Tag Watch: on, listens at once, saved");
+    ui_draw();
+    shot(out, "88-tags-on");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_cursor_name(), "Tag Watch") == 0 && tagui_listening(), "Tag Watch: goes on after Back");
+
+    /* the radar takes the radio, and gives it back */
+    ui_home(35);
+    ui_action(ACT_PLAYPAUSE);
+    check(bleui_on() && !tagui_listening(), "Tag Watch: lets the radar have the radio");
+    for (int i = 0; i < 300; i++)
+        step(&t, 1000);
+    check(bleui_on() && !tagui_listening() && blehw_on(), "Tag Watch: waits while the radar is open");
+    ui_action(ACT_BACK);
+    ui_home(0);
+    step(&t, 1000);
+    check(tagui_listening(), "Tag Watch: then goes on");
+
+    tag_checks(&t, 1, 2, 7);
+    check(tagui_watch()->n == 2 && strcmp(ui_screen(), "home") == 0 && !tagwatch_alerts(tagui_watch()),
+          "Tag Watch: tags that only stay near do not alert");
+    check(!light(), "Tag Watch: checks leave the screen dark");
+    tag_checks(&t, 2, 1, 2);
+    check(strcmp(ui_screen(), "tags") == 0 && light() && strcmp(ui_cursor_name(), "Find My tag 4F01") == 0,
+          "Tag Watch: the one that comes along lights the screen");
+    ui_draw();
+    shot(out, "89-tags-alert");
+    ui_action(ACT_PLAYPAUSE);
+    check(tagwatch_alerts(tagui_watch()) == 1, "Tag Watch: the first Play only asks");
+    ui_draw();
+    shot(out, "90-tags-ask");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "tags") == 0 && tagwatch_alerts(tagui_watch()) == 1, "Tag Watch: Back is no");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(!tagwatch_alerts(tagui_watch()) && tagui_watch()->t[0].mine, "Tag Watch: Play again is yes");
+    ui_draw();
+    shot(out, "91-tags-mine");
+    ui_action(ACT_BACK);
+    check(strcmp(ui_screen(), "home") == 0, "Tag Watch: Back returns to where the alert came up");
+
+    /* an alert waits while something else is on the screen */
+    tag_checks(&t, 2, 1, 5);                  /* the other tag was left behind */
+    tag_checks(&t, 2, 2, 7);                  /* and is met again */
+    check(strcmp(ui_screen(), "home") == 0, "Tag Watch: one that was left behind starts over");
+    ui_home(32);
+    ui_action(ACT_BACK);                      /* wakes the screen if it is off */
+    ui_home(32);
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "sysinfo") == 0, "System Info is open");
+    tag_checks(&t, 3, 2, 2);
+    check(tagwatch_alerts(tagui_watch()) == 1 && strcmp(ui_screen(), "sysinfo") == 0, "Tag Watch: does not break in there");
+    ui_home(0);
+    step(&t, 100);
+    check(strcmp(ui_screen(), "tags") == 0, "Tag Watch: comes up afterwards");
+
+    ui_action(ACT_BACK);
+    ui_home(37);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(!tagui_on() && !tagui_listening() && !tagui_watch()->n && settings_load_int("tagwatch", 1) == 0 && !blehw_on(),
+          "Tag Watch: off forgets everything and frees the radio");
+    ui_home(0);
+    step(&t, 100);
+    *clock = t;
 }
 
 static void test_radar(const char *out, long *clock)
@@ -817,7 +933,7 @@ static void test_map(const char *out)
         snprintf(name, sizeof name, "75-group-%d-end", card);
         shot(out, name);
     }
-    check(n == 31 && !twice, "Home's groups: 31 screens, none in two places");
+    check(n == 32 && !twice, "Home's groups: 32 screens, none in two places");
     ui_home(7);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "queue") == 0, "the Queue tile opens the queue");
@@ -3411,6 +3527,7 @@ int main(int argc, char **argv)
     test_headphones(out, &t);
     test_battery(out, &t);
     test_radar(out, &t);
+    test_tags(out, &t);
 
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");
 
