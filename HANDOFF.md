@@ -34,7 +34,7 @@ C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; 
 | Decode and playback | FLAC, MP3, WAV, AIFF through ALSA; gapless; files over 2 GiB |
 | DAC | `Output Port Switch`=2 at start and before each PCM open; volume is the DAC's |
 | Look | Reload theme: cobalt/sky, ribbons, Galmuri pixel font, UTF-8 and CJK; long titles scroll |
-| Home | Now Playing card and five cards: Music, Sound, Connect, Settings, Tools; each opens one page of cards, its screens and settings (`hgroups[]` in `ui.c`, pictures in `icons.c`); hold Power goes Home from anywhere |
+| Home | Now Playing card and five cards: Music, Sound, Connect, Settings, Tools; each opens pages of picture tiles, its screens and settings (`hgroups[]` in `ui.c`, pictures in `icons.c`); hold Power goes Home from anywhere |
 | Queue | Hold Play (0.7 s) opens options; queue saved across restarts, max 512 |
 | Tags | Background index cached in `/usr/data/player/index`; artists split on "&", "feat." etc.; albums sorted by disc and track |
 | Search | Letter strip, live results over title, artist, album, file name |

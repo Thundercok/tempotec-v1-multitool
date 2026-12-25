@@ -25,14 +25,20 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 Not on the V1 yet. Checked on the computer only. Menu paths in the older
 sections below are the old ones.
 
-- Music, Sound, Connect, Settings and Tools are pages of cards, six at most on
-  a page (`hgroups[]` in `ui.c`, `NEXT_PAGE` ends one). A card is the same as on
-  Home (`draw_menucard`): a picture (`icons.c`, 11 x 11 drawn twice as large),
-  the name, and what it holds now. The bar under the header says what the marked
-  one is for and which page this is. Prev / Next go card by card and on to the
-  next page. No picture stands for two different things. Buttons and Equalizer stay rows.
-- A page of cards has no mini bar, so the cards keep their size when a song
-  starts; the song is on Home.
+- Music, Sound, Connect, Settings and Tools are pages of up to six pictures
+  (`hgroups[]` in `ui.c`, `NEXT_PAGE` ends one), in a form of their own, not
+  Home's: the marked one is written large on top with what it holds now, and
+  the tiles under it are only a picture (`icons.c`, 11 x 11 drawn three times
+  as large) and a name. The bar under the header says what the marked one is
+  for and which page this is. Prev / Next go tile by tile and on to the next
+  page. No picture stands for two different things. Buttons and Equalizer stay
+  rows. There is no mini bar on these pages; the song is on Home.
+- Now Playing is an ink panel over the song. The panel holds the state, the
+  place in the list and the clock, and the view: bars that stand on its edge,
+  lyrics, cover (108 x 108) or waves. Under it the title is twice as large when
+  it fits on one line or two broken between words (`fit_title`), then who, the
+  time, the file or the play order, and what comes next. While the volume
+  changes, the help bar shows it as a bar.
 - A setting with more than two values is changed in place: Play, then Prev /
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.
