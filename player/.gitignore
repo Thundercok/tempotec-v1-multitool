@@ -17,6 +17,7 @@ tests/test_cue
 tests/test_toolbox
 tests/test_remote
 tests/test_usbplug
+tests/test_musicsync
 tests/test_usb_inspector
 tests/test_btdac
 tests/test_bthp
