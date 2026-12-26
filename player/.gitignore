@@ -35,9 +35,12 @@ tests/test_smartpl
 tests/test_tempo
 tests/test_ducky
 tests/test_hidkbd
+tests/test_hidctl
+tests/test_hidrelay
 tests/test_cast
 tests/test_sysinfo
 tests/player_host
+tests/hidserver_host
 tests/test_diag_engines
 tests/test_diag
 tests/test_mac_report

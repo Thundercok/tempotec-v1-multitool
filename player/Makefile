@@ -20,10 +20,10 @@ OUT     ?= build/player
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
-       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
+       src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 
-.PHONY: test test-drivers check check-san check-lists check-deps check-elf device elf-report clean render check-bt-dac
+.PHONY: test test-drivers check check-san check-lists check-deps check-elf device hidserver elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -153,6 +153,19 @@ tests/test_ducky: tests/test_ducky.c src/ducky.c src/ducky.h
 tests/test_hidkbd: tests/test_hidkbd.c src/hidkbd.c src/ducky.c src/hidkbd.h src/ducky.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_hidkbd.c src/hidkbd.c src/ducky.c -lm
 
+tests/test_hidctl: tests/test_hidctl.c src/hidctl.c src/ducky.c src/hidctl.h src/ducky.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_hidctl.c src/hidctl.c src/ducky.c -lm
+
+HIDSERVER_SRC = src/hidserver.c src/hidrelay.c src/hidctl.c src/hidkbd.c src/ducky.c
+
+tests/test_hidrelay: tests/test_hidrelay.c src/hidrelay.c src/hidctl.c src/hidkbd.c src/ducky.c src/hidrelay.h src/hidctl.h src/hidkbd.h src/ducky.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_hidrelay.c src/hidrelay.c src/hidctl.c src/hidkbd.c src/ducky.c -lm
+
+# Host build of the Wi-Fi HID server, so `make check` compiles it (sockets,
+# arg parsing). It writes to nothing real off-device; it is built, not run.
+tests/hidserver_host: $(HIDSERVER_SRC) src/hidrelay.h src/hidctl.h src/hidkbd.h src/ducky.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(HIDSERVER_SRC) -lm
+
 # Every host unit test that runs on its own (exit status = result). Add a new
 # test_*.c here once; check, test and clean all use this list, and
 # check-lists fails if a tests/test_*.c is missing from it or from .gitignore.
@@ -160,7 +173,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report
+       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags
@@ -169,7 +182,8 @@ test-drivers: tests/test_drivers_tools
 	./tests/test_drivers_tools
 
 # Fast: compile everything and run the unit tests (no ffmpeg, no Docker).
-check: check-lists $(SCRIPT_BINS) $(UNIT_BINS)
+# tests/hidserver_host is compiled (not run) so the server can't rot.
+check: check-lists $(SCRIPT_BINS) $(UNIT_BINS) tests/hidserver_host
 	@set -e; for t in $(UNIT_BINS); do echo "./$$t"; ./$$t; done
 
 # Complete deterministic host suite: `check`, then the decoder, tag, UI and
@@ -241,9 +255,16 @@ device:
 	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
 	    src/main.c $(CORE) -lasound -lpthread -lm
 
+# V1: the Wi-Fi HID keyboard server (standalone daemon, not part of the player).
+# Build it with the same MIPS toolchain:
+#   make hidserver CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc
+hidserver:
+	mkdir -p build
+	$(CC) $(CFLAGS) -DPLAYER_DEVICE $(CPPFLAGS) -o build/hidserver $(HIDSERVER_SRC)
+
 # After `make device`: interpreter, libraries, symbol versions (needs readelf).
 elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f $(SCRIPT_BINS) $(UNIT_BINS) tests/player_host build/player build/player.v1
+	rm -f $(SCRIPT_BINS) $(UNIT_BINS) tests/player_host tests/hidserver_host build/player build/player.v1 build/hidserver
