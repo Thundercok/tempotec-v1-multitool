@@ -49,11 +49,13 @@ sections below are the old ones.
   Next both ways, saved at once; Play or Back keeps it. Two values swap on
   Play. The same on Buttons and on the Equalizer's Preset.
 - Power held for 1 s goes to Home from any screen, sent while it is still held
-  (`ACT_HOME`). Each screen ends as Back ends it. In Now Playing it is the list
-  behind the song, on Home the song.
+  (`ACT_HOME`, `go_home`). Each screen ends as Back ends it. One hold is enough
+  from everywhere, also from Now Playing and through an open panel, menu or
+  pop-up. On Home it is the song.
 - Controls (hold Play in Now Playing; it was called Quick) holds everything
   about the song: Shuffle, Repeat, Queue, Favourite, Same album, Equalizer,
-  Speed, Sleep timer, View, A-B repeat, Delete. It always opens on Shuffle, and
+  Speed, Sleep timer, View, A-B repeat, Delete, and last (one Prev away) Back
+  to list, which names the list the song was started from. It always opens on Shuffle, and
   one press of Play is the next value (Repeat: Off, All, This song), saved at
   once: hold Play, Play is shuffle. There is no edit state here. Prev / Next
   move and the volume keys are the volume, as on every other screen. A-B is one
@@ -318,6 +320,16 @@ real screen; the other screens were checked on the computer only.
 - Host-tested: `tests/test_remote` and the `remote` block in `render_ui.c`
   (seek and art on the generated card). Not tried on the V1.
 ## 2026-12-14: plug screen (USB cable in)
+
+Changed 2026-12-26: it is a panel from the bottom over the dimmed screen, and
+it opens for a computer only (`plug_look`: the link is read every 300 ms after
+the charging starts; no link to read: it opens after 1.5 s). A charger gets one
+line, "Charging, 60%". It does not open over an open menu or on a screen that
+is about the cable (USB storage, USB DAC, ISO, serial, keys, Profiler), and it
+closes by itself after 15 s without a key. The row **Home** is now **Cable
+details**, the page that used to open by itself as a second pop-up. USB DAC
+goes back to where the cable went in, USB storage opened from Connect ends in
+Connect.
 
 When the battery status goes from discharging to `Charging`/`Full`, a "USB
 CABLE" screen opens over whatever is on screen (the screen wakes if it was
