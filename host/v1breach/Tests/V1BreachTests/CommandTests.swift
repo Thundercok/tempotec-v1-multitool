@@ -54,42 +54,43 @@ final class CommandTests: XCTestCase {
     func testTheFirstWordsAndARestart() throws {
         try run(["--stdio", "--pretend"])
         hear("hello 1 *")
-        hear("gate shut")
+        hear("gate open")
         hear("fact os *")
         hear("nodes 12")
         hear("acts \(Actions.table.count)")
         say("hi 1")
         hear("hello 1 *")
-        hear("gate shut")
+        hear("gate open")
         hear("nodes 12")
     }
 
     func testTheWholeGame() throws {
         try run(["--stdio", "--pretend"])
         hear("hello 1 *")
-        hear("gate shut")
+        hear("gate open")
         hear("act volume level Volume")
-        say("alive", "do lock")
+        say("alive", "breach start", "do lock")
+        hear("gate shut")
         hear("did lock no Break in first")
-        say("breach start", "breach node 1 12 Safari", "breach trace 20", "garbage \u{7}", String(repeating: "x", count: 5000), "breach won")
+        say( "breach node 1 12 Safari", "breach trace 20", "garbage \u{7}", String(repeating: "x", count: 5000), "breach won")
         hear("gate open")
         say("do volume 25")
         hear("did volume ok")
         hear("val volume 25")
-        say("do say 0")
-        hear("did say ok")
+        say("do hide")
+        hear("did hide ok")
         say("show start")
         hear("show on")
         for _ in SceneAct.allCases { say("show next") }
         hear("show off")
         hear("alive")
-        say("do sound")
+        say("do dark")
         try input.fileHandleForWriting.close()
-        hear("did sound ok")
+        hear("did dark ok")
         p.waitUntilExit()
         XCTAssertEqual(p.terminationStatus, 0)
         let n = lock.withLock { notes }
-        for t in ["pretend: volume 25", "pretend: speak \(Actions.sentences[0])", "pretend: takeover up, 12 nodes", "pretend: act reveal", "pretend: takeover down"] {
+        for t in ["pretend: volume 25", "pretend: hide", "pretend: takeover up, 12 nodes", "pretend: act reveal", "pretend: takeover down"] {
             XCTAssertTrue(n.contains(t), t)
         }
         XCTAssertFalse(n.contains("pretend: lock"))

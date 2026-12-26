@@ -9,15 +9,18 @@ final class ActionTests: XCTestCase {
         let all: [(String, String)] = [
             ("volume 33", "volume 33"), ("mute 1", "mute true"), ("mute 0", "mute false"), ("output 1", "output 88"),
             ("play", "press playPause"), ("next", "press next"), ("prev", "press previous"), ("front 0", "front 501"), ("hide", "hide"),
-            ("say 1", "speak \(Actions.sentences[1])"), ("sound", "sound"), ("bright 60", "light 60"), ("awake 1", "awake true"), ("awake 0", "awake false"),
-            ("dark", "dark"), ("lock", "lock"),
+            ("bright 60", "light 60"), ("awake 1", "awake true"), ("awake 0", "awake false"),
+            ("dark", "dark"), ("lock", "lock"), ("wifi 0", "wifi false"), ("wifi 1", "wifi true"),
         ]
-        XCTAssertEqual(Set(all.map { $0.0.split(separator: " ")[0] }).count, Actions.table.count, "none is left out here")
+        let walk = ["mute true", "press playPause", "dark", "lock"]
+        XCTAssertEqual(Set(all.map { $0.0.split(separator: " ")[0] }).count, Actions.table.count - 1, "only walkaway is left out here")
         for (line, _) in all {
             b.v1("do " + line)
             XCTAssertEqual(b.news().starting("did"), ["did \(line.split(separator: " ")[0]) ok"])
         }
-        XCTAssertEqual(b.mac.did, all.map(\.1))
+        b.v1("do walkaway")
+        XCTAssertEqual(b.news().starting("did"), ["did walkaway ok"])
+        XCTAssertEqual(b.mac.did, all.map(\.1) + walk)
     }
 
     func testAReasonIsPassedOn() {
@@ -33,7 +36,7 @@ final class ActionTests: XCTestCase {
     func testBadValues() {
         let b = Bench()
         b.won()
-        for l in ["volume", "volume 101", "mute", "mute 2", "front", "front 3", "output 2", "say 99", "say", "bright 999", "nothing", "d9play", "rm"] {
+        for l in ["volume", "volume 101", "mute", "mute 2", "front", "front 3", "output 2", "wifi", "wifi 2", "say 0", "sound", "bright 999", "nothing", "d9play", "rm"] {
             b.v1("do " + l)
             XCTAssertEqual(b.news().starting("did \(l.split(separator: " ")[0]) no ").count, 1, l)
         }
@@ -45,7 +48,9 @@ final class ActionTests: XCTestCase {
         b.won()
         b.v1("do volume 12", "do output 1", "do front 2")
         b.pass(0.25)
-        XCTAssertEqual(b.news(), ["did volume ok", "did output ok", "did front ok", "val volume 12", "val output 1", "val front 2"])
+        XCTAssertEqual(b.news(), ["did volume ok", "did output ok", "did front ok", "val output 1", "val front 2"], "a level rests: the key may still be held")
+        b.pass(1.5)
+        XCTAssertEqual(b.news().starting("val"), ["val volume 12"])
     }
 
     func testWhatIsNotAllowedIsNotOnTheList() {
@@ -93,7 +98,7 @@ final class ActionTests: XCTestCase {
         b.mac.canLock = false
         let s = b.engineCatalog.news(since: old).flatMap(\.lines)
         XCTAssertEqual(s.first, "acts \(Actions.table.count - 1)")
-        XCTAssertTrue(s.contains("val volume 40") && s.contains("opts say \(Actions.sentences.count)"))
+        XCTAssertTrue(s.contains("val volume 40") && s.contains("opts front 3"))
     }
 }
 

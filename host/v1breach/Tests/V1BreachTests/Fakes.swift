@@ -51,7 +51,7 @@ final class Bench {
 
     func up() {
         session.linkUp(now: now)
-        v1("alive")
+        v1("hi 1")                                  /* the player says it on every new way */
     }
 
     func won() {

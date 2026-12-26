@@ -3,9 +3,9 @@
 # firmware tools. Needs: cc, make, python3 (+ Pillow), ffmpeg, lame, readelf (Docker
 # instead on macOS); unsquashfs/mksquashfs optional (that case is skipped).
 # Nothing here touches a V1 or cross-compiles; see docs/build.md.
-.PHONY: test check check-san test-player test-link test-fetch test-firmware clean
+.PHONY: test check check-san test-player test-link test-fetch test-firmware test-agent clean
 
-test: test-player test-link test-fetch test-firmware
+test: test-player test-link test-fetch test-firmware test-agent
 
 check:
 	$(MAKE) -C player check
@@ -18,6 +18,9 @@ test-link:
 
 test-fetch:
 	$(MAKE) -C fetch test
+
+test-agent:
+	python3 host/v1agent/test_v1agent.py
 
 test-firmware:
 	sh firmware/tests/test_launcher.sh

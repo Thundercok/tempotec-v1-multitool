@@ -21,6 +21,7 @@
 #include "engine.h"
 #include "faults.h"
 #include "gfx.h"
+#include "mac_ui.h"
 #include "input.h"
 #include "prof_ui.h"
 #include "remote.h"
@@ -135,6 +136,16 @@ static int ctl_main(int argc, char **argv)
 
 static const char *card_root;
 
+/* The card's folder. NULL without a card: a file would land on the internal flash. */
+static const char *card_ready(void)
+{
+#ifdef PLAYER_DEVICE
+    if (!is_mounted(card_root))
+        return NULL;
+#endif
+    return card_root;
+}
+
 /* The commands that are for diag.h, not for the player. 1 when it was one. */
 static int on_diag_command(const rc_cmd_t *cmd, char *err, size_t cap, int *ok)
 {
@@ -150,13 +161,11 @@ static int on_diag_command(const rc_cmd_t *cmd, char *err, size_t cap, int *ok)
         *ok = diag_snap(profui_on() ? profui_scan() : NULL, err, cap) == 0;
         return 1;
     case RC_EXPORT:
-#ifdef PLAYER_DEVICE
-        if (!is_mounted(card_root)) {      /* else it would land on the internal flash */
+        if (!card_ready()) {
             snprintf(err, cap, "no card");
             *ok = 0;
             return 1;
         }
-#endif
         snprintf(dir, sizeof dir, "%s/fieldlog", card_root);
         *ok = diag_export(dir, err, cap) == 0;
         return 1;
@@ -228,6 +237,7 @@ int main(int argc, char **argv)
     const char *state = getenv("PLAYER_STATE_DIR");
     settings_set_dir(state ? state : DEFAULT_STATE);
     card_root = root;
+    macui_card(card_ready);
 
     int volume = 10;
     if (settings_load_volume(&volume) != 0)

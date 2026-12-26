@@ -40,3 +40,4 @@ tests/test_sysinfo
 tests/player_host
 tests/test_diag_engines
 tests/test_diag
+tests/test_mac_report

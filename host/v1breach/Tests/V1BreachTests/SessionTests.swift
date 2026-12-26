@@ -7,7 +7,7 @@ final class SessionTests: XCTestCase {
         b.session.linkUp(now: b.now)
         let s = b.news()
         XCTAssertEqual(s.first, "hello 1 77 MacBook Air")
-        XCTAssertEqual(s[1], "gate shut")
+        XCTAssertEqual(s[1], "gate open")
         XCTAssertEqual(s.starting("fact ").count, FactKey.allCases.count)
         XCTAssertEqual(s.starting("nodes "), ["nodes 12"])
         XCTAssertEqual(s.starting("node ").count, 12)
@@ -50,14 +50,22 @@ final class SessionTests: XCTestCase {
 
     // MARK: the gate
 
-    func testNoActionBeforeTheGateIsOpen() {
+    /// The hello opens it: there is no game to win first.
+    func testItIsOpenFromTheStart() {
         let b = Bench()
         b.up()
         _ = b.news()
-        b.v1("do lock", "do volume 5")
-        XCTAssertEqual(b.news(), ["did lock no Break in first", "did volume no Break in first"])
+        b.v1("do lock")
+        XCTAssertEqual(b.news(), ["did lock ok"])
+        XCTAssertEqual(b.mac.did, ["lock"])
+    }
+
+    func testNoActionWhileItIsShut() {
+        let b = Bench()
+        b.up()
+        _ = b.news()
         b.v1("breach start", "breach node 1 12 adb", "do lock", "show start")
-        XCTAssertEqual(b.news(), ["did lock no Break in first", "show off"])
+        XCTAssertEqual(b.news(), ["gate shut", "did lock no Break in first", "show off"])
         XCTAssertEqual(b.mac.did, [])
         XCTAssertFalse(b.stage.isOpen)
     }
@@ -67,7 +75,7 @@ final class SessionTests: XCTestCase {
         b.up()
         _ = b.news()
         b.v1("breach start", "breach won")
-        XCTAssertEqual(b.news(), ["gate open"])
+        XCTAssertEqual(b.news(), ["gate shut", "gate open"])
         b.v1("do lock")
         XCTAssertEqual(b.news(), ["did lock ok"])
         XCTAssertEqual(b.mac.did, ["lock"])
@@ -77,10 +85,8 @@ final class SessionTests: XCTestCase {
         let b = Bench()
         b.up()
         _ = b.news()
-        b.v1("breach won")
-        XCTAssertEqual(b.news(), ["gate shut"])
         b.v1("breach start", "breach quit", "breach won", "do lock")
-        XCTAssertEqual(b.news(), ["gate shut", "did lock no Break in first"])
+        XCTAssertEqual(b.news(), ["gate shut", "gate shut", "did lock no Break in first"])
     }
 
     func testANewAttemptShutsIt() {
@@ -101,8 +107,6 @@ final class SessionTests: XCTestCase {
         _ = b.news()
         b.v1("breach start", "breach won", "do lock")
         XCTAssertEqual(b.news(), ["gate wait 20", "gate wait 20", "did lock no Break in first"])
-        b.v1("hi 1")
-        XCTAssertEqual(b.news().starting("gate"), ["gate wait 20"], "starting anew does not help")
         b.pass(20)
         XCTAssertEqual(b.news().starting("gate"), ["gate shut"])
         b.v1("breach start", "breach won")
@@ -141,12 +145,10 @@ final class SessionTests: XCTestCase {
         b.showing()
         b.v1("hi 1")
         let s = b.news()
-        XCTAssertEqual(Array(s.prefix(3)), ["show off", "hello 1 77 MacBook Air", "gate shut"])
+        XCTAssertEqual(Array(s.prefix(3)), ["show off", "hello 1 77 MacBook Air", "gate open"])
         XCTAssertEqual(s.starting("nodes "), ["nodes 12"])
-        XCTAssertEqual(s.starting("fact ").count, 14)
+        XCTAssertEqual(s.starting("fact ").count, FactKey.allCases.count)
         XCTAssertFalse(b.stage.isOpen)
-        b.v1("do lock")
-        XCTAssertEqual(b.news(), ["did lock no Break in first"])
     }
 
     func testAShortGapKeepsTheGate() {
@@ -162,20 +164,22 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(b.mac.did, ["lock"])
     }
 
-    func testALongGapDoesNot() {
+    func testALongGapLetsGo() {
         let b = Bench()
         b.won()
         b.session.linkDown(now: b.now)
         b.pass(7, quiet: true)
+        XCTAssertFalse(b.session.gateOpen)
+        XCTAssertEqual(b.mac.did, ["let go"])
         b.session.linkUp(now: b.now)
-        XCTAssertEqual(b.news()[1], "gate shut")
+        XCTAssertEqual(b.news()[1], "gate open")
     }
 
     func testAnswersFromBeforeARestartAreDropped() {
         let b = Bench()
         b.won()
         b.work.holds = true
-        b.v1("do sound", "hi 1")
+        b.v1("do hide", "hi 1")
         _ = b.news()
         b.work.finish()
         XCTAssertFalse(b.news().contains { $0.hasPrefix("did") })
@@ -185,11 +189,11 @@ final class SessionTests: XCTestCase {
         let b = Bench()
         b.won()
         b.work.holds = true
-        for _ in 0..<12 { b.v1("do sound") }
-        XCTAssertEqual(b.news(), Array(repeating: "did sound no The Mac is busy", count: 4))
+        for _ in 0..<12 { b.v1("do hide") }
+        XCTAssertEqual(b.news(), Array(repeating: "did hide no The Mac is busy", count: 4))
         b.work.finish()
-        XCTAssertEqual(b.news().filter { $0 == "did sound ok" }.count, 8)
-        b.v1("do sound")
+        XCTAssertEqual(b.news().filter { $0 == "did hide ok" }.count, 8)
+        b.v1("do hide")
         XCTAssertEqual(b.mac.did.count, 8)
     }
 

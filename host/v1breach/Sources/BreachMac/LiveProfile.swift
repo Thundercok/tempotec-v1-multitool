@@ -6,7 +6,8 @@ import IOKit
 import IOKit.ps
 import Network
 
-/// Reads this Mac: IOKit, Core Audio, Mach, libproc. Starts no other program.
+/// Reads this Mac: IOKit, Core Audio, Mach, libproc, and four fixed tools of macOS
+/// that only read (runFixed).
 public final class LiveProfile: MacProfile {
     public let privacy: Privacy
     public let model: String
@@ -15,7 +16,7 @@ public final class LiveProfile: MacProfile {
     private var lastLoad: (busy: UInt64, all: UInt64)?
     private var disk: (value: Int, at: Date)?
     private var postureCache: (at: Date, fw: String, enc: String, sip: String)?
-    private var portCounts: (exposed: Int, local: Int, ssh: Bool, screen: Bool) = (0, 0, false, false)
+    private var portCache: (at: Date, ports: OpenPorts?)?
 
     public init() {
         var host = [CChar](repeating: 0, count: 256)
@@ -77,16 +78,24 @@ public final class LiveProfile: MacProfile {
         f.firewall = p.fw
         f.encrypt = p.enc
         f.integrity = p.sip
-        f.ssh = portCounts.ssh ? "on" : "off"
-        f.screen = portCounts.screen ? "on" : "off"
+        let o = ports()
+        f.ssh = o.map { $0.has(22) ? "on" : "off" } ?? "unknown"
+        f.screen = o.map { $0.has(5900) ? "on" : "off" } ?? "unknown"
         f.mic = Audio.micActive ? "on" : "off"
         f.cam = LiveProfile.camActive() ? "on" : "off"
-        f.exposed = portCounts.exposed
-        f.local = portCounts.local
+        f.exposed = o?.exposed.count
+        f.local = o?.local.count
         return f
     }
 
-    /// Runs fixed read-only macOS posture tools at most every 30 s.
+    private func ports() -> OpenPorts? {
+        if let c = portCache, Date().timeIntervalSince(c.at) < 5 { return c.ports }
+        let o = LiveProfile.runFixed("/usr/sbin/netstat", ["-anW", "-p", "tcp"]).flatMap(OpenPorts.init(netstat:))
+        portCache = (Date(), o)
+        return o
+    }
+
+    /// Runs one of macOS's own read-only tools. Its answers are kept a while by the caller.
     private static func runFixed(_ path: String, _ args: [String]) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
@@ -95,20 +104,20 @@ public final class LiveProfile: MacProfile {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()     /* before the wait: a full pipe never ends */
         p.waitUntilExit()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)?.lowercased()
+        return String(data: data, encoding: .utf8)
     }
 
     private func posture() -> (fw: String, enc: String, sip: String) {
         if let c = postureCache, Date().timeIntervalSince(c.at) < 30 {
             return (c.fw, c.enc, c.sip)
         }
-        let fwOut = LiveProfile.runFixed("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"]) ?? ""
+        let fwOut = LiveProfile.runFixed("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"])?.lowercased() ?? ""
         let fw = fwOut.contains("enabled") ? "on" : fwOut.contains("disabled") ? "off" : "unknown"
-        let encOut = LiveProfile.runFixed("/usr/bin/fdesetup", ["status"]) ?? ""
+        let encOut = LiveProfile.runFixed("/usr/bin/fdesetup", ["status"])?.lowercased() ?? ""
         let enc = encOut.contains("filevault is on") ? "on" : encOut.contains("filevault is off") ? "off" : "unknown"
-        let sipOut = LiveProfile.runFixed("/usr/bin/csrutil", ["status"]) ?? ""
+        let sipOut = LiveProfile.runFixed("/usr/bin/csrutil", ["status"])?.lowercased() ?? ""
         let sip = sipOut.contains("enabled") ? "on" : sipOut.contains("disabled") ? "off" : "unknown"
         postureCache = (Date(), fw, enc, sip)
         return (fw, enc, sip)
@@ -216,32 +225,19 @@ public final class LiveProfile: MacProfile {
         return proc_name(p, &b, UInt32(b.count)) > 0 ? String(cString: b) : ""
     }
 
-    /// The TCP ports a program listens on, with whether each is exposed off localhost.
-    private static func listening(_ p: pid_t) -> [(port: Int, exposed: Bool)] {
+    /// The TCP ports a program listens on. Another user's programs do not tell.
+    private static func listening(_ p: pid_t) -> [Int] {
         let one = MemoryLayout<proc_fdinfo>.size, need = proc_pidinfo(p, PROC_PIDLISTFDS, 0, nil, 0)
         guard need > 0 else { return [] }
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(need) / one + 16)
         let got = proc_pidinfo(p, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * one))
-        var out: [(Int, Bool)] = []
+        var out: [Int] = []
         for f in fds.prefix(Int(max(0, got)) / one) where f.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var s = socket_fdinfo()
             let n = Int32(MemoryLayout<socket_fdinfo>.size)
             guard proc_pidfdinfo(p, f.proc_fd, PROC_PIDFDSOCKETINFO, &s, n) == n, s.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
             let t = s.psi.soi_proto.pri_tcp
-            if t.tcpsi_state == Int32(TSI_S_LISTEN) {
-                let port = Int(UInt16(truncatingIfNeeded: t.tcpsi_ini.insi_lport).byteSwapped)
-                let isLoop: Bool
-                if t.tcpsi_ini.insi_vflag == UInt8(INI_IPV4) {
-                    let a = UInt32(bigEndian: t.tcpsi_ini.insi_laddr.ina_46.i46a_addr4.s_addr)
-                    isLoop = (a >> 24) == 127
-                } else {
-                    var addr = t.tcpsi_ini.insi_laddr.ina_6
-                    isLoop = withUnsafeBytes(of: &addr) { b in
-                        b.prefix(15).allSatisfy { $0 == 0 } && b[15] == 1
-                    }
-                }
-                out.append((port, !isLoop))
-            }
+            if t.tcpsi_state == Int32(TSI_S_LISTEN) { out.append(Int(UInt16(truncatingIfNeeded: t.tcpsi_ini.insi_lport).byteSwapped)) }
         }
         return out
     }
@@ -249,20 +245,11 @@ public final class LiveProfile: MacProfile {
     public func nodes() -> [Node] {
         let me = getpid(), all = pids().filter { $0 != me }
         var l: [Listener] = [], spare: [String] = []
-        var expSet = Set<Int>(), locSet = Set<Int>()
         for p in all {
             let ports = LiveProfile.listening(p)
-            if !ports.isEmpty {
-                let nm = LiveProfile.name(p)
-                for item in ports {
-                    if item.exposed { expSet.insert(item.port) } else { locSet.insert(item.port) }
-                    l.append(Listener(program: nm, port: item.port))
-                }
-            } else if spare.count < 40 {
-                spare.append(LiveProfile.name(p))
-            }
+            if !ports.isEmpty { l += ports.map { Listener(program: LiveProfile.name(p), port: $0) } } else if spare.count < 40 { spare.append(LiveProfile.name(p)) }
         }
-        portCounts = (expSet.count, locSet.count, expSet.contains(22) || locSet.contains(22), expSet.contains(5900) || locSet.contains(5900))
+        l += ports()?.system(besides: l) ?? []
         let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != me }
             .sorted { ($0.launchDate ?? .distantPast) > ($1.launchDate ?? .distantPast) }.compactMap(\.localizedName)
         return NodePicker.pick(listeners: l, apps: apps, spare: spare, privacy: privacy)
