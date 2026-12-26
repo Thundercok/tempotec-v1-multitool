@@ -80,6 +80,19 @@ enum Audio {
         return s.takeRetainedValue() as String
     }
 
+    /// True if any audio input device (microphone) is actively capturing.
+    static var micActive: Bool {
+        let a = address(kAudioHardwarePropertyDevices)
+        var all = [AudioObjectID](repeating: 0, count: size(system, a) / MemoryLayout<AudioObjectID>.size)
+        var n = UInt32(all.count * MemoryLayout<AudioObjectID>.size), b = a
+        guard AudioObjectGetPropertyData(system, &b, 0, nil, &n, &all) == noErr else { return false }
+        let run = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        return all.prefix(Int(n) / MemoryLayout<AudioObjectID>.size).contains { d in
+            size(d, address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput)) > 0
+                && (read(d, run, UInt32(0)) ?? 0) != 0
+        }
+    }
+
     /// Everything the owner could pick in the sound menu.
     static var outputs: [AudioObjectID] {
         let a = address(kAudioHardwarePropertyDevices)

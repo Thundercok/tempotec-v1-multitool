@@ -10,7 +10,7 @@
 #include "ui_parts.h"
 #include "ui_theme.h"
 
-#define PAGES 3
+#define PAGES 4
 #define N_CPU 108
 #define CPU_MS 2000
 #define N_APPS 8
@@ -106,7 +106,57 @@ void macui_enter(long now_ms)
 
 /* ---- keys ---- */
 
-static int n_rows(void) { return 1 + maclink()->nact; }        /* the takeover first */
+static int export_posture(void)
+{
+    const maclink_t *m = maclink();
+    const char *roots[] = { "/mnt/sd_0", "/card", "/tmp" };
+    char path[128];
+    FILE *fp = NULL;
+    for (int i = 0; i < 3; i++) {
+        if (i < 2) {
+            FILE *t = fopen(roots[i], "r");
+            if (!t)
+                continue;
+            fclose(t);
+        }
+        snprintf(path, sizeof path, "%s/host_posture.txt", roots[i]);
+        fp = fopen(path, "w");
+        if (fp)
+            break;
+    }
+    if (!fp)
+        return -1;
+    fprintf(fp, "Host: %s\n", macui_name());
+    fprintf(fp, "OS: %s\n", m->fact[ML_OS][0] ? m->fact[ML_OS] : "unknown");
+    fprintf(fp, "Chip: %s\n", m->fact[ML_CHIP][0] ? m->fact[ML_CHIP] : "unknown");
+    fprintf(fp, "CPU: %s%%  MEM: %s%%  DISK: %s%%\n",
+            m->fact[ML_CPU][0] ? m->fact[ML_CPU] : "?",
+            m->fact[ML_MEM][0] ? m->fact[ML_MEM] : "?",
+            m->fact[ML_DISK][0] ? m->fact[ML_DISK] : "?");
+    fprintf(fp, "\n[Posture]\n");
+    fprintf(fp, "Firewall:     %s\n", m->fact[ML_FIREWALL][0] ? m->fact[ML_FIREWALL] : "unknown");
+    fprintf(fp, "Encryption:   %s\n", m->fact[ML_ENCRYPT][0] ? m->fact[ML_ENCRYPT] : "unknown");
+    fprintf(fp, "Integrity:    %s\n", m->fact[ML_INTEGRITY][0] ? m->fact[ML_INTEGRITY] : "unknown");
+    fprintf(fp, "Remote SSH:   %s\n", m->fact[ML_SSH][0] ? m->fact[ML_SSH] : "unknown");
+    fprintf(fp, "Screen share: %s\n", m->fact[ML_SCREEN][0] ? m->fact[ML_SCREEN] : "unknown");
+    fprintf(fp, "Microphone:   %s\n", m->fact[ML_MIC][0] ? m->fact[ML_MIC] : "unknown");
+    fprintf(fp, "Camera:       %s\n", m->fact[ML_CAM][0] ? m->fact[ML_CAM] : "unknown");
+    fprintf(fp, "Exposed TCP:  %s\n", m->fact[ML_EXPOSED][0] ? m->fact[ML_EXPOSED] : "?");
+    fprintf(fp, "Local TCP:    %s\n", m->fact[ML_LOCAL][0] ? m->fact[ML_LOCAL] : "?");
+    if (m->nnode > 0) {
+        fprintf(fp, "\n[Endpoints]\n");
+        for (int i = 0; i < m->nnode; i++) {
+            if (m->node[i].port)
+                fprintf(fp, "port %d  %s\n", m->node[i].port, m->node[i].name);
+            else
+                fprintf(fp, "app  %s\n", m->node[i].name);
+        }
+    }
+    fclose(fp);
+    return 0;
+}
+
+static int n_rows(void) { return 1 + maclink()->nact; }        /* export posture first */
 
 static void show_row(int r, int n, int *first)
 {
@@ -162,11 +212,7 @@ static void control_key(action_t a)
     } else if (a == ACT_BACK) {
         at = AT_FILE;
     } else if (a == ACT_PLAYPAUSE && !act) {
-        if (maclink_send("show start") == 0) {
-            at = AT_SHOW;
-            acts_shown = 1;
-            show_at = now;
-        }
+        note = export_posture() == 0 ? "SAVED host_posture.txt" : "SAVE FAILED";
     } else if (a == ACT_PLAYPAUSE) {
         if (act->kind == ML_LEVEL) {
             adjusting = 1;
@@ -247,12 +293,8 @@ int macui_action(action_t a, long now_ms)
         if (a == ACT_NEXT || a == ACT_PREV)
             page = (page + (a == ACT_NEXT ? 1 : PAGES - 1)) % PAGES;
         else if (a == ACT_PLAYPAUSE && maclink()->up) {
-            if (maclink()->gate == ML_OPEN) {
-                at = AT_CONTROL;
-                row = top = 0;
-            } else if (maclink()->gate == ML_SHUT) {
-                at = AT_LEVEL;
-            }
+            at = AT_CONTROL;
+            row = top = 0;
         }
         break;
     case AT_LEVEL:
@@ -382,9 +424,6 @@ int macui_tick(long now_ms)
         page = 0;
         adjusting = 0;
         changed = 1;
-    } else if ((at == AT_CONTROL || at == AT_PICK) && m->gate == ML_SHUT && changed) {
-        if (now - asked_at > 1000)               /* it closed behind us */
-            at = AT_FILE;
     }
     if (row >= n_rows()) {
         row = n_rows() - 1;
@@ -527,26 +566,54 @@ static void file_doors(void)
     }
 }
 
+/* Security posture & exposure: works identically for macOS, Linux, Windows. */
+static void posture_row(int y, const char *label, const char *val, int warn)
+{
+    const char *shown = (val && val[0]) ? val : "?";
+    text_mid_right(&font_g9, 228, y, 18, shown, warn ? C_GOLD : C_FG);
+    text_mid(&font_g9, 12, y, 18, label, C_MUTED, 140);
+    gfx_rect(12, y + 18, 216, 1, C_HAIR);
+}
+
+static void file_posture(void)
+{
+    const maclink_t *m = maclink();
+    int y = PART_TOP + 2;
+    int exp_n = maclink_int(ML_EXPOSED, -1);
+    posture_row(y, "Firewall", m->fact[ML_FIREWALL], strcmp(m->fact[ML_FIREWALL], "off") == 0); y += 19;
+    posture_row(y, "Encryption", m->fact[ML_ENCRYPT], strcmp(m->fact[ML_ENCRYPT], "off") == 0); y += 19;
+    posture_row(y, "Integrity", m->fact[ML_INTEGRITY], strcmp(m->fact[ML_INTEGRITY], "off") == 0); y += 19;
+    posture_row(y, "Remote SSH", m->fact[ML_SSH], strcmp(m->fact[ML_SSH], "on") == 0); y += 19;
+    posture_row(y, "Screen share", m->fact[ML_SCREEN], strcmp(m->fact[ML_SCREEN], "on") == 0); y += 19;
+    posture_row(y, "Mic / Cam",
+                (m->fact[ML_MIC][0] || m->fact[ML_CAM][0])
+                    ? (strcmp(m->fact[ML_MIC], "on") == 0 && strcmp(m->fact[ML_CAM], "on") == 0 ? "both on"
+                       : strcmp(m->fact[ML_CAM], "on") == 0 ? "cam on"
+                       : strcmp(m->fact[ML_MIC], "on") == 0 ? "mic on" : "off")
+                    : "?",
+                strcmp(m->fact[ML_MIC], "on") == 0 || strcmp(m->fact[ML_CAM], "on") == 0);
+    y += 19;
+    posture_row(y, "Exposed ports", m->fact[ML_EXPOSED], exp_n > 0); y += 19;
+    posture_row(y, "Local ports", m->fact[ML_LOCAL], 0);
+}
+
 static void draw_file(void)
 {
-    static const char *const title[PAGES] = { "THE FILE", "WHAT IT DOES", "WAYS IN" };
+    static const char *const title[PAGES] = { "THE FILE", "WHAT IT DOES", "WAYS IN", "POSTURE" };
     const maclink_t *m = maclink();
     char s[40];
-    draw_header("YOUR MAC");
+    draw_header("HOST RECON");
     snprintf(s, sizeof s, "%d/%d", page + 1, PAGES);
-    draw_info(note ? note : !m->up ? "THE CABLE IS OUT, OR V1BREACH IS OFF" : title[page], note || !m->up ? C_GOLD : C_MUTED, s, C_DIM);
+    draw_info(note ? note : !m->up ? "NO AGENT CONNECTED" : title[page], note || !m->up ? C_GOLD : C_MUTED, s, C_DIM);
     if (page == 0)
         file_facts();
     else if (page == 1)
         file_watch();
-    else
+    else if (page == 2)
         file_doors();
-    if (m->up && m->gate == ML_WAIT) {
-        snprintf(s, sizeof s, "LOCKED OUT FOR %ld S", (m->gate_until - now + 999) / 1000);
-        draw_help(s);
-    } else {
-        draw_help(!m->up ? "" : m->gate == ML_OPEN ? "PLAY: CONTROL IT" : "PLAY: BREAK IN");
-    }
+    else
+        file_posture();
+    draw_help(!m->up ? "" : "PLAY: CONTROL IT");
 }
 
 static void draw_level(void)
@@ -606,7 +673,7 @@ static void draw_control(void)
     for (int k = 0; k < ROWS && top + k < n_rows(); k++) {
         int i = top + k, y = PART_TOP + k * PART_ROW2, sel = i == row;
         if (!i) {
-            draw_row2(y, sel, "Take over its screen", "Play begins, Back ends it", C_MUTED, "", C_GOLD);
+            draw_row2(y, sel, "Save posture report", "Writes host_posture.txt", C_MUTED, "", C_GOLD);
             continue;
         }
         const ml_act_t *a = &m->act[i - 1];
@@ -625,7 +692,7 @@ static void draw_control(void)
     }
     draw_scroll(PART_TOP, PART_END - PART_TOP, top, ROWS, n_rows());
     const ml_act_t *a = row ? &m->act[row - 1] : NULL;
-    draw_help(adjusting ? "NEXT, PREV: MORE, LESS" : !a ? "PLAY: TAKE OVER" : a->kind == ML_LEVEL ? "PLAY: CHANGE IT" :
+    draw_help(adjusting ? "NEXT, PREV: MORE, LESS" : !a ? "PLAY: SAVE REPORT" : a->kind == ML_LEVEL ? "PLAY: CHANGE IT" :
               a->kind == ML_PICK ? "PLAY: CHOOSE" : a->kind == ML_FLIP ? "PLAY: ON, OFF" : "PLAY: DO IT");
 }
 

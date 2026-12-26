@@ -475,7 +475,7 @@ static void test_profiler(const char *out, long *clock)
     ui_tick(t);
     ui_home(0);
     ui_action(ACT_BACK);
-    ui_home(38);
+    ui_home(41);
     wifi_off();
     wifi_test_clear_aps();
     wifi_test_add_ap_ex("Nha Tro Xanh", "a4:11:22:33:44:01", 2437, "WPA2", -49, "[WPA2-PSK-CCMP]");
@@ -678,7 +678,7 @@ static void test_mac(const char *out, long *clock)
     maclink_dir(out);
     ui_home(0);
     ui_action(ACT_BACK);
-    ui_home(38);
+    ui_home(41);
     ui_action(ACT_PLAYPAUSE);
     check(profui_on(), "Mac: the Profiler opens");
     snprintf(p, sizeof p, "%s/v1mac.out", out);
@@ -1764,7 +1764,7 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,If paused,If playing,"
                      "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
-        {"Tools", "BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Signal Gen,Modem,"
+        {"Tools", "Profiler,BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Signal Gen,Modem,"
                   "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,Storage,System Info"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
@@ -1823,7 +1823,7 @@ static void test_map(const char *out)
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "BT Radar") == 0, "Tools has a row of its own to remember");
+    check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has a row of its own to remember");
     ui_home(8);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "favs") == 0, "Favourites opens the favourites");

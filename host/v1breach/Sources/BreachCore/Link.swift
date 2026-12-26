@@ -3,6 +3,8 @@ import Foundation
 public enum LinkEvent: Equatable, Sendable {
     case up
     case line(String)
+    /// The player closed its FIFOs, or made new ones: what was won before is over.
+    case left
     case down(String)
 }
 
@@ -18,7 +20,8 @@ public protocol LinkTransport: AnyObject {
 }
 
 /// One `adb shell` that copies its input to the player's FIFO and the other
-/// FIFO to its output. Ends and starts again, every 2 s, until the player is there.
+/// FIFO to its output. Ends and starts again, every 2 s, until the player is
+/// there, and when the player makes new FIFOs.
 public final class ADBLink: LinkTransport {
     public struct Config: Sendable {
         public var adb: String
@@ -28,7 +31,7 @@ public final class ADBLink: LinkTransport {
         public init(adb: String) { self.adb = adb }
     }
 
-    static let ready = "v1breach-ready", nobody = "v1breach-nobody"
+    static let ready = "v1breach-ready", left = "v1breach-left"
 
     public var onEvent: (LinkEvent) -> Void = { _ in }
     private let config: Config
@@ -50,13 +53,21 @@ public final class ADBLink: LinkTransport {
         return c.first(where: isExecutable)
     }
 
-    /// What runs on the V1. The terminal's echo goes off before the ready word,
-    /// and nothing is sent before that word. `<>` opens the FIFO without waiting
-    /// for its other end; the `cat` in front ends when the player closes its side.
+    /// What runs on the V1, seen on its real cable: a terminal is in between, which
+    /// echoes and wraps the command itself until `stty` has run. So the marker words
+    /// are never in the command as such, and all before the ready word is dropped.
+    ///
+    /// Only real FIFOs are touched (a plain `>` would make a file). `<>` opens one
+    /// without waiting for its other end. Once a second it looks whether they are
+    /// still the same two: a FIFO the player has replaced would stay silent for ever.
     static func script(_ c: Config) -> String {
-        "stty -echo 2>/dev/null; I=\(c.toV1); O=\(c.fromV1); "
-            + "if [ -p $I ] && [ -p $O ]; then cat <>$O & C=$!; trap 'kill $C 2>/dev/null' 0 1 2 15; "
-            + "echo \(ready); cat >$I; else echo \(nobody); fi"
+        "stty -echo 2>/dev/null; PS1=; M=v1breach; I=\(c.toV1); O=\(c.fromV1); "
+            + "if [ -p $I ] && [ -p $O ]; then N=$(ls -i $I $O 2>/dev/null); exec 3<&0; echo $M-ready; "
+            + "cat <>$O & C=$!; while read -r l; do echo \"$l\"; done <&3 >$I & W=$!; "
+            + "trap 'kill $C $W 2>/dev/null; exit 0' 1 2 15; "
+            + "while [ -p $I ] && [ \"$(ls -i $I $O 2>/dev/null)\" = \"$N\" ] && kill -0 $C 2>/dev/null && kill -0 $W 2>/dev/null; "
+            + "do sleep 1 & wait $!; done; "
+            + "[ \"$(ls -i $I $O 2>/dev/null)\" = \"$N\" ] || echo $M-left; kill $C $W 2>/dev/null; fi; exit 0"
     }
 
     static func arguments(_ c: Config) -> [String]? {
@@ -104,7 +115,11 @@ public final class ADBLink: LinkTransport {
 
     private func got(_ d: Data) {
         for l in buffer.feed(d) {
-            if up { tell(.line(l)) } else if l == ADBLink.ready {
+            if up, l.hasSuffix(ADBLink.left) {     /* the player's last line may be in front of it */
+                tell(.left)
+            } else if up {
+                tell(.line(l))
+            } else if l.hasSuffix(ADBLink.ready) { /* a prompt may be in front of it */
                 up = true
                 lastWhy = ""
                 tell(.up)

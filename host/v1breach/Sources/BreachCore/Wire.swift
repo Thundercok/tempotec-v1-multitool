@@ -33,7 +33,8 @@ public enum Wire {
         let bad = CharacterSet.controlCharacters.union(.newlines).union(.illegalCharacters)
         var t = ""
         for u in s.precomposedStringWithCanonicalMapping.unicodeScalars {
-            if bad.contains(u) || CharacterSet.whitespaces.contains(u) { t += " " } else { t.unicodeScalars.append(u) }
+            if bad.contains(u) || CharacterSet.whitespaces.contains(u) || u == "\\" {     /* the V1's shell may read "\\" */
+                t += " " } else { t.unicodeScalars.append(u) }
         }
         return cut(t.split(separator: " ").joined(separator: " "), bytes: bytes)
     }
@@ -51,6 +52,7 @@ public enum Wire {
 
 public enum FactKey: String, CaseIterable, Sendable {
     case os, chip, up, app, battery, power, cpu, mem, disk, vol, mute, out, net, procs
+    case firewall, encrypt, integrity, ssh, screen, mic, cam, exposed, local
 }
 
 public struct Node: Equatable, Hashable, Sendable {

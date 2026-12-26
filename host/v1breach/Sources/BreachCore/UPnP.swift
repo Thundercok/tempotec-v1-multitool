@@ -40,8 +40,8 @@ final class HTTP: NSObject, URLSessionTaskDelegate {
     static let mostBytes = 256 << 10
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 3
-        c.timeoutIntervalForResource = 4
+        c.timeoutIntervalForRequest = 2          /* the V1 waits 3 s for an answer */
+        c.timeoutIntervalForResource = 2
         c.connectionProxyDictionary = [:]
         c.httpShouldSetCookies = false
         return URLSession(configuration: c, delegate: self, delegateQueue: nil)
