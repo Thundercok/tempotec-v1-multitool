@@ -20,6 +20,12 @@
  *                                  answers at once, the reading goes on
  *   art                            write the track's cover to RC_ART_PATH
  *   status                         change nothing, just answer
+ *   place NAME                     the notebook (diag.h): a new session here
+ *   note TEXT                      a note in it; UTF-8, may hold '#'
+ *   snap                           the networks and devices heard last
+ *   export                         notebook and black box to <card>/fieldlog
+ *   diag                           what the V1 knows about itself, as JSON, to
+ *                                  RC_DIAG_PATH and RC_BBOX_PATH
  *
  * Any line may end in " #TOKEN" (1..12 digits). The player copies TOKEN into
  * the state file as req=TOKEN, so a client knows the answer is its own.
@@ -44,6 +50,8 @@
  * RC_ART_MAX); the host reads it with `adb exec-out cat`. */
 #define RC_ART_PATH "/tmp/v1ctl.art"
 #define RC_ART_MAX (4u << 20)
+#define RC_DIAG_PATH "/tmp/v1ctl.diag"
+#define RC_BBOX_PATH "/tmp/v1ctl.bbox"
 
 typedef enum {
     RC_NONE = 0,
@@ -69,13 +77,19 @@ typedef enum {
     RC_RESCAN,
     RC_CAST_ON,      /* Wi-Fi listen link */
     RC_CAST_OFF,
-    RC_CAST_TOGGLE
+    RC_CAST_TOGGLE,
+    RC_PLACE,        /* text */
+    RC_NOTE,         /* text */
+    RC_SNAP,
+    RC_EXPORT,
+    RC_DIAG
 } rc_verb_t;
 
 typedef struct {
     rc_verb_t verb;
     int arg;
     char token[RC_TOKEN_MAX];  /* "" when the line had none */
+    char text[RC_LINE_MAX + 1];  /* the rest of the line, for place and note */
 } rc_cmd_t;
 
 /* Parses one line (no newline needed; trailing CR/space ignored).
@@ -117,6 +131,7 @@ typedef struct {
     int cue;                     /* 1: a CUE track; pos/len still count the file */
     int qn;                      /* tracks waiting in the play queue */
     char cast[64];               /* listen link while on ("http://IP:8080/?k=KEY"), "on" without an address, "" off */
+    char field[80];              /* the open notebook session, "" if none */
     int eq_count;                /* profiles on the card (may exceed the list) */
     int eq_listed;
     char eq_list[RC_EQ_LIST_MAX][RC_NAME_MAX];

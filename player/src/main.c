@@ -17,6 +17,8 @@
 
 #include "audio.h"
 #include "backlight.h"
+#include "ble_ui.h"
+#include "diag.h"
 #include "engine.h"
 #include "faults.h"
 #include "gfx.h"
@@ -131,6 +133,43 @@ static int ctl_main(int argc, char **argv)
     return rc;
 }
 
+static const char *card_root;
+
+/* The commands that are for diag.h, not for the player. 1 when it was one. */
+static int on_diag_command(const rc_cmd_t *cmd, char *err, size_t cap, int *ok)
+{
+    char dir[1024];
+    switch (cmd->verb) {
+    case RC_PLACE:
+        *ok = diag_place(cmd->text, err, cap) == 0;
+        return 1;
+    case RC_NOTE:
+        *ok = diag_note(cmd->text, err, cap) == 0;
+        return 1;
+    case RC_SNAP:
+        *ok = diag_snap(bleui_on() ? bleui_scan() : NULL, err, cap) == 0;
+        return 1;
+    case RC_EXPORT:
+#ifdef PLAYER_DEVICE
+        if (!is_mounted(card_root)) {      /* else it would land on the internal flash */
+            snprintf(err, cap, "no card");
+            *ok = 0;
+            return 1;
+        }
+#endif
+        snprintf(dir, sizeof dir, "%s/fieldlog", card_root);
+        *ok = diag_export(dir, err, cap) == 0;
+        return 1;
+    case RC_DIAG:
+        *ok = diag_report(RC_DIAG_PATH) == 0 && bb_export_json(diag_blackbox(), RC_BBOX_PATH) == 0;
+        if (!*ok)
+            snprintf(err, cap, "cannot write %s", RC_DIAG_PATH);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 /* One command from the FIFO: apply it, then answer in the state file. */
 static void on_remote_line(const char *line, int overflow, void *ctx)
 {
@@ -146,11 +185,12 @@ static void on_remote_line(const char *line, int overflow, void *ctx)
         ok = 0;
     } else if (rc_parse(line, &cmd, err, sizeof err) != 0) {
         ok = 0;
-    } else {
+    } else if (!on_diag_command(&cmd, err, sizeof err, &ok)) {
         ok = ui_remote(&cmd, err, sizeof err) == 0;
     }
     memset(&st, 0, sizeof st);
     ui_remote_state(&st);
+    diag_session_text(st.field, sizeof st.field);
     snprintf(st.token, sizeof st.token, "%s", cmd.token);
     st.ok = ok;
     snprintf(st.err, sizeof st.err, "%s", ok ? "" : err);
@@ -187,6 +227,7 @@ int main(int argc, char **argv)
     const char *root = argc > 1 ? argv[1] : DEFAULT_ROOT;
     const char *state = getenv("PLAYER_STATE_DIR");
     settings_set_dir(state ? state : DEFAULT_STATE);
+    card_root = root;
 
     int volume = 10;
     if (settings_load_volume(&volume) != 0)
@@ -228,6 +269,8 @@ int main(int argc, char **argv)
         nanosleep(&ts, NULL);
     }
     fprintf(stderr, "player: Home after %ld ms\n", now_ms() - t0);
+    const char *sysroot = getenv("PLAYER_SYSROOT");
+    diag_init(sysroot ? sysroot : "", now_ms());
     ui_mark(now_ms());   /* the screen timeout counts from the start, not from boot */
     /* Test hook: PLAYER_AUTOPLAY=1 presses play on the first entry at start. */
     const char *autoplay = getenv("PLAYER_AUTOPLAY");
@@ -275,6 +318,7 @@ int main(int argc, char **argv)
         }
         ui_tick(now_ms());
         faults_tick(now_ms());
+        diag_tick(now_ms());
 
         if (engine_advanced())
             ui_track_advanced();
@@ -288,6 +332,7 @@ int main(int argc, char **argv)
 
     if (rcfd >= 0)
         rc_server_close(rcfd, ctl_fifo());
+    diag_shutdown();
     ui_shutdown();
     engine_halt();
     engine_shutdown();
