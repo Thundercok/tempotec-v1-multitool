@@ -1,0 +1,154 @@
+#!/bin/sh
+# v1-usbkit — Runs on the TempoTec V1.
+# Binds a composite USB gadget alongside ffs.adb in ONE single UDC rebind:
+#   - hid.usb0         (/dev/hidg0: 8-byte Boot Keyboard for quick keys & macros)
+#   - hid.usb1         (/dev/hidg1: 4-byte Boot Mouse for keep-awake jiggler)
+#   - mass_storage.0   (removable virtual CD-ROM / USB drive for read-only .iso/.img
+#                       hot-mount WITHOUT unmounting the V1 SD card or stopping music!)
+#
+# Usage:
+#   v1-usbkit on                 enable composite ADB + Keyboard + Mouse + ISO slot
+#   v1-usbkit mount <path>       hot-insert .iso (cdrom=1, ro=1) or .img (ro=1), no rebind
+#   v1-usbkit eject              hot-eject current image, no rebind
+#   v1-usbkit off                tear down composite functions back to stock ADB
+#   v1-usbkit status             print current state
+
+set -u
+
+G=/sys/kernel/config/usb_gadget/adb_demo
+CFG=$G/configs/c.1
+KF=$G/functions/hid.usb0
+MF=$G/functions/hid.usb1
+SF=$G/functions/mass_storage.0
+LUN=$SF/lun.0
+
+# 63-byte USB HID 1.11 Boot Keyboard report descriptor (8-byte report).
+KBD_DESC='\005\001\011\006\241\001\005\007\031\340\051\347\025\000\045\001\165\001\225\010\201\002\225\001\165\010\201\003\225\005\165\001\005\010\031\001\051\005\221\002\225\001\165\003\221\003\225\006\165\010\025\000\045\145\005\007\031\000\051\145\201\000\300'
+
+# 52-byte USB HID Boot Mouse + Wheel report descriptor (4-byte report: btn, dx, dy, wheel).
+MOUSE_DESC='\005\001\011\002\241\001\011\001\241\000\005\011\031\001\051\003\025\000\045\001\225\003\165\001\201\002\225\001\165\005\201\003\005\001\011\060\011\061\011\070\025\201\045\177\165\010\225\003\201\006\300\300'
+
+udc_name() { ls /sys/class/udc/ 2>/dev/null | head -n 1; }
+
+find_cfg() {
+    for d in "$G"/configs/*; do
+        [ -d "$d" ] && { echo "$d"; return 0; }
+    done
+    return 1
+}
+
+rebind_udc() {
+    udc=$(udc_name)
+    echo "" > "$G/UDC" 2>/dev/null
+    for _ in 1 2 3 4 5; do
+        sleep 1
+        cur=$(cat "$G/UDC" 2>/dev/null)
+        [ -n "$cur" ] && return 0
+    done
+    [ -n "$udc" ] && echo "$udc" > "$G/UDC" 2>/dev/null
+}
+
+do_on() {
+    [ -d "$G" ] || { echo "error: $G not found"; exit 1; }
+    C=$(find_cfg) || { echo "error: no config dir under $G/configs"; exit 1; }
+    need_rebind=0
+
+    if [ ! -d "$KF" ]; then
+        mkdir -p "$KF" || { echo "error: usb_f_hid missing"; exit 2; }
+        echo 1 > "$KF/protocol"
+        echo 1 > "$KF/subclass"
+        echo 8 > "$KF/report_length"
+        printf "$KBD_DESC" > "$KF/report_desc"
+    fi
+    if [ ! -L "$C/hid.usb0" ]; then
+        ln -s "$KF" "$C/hid.usb0" || exit 1
+        need_rebind=1
+    fi
+
+    if [ ! -d "$MF" ]; then
+        mkdir -p "$MF" || { echo "error: hid.usb1 failed"; exit 2; }
+        echo 2 > "$MF/protocol"
+        echo 1 > "$MF/subclass"
+        echo 4 > "$MF/report_length"
+        printf "$MOUSE_DESC" > "$MF/report_desc"
+    fi
+    if [ ! -L "$C/hid.usb1" ]; then
+        ln -s "$MF" "$C/hid.usb1" || exit 1
+        need_rebind=1
+    fi
+
+    if [ ! -d "$SF" ]; then
+        if mkdir -p "$SF" 2>/dev/null; then
+            echo 1 > "$LUN/removable" 2>/dev/null
+            echo 1 > "$LUN/ro" 2>/dev/null
+            echo 0 > "$LUN/nofua" 2>/dev/null
+        fi
+    fi
+    if [ -d "$SF" ] && [ ! -L "$C/mass_storage.0" ]; then
+        ln -s "$SF" "$C/mass_storage.0" 2>/dev/null && need_rebind=1
+    fi
+
+    [ "$need_rebind" -eq 1 ] && rebind_udc
+    do_status
+}
+
+do_mount() {
+    img=${1:-}
+    [ -n "$img" ] && [ -f "$img" ] || { echo "error: image file not found: $img"; exit 1; }
+    [ -d "$LUN" ] || { echo "error: mass_storage.0 not active (run 'v1-usbkit on' first)"; exit 1; }
+    echo "" > "$LUN/file" 2>/dev/null
+    echo 1 > "$LUN/removable" 2>/dev/null
+    echo 1 > "$LUN/ro" 2>/dev/null
+    case "$img" in
+        *.iso|*.ISO) echo 1 > "$LUN/cdrom" 2>/dev/null ;;
+        *)           echo 0 > "$LUN/cdrom" 2>/dev/null ;;
+    esac
+    printf '%s' "$img" > "$LUN/file" || { echo "error: failed to bind $img"; exit 1; }
+    echo "mounted: $img"
+}
+
+do_eject() {
+    [ -d "$LUN" ] || { echo "ejected"; exit 0; }
+    echo "" > "$LUN/file" 2>/dev/null
+    echo "ejected"
+}
+
+do_off() {
+    [ -d "$G" ] || exit 0
+    C=$(find_cfg) || exit 0
+    [ -d "$LUN" ] && echo "" > "$LUN/file" 2>/dev/null
+    changed=0
+    for fn in hid.usb0 hid.usb1 mass_storage.0; do
+        if [ -L "$C/$fn" ]; then
+            rm -f "$C/$fn"
+            changed=1
+        fi
+    done
+    [ "$changed" -eq 1 ] && rebind_udc
+    for dir in "$KF" "$MF" "$SF"; do
+        [ -d "$dir" ] && rmdir "$dir" 2>/dev/null
+    done
+    do_status
+}
+
+do_status() {
+    kbd=off; [ -c /dev/hidg0 ] && kbd=on
+    mouse=off; [ -c /dev/hidg1 ] && mouse=on
+    iso=none
+    if [ -f "$LUN/file" ]; then
+        f=$(cat "$LUN/file" 2>/dev/null)
+        [ -n "$f" ] && iso=$f
+    fi
+    udc=$(cat "$G/UDC" 2>/dev/null)
+    [ -z "$udc" ] && udc=none
+    echo "kbd=$kbd mouse=$mouse iso=$iso udc=$udc"
+}
+
+case "${1:-status}" in
+    on)     do_on ;;
+    mount)  shift; do_mount "$@" ;;
+    eject)  do_eject ;;
+    off)    do_off ;;
+    status) do_status ;;
+    *)      echo "usage: $0 {on|mount <file>|eject|off|status}" >&2; exit 2 ;;
+esac
