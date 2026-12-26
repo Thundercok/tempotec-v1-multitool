@@ -105,8 +105,6 @@ void ui_vault_status(int *idx, int *qr_mode, int *code, int *rem_sec,
 #include "toolbox.h"
 
 /* Wi-Fi Channel Congestion Radar & MicroSD BSSID CSV Logger */
-void ui_wifi_radar_open(void);
-void ui_wifi_radar_scan(void);
 int ui_wifi_radar_export_csv(void);
 void ui_wifi_radar_select_ch(int ch);
 

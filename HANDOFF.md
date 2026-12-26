@@ -26,7 +26,7 @@ what was seen on the V1) and `docs/recovery.md` (flashing, md5s).
 ## What the player does
 
 C; FLAC, MP3, WAV and AIFF (CUE sheets for single-file albums). Reads the card; it writes there only when asked: Delete
-(moves to `<card>/.trash/`) and the Net Diag and Wi-Fi Radar exports (`netdiag.txt`, `wifi_bssids.csv`). State goes to
+(moves to `<card>/.trash/`) and the Net Diag and Profiler > Wi-Fi channels exports (`netdiag.txt`, `wifi_bssids.csv`). State goes to
 `/usr/data/player`.
 
 | Area | State |

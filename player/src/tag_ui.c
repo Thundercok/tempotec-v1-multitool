@@ -254,7 +254,7 @@ void tagui_draw(void)
         draw_scroll(y, VIS * PART_ROW2, top, VIS, w.n);
     draw_help(cursor == 0 ? (on ? "PLAY: TURN OFF" : "PLAY: TURN ON") :
               w.t[cursor - 1].mine ? "PLAY: NOT MINE" : ask ? "PLAY: YES, IT IS MINE" :
-              w.t[cursor - 1].alert ? "FIND IT WITH BLUETOOTH RADAR" : "PLAY: IT IS MINE");
+              w.t[cursor - 1].alert ? "FIND IT WITH THE PROFILER" : "PLAY: IT IS MINE");
 }
 
 const char *tagui_cursor_name(void)

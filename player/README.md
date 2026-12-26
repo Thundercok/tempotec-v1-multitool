@@ -22,7 +22,8 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 
 ## 2026-12-26: cards behind Home, values both ways, Home on Power
 
-Not on the V1 yet. Checked on the computer only. Menu paths in the older
+On the V1 since 2026-12-26 (start-up seen, the rest checked on the
+computer). Menu paths in the older
 sections below are the old ones.
 
 - Music, Sound, Connect, Settings and Tools are one column each (`hgroups[]`
@@ -197,7 +198,8 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   Wi-Fi on; it goes off by itself later, like after the Wi-Fi screen. It scans
   every 30 s: a scan every 7 s cost 14% of the Bluetooth messages (measured).
 - The V1 in the middle has a file as well: how many signals there were in the
-  last 18 min (red: in use), and what changed: a state, a new signal, one that is
+  last 18 min (red: in use), the rows Devices by strength, Wi-Fi channels and
+  Hear them all, and the last four things that changed: a state, a new signal, one that is
   gone. A device that changes its address counts as gone and new; Profiler does
   not try to tie the two together, the address changes so that nobody can.
 - Every device is a creature, made from its address (`prof_creature()`): the same
@@ -208,12 +210,18 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
   every 1.5 s. One moves when its signal has clearly changed, not at every wobble.
   Flying dots, jumps by all and a frame that wandered by itself gave the owner a
   headache; do not bring them back.
-- With the sound on (Play on the V1 in the middle, then Play) each message is a
+- Bluetooth Radar and Wi-Fi Radar were tools of their own until 2026-12-26. They
+  are pages of the Profiler now, on the same radio and the same list of devices:
+  the list (`bleui_list`), the hunt (`bleui_hunt`), and the channels with the CSV
+  export (`wifi_open_radar`). The music now stops for the channels too. Tag Watch
+  stays on its own: it listens behind the music.
+- With Hear them all on each message is a
   note, one per device, louder when near (`src/chime.c`). New: two notes up.
   Gone: down.
 - Next / Prev choose a device, Play opens its file: what it is, in use or idle,
   Wi-Fi, AirPods batteries, whether its address can be followed, and its last
-  three states. Play again finds it by ear, with the clicks of the radar.
+  three states. Play again hunts it, with the clicks and
+  the meter below.
 - The states are what Apple devices broadcast unencrypted (`apple_state()` in
   `src/blescan.c`). The codes were found by watching devices (furiousMAC
   "continuity" notes), not published by Apple; an unknown one shows its number.
@@ -235,7 +243,7 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
 - An alert lights the screen. Play on a tag asks if it is yours; a second Play
   says yes, and it stays quiet until its address changes (about a day) or the
   V1 restarts.
-- It waits while Bluetooth Radar, headphones or Bluetooth DAC use the radio.
+- It waits while the Profiler, headphones or Bluetooth DAC use the radio.
 - It misses: a SmartTag in its first day away from its owner (new address every
   15 min), and a journey from a place with fewer than 3 steady devices. A Tile
   never says whether its owner is near, so a friend's Tile can alert.
@@ -245,13 +253,16 @@ What `docs/music-sync.md` asks of the player before the sync runs by itself.
 
 ## 2026-12-25: Bluetooth Radar
 
-- Tools > Bluetooth Radar lists the Bluetooth LE devices around the V1,
+Since 2026-12-26 these are pages of the Profiler: Tools > Profiler, Play on the
+V1 in the middle, Devices by strength.
+
+- It lists the Bluetooth LE devices around the V1,
   strongest first, with a guess at what each is (`src/blescan.c`,
   `src/ble_ui.c`). It only listens; it never connects, and nothing it hears
   is saved.
-- Play on a device hunts it: near / far, warmer / colder, the last 50 s as a
+- Play on a device opens its file, Play there hunts it: near / far, warmer / colder, the last 50 s as a
   graph, and clicks in the headphones that speed up as you come closer. Play
-  again turns the clicks off, Back returns to the list.
+  again turns the clicks off, Back returns to the file.
 - The music stops while it is open. Bluetooth headphones are switched off;
   Bluetooth DAC and USB DAC must be stopped first.
 - On our own OS Bluetooth is off after start-up, so opening the radar starts it

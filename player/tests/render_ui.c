@@ -336,7 +336,7 @@ static void hear(int id, int rssi, const char *adv, int n, long t)
     uint8_t p[64] = { 4, 0x3e, (uint8_t)(12 + n), 2, 1, 3, 1, (uint8_t)id, 0x4f, 3, 4, 5, 6, (uint8_t)n };
     memcpy(p + 14, adv, (size_t)n);
     p[14 + n] = (uint8_t)rssi;
-    blescan_packet(bleui_scan(), p, (size_t)n + 15, t);
+    blescan_packet(profui_scan(), p, (size_t)n + 15, t);
 }
 
 static void hear_in(blescan_t *b, int id, int rssi, const char *adv, int n, long t)
@@ -400,13 +400,13 @@ static void test_tags(const char *out, long *clock)
     ui_action(ACT_BACK);
     check(strcmp(ui_cursor_name(), "Tag Watch") == 0 && tagui_listening(), "Tag Watch: goes on after Back");
 
-    /* the radar takes the radio, and gives it back */
-    ui_home(35);
+    /* the Profiler takes the radio, and gives it back */
+    ui_home(41);
     ui_action(ACT_PLAYPAUSE);
-    check(bleui_on() && !tagui_listening(), "Tag Watch: lets the radar have the radio");
+    check(profui_on() && !tagui_listening(), "Tag Watch: lets the Profiler have the radio");
     for (int i = 0; i < 300; i++)
         step(&t, 1000);
-    check(bleui_on() && !tagui_listening() && blehw_on(), "Tag Watch: waits while the radar is open");
+    check(profui_on() && !tagui_listening() && blehw_on(), "Tag Watch: waits while the Profiler is open");
     ui_action(ACT_BACK);
     ui_home(0);
     step(&t, 1000);
@@ -483,7 +483,7 @@ static void test_profiler(const char *out, long *clock)
     wifi_test_add_ap_ex("", "c0:11:22:33:44:03", 5180, "WPA3", -80, "[SAE]");
     check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has the Profiler");
     ui_action(ACT_PLAYPAUSE);
-    check(profui_on() && !bleui_on() && strcmp(ui_screen(), "profiler") == 0, "Profiler opens and listens");
+    check(profui_on() && strcmp(ui_screen(), "profiler") == 0, "Profiler opens and listens");
     step(&t, 1000);
     ui_draw();
     shot(out, "87-profiler-empty");
@@ -532,7 +532,9 @@ static void test_profiler(const char *out, long *clock)
     ui_draw();
     shot(out, "90-profiler-target");
     ui_action(ACT_PLAYPAUSE);
-    check(blegeiger_on(), "Profiler: Play finds it by ear");
+    check(blegeiger_on() && !strcmp(profui_screen_name(), "profiler:hunt"), "Profiler: Play hunts it, with clicks");
+    ui_action(ACT_BACK);
+    check(!blegeiger_on() && !strcmp(profui_screen_name(), "profiler:target"), "Profiler: Back from the hunt is its file");
     ui_action(ACT_BACK);
     check(!blegeiger_on() && strcmp(profui_screen_name(), "profiler") == 0 && strstr(profui_cursor_name(), "4F01"),
           "Profiler: Back is on the map again, on the same one");
@@ -581,6 +583,28 @@ static void test_profiler(const char *out, long *clock)
     check(strcmp(profui_screen_name(), "profiler:place") == 0, "Profiler: Play on this place tells what happened");
     ui_draw();
     shot(out, "94-profiler-place");
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    check(!strcmp(profui_screen_name(), "profiler:channels"), "Profiler: the Wi-Fi channels are behind this place");
+    ui_action(ACT_NEXT);
+    check(wifi_selected_channel() == 1, "Channels: Next goes along them");
+    for (int i = 0; i < 5; i++)
+        ui_action(ACT_NEXT);
+    step(&t, 100);
+    ui_draw();
+    shot(out, "98-profiler-channels");
+    {
+        char csv[1100];
+        snprintf(csv, sizeof csv, "%s/bssids.csv", out);
+        wifi_set_csv_path(csv);
+        int was = wifi_csv_exports();
+        ui_action(ACT_PLAYPAUSE);
+        check(wifi_csv_exports() == was + 1 && access(csv, F_OK) == 0, "Channels: Play saves the list");
+        wifi_set_csv_path(NULL);
+    }
+    ui_action(ACT_BACK);
+    check(!strcmp(profui_screen_name(), "profiler:place") && profui_on(), "Channels: Back is this place");
+    ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     check(chime_on() && profui_singing(), "Profiler: Play lets them sing");
     ui_action(ACT_BACK);
@@ -592,9 +616,11 @@ static void test_profiler(const char *out, long *clock)
     check(!chime_on() && blegeiger_on(), "Profiler: the clicks take the jack from them");
     ui_action(ACT_BACK);
     check(chime_on() && !blegeiger_on(), "Profiler: and give it back");
+    ui_action(ACT_BACK);
     while (strcmp(profui_cursor_name(), "This place") != 0)
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PREV);
     ui_action(ACT_PLAYPAUSE);
     check(!chime_on() && !profui_singing(), "Profiler: Play again: quiet");
     ui_action(ACT_BACK);
@@ -822,12 +848,14 @@ static void test_radar(const char *out, long *clock)
     ui_tick(t);
     ui_home(0);
     ui_action(ACT_BACK);                      /* wakes the screen if it is off */
-    ui_home(35);
-    check(strcmp(ui_cursor_name(), "BT Radar") == 0, "Tools has the BT Radar");
+    wifi_test_clear_aps();
+    ui_home(41);
     ui_mark(t);
     ui_tick(t);
     ui_action(ACT_PLAYPAUSE);
-    check(bleui_on() && strcmp(ui_screen(), "radar") == 0, "Radar opens and listens");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(profui_on() && strcmp(profui_screen_name(), "profiler:list") == 0, "List: two presses from the map");
     ui_draw();
     shot(out, "80-radar-empty");
     for (int k = 0; k < 4; k++) {
@@ -840,23 +868,25 @@ static void test_radar(const char *out, long *clock)
         hear(7, -93, "", 0, t);
         step(&t, 1500);
     }
-    check(bleui_scan()->n == 7 && strcmp(ui_cursor_name(), "AirPods 4F02") == 0, "Radar: strongest first");
+    check(profui_scan()->n == 7 && strcmp(ui_cursor_name(), "AirPods 4F02") == 0, "List: strongest first");
     ui_draw();
     shot(out, "81-radar-list");
     for (int i = 0; i < 4; i++)
         ui_action(ACT_NEXT);
-    check(strcmp(ui_cursor_name(), "Find My tag 4F01") == 0, "Radar: down to the tag");
+    check(strcmp(ui_cursor_name(), "Find My tag 4F01") == 0, "List: down to the tag");
     for (int k = 0; k < 6; k++) {                 /* it comes closer than all others */
         hear(1, -40, tag, sizeof tag - 1, t);
         hear(2, -47, pods, sizeof pods - 1, t);
         step(&t, 1500);
     }
-    check(strcmp(ui_cursor_name(), "Find My tag 4F01") == 0 && bleui_scan()->d[0].kind == BLE_TAG,
-          "Radar: the cursor stays on its device when the order changes");
+    check(strcmp(ui_cursor_name(), "Find My tag 4F01") == 0 && profui_scan()->d[0].kind == BLE_TAG,
+          "List: the cursor stays on its device when the order changes");
     ui_draw();
     shot(out, "82-radar-tag");
     ui_action(ACT_PLAYPAUSE);
-    check(blegeiger_on() && strcmp(ui_cursor_name(), "Find My tag 4F01") == 0, "Radar: Play hunts it, with clicks");
+    check(!strcmp(profui_screen_name(), "profiler:target") && strcmp(ui_cursor_name(), "Find My tag 4F01") == 0, "List: Play opens its file");
+    ui_action(ACT_PLAYPAUSE);
+    check(blegeiger_on() && strcmp(ui_cursor_name(), "Find My tag 4F01") == 0, "Hunt: Play hunts it, with clicks");
     int cold = 0, warm = 0;
     for (int k = 0; k < 80; k++) {
         int r = k < 40 ? -42 - k : -82 + (k - 40);
@@ -870,26 +900,39 @@ static void test_radar(const char *out, long *clock)
         if (k == 70)
             warm = bleui_trend();
     }
-    check(cold < 0 && warm > 0, "Radar: colder on the way out, warmer on the way back");
+    check(cold < 0 && warm > 0, "Hunt: colder on the way out, warmer on the way back");
     ui_draw();
     shot(out, "84-radar-warmer");
     ui_action(ACT_PLAYPAUSE);
-    check(!blegeiger_on() && bleui_on(), "Radar: Play turns the clicks off, the hunt goes on");
+    check(!blegeiger_on() && !strcmp(profui_screen_name(), "profiler:hunt"), "Hunt: Play turns the clicks off, the hunt goes on");
     ui_action(ACT_PLAYPAUSE);
     for (int k = 0; k < 80; k++)
         step(&t, 500);
-    check(bleui_scan()->n == 1, "Radar: the hunted device stays when it falls silent, the others go");
+    check(profui_scan()->n == 1, "Hunt: the hunted device stays when it falls silent, the others go");
     ui_draw();
     shot(out, "85-radar-silent");
     ui_action(ACT_BACK);
-    check(!blegeiger_on() && strcmp(ui_screen(), "radar") == 0, "Radar: Back ends the hunt");
+    check(!blegeiger_on() && strcmp(profui_screen_name(), "profiler:target") == 0, "Hunt: Back ends it, on its file");
     ui_action(ACT_BACK);
-    check(!bleui_on() && bleui_scan()->n == 0 && strcmp(ui_cursor_name(), "BT Radar") == 0,
-          "Radar: Back turns the radio off, forgets everybody, and is in Tools");
+    check(strcmp(profui_screen_name(), "profiler:list") == 0 && strcmp(ui_cursor_name(), "Find My tag 4F01") == 0,
+          "List: Back from the file is the list, on the same one");
+    ui_action(ACT_BACK);
+    check(strcmp(profui_screen_name(), "profiler:place") == 0, "List: Back is this place");
+    ui_action(ACT_BACK);
+    check(strcmp(profui_screen_name(), "profiler") == 0, "and Back the map");
+    ui_action(ACT_BACK);
+    check(!profui_on() && profui_scan()->n == 0 && strcmp(ui_cursor_name(), "Profiler") == 0,
+          "Back turns the radio off, forgets everybody, and is in Tools");
     ui_action(ACT_PLAYPAUSE);
-    ui_home(0);
+    hear(2, -47, pods, sizeof pods - 1, t);
+    step(&t, 1500);
+    ui_action(ACT_NEXT);
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    check(blegeiger_on(), "Hunt: again, from the map");
+    ui_action(ACT_HOME);
     step(&t, 100);
-    check(!bleui_on(), "Radar: leaving another way stops it too");
+    check(!profui_on() && !blegeiger_on() && !blehw_on(), "Hunt: hold Power ends it, clicks and radio too");
 
     /* our own OS: Bluetooth has to start first */
     char cmd[1100], ready[1100];
@@ -903,10 +946,10 @@ static void test_radar(const char *out, long *clock)
     }
     setenv("BLE_RADIO", cmd, 1);
     setenv("BLE_READY", ready, 1);
-    ui_home(35);
+    ui_home(41);
     ui_action(ACT_PLAYPAUSE);
     step(&t, 100);
-    check(strcmp(ui_screen(), "radar") == 0 && blehw_starting(), "Radar: opens while Bluetooth starts");
+    check(strcmp(ui_screen(), "profiler") == 0 && blehw_starting(), "Profiler: opens while Bluetooth starts");
     ui_draw();
     shot(out, "86-radar-starting");
     f = fopen(ready, "w");
@@ -918,9 +961,9 @@ static void test_radar(const char *out, long *clock)
     }
     hear(2, -47, pods, sizeof pods - 1, t);
     step(&t, 1500);
-    check(!blehw_starting() && bleui_scan()->n == 1, "Radar: then it listens");
+    check(!blehw_starting() && profui_scan()->n == 1, "Profiler: then it listens");
     ui_action(ACT_BACK);
-    check(!bleui_on(), "Radar: and closes");
+    check(!profui_on(), "Profiler: and closes");
     ui_home(0);
     step(&t, 100);
     unsetenv("BLE_RADIO");
@@ -1707,7 +1750,7 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,If paused,If playing,"
                      "After sleep,Start volume,Resume,Next folder,Artists list,Device name"},
-        {"Tools", "Profiler,BT Radar,Tag Watch,Wi-Fi Radar,Net Diag,IR Blaster,Signal Gen,Modem,"
+        {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
                   "USB Serial,Ducky Script,Rescue ISO,2FA Vault,Hex / SHA,Storage,System Info"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
     };
@@ -1931,7 +1974,7 @@ static void test_go_home(const char *song_dir)
 {
     static const struct { const char *card, *row; } deep[] = {
         {"Music", "Artists"}, {"Music", "Search"}, {"Connect", "Wi-Fi"}, {"Sound", "Equalizer"}, {"Settings", "Battery"},
-        {"Tools", "BT Radar"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "Storage"}};
+        {"Tools", "Profiler"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "Storage"}};
     char what[128];
     for (unsigned i = 0; i < sizeof deep / sizeof deep[0]; i++) {
         set_open(deep[i].card, deep[i].row);
