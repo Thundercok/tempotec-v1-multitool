@@ -37,6 +37,9 @@ int wifi_wait_ms(void);
 /* Draw the current Wi-Fi screen into the active 240x320 gfx framebuffer. */
 void wifi_draw(void);
 
+/* Asks wpa_supplicant which network is joined, for wifi_link_label(). */
+void wifi_refresh_link(void);
+
 /* Settings row value: the joined network name, or "Off". */
 void wifi_link_label(char *out, unsigned size);
 
@@ -108,6 +111,8 @@ int wifi_csv_exports(void);
 
 /* Inspect currently cached AP list. */
 int wifi_ap_count(void);
+/* Goes up when a scan has finished and its list is there. */
+unsigned wifi_scans_done(void);
 int wifi_get_ap(int idx, wifi_ap_info_t *out);
 
 /* Passive Rogue-AP Watchlist (purely read-only analysis of scanned beacons). */

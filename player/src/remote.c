@@ -35,6 +35,12 @@ static int is_word(const char *w, const char *lit)
     return w && strcmp(w, lit) == 0;
 }
 
+/* "place NAME" and "note TEXT" take the rest of the line as it is. */
+static rc_verb_t text_verb(const char *line)
+{
+    return strncmp(line, "place ", 6) == 0 ? RC_PLACE : strncmp(line, "note ", 5) == 0 ? RC_NOTE : RC_NONE;
+}
+
 int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
 {
     memset(out, 0, sizeof *out);
@@ -78,6 +84,21 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
             buf[--n] = '\0';
     }
 
+    rc_verb_t tv = text_verb(buf);
+    if (tv != RC_NONE) {
+        const char *t = strchr(buf, ' ');
+        while (*t == ' ')
+            t++;
+        for (const char *p = t; *p; p++)
+            if ((unsigned char)*p < 0x20 || *p == 0x7f) {
+                set_err(err, ecap, "bad byte");
+                return -1;
+            }
+        out->verb = tv;
+        snprintf(out->text, sizeof out->text, "%s", t);
+        return 0;
+    }
+
     /* At most two words; any control byte is an error. */
     char *w[3] = {0};
     int nw = 0;
@@ -119,6 +140,7 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
         {"toggle", RC_TOGGLE}, {"play", RC_PLAY}, {"pause", RC_PAUSE},
         {"next", RC_NEXT},     {"prev", RC_PREV}, {"now", RC_SHOW_NOW},
         {"status", RC_STATUS}, {"art", RC_ART}, {"rescan", RC_RESCAN},
+        {"snap", RC_SNAP}, {"export", RC_EXPORT}, {"diag", RC_DIAG},
     };
     for (size_t i = 0; i < sizeof bare / sizeof bare[0]; i++) {
         if (strcmp(verb, bare[i].name) == 0) {
@@ -134,7 +156,8 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
         set_err(err, ecap, strcmp(verb, "vol") == 0 || strcmp(verb, "eq") == 0 ||
                                    strcmp(verb, "xf") == 0 || strcmp(verb, "rg") == 0 ||
                                    strcmp(verb, "screen") == 0 || strcmp(verb, "seek") == 0 ||
-                                   strcmp(verb, "cast") == 0
+                                   strcmp(verb, "cast") == 0 || strcmp(verb, "note") == 0 ||
+                                   strcmp(verb, "place") == 0
                                ? "missing argument"
                                : "unknown command");
         return -1;
@@ -313,6 +336,7 @@ int rc_format_state(const rc_state_t *s, char *out, size_t cap)
         put(out, cap, &at, "artist", s->artist) || put(out, cap, &at, "album", s->album) ||
         put(out, cap, &at, "codec", s->codec) || put_int(out, cap, &at, "cue", s->cue) ||
         put_int(out, cap, &at, "qn", s->qn) || put(out, cap, &at, "cast", s->cast) ||
+        put(out, cap, &at, "field", s->field) ||
         put_int(out, cap, &at, "eq.count", s->eq_count))
         return -1;
     int listed = s->eq_listed < 0 ? 0 : s->eq_listed > RC_EQ_LIST_MAX ? RC_EQ_LIST_MAX : s->eq_listed;
@@ -470,7 +494,12 @@ static const char rc_help[] =
     "  cast on|off|toggle      Wi-Fi listen link\n"
     "  seek S                  S seconds into the track\n"
     "  rescan                  read the card again\n"
-    "  now | art | status\n";
+    "  now | art | status\n"
+    "  place NAME              notebook: a new session at this place\n"
+    "  note TEXT               a note in it\n"
+    "  snap                    the networks and devices heard last, into it\n"
+    "  export                  notebook and black box to the card, in fieldlog\n"
+    "  diag                    what the V1 knows about itself: " RC_DIAG_PATH ", " RC_BBOX_PATH "\n";
 
 int rc_client(const char *fifo_path, const char *state_path, const char *command,
               int timeout_ms, FILE *out)
@@ -481,12 +510,16 @@ int rc_client(const char *fifo_path, const char *state_path, const char *command
         fputs(rc_help, out);
         return RC_EXIT_OK;
     }
-    if (rc_parse(command, &cmd, err, sizeof err) != 0) {
+    /* A '#' in a note is no token; with one behind it the parser sees that. */
+    int free_text = text_verb(command) != RC_NONE;
+    char probe[RC_LINE_MAX + 8];
+    snprintf(probe, sizeof probe, "%s%s", command, free_text ? " #1" : "");
+    if (rc_parse(probe, &cmd, err, sizeof err) != 0) {
         fprintf(out, "err %s%s\n", err,
                 strcmp(err, "unknown command") == 0 ? " (player --ctl help)" : "");
         return RC_EXIT_USAGE;
     }
-    if (cmd.token[0]) {
+    if (cmd.token[0] && !free_text) {
         fprintf(out, "err the token is added by the client\n");
         return RC_EXIT_USAGE;
     }
