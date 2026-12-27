@@ -3286,6 +3286,18 @@ static int run_tool(const char *prog, const char *arg);
 static const char *env_or(const char *name, const char *def);
 static int usb_exported(void);
 
+/* v1-usbdisk: PLAYER_USBDISK, else the copy v1_disk.sh puts in /usr/data
+ * (survives updates), else the one in our OS image. */
+static const char *usbdisk_tool(void)
+{
+    const char *v = getenv("PLAYER_USBDISK");
+    if (v && *v)
+        return v;
+    if (access("/usr/data/bin/v1-usbdisk", X_OK) == 0)
+        return "/usr/data/bin/v1-usbdisk";
+    return "/usr/bin/v1-usbdisk";
+}
+
 int ui_dac_set_streaming(int on)
 {
     if (on)
@@ -3300,7 +3312,7 @@ int ui_dac_set_streaming(int on)
             show_toast("Eject the USB drive first");
             return -1;
         }
-        (void)run_tool(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), "off --detached");
+        (void)run_tool(usbdisk_tool(), "off --detached");
         usb_state = USB_OFF;
         musicsync_release(&sync_lock);
     }
@@ -8308,7 +8320,7 @@ static void usb_begin_common(int is_iso, const v1_iso_entry_t *entry)
 {
     if (usb_state != USB_OFF)
         return;
-    if (access(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), X_OK) != 0) {
+    if (access(usbdisk_tool(), X_OK) != 0) {
         show_toast("USB storage is not installed");
         return;
     }
@@ -8464,7 +8476,7 @@ static void usb_tick(long now_ms)
 {
     if (usb_state == USB_OFF || now_ms < usb_poll_at)
         return;
-    const char *tool = env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk");
+    const char *tool = usbdisk_tool();
     switch (usb_state) {
     case USB_STARTING:
         /* An open file of the music sync would block the unmount. If it does

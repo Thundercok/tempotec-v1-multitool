@@ -136,6 +136,11 @@ def main() -> int:
 
     ours = {s: (HERE / "rootfs" / s).read_bytes() for s in SCRIPTS + PICTURES}
     ours["usr/bin/hiby_player.sh"] = (HERE.parent / "tools/device/v1-player-launcher").read_bytes()
+    ours["usr/bin/v1-usbdisk"] = (HERE.parent / "tools/device/v1-usbdisk").read_bytes()
+    btdac = HERE.parent / "tools/device/bt-dac.sh"            # a release
+    if not btdac.exists():
+        btdac = HERE.parent.parent / "player/tools/bt-dac.sh"  # a clone
+    ours["usr/bin/v1-bt-dac"] = btdac.read_bytes()
     ours["usr/bin/v1-player"] = player.read_bytes()
     ours["usr/bin/v1-boot"] = boot.read_bytes()
     removed = [line.strip("/") for line in (HERE / "remove.txt").read_text().split("\n")

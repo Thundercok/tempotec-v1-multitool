@@ -18,6 +18,18 @@ static const char *env_or(const char *name, const char *def)
     return v && *v ? v : def;
 }
 
+/* bt-dac.sh: BTDAC_SCRIPT, else a copy pushed to /usr/data (survives updates),
+ * else the one in our OS image. */
+static const char *script(void)
+{
+    const char *v = getenv("BTDAC_SCRIPT");
+    if (v && *v)
+        return v;
+    if (access("/usr/data/player/bin/bt-dac.sh", R_OK) == 0)
+        return "/usr/data/player/bin/bt-dac.sh";
+    return "/usr/bin/v1-bt-dac";
+}
+
 /* ---- parsing (pure) ---- */
 
 /* raw -> out without ESC [ ... letter sequences, CR, and the prompt. */
@@ -359,7 +371,7 @@ int btdac_start(btdac_t *b)
         return -1;
     char log[160];
     tmp_path(log, sizeof log, "btdac-job.log");
-    char *argv[] = {"sh", (char *)env_or("BTDAC_SCRIPT", "/usr/data/player/bin/bt-dac.sh"),
+    char *argv[] = {"sh", (char *)script(),
                     "start", NULL};
     b->job = spawn_to_file(argv, log);
     if (b->job < 0) {
@@ -392,7 +404,7 @@ void btdac_stop(btdac_t *b)
     }
     char log[160];
     tmp_path(log, sizeof log, "btdac-job.log");
-    char *argv[] = {"sh", (char *)env_or("BTDAC_SCRIPT", "/usr/data/player/bin/bt-dac.sh"),
+    char *argv[] = {"sh", (char *)script(),
                     "stop", NULL};
     b->job = spawn_to_file(argv, log);
     b->connected = 0;
@@ -420,7 +432,7 @@ int btdac_tick(btdac_t *b, long now_ms)
             if (!b->msg[0])
                 snprintf(b->msg, sizeof b->msg, ok ? "Pairing did not start" : "Its script failed");
             if (ok) {   /* sink is up but nothing can pair: undo it */
-                char *argv[] = {"sh", (char *)env_or("BTDAC_SCRIPT", "/usr/data/player/bin/bt-dac.sh"),
+                char *argv[] = {"sh", (char *)script(),
                                 "stop", NULL};
                 pid_t p = spawn_to_file(argv, log);
                 if (p > 0) waitpid(p, NULL, 0);
