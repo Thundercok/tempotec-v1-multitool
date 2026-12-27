@@ -1,4 +1,5 @@
 #include "btdac.h"
+#include "proc.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -208,6 +209,7 @@ static pid_t spawn_to_file(char *const argv[], const char *file)
     int nul = open("/dev/null", O_RDONLY);
     if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
     if (nul >= 0) dup2(nul, 0);
+    proc_close_from3();          /* bt-dac.sh leaves daemons running */
     execvp(argv[0], argv);
     _exit(127);
 }
@@ -279,6 +281,7 @@ static int agent_start(btdac_t *b)
         dup2(out[1], 1);
         dup2(out[1], 2);
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+        proc_close_from3();
         execlp(env_or("BTDAC_BTCTL", "bluetoothctl"), "bluetoothctl", (char *)NULL);
         _exit(127);
     }

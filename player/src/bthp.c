@@ -1,4 +1,5 @@
 #include "bthp.h"
+#include "proc.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -390,6 +391,7 @@ int bthp_start(bthp_t *b, const char *mac, long now_ms)
         close(in[1]);
         close(out[0]);
         close(out[1]);
+        proc_close_from3();
         const char *c = env_or("BTHP_BTCTL", "bluetoothctl");
         execlp(c, c, (char *)NULL);
         _exit(127);
@@ -550,6 +552,7 @@ static void ask_info(bthp_t *b, const char *file)
         dup2(nul, 0);
         dup2(fd, 1);
         dup2(nul, 2);
+        proc_close_from3();
         const char *c = env_or("BTHP_CLI", "bluealsa-cli");
         execlp(c, c, "info", path, (char *)NULL);
         _exit(127);

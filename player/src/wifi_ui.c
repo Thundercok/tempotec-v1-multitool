@@ -8,6 +8,7 @@
  * lasts until the next reboot.
  */
 #include "wifi_ui.h"
+#include "proc.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -246,8 +247,8 @@ static int wpa_ok(const char *args)
 static void wifi_ensure_up(void)
 {
     if (access(WIFI_CTRL_SOCK, F_OK) != 0) {
-        (void)system("ip link set " WIFI_IFACE " up");
-        (void)system("wpa_supplicant -B -i " WIFI_IFACE
+        (void)proc_system("ip link set " WIFI_IFACE " up");
+        (void)proc_system("wpa_supplicant -B -i " WIFI_IFACE
                      " -c /etc/wpa_supplicant.conf -P /var/run/wpa.pid");
     }
 }
@@ -261,7 +262,7 @@ static void wifi_down(void)
 {
     char out[64];
     (void)wpa_cli_run("terminate", out, sizeof out);
-    (void)system("ip link set " WIFI_IFACE " down");   /* this cuts the chip's power */
+    (void)proc_system("ip link set " WIFI_IFACE " down");   /* this cuts the chip's power */
 }
 
 /* Read `wpa_cli scan_results`: bssid, freq, signal, flags, ssid (tab-separated). */

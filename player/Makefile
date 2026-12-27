@@ -128,6 +128,9 @@ tests/test_bthp: tests/test_bthp.c src/bthp.c src/bthp.h src/btdac.c src/btdac.h
 tests/test_btdac: tests/test_btdac.c src/btdac.c src/btdac.h tests/bthp_stub.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_btdac.c src/btdac.c
 
+tests/test_proc: tests/test_proc.c src/proc.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_proc.c
+
 tests/test_toolbox: tests/test_toolbox.c src/toolbox.c src/toolbox.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_toolbox.c src/toolbox.c -lm
 
@@ -179,7 +182,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist test_fold test_plays \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report
+       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags

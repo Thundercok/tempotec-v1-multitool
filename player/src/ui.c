@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "proc.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -8257,7 +8258,7 @@ static int run_tool(const char *prog, const char *arg)
 {
     char cmd[LIB_PATH + 96];
     snprintf(cmd, sizeof cmd, "'%s' %s >>" TOOLS_LOG " 2>&1 </dev/null", prog, arg);
-    int rc = system(cmd);
+    int rc = proc_system(cmd);
     return rc == -1 || !WIFEXITED(rc) ? -1 : WEXITSTATUS(rc);
 }
 
@@ -8307,6 +8308,7 @@ static int run_tool_argv(const char *prog, char *const argv[])
             dup2(logfd, STDERR_FILENO);
             close(logfd);
         }
+        proc_close_from3();
         execv(prog, argv);
         _exit(127);
     }

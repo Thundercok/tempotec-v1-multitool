@@ -550,7 +550,7 @@ int cast_set_enabled(int on)
     if (running)
         return 0;
     new_key();
-    lfd = socket(AF_INET, SOCK_STREAM, 0);
+    lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);   /* no child keeps the port */
     if (lfd < 0)
         return -1;
     int one = 1;
