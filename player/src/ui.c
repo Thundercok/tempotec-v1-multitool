@@ -3284,6 +3284,7 @@ void ui_dac_open(void)
 
 static int run_tool(const char *prog, const char *arg);
 static const char *env_or(const char *name, const char *def);
+static int usb_exported(void);
 
 int ui_dac_set_streaming(int on)
 {
@@ -3295,6 +3296,10 @@ int ui_dac_set_streaming(int on)
     }
     /* Single UDC exclusivity: detach USB mass storage before claiming UAC2 */
     if (on && usb_state != USB_OFF) {
+        if (usb_exported()) {          /* the computer may have the card open */
+            show_toast("Eject the USB drive first");
+            return -1;
+        }
         (void)run_tool(env_or("PLAYER_USBDISK", "/usr/data/bin/v1-usbdisk"), "off --detached");
         usb_state = USB_OFF;
         musicsync_release(&sync_lock);
@@ -8394,9 +8399,13 @@ static void usb_back(void)
 {
     if (usb_state != USB_ON)
         return;
-    if (usb_exported() && now_cache >= usb_force_until) {
+    /* A computer that set up the link may still be writing: taking the card
+     * then can corrupt it. Only a cable with no host on it can be forced. */
+    int host_on = io_s.host == UP_HOST_CONFIGURED || io_s.host == UP_HOST_SUSPENDED;
+    if (usb_exported() && (host_on || now_cache >= usb_force_until)) {
         usb_force_until = now_cache + 3000;
-        snprintf(usb_msg, sizeof usb_msg, "Eject on the computer first");
+        snprintf(usb_msg, sizeof usb_msg,
+                 host_on ? "Eject on the computer, or unplug" : "Eject on the computer first");
         dirty = 1;
         return;
     }
