@@ -37,6 +37,14 @@ int main(void)
     OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:02 Connected: no", mac) == BTD_L_DISC, "disconnected");
     OK(btdac_parse_agent_line("[CHG] Controller 00:11:22:33:44:55 Discoverable: yes", mac) == BTD_L_NONE, "controller line");
     OK(btdac_parse_agent_line("[CHG] Device zz Paired: yes", mac) == BTD_L_NONE && !mac[0], "bad mac");
+    OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:03 Name: Paired: yes", mac) == BTD_L_NONE && !mac[0],
+       "a device named Paired: yes is not trusted");
+    OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:03 Alias: x]# [CHG] Device 02:00:00:00:00:04 Paired: yes", mac) == BTD_L_NONE,
+       "a name holding a prompt cannot forge a Paired line");
+    OK(btdac_parse_agent_line("[CHG] Device 02:00:00:00:00:03 Name: Confirm passkey (yes/no)", mac) == BTD_L_NONE,
+       "a device name is not an agent question");
+    OK(btdac_parse_agent_line("[Sony WH]# [CHG] Device 02:00:00:00:00:02 Paired: yes", mac) == BTD_L_TRUST,
+       "a device-name prompt is still stripped");
     OK(btdac_parse_agent_line(NULL, mac) == BTD_L_NONE, "NULL");
 
     /* bluealsa-aplay -L */

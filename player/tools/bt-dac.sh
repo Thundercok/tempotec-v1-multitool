@@ -321,6 +321,7 @@ cmd_stop() {
     rm -f "$STATE/aplay.pid" "$STATE/bluealsa.pid" "$STATE/suffix"
 
     btctl discoverable off >/dev/null 2>&1
+    btctl pairable off >/dev/null 2>&1      # nobody new pairs once DAC mode is off
 
     # The stock source, if start stopped it, with the argv it had.
     if [ -s "$STATE/source.cmd" ]; then

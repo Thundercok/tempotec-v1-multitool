@@ -40,8 +40,11 @@ void bt_clean_line(const char *raw, char *out, size_t cap)
         out[n++] = (char)*p;
     }
     out[n] = '\0';
+    /* "[name]# " is the prompt; an event line ("[CHG] Device .. Name: x]# ..")
+     * must not lose its own start, or a device name could forge a line. */
     char *pr = strstr(out, "]# ");
-    if (pr && out[0] == '[')
+    if (pr && out[0] == '[' && strncmp(out, "[CHG] ", 6) != 0 && strncmp(out, "[NEW] ", 6) != 0 &&
+        strncmp(out, "[DEL] ", 6) != 0 && strncmp(out, "[agent] ", 8) != 0)
         memmove(out, pr + 3, strlen(pr + 3) + 1);
 }
 
@@ -74,20 +77,33 @@ int bt_find_mac(const char *s, char mac[18])
     return 0;
 }
 
+/* "[CHG] Device AA:BB:CC:DD:EE:FF <what>" and nothing after: a Name or
+ * Alias line that merely contains <what> is not it. */
+static int chg_is(const char *l, const char *what, char mac[18])
+{
+    if (strncmp(l, "[CHG] Device ", 13) != 0 || !is_mac(l + 13) || l[13 + 17] != ' ')
+        return 0;
+    if (strcmp(l + 13 + 18, what) != 0)
+        return 0;
+    memcpy(mac, l + 13, 17);
+    mac[17] = '\0';
+    return 1;
+}
+
 btd_line_t btdac_parse_agent_line(const char *raw, char mac[18])
 {
     char l[200];
     mac[0] = '\0';
     bt_clean_line(raw ? raw : "", l, sizeof l);
-    if (strstr(l, "(yes/no)") || strstr(l, "Confirm passkey") ||
-        strstr(l, "Authorize service") || strstr(l, "Request authorization") ||
-        strstr(l, "Request confirmation"))
+    if (strncmp(l, "[agent] ", 8) == 0 &&
+        (strstr(l, "Confirm passkey") || strstr(l, "Authorize service") ||
+         strstr(l, "Request authorization") || strstr(l, "Request confirmation")))
         return BTD_L_YES;
-    if (strstr(l, "Paired: yes") && bt_find_mac(l, mac))
+    if (chg_is(l, "Paired: yes", mac))
         return BTD_L_TRUST;
-    if (strstr(l, "Connected: yes") && bt_find_mac(l, mac))
+    if (chg_is(l, "Connected: yes", mac))
         return BTD_L_CONN;
-    if (strstr(l, "Connected: no") && bt_find_mac(l, mac))
+    if (chg_is(l, "Connected: no", mac))
         return BTD_L_DISC;
     return BTD_L_NONE;
 }
