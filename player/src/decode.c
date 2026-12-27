@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <sys/types.h>
 
@@ -333,6 +334,11 @@ static void raw_convert(const dec_t *d, const unsigned char *src, int32_t *dst, 
 int dec_open(dec_t **out, const char *path)
 {
     *out = NULL;
+    /* A FIFO (the player's own /tmp/v1ctl, named by a CUE FILE line) or a
+     * device would block the reader or read for ever: music is a regular file. */
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return -1;
     FILE *f = fopen(path, "rb");
     if (!f)
         return -1;

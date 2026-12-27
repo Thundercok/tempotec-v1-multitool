@@ -5,7 +5,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
+#include "decode.h"
 #include "feed.h"
 #include "pcm.h"
 
@@ -184,6 +186,24 @@ int main(void)
 
     for (int k = 0; k < 4; k++)
         remove(path[k]);
+    /* Only regular files are music: a FIFO (a CUE FILE line can name the
+     * player's own /tmp/v1ctl) would block the reader for ever. */
+    {
+        char fifo[96], sub[96];
+        snprintf(fifo, sizeof fifo, "%s/fifo.wav", dir);
+        snprintf(sub, sizeof sub, "%s/folder.flac", dir);
+        mkfifo(fifo, 0600);
+        mkdir(sub, 0700);
+        dec_t *dd = NULL;
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        int rc = dec_open(&dd, fifo);
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        check(rc != 0 && !dd && b.tv_sec - a.tv_sec < 2, "a FIFO is refused at once, not waited on");
+        check(dec_open(&dd, sub) != 0 && !dd, "a folder is refused");
+        unlink(fifo);
+        rmdir(sub);
+    }
     rmdir(dir);
     return fails != 0;
 }
