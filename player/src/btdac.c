@@ -390,11 +390,19 @@ int btdac_start(btdac_t *b)
 
 void btdac_stop(btdac_t *b)
 {
-    if (b->state == BTD_OFF || b->state == BTD_STOPPING)
+    if (b->state == BTD_OFF)
         return;
-    if (b->state == BTD_STARTING && b->job > 0) {   /* let start finish first */
-        waitpid(b->job, NULL, 0);
-        b->job = 0;
+    if (b->state == BTD_STOPPING) {
+        b->fail_after_stop = 0;                     /* asked to leave: OFF when done */
+        return;
+    }
+    if (b->state == BTD_STARTING && b->job > 0) {
+        /* Never wait here: start can take a minute (bluetoothctl time-outs)
+         * and the screen, keys and remote would freeze. btdac_tick runs stop
+         * as soon as start has ended. */
+        b->stop_after = 1;
+        b->state = BTD_STOPPING;
+        return;
     }
     agent_stop(b);
     if (b->poller > 0) {
@@ -421,8 +429,18 @@ int btdac_tick(btdac_t *b, long now_ms)
         waitpid(b->job, &st, WNOHANG) == b->job) {
         int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
         b->job = 0;
-        if (b->state == BTD_STOPPING) {
-            b->state = BTD_OFF;
+        if (b->state == BTD_STOPPING && b->stop_after) {
+            /* start has ended (whatever it did): now stop */
+            b->stop_after = 0;
+            char *argv[] = {"sh", (char *)script(), "stop", NULL};
+            b->job = spawn_to_file(argv, log);
+            if (b->job <= 0) {
+                b->job = 0;
+                b->state = BTD_OFF;
+            }
+        } else if (b->state == BTD_STOPPING) {
+            b->state = b->fail_after_stop ? BTD_FAILED : BTD_OFF;
+            b->fail_after_stop = 0;
         } else if (ok && agent_start(b) == 0) {
             b->state = BTD_READY;
             b->next_poll_ms = now_ms;
@@ -431,13 +449,16 @@ int btdac_tick(btdac_t *b, long now_ms)
             last_line(text, b->msg, sizeof b->msg);
             if (!b->msg[0])
                 snprintf(b->msg, sizeof b->msg, ok ? "Pairing did not start" : "Its script failed");
-            if (ok) {   /* sink is up but nothing can pair: undo it */
-                char *argv[] = {"sh", (char *)script(),
-                                "stop", NULL};
-                pid_t p = spawn_to_file(argv, log);
-                if (p > 0) waitpid(p, NULL, 0);
-            }
             b->state = BTD_FAILED;
+            if (ok) {   /* sink is up but nothing can pair: undo it, without waiting */
+                char *argv[] = {"sh", (char *)script(), "stop", NULL};
+                pid_t p = spawn_to_file(argv, log);
+                if (p > 0) {
+                    b->job = p;
+                    b->state = BTD_STOPPING;
+                    b->fail_after_stop = 1;
+                }
+            }
         }
         changed = 1;
     }

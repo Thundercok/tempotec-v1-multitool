@@ -45,6 +45,8 @@ typedef struct {
     char buf[256];
     size_t buflen;
     long next_poll_ms;
+    int stop_after;         /* stop asked while start ran: stop once it ends */
+    int fail_after_stop;    /* a failed start is being undone: FAILED, not OFF, after */
 } btdac_t;
 
 typedef enum {

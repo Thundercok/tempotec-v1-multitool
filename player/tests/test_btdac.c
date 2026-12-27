@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int pass, fail;
@@ -64,7 +65,7 @@ int main(void)
     char *d = mkdtemp(tmpl);
     char p[200];
     snprintf(p, sizeof p, "%s/bt-dac.sh", d);
-    put(p, "echo \"$1\" >> \"$BTDAC_TMP/calls\"\n[ \"$1\" = start ] && [ -e \"$BTDAC_TMP/failstart\" ] && { echo 'bt-dac: error: DAC held by pid 7 (x)' >&2; exit 1; }\nexit 0\n");
+    put(p, "echo \"$1\" >> \"$BTDAC_TMP/calls\"\n[ \"$1\" = start ] && [ -e \"$BTDAC_TMP/slowstart\" ] && sleep 2\n[ \"$1\" = start ] && [ -e \"$BTDAC_TMP/failstart\" ] && { echo 'bt-dac: error: DAC held by pid 7 (x)' >&2; exit 1; }\nexit 0\n");
     setenv("BTDAC_SCRIPT", p, 1);
     snprintf(p, sizeof p, "%s/btctl", d);
     put(p, "#!/bin/sh\nwhile read l; do echo \"$l\" >> \"$BTDAC_TMP/btctl.in\"; done\n");
@@ -120,6 +121,29 @@ int main(void)
     f = fopen(p, "r");
     if (f) { size_t n = fread(in, 1, sizeof in - 1, f); in[n] = '\0'; fclose(f); }
     OK(strstr(in, "agent NoInputNoOutput") && strstr(in, "default-agent"), "agent was set up");
+
+    /* Stop while a slow start runs: returns at once, stops once start ends. */
+    snprintf(p, sizeof p, "%s/calls", d);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/slowstart", d);
+    put(p, "1\n");
+    btdac_init(&b);
+    btdac_start(&b);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    btdac_stop(&b);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long took = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    OK(took < 200 && b.state == BTD_STOPPING, "stop during a slow start does not wait for it");
+    spin(&b, BTD_OFF, 6000);
+    OK(b.state == BTD_OFF && b.agent == 0, "then off, no agent started");
+    snprintf(p, sizeof p, "%s/calls", d);
+    calls[0] = '\0';
+    f = fopen(p, "r");
+    if (f) { size_t n = fread(calls, 1, sizeof calls - 1, f); calls[n] = '\0'; fclose(f); }
+    OK(!strcmp(calls, "start\nstop\n"), "stop runs after start has ended");
+    snprintf(p, sizeof p, "%s/slowstart", d);
+    unlink(p);
 
     /* a failing start */
     snprintf(p, sizeof p, "%s/failstart", d);
