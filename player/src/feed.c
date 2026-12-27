@@ -35,6 +35,7 @@ static feed_track_t req_track;
 static char cur_path[LIB_PATH];            /* the track coming out now */
 static int have;                           /* there is a track */
 static int eof;                            /* all of dec is in the ring */
+static int read_err;                       /* ...because the card failed, not the file ended */
 static char next_path[LIB_PATH];
 static int next_set, next_bad;
 static int joined;                         /* the ring goes on with next_path... */
@@ -88,6 +89,7 @@ static void empty_ring(void)
     w = r = 0;
     joined = 0;
     eof = 0;
+    read_err = 0;
     filling = 1;
 }
 
@@ -158,6 +160,7 @@ static void join_next(void)
         join_at = w;
         join_track = t;
         eof = 0;
+        read_err = 0;
         pthread_mutex_unlock(&mu);
         if (old)
             dec_close(old);
@@ -205,6 +208,7 @@ static void *run(void *arg)
             continue;                      /* feed_set_next cut this track off */
         if (n <= 0) {
             eof = 1;
+            read_err = n < 0 && dec_read_error(dec);
         } else {
             unsigned at = (unsigned)(w % FEED_FRAMES);
             unsigned a = FEED_FRAMES - at < (unsigned)n ? FEED_FRAMES - at : (unsigned)n;
@@ -361,6 +365,14 @@ int feed_read(int32_t *buf, unsigned frames, int go_on, feed_track_t *t)
     }
     pthread_mutex_unlock(&mu);
     return rc;
+}
+
+int feed_read_error(void)
+{
+    pthread_mutex_lock(&mu);
+    int e = read_err;
+    pthread_mutex_unlock(&mu);
+    return e;
 }
 
 unsigned feed_level(void)

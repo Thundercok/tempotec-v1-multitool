@@ -58,6 +58,7 @@ int engine_advanced(void);
 
 /* Returns 1 once after a track ends or cannot be opened, then 0. */
 int engine_finished(void);
+int engine_read_error(void);                 /* 1: the last track stopped on a card read error */
 
 /* Fade on play, pause, resume, a new track and stop; gapless track changes
  * are not faded. 0 turns it off (the old hard start and stop). */

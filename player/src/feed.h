@@ -39,6 +39,7 @@ void feed_set_next(const char *path);
  * of the next track counts as the end. */
 int feed_read(int32_t *buf, unsigned frames, int go_on, feed_track_t *t);
 
+int feed_read_error(void);         /* 1: the track ended on a card read error */
 unsigned feed_level(void);         /* frames waiting (tests, fault log) */
 
 #endif

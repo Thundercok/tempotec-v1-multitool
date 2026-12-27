@@ -54,6 +54,12 @@ static int refill(dec_t *d)
     return 0;
 }
 
+/* 1 when the file could not be read (card pulled, bad sector): not its end. */
+int dec_read_error(const dec_t *d)
+{
+    return d && d->fp && ferror(d->fp);
+}
+
 /* Decodes one MP3 frame into d->pcm. Returns 1 if PCM was produced, 0 at end
  * of stream, -1 on error. */
 static int next_mp3_frame(dec_t *d)
@@ -82,10 +88,10 @@ static int next_mp3_frame(dec_t *d)
         if (info.frame_bytes == 0) {
             /* Not enough bytes for a frame: read more, or stop at end of file. */
             if (d->in_eof)
-                return 0;
+                return ferror(d->fp) ? -1 : 0;
             refill(d);
             if (d->in_len - d->in_pos < IN_KEEP && d->in_eof)
-                return 0;
+                return ferror(d->fp) ? -1 : 0;
         }
     }
 }
@@ -425,8 +431,11 @@ long dec_read(dec_t *d, int32_t *buf, unsigned frames)
             if (take > left)
                 take = (unsigned)left;
             size_t got = fread(d->in, fb, take, d->fp);
-            if (got == 0)
+            if (got == 0) {
+                if (ferror(d->fp) && done == 0)
+                    return -1;
                 break;
+            }
             raw_convert(d, d->in, buf + (size_t)done * d->channels, got * d->channels);
             done += (unsigned)got;
             left -= got;
@@ -436,6 +445,8 @@ long dec_read(dec_t *d, int32_t *buf, unsigned frames)
     }
     if (d->is_flac) {
         drflac_uint64 got = drflac_read_pcm_frames_s32(d->flac, frames, buf);
+        if (got == 0 && ferror(d->fp))
+            return -1;
         return (long)got;
     }
 

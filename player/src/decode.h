@@ -27,5 +27,6 @@ unsigned long long dec_seek(dec_t *d, unsigned long long frame);
 long dec_read(dec_t *d, int32_t *buf, unsigned frames);
 
 void dec_close(dec_t *d);
+int dec_read_error(const dec_t *d);   /* 1: a read failed (card), not the end of the file */
 
 #endif

@@ -567,6 +567,11 @@ eng_state_t engine_state(void)
     return s;
 }
 
+int engine_read_error(void)
+{
+    return feed_read_error();
+}
+
 unsigned long long engine_elapsed_ms(void)
 {
     pthread_mutex_lock(&mu);

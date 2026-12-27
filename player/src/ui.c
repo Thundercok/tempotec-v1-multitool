@@ -9862,6 +9862,12 @@ void ui_track_finished(void)
         dirty = 1;
         return;
     }
+    if (engine_read_error()) {   /* the card failed under the song: say so, do not run down the list */
+        fail_streak = 0;
+        show_toast("Card read error: stopped");
+        dirty = 1;
+        return;
+    }
     if (cue_playing && cue_loaded && active_cue.ntracks > 0) {
         if (opt_repeat == REP_ONE && cue_track_idx >= 0) {
             (void)cue_jump_track(cue_track_idx, 0);
