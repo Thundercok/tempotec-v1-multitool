@@ -201,7 +201,10 @@ def stock_extras(upt: Path) -> dict[str, bytes]:
     extras = {}
     for name in names:
         if name.startswith("ota_v0/") and name != "ota_v0/" and not generated.match(name):
-            extras[name.removeprefix("ota_v0/")] = subprocess.run(
+            rel = name.removeprefix("ota_v0/")
+            if "/" in rel or rel in (".", ".."):
+                raise SystemExit(f"{upt}: unsafe file name in ota_v0/: {name!r}")
+            extras[rel] = subprocess.run(
                 ["bsdtar", "-xOf", str(upt), name], check=True, capture_output=True).stdout
     return extras
 

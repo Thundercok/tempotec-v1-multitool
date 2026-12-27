@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -77,11 +78,17 @@ def unpack(upt: Path, out: Path) -> list[Path]:
         if not config.is_file() or "=" not in config.read_text():
             raise SystemExit(f"{upt}: not a HiBy .upt (no ota_config.in)")
         version = config.read_text().split("=", 1)[1].strip()
+        if not re.fullmatch(r"\d{1,6}", version):
+            raise SystemExit(f"{upt}: unsafe current_version {version!r} in ota_config.in")
         ota = iso / f"ota_v{version}"
         written = []
         try:
             for img in parse_update_in((ota / "ota_update.in").read_text()):
                 name, want_md5, size = img["img_name"], img["img_md5"], int(img["img_size"])
+                # The .upt picks the file name: keep it a plain name inside `out`.
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name) or \
+                        not re.fullmatch(r"[0-9a-f]{32}", want_md5):
+                    raise SystemExit(f"{upt}: unsafe img_name/img_md5 in ota_update.in: {name!r}")
                 chunk_md5s = (ota / f"ota_md5_{name}.{want_md5}").read_text().split()
                 # Hash chain: chunk i's file name carries the MD5 of chunk i-1
                 # (chunk 0 carries the whole image's MD5); the list holds each chunk's own MD5.

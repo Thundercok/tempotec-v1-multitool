@@ -8,8 +8,12 @@ PLIST_PATH="$HOME/Library/LaunchAgents/com.tempotec.v1.wifi-dialog.plist"
 OLD_PLIST="$HOME/Library/LaunchAgents/com.tempotec.v1.wifi-sync.plist"
 LABEL="com.tempotec.v1.wifi-dialog"
 
+# The text goes in as an argument, never into the script: an SSID is
+# whatever a nearby access point broadcasts.
 notify() {
-    osascript -e "display notification \"$1\" with title \"TempoTec V1 Wi-Fi\"" >/dev/null 2>&1 || true
+    osascript -e 'on run argv' \
+              -e 'display notification (item 1 of argv) with title "TempoTec V1 Wi-Fi"' \
+              -e 'end run' "$1" >/dev/null 2>&1 || true
 }
 
 install_agent() {

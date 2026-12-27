@@ -120,9 +120,29 @@ static int write_token_file(const char *path, const char *tok)
 
 /* Serves one connected controller until it closes, errors, idles out, or the
  * relay asks to drop it. Releases any held keys on the way out. */
-static void serve_conn(int fd, hidrelay_t *r)
+static void set_rcv_timeout(int fd, int sec)
+{
+    struct timeval tv;
+    tv.tv_sec = sec > 0 ? sec : 0;       /* 0: no timeout */
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+}
+
+static long now_sec(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec;
+}
+
+/* auth_sec: a client that has not sent a good AUTH by then is dropped, so a
+ * stranger sending blank lines cannot hold the one slot. */
+static void serve_conn(int fd, hidrelay_t *r, int idle_sec, int auth_sec)
 {
     hidrelay_reset(r);   /* re-lock for this client (keeps kbd, token, hold) */
+    long auth_by = now_sec() + auth_sec;
+    int authed = 0;
+    set_rcv_timeout(fd, auth_sec > 0 ? auth_sec : idle_sec);
 
     const char *hello = "V1-HID ready. send: AUTH <token>\n";
     (void)write_all(fd, hello, strlen(hello));
@@ -145,6 +165,8 @@ static void serve_conn(int fd, hidrelay_t *r)
             break;                       /* idle timeout (EAGAIN) or error */
         }
         len += (size_t)n;
+        if (!authed && auth_sec > 0 && now_sec() >= auth_by && !hidrelay_is_authed(r))
+            break;                       /* no AUTH in time: drop */
 
         size_t start = 0;
         int closing = 0;
@@ -164,6 +186,12 @@ static void serve_conn(int fd, hidrelay_t *r)
         }
         if (closing)
             break;
+        if (!authed && hidrelay_is_authed(r)) {
+            authed = 1;
+            set_rcv_timeout(fd, idle_sec);
+        } else if (!authed && auth_sec > 0 && now_sec() >= auth_by) {
+            break;
+        }
         if (start > 0) {
             memmove(buf, buf + start, len - start);
             len -= start;
@@ -180,6 +208,7 @@ int main(int argc, char **argv)
     const char *dev = NULL;              /* NULL -> HIDKBD_DEFAULT_DEV */
     unsigned hold_ms = 24;
     int idle_sec = 120;
+    int auth_sec = 10;
     const char *token_arg = NULL;
     const char *token_file = NULL;
     const char *uni_arg = NULL;
@@ -191,13 +220,14 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dev") && i + 1 < argc)        dev = argv[++i];
         else if (!strcmp(a, "--hold-ms") && i + 1 < argc)    hold_ms = (unsigned)atoi(argv[++i]);
         else if (!strcmp(a, "--idle") && i + 1 < argc)       idle_sec = atoi(argv[++i]);
+        else if (!strcmp(a, "--auth-sec") && i + 1 < argc)   auth_sec = atoi(argv[++i]);
         else if (!strcmp(a, "--token") && i + 1 < argc)      token_arg = argv[++i];
         else if (!strcmp(a, "--token-file") && i + 1 < argc) token_file = argv[++i];
         else if (!strcmp(a, "--uni") && i + 1 < argc)        uni_arg = argv[++i];
         else {
             fprintf(stderr,
                 "usage: %s [--port N] [--bind ADDR] [--dev PATH] [--hold-ms N]\n"
-                "          [--idle SEC] [--token TOK | --token-file PATH] [--uni mac|linux]\n", argv[0]);
+                "          [--idle SEC] [--auth-sec SEC] [--token TOK | --token-file PATH] [--uni mac|linux]\n", argv[0]);
             return 1;
         }
     }
@@ -303,16 +333,10 @@ int main(int argc, char **argv)
             perror("hidserver: accept");
             break;
         }
-        if (idle_sec > 0) {
-            struct timeval tv;
-            tv.tv_sec = idle_sec;
-            tv.tv_usec = 0;
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        }
         char ip[INET_ADDRSTRLEN] = "?";
         inet_ntop(AF_INET, &ca.sin_addr, ip, sizeof ip);
         fprintf(stderr, "hidserver: controller %s connected\n", ip);
-        serve_conn(fd, &relay);
+        serve_conn(fd, &relay, idle_sec, auth_sec);
         close(fd);
         fprintf(stderr, "hidserver: controller %s gone (keys released)\n", ip);
     }

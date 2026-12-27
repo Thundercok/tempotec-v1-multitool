@@ -71,5 +71,18 @@ rm -f "$T/rebooted"
 PATH="$T/bin:$PATH" HOME="$T/home" sh "$TOOLS/v1_wifi_sync.sh" >"$T/out" 2>&1; rc=$?
 check sync_same_file_does_nothing '[ $rc = 0 ] && [ ! -f "$T/rebooted" ]'
 
+# The dialog's notify() passes the text to osascript as an argument, not as
+# AppleScript source (an SSID is what a nearby access point says it is).
+setup
+cat > "$T/bin/osascript" <<FAKE
+#!/bin/sh
+for a in "\$@"; do printf '%s\n' "\$a"; done > "$T/osa.args"
+FAKE
+chmod +x "$T/bin/osascript"
+sed -n '/^notify() {/,/^}/p' "$TOOLS/v1_wifi_dialog.sh" > "$T/notify.sh"
+evil='"&(do shell script "touch pwned")&"'
+PATH="$T/bin:$PATH" sh -c '. "$1"; notify "$2"' sh "$T/notify.sh" "$evil"
+check dialog_notify_ssid_is_an_argument '[ "$(tail -n 1 "$T/osa.args")" = "$evil" ] && ! head -n 6 "$T/osa.args" | grep -q pwned'
+
 if [ "$fails" = 0 ]; then echo "all passed"; else echo "$fails failed"; fi
 [ "$fails" = 0 ]

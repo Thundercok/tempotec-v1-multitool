@@ -233,6 +233,41 @@ class FriendlyErrors(unittest.TestCase):
         self.assertIn("damaged .upt (xImage.0000.", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def unpack_tree(self, version: str, name: str):
+        """Runs upt_unpack.py on a .upt built from a minimal tree."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        tree = Path(tmp) / "iso"
+        ota = tree / f"ota_v{version if version.isdigit() else 0}"
+        ota.mkdir(parents=True)
+        (tree / "ota_config.in").write_text(f"current_version={version}\n")
+        (ota / "ota_update.in").write_text(
+            f"img_type=kernel\nimg_name={name}\nimg_size=3\nimg_md5=" + "0" * 32 + "\n")
+        upt = Path(tmp) / "v1.upt"
+        subprocess.run(["bsdtar", "--format", "iso9660", "-cf", str(upt), "-C", str(tree), "."],
+                       check=True)
+        out = Path(tmp) / "out"
+        r = self.run_tool("upt_unpack.py", str(upt), str(out),
+                          path=str(Path(shutil.which("bsdtar")).parent))
+        return r, Path(tmp)
+
+    def test_unsafe_img_name_is_refused(self):
+        if not shutil.which("bsdtar"):
+            self.skipTest("bsdtar not installed (apt install libarchive-tools)")
+        for bad in ("../escape", "/tmp/abs", "a/b"):
+            r, tmp = self.unpack_tree("0", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("unsafe img_name", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertFalse((tmp / "escape").exists())
+
+    def test_unsafe_version_is_refused(self):
+        if not shutil.which("bsdtar"):
+            self.skipTest("bsdtar not installed (apt install libarchive-tools)")
+        r, _ = self.unpack_tree("0/../../x", "xImage")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unsafe current_version", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -204,6 +204,7 @@ test: check-deps check
 	sh tests/run_ui.sh
 	sh tests/run_main.sh
 	sh tests/test_v1_hid.sh
+	sh tests/test_hidserver.sh
 	$(MAKE) check-elf
 	$(MAKE) check-bt-dac
 
