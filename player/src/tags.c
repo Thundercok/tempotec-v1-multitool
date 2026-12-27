@@ -206,29 +206,45 @@ static int id3v2(FILE *f, tags_t *t)
     if (ver != 3 && ver != 4)
         return 0;
     int flags = h[5];
-    unsigned size = syncsafe(h + 6);
-    if (size > MAX_ID3)
-        size = MAX_ID3;
-    unsigned char *buf = malloc(size ? size : 1);
-    if (!buf || fread(buf, 1, size, f) != size) {
-        free(buf);
-        return 0;
-    }
+    unsigned size = syncsafe(h + 6);           /* the whole tag, any size */
 
+    /* Frames are read one at a time from the file: a big picture before the
+     * title (some taggers write it first) is skipped, not read. Only text
+     * frames up to MAX_ID3 are read. */
     size_t pos = 0;
     if (flags & 0x40 && size >= 4) {          /* extended header */
-        unsigned ext = ver == 4 ? syncsafe(buf) : be32(buf) + 4;
-        pos = ext < size ? ext : size;
+        unsigned char eb[4];
+        if (fread(eb, 1, 4, f) != 4)
+            return 0;
+        unsigned ext = ver == 4 ? syncsafe(eb) : be32(eb) + 4;
+        if (ext < 4)
+            ext = 4;
+        if (ext > size)
+            ext = size;
+        if (fseek(f, (long)(ext - 4), SEEK_CUR) != 0)
+            return 0;
+        pos = ext;
     }
     int found = 0;
+    unsigned char *body = NULL;
     while (pos + 10 <= size) {
-        if (buf[pos] == 0)
-            break;                              /* padding */
-        unsigned fsz = ver == 4 ? syncsafe(buf + pos + 4) : be32(buf + pos + 4);
+        unsigned char id[10];
+        if (fread(id, 1, 10, f) != 10 || id[0] == 0)
+            break;                              /* end of file, or padding */
+        unsigned fsz = ver == 4 ? syncsafe(id + 4) : be32(id + 4);
         if (fsz == 0 || fsz > size - pos - 10)      /* no wrap on 32-bit size_t */
             break;
-        const unsigned char *id = buf + pos;
-        const unsigned char *body = buf + pos + 10;
+        pos += 10 + fsz;
+        int wanted = id[0] == 'T' && fsz <= MAX_ID3;
+        if (!wanted) {
+            if (fseek(f, (long)fsz, SEEK_CUR) != 0)
+                break;
+            continue;
+        }
+        free(body);
+        body = malloc(fsz);
+        if (!body || fread(body, 1, fsz, f) != fsz)
+            break;
         char *dst = NULL;
         if (memcmp(id, "TIT2", 4) == 0)
             dst = t->title;
@@ -268,9 +284,8 @@ static int id3v2(FILE *f, tags_t *t)
                 rg_tag(t, key, val);
             }
         }
-        pos += 10 + fsz;
     }
-    free(buf);
+    free(body);
     return found;
 }
 
@@ -449,25 +464,43 @@ static int id3_lyrics(FILE *f, char *out, unsigned size)
         return 0;
     int ver = h[3];
     unsigned tsize = syncsafe(h + 6);
-    if (tsize > MAX_ID3)
-        tsize = MAX_ID3;
-    unsigned char *buf = malloc(tsize ? tsize : 1);
-    if (!buf || fread(buf, 1, tsize, f) != tsize) {
-        free(buf);
-        return 0;
-    }
+    /* Frame by frame from the file, as in id3v2(): a big picture first is
+     * skipped, not read. */
     size_t pos = 0;
     if (h[5] & 0x40 && tsize >= 4) {
-        unsigned ext = ver == 4 ? syncsafe(buf) : be32(buf) + 4;
-        pos = ext < tsize ? ext : tsize;
+        unsigned char eb[4];
+        if (fread(eb, 1, 4, f) != 4)
+            return 0;
+        unsigned ext = ver == 4 ? syncsafe(eb) : be32(eb) + 4;
+        if (ext < 4)
+            ext = 4;
+        if (ext > tsize)
+            ext = tsize;
+        if (fseek(f, (long)(ext - 4), SEEK_CUR) != 0)
+            return 0;
+        pos = ext;
     }
     int got = 0, from_txxx = 0;
-    while (!got && pos + 10 <= tsize && buf[pos]) {
-        unsigned fsz = ver == 4 ? syncsafe(buf + pos + 4) : be32(buf + pos + 4);
+    unsigned char *body = NULL;
+    while (!got && pos + 10 <= tsize) {
+        unsigned char fh[10];
+        if (fread(fh, 1, 10, f) != 10 || fh[0] == 0)
+            break;
+        unsigned fsz = ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
         if (fsz == 0 || fsz > tsize - pos - 10)     /* no wrap on 32-bit size_t */
             break;
-        const unsigned char *body = buf + pos + 10;
-        if (memcmp(buf + pos, "USLT", 4) == 0 && fsz > 5) {
+        pos += 10 + fsz;
+        int is_uslt = memcmp(fh, "USLT", 4) == 0, is_txxx = memcmp(fh, "TXXX", 4) == 0;
+        if (!(is_uslt || is_txxx) || fsz > MAX_ID3) {
+            if (fseek(f, (long)fsz, SEEK_CUR) != 0)
+                break;
+            continue;
+        }
+        free(body);
+        body = malloc(fsz);
+        if (!body || fread(body, 1, fsz, f) != fsz)
+            break;
+        if (is_uslt && fsz > 5) {
             /* encoding, language (3), descriptor + NUL (two for UTF-16), text */
             int enc = body[0], wide = enc == 1 || enc == 2;
             size_t d = 4;
@@ -478,7 +511,7 @@ static int id3_lyrics(FILE *f, char *out, unsigned size)
                 decode_text_nl(out, size, body + v, fsz - v, enc, 1);
                 got = out[0] != '\0';
             }
-        } else if (memcmp(buf + pos, "TXXX", 4) == 0 && fsz > 2 && !from_txxx) {
+        } else if (is_txxx && fsz > 2 && !from_txxx) {
             /* TXXX:LYRICS (foobar2000, ffmpeg's USLT name); a USLT frame
              * later in the tag still wins. */
             int enc = body[0], wide = enc == 1 || enc == 2;
@@ -494,9 +527,8 @@ static int id3_lyrics(FILE *f, char *out, unsigned size)
                 from_txxx = out[0] != '\0';
             }
         }
-        pos += 10 + fsz;
     }
-    free(buf);
+    free(body);
     return got || from_txxx;
 }
 

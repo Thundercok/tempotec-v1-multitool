@@ -76,6 +76,19 @@ v1 = b"TAG" + f("V", 30) + f("A", 30) + f("", 30) + f("", 4) + f("", 28) + b"\0\
 open(sys.argv[3], "wb").write(audio + v1)
 PY
 
+# A 300 KiB picture before the title and lyrics: both must still be read.
+python3 - "$tmp/bigpic.mp3" <<'PY'
+import struct, sys
+def frame(fid, body):
+    return fid + struct.pack(">I", len(body)) + b"\0\0" + body
+def syncsafe(n):
+    return bytes([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127])
+pic = frame(b"APIC", b"\0image/jpeg\0\3\0" + b"\xff" * (300 * 1024))
+body = pic + frame(b"TIT2", b"\0Big Cover") + frame(b"TPE1", b"\0Test") + \
+    frame(b"USLT", b"\0eng\0Big lyrics")
+open(sys.argv[1], "wb").write(b"ID3\3\0\0" + syncsafe(len(body)) + body + b"\xff\xfb" + b"\0" * 400)
+PY
+
 status=0
 GENRE=Jazz AARTIST="Various Artists" LYRICS='Line one\nLine two' \
     ./tests/test_tags "$tmp/g.flac" G A || status=1
@@ -95,4 +108,5 @@ RG="-654 125" ./tests/test_tags "$tmp/rg4.mp3" "RG" "Test" || status=1
 ./tests/test_tags "$tmp/none.mp3" "" "" || status=1
 ./tests/test_tags "$tmp/vi.flac" "Nơi này có anh" "Sơn Tùng M-TP" || status=1
 ./tests/test_tags "$tmp/vi.mp3" "Chạy ngay đi" "Sơn Tùng M-TP" || status=1
+LYRICS='Big lyrics' ./tests/test_tags "$tmp/bigpic.mp3" "Big Cover" "Test" || status=1
 exit $status
