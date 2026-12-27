@@ -83,15 +83,17 @@ restore() {
 # Unbind, then let adbd rebind (it does so on its own when FunctionFS sees the
 # disconnect). Bind ourselves only if it has not happened after a few seconds.
 rebind() {
-  udc=$(ls /sys/class/udc/)
+  udc=$(ls /sys/class/udc/ 2>/dev/null | head -n 1)
+  [ -n "$udc" ] || { echo "no UDC in /sys/class/udc"; return 1; }
   # ENODEV here just means the kernel already unbound it (unlinking a
   # function from a bound config does that).
   echo "" > $G/UDC 2>/dev/null
   for i in 1 2 3 4 5; do
     sleep 1
-    [ -n "$(cat $G/UDC)" ] && return 0
+    [ -n "$(cat $G/UDC 2>/dev/null)" ] && return 0
   done
-  echo $udc > $G/UDC
+  echo "$udc" > $G/UDC 2>/dev/null
+  [ -n "$(cat $G/UDC 2>/dev/null)" ] || { echo "the USB controller did not bind"; return 1; }
 }
 
 validate_iso() {
@@ -138,13 +140,29 @@ do_on() {
   echo "$RO" > $F/lun.0/ro || { echo "could not set lun.0/ro=$RO"; rmdir $F 2>/dev/null; restore; exit 1; }
   echo "$TARGET" > $F/lun.0/file || { echo "could not set the LUN"; rmdir $F 2>/dev/null; restore; exit 1; }
   [ -e $G/configs/c.1/mass_storage.0 ] || ln -s $F $G/configs/c.1/
-  rebind
+  if ! rebind; then
+    # Undo, so ADB and the card come back instead of neither.
+    echo "" > $F/lun.0/file 2>/dev/null
+    rm -f $G/configs/c.1/mass_storage.0
+    rmdir $F 2>/dev/null
+    rebind
+    restore
+    exit 1
+  fi
   echo "on: $TARGET exported (ro=$RO, cdrom=$CDROM), UDC=$(cat $G/UDC)"
 }
 
 do_off() {
   if [ -d $F ]; then
-    echo "" > $F/lun.0/file
+    # EBUSY: the computer has not ejected (prevent-medium-removal is set).
+    # Taking the card now can corrupt what it is writing.
+    if ! echo "" > $F/lun.0/file 2>/dev/null; then
+      if [ "$FORCE" != 1 ]; then
+        echo "the computer still holds the disk: eject it there first"
+        exit 3
+      fi
+      echo "forced: the computer did not eject"
+    fi
     [ -w $F/lun.0/cdrom ] && echo 0 > $F/lun.0/cdrom 2>/dev/null || true
     rm -f $G/configs/c.1/mass_storage.0
     rmdir $F
@@ -164,11 +182,13 @@ do_off() {
 CMD="${1:-}"
 [ $# -gt 0 ] && shift
 DETACHED=0
+FORCE=0
 RO="${V1_USB_RO:-0}"
 ISO_PATH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --detached) DETACHED=1 ;;
+    --force)    FORCE=1 ;;
     --ro)       RO=1 ;;
     --rw)       RO=0 ;;
     --iso)
@@ -177,7 +197,7 @@ while [ $# -gt 0 ]; do
       ISO_PATH="$1"
       RO=1
       ;;
-    *) echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--detached] | status"; exit 1 ;;
+    *) echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--force] [--detached] | status"; exit 1 ;;
   esac
   shift
 done
@@ -191,6 +211,8 @@ case "$CMD" in
         setsid sh "$0" "$CMD" --detached --ro --iso "$ISO_PATH" </dev/null >$LOG 2>&1 &
       elif [ "$CMD" = on ] && [ "$RO" = "1" ]; then
         setsid sh "$0" "$CMD" --detached --ro </dev/null >$LOG 2>&1 &
+      elif [ "$CMD" = off ] && [ "$FORCE" = 1 ]; then
+        setsid sh "$0" "$CMD" --detached --force </dev/null >$LOG 2>&1 &
       else
         setsid sh "$0" "$CMD" --detached </dev/null >$LOG 2>&1 &
       fi
@@ -212,5 +234,5 @@ case "$CMD" in
     mounted && echo "card mounted on the V1 at $MNT" || echo "card not mounted on the V1"
     ;;
   *)
-    echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--detached] | status"; exit 1 ;;
+    echo "usage: $0 on [--ro|--rw] [--iso <path>] [--detached] | off [--force] [--detached] | status"; exit 1 ;;
 esac

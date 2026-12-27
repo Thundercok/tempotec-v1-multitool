@@ -8497,7 +8497,14 @@ static void usb_tick(long now_ms)
     default: /* USB_ENDING */
         {
             int was_iso = usb_iso_active;
-            run_tool(tool, "off --detached");
+            /* No host on the cable: nothing can be writing, so a busy LUN may go. */
+            int host_on = io_s.host == UP_HOST_CONFIGURED || io_s.host == UP_HOST_SUSPENDED;
+            if (run_tool(tool, host_on ? "off --detached" : "off --force --detached") == 3) {
+                usb_state = USB_ON;            /* v1-usbdisk: the computer still holds it */
+                usb_poll_at = now_ms + 1000;
+                snprintf(usb_msg, sizeof usb_msg, "Eject on the computer first");
+                break;
+            }
             usb_state = USB_OFF;
             musicsync_release(&sync_lock);
             usb_iso_active = 0;
