@@ -6490,8 +6490,8 @@ static void btdac_begin(void)
             hp_to_jack("Headphones off");
         bthp_quit(&hp);
     }
-    engine_halt();
-    audio_close();
+    jack_take();         /* waits for the engine (fade included) before the DAC is free */
+    jack_lent = 0;       /* the Bluetooth DAC does not give the jack back to the song */
     tagui_pause();
     if (btdac_start(&bt_dac) != 0)
         show_toast(bt_dac.msg[0] ? bt_dac.msg : "Bluetooth DAC failed");
@@ -6833,8 +6833,7 @@ static void open_profiler(void)
         if (hp_music)
             hp_to_jack("Headphones off");
         bthp_quit(&hp);
-        engine_halt();                       /* out loud all of a sudden: no */
-        audio_close();
+        jack_take();                         /* out loud all of a sudden: no; waits for the engine */
     }
     tagui_pause();
     jack_lent = 0;
