@@ -14,6 +14,7 @@
 #define JPEG_MAX_FILE (8 << 20)      /* refuse larger files */
 #define JPEG_MAX_OUT (1 << 20)       /* output pixels after the shrink (4 MB) */
 #define JPEG_MAX_PROG_MEM (12 << 20) /* progressive coefficient buffer cap */
+#define JPEG_MAX_SCANS 256          /* progressive scans; encoders write about 10 */
 
 enum {
     JPEG_OK = 0,

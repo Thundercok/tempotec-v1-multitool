@@ -378,6 +378,32 @@ int main(void)
     CHECK(jpeg_decode_file("tests/jpeg/make_fixtures.py", 0, 0, &img) == -1 && jpeg_last_error() == JPEG_EBADDATA,
           "a file that is not a JPEG is refused as bad data");
     CHECK(jpeg_decode_file("tests/jpeg/missing.jpg", 0, 0, &img) == -1, "a missing file fails");
+    {
+        /* A progressive file of empty DC-refinement scans: each one walks
+         * every block, so their number is capped (one cover thread, and
+         * power-off waits for it). */
+        uint8_t head[2 + 4 + 65 + 13];                       /* SOI, DQT, SOF2 */
+        static const uint8_t sof2[] = {0xFF, 0xC2, 0x00, 0x0B, 0x08, 0x01, 0x00, 0x01, 0x00,
+                                       0x01, 0x01, 0x11, 0x00};     /* 256x256, one component */
+        head[0] = 0xFF; head[1] = 0xD8;
+        head[2] = 0xFF; head[3] = 0xDB; head[4] = 0x00; head[5] = 0x43; head[6] = 0x00;
+        memset(head + 7, 1, 64);                                   /* one quant table, all 1 */
+        memcpy(head + 71, sof2, sizeof sof2);
+        static const uint8_t sos[] = {0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x00, 0x10};
+        size_t nscan = JPEG_MAX_SCANS + 50, len = sizeof head + nscan * sizeof sos + 2;
+        uint8_t *buf = malloc(len);
+        if (buf) {
+            memcpy(buf, head, sizeof head);
+            for (size_t i = 0; i < nscan; i++)
+                memcpy(buf + sizeof head + i * sizeof sos, sos, sizeof sos);
+            buf[len - 2] = 0xFF;
+            buf[len - 1] = 0xD9;
+        }
+        CHECK(buf && jpeg_decode(buf, len, 0, 0, &img) == JPEG_EUNSUPPORTED && img.px == NULL,
+              "a JPEG with more than %d progressive scans is refused", JPEG_MAX_SCANS);
+        cover_free(&img);
+        free(buf);
+    }
 
     /* Broken files: every cut of a picture, and flipped bytes, must not crash. */
     {

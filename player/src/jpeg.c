@@ -908,8 +908,9 @@ int jpeg_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_im
                     if (r == 0) {
                         const uint8_t *next = end;
                         r = decode_prog_scan(d, ns, sc, ss, se, ah, al, seg + n, end, &next);
+                        if (r == 0 && ++d->prog_scans > JPEG_MAX_SCANS)
+                            r = JPEG_EUNSUPPORTED;   /* each scan walks every block: no endless file */
                         if (r == 0) {
-                            d->prog_scans++;
                             p = next;
                             continue;
                         }
