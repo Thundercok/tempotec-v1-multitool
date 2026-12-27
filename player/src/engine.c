@@ -295,6 +295,9 @@ static void *run(void *arg)
             } else {
                 st = ENG_STOPPED;
                 finished = 1;
+                /* No time from the last track: ui_track_finished() counts
+                 * opens that failed at once by engine_elapsed_ms() < 500. */
+                pos_frames = length_frames = 0;
             }
             pthread_mutex_unlock(&mu);
             continue;
