@@ -30,7 +30,7 @@ fi
 EOS
   chmod +x "$R/tick"
   export V1_CONFIGFS="$R/cfg" V1_UDC_CLASS="$R/udc" V1_HIDG="$R/dev/hidg0" \
-         V1_HID_LOG="$R/log" V1_SLEEP="$R/tick"
+         V1_HID_LOG="$R/log" V1_SLEEP="$R/tick" V1_GADGET_LOCK="$R/gadget.lock" V1_LOCK_TRIES=2
 }
 run() { out=$($SH "$TOOL" "$@" --detached 2>&1); rc=$?; [ -n "$DEBUG" ] && echo "$out"; }
 
@@ -76,6 +76,16 @@ fresh noudc
 rmdir "$R/udc/13500000.otg_new"
 run on
 check "no UDC: exit 1, function taken out" '[ $rc -eq 1 ] && [ ! -e "$G/configs/c.1/hid.usb0" ]'
+
+# one change to the gadget at a time
+fresh locked
+mkdir "$R/gadget.lock"; echo $$ > "$R/gadget.lock/pid"     # held by a live process (this test)
+run on
+check "lock held: refused, nothing made" '[ $rc -eq 1 ] && echo "$out" | grep -q "another USB mode change" && [ ! -d "$G/functions/hid.usb0" ]'
+echo 999999 > "$R/gadget.lock/pid"                          # its owner died
+run on
+check "stale lock: taken over, on works" '[ $rc -eq 0 ] && [ -L "$G/configs/c.1/hid.usb0" ]'
+check "lock released after" '[ ! -e "$R/gadget.lock" ]'
 
 echo "test_v1_hid: $fails failed"
 [ "$fails" -eq 0 ]

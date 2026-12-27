@@ -175,6 +175,26 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# One change to the USB gadget at a time, across v1-usbdisk, v1-hid and
+# v1-badusb: two editors at once can leave it half-built with ADB gone. A lock
+# whose owner died is taken over.
+GADGET_LOCK=${V1_GADGET_LOCK:-/tmp/v1-gadget.lock}
+gadget_lock() {
+  n=0
+  until mkdir "$GADGET_LOCK" 2>/dev/null; do
+    p=$(cat "$GADGET_LOCK/pid" 2>/dev/null)
+    if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+      rm -rf "$GADGET_LOCK"
+      continue
+    fi
+    n=$((n + 1))
+    [ "$n" -ge "${V1_LOCK_TRIES:-30}" ] && { echo "another USB mode change is running; try again"; exit 1; }
+    sleep 1
+  done
+  echo $$ > "$GADGET_LOCK/pid"
+  trap 'rm -rf "$GADGET_LOCK"' EXIT
+}
+
 case "$CMD" in
   on|off)
     if [ "$DETACHED" -ne 1 ]; then
@@ -185,6 +205,7 @@ case "$CMD" in
     fi
     sleep 2
     date
+    gadget_lock
     if [ "$CMD" = on ]; then do_on; else do_off; fi
     ;;
   status) do_status ;;
