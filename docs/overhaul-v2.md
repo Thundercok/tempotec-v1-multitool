@@ -1,7 +1,8 @@
 # Overhaul plan v2: "Trust first"
 
-Status (2026-12-25): **steps 0 and 2 are built** and run on the V1, not
-committed. The owner does not run tests: they report from daily use, and the
+Status (2026-12-27): **steps 0 and 2 are committed** (`d268b73`, "new audio
+path") and run on the V1. Step 3 (the `ui.c` split) and step 4.3 (USB DAC) are
+not on `main`. The owner does not run tests: they report from daily use, and the
 player keeps its own fault log (`/usr/data/player/faults.log`). Code facts were read from
 `origin/main` at `d177c41`; device facts from `reports/evidence/`.
 
@@ -31,8 +32,8 @@ routing faults with unexpected reboots (265) and "battery draining too fast"
 | 2 | **One thread reads the card, decodes and writes the DAC**, with 0.1 s of buffer and normal priority | `engine.c`, `audio.c` | A slow card read over 0.1 s is a dropout. Step 2 |
 | 3 | ALSA may **resample silently** (`soft_resample` = 1, `default` device first). Underruns are recovered but never counted | `audio.c` | Cannot prove the path today. Step 2 |
 | 4 | **The V1 has an FPU** (`/proc/cpuinfo`, X1600E datasheet) and our binary is already hard-float | `reports/evidence/cpuinfo.txt` | "No FPU" in our docs is wrong. Float is allowed where it measures faster |
-| 5 | **18 features were never tried on the V1** | `HANDOFF.md` | Step 1 and step 5 |
-| 6 | `ui.c` is **12,135 lines**, 30+ modes in one file | `player/src/ui.c` | Two people editing it will collide. Step 3 |
+| 5 | **18 features were never tried on the V1** | `player/README.md` (Status; `HANDOFF.md` is gone) | Step 1 and step 5 |
+| 6 | `ui.c` is **14,414 lines** (`cf0c51f`), 30+ modes in one file | `player/src/ui.c` | Two people editing it will collide. Step 3 |
 | 7 | **Bluetooth headphones look feasible**: the firmware ships `bluealsa` 4.1.1 in source mode, its ALSA plugin, LDAC, aptX and AAC libraries | `work/firmware/v1.3`, `docs/bt-dac.md` | Roadmap said "unknown". Step 4 |
 | 8 | **Our USB DAC screen is simulated.** Sonix gets real audio by reading `/dev/uac_sa`, 32 to 384 kHz; the old plan looked for an ALSA capture card | `ui.c`, Sonix `PATCHES.md` | Step 4 uses `/dev/uac_sa` |
 | 9 | **No headphone-unplug signal exists**: the switch reads 1 plugged or not | Sonix `PATCHES.md`, matches `docs/hardware.md` | Drop that roadmap item |
@@ -51,7 +52,7 @@ kept, and the "no FPU" lines are corrected. Still to do: commit.
 
 ### Step 1. Test bench on the V1
 
-- `make test-hardware`: push the build over ADB, drive it with `--ctl`, and
+- Planned, not built: `make test-hardware`: push the build over ADB, drive it with `--ctl`, and
   save CPU, RSS, underruns and battery to `reports/`.
 - Probes, read-only on the DAC registers:
   - Done: `hw:0,0` takes 24-bit, not 32-bit (`docs/hardware.md`).
@@ -120,7 +121,7 @@ ADB is back after leaving USB DAC.
   out, power off while playing.
 
 **Done when:** battery is at least 12.5 h in that test, the 18-feature list has
-no "not tried" left, and `HANDOFF.md` describes 2.0.
+no "not tried" left, and `player/README.md`'s Status describes 2.0.
 
 ## Limits
 

@@ -81,6 +81,18 @@ adb shell 'chmod 755 /usr/data/player/bin/player.new && mv /usr/data/player/bin/
 If a pushed player crashes at the start, the one inside the image takes over.
 To drop the pushed one: `adb shell rm /usr/data/player/bin/player`, then restart.
 
+USB storage, Rescue ISO and Bluetooth DAC need two scripts. Images made from a
+release after 2026-12-27 carry them (`/usr/bin/v1-usbdisk`, `/usr/bin/v1-bt-dac`).
+On an image made from `v0.1.0-alpha.2` or older, push them once from a clone;
+copies in `/usr/data` are used first, so this also updates them:
+
+```sh
+adb shell mkdir -p /usr/data/bin /usr/data/player/bin
+adb push firmware/tools/device/v1-usbdisk /usr/data/bin/v1-usbdisk
+adb push player/tools/bt-dac.sh /usr/data/player/bin/bt-dac.sh
+adb shell 'chmod 755 /usr/data/bin/v1-usbdisk && sync'
+```
+
 ## Back to TempoTec's system
 
 With the V1 on the cable and TempoTec's `v1.upt` on the computer:

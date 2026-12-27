@@ -59,6 +59,7 @@ make -C player test
 cd player
 make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
 make elf-report OUT=build/player.v1
+make boot CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc   # build/v1-boot.v1, needed by firmware/make-image.sh
 ```
 
 The device target compiles the sources listed in `player/Makefile` with
@@ -133,8 +134,8 @@ ABI: o32, hard-float, FP32, `-march=mips32r2`. Reason: the Rockbox toolchain
 default hard-float `mipsel-linux-gnu` gcc, and player builds from it ran on
 the V1 on 2026-12-09/10. glibc 2.21 and later refuse to load objects whose
 FP ABI does not match, so a soft-float build would most likely not start.
-Whether the X1600 has an FPU is still unconfirmed; without one, the kernel
-emulates FP instructions, as it already did for the Rockbox builds.
+The X1600 has an FPU: `/proc/cpuinfo` reports `Xburst V0.0  FPU V0.0`
+(`reports/evidence/cpuinfo.txt`), so hard-float code runs on it directly.
 
 Two fixes the old sources need with newer tools:
 `glibc-2.22-fixes.patch` (libpthread's vfork alias, rejected by binutils
@@ -169,8 +170,7 @@ Seen on 2026-12-14 on the owner's Mac, in the Colima VM (Ubuntu 24.04 aarch64):
   available`: the V1's libasound has no symbol versions, the binary asks
   for `ALSA_0.9`. Playback works regardless.
 
-Still unknown: the V1's own `libasound` version, and whether the X1600
-has an FPU.
+Still unknown: the V1's own `libasound` version.
 
 ## Verify the toolchain and binary
 

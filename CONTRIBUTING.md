@@ -3,7 +3,7 @@
 - `make test` runs everything that needs no V1. CI runs the same on every push.
 - The player's screens, drawn by its real code: `cd player && KEEP=1 sh tests/run_ui.sh`.
 - Building for the V1: [docs/build.md](docs/build.md). The result must not ask for
-  anything newer than glibc 2.22 (`make elf-report`).
+  anything newer than glibc 2.22 (`make -C player elf-report OUT=build/player.v1`).
 - [player/README.md](player/README.md) is the dated log: what the player does and what
   was seen on a V1. [docs/](docs) has the hardware, the firmware and the recovery notes.
 

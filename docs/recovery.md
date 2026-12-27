@@ -104,6 +104,10 @@ firmware restore.
 
 ## USB modes: ADB vs storage vs USB DAC
 
+This section is the stock firmware. On our own OS only `adb_demo` exists
+(`v1-adb`); USB storage and Rescue ISO add `mass_storage.0` to it
+(`v1-usbdisk`), and nothing calls `uac_device_config.sh`.
+
 There is one device controller (`/sys/class/udc/13500000.otg*`), and only one
 configfs gadget can be bound to it at a time.
 

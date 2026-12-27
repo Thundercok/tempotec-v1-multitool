@@ -16,7 +16,7 @@ player, then build the research toolbox around the Linux system already on it.
 - [x] Play FLAC and MP3 from the microSD card, including exFAT and files over
   2 GiB.
 - [x] Implement library browsing, Artists, Albums, queue, favourites, resume,
-  search, Recent, Top plays, shuffle, ReplayGain support, and DAC volume.
+  search, History, Most played, shuffle, ReplayGain support, and DAC volume.
 - [x] Verify physical keys, USB storage export/eject, and automatic power-off
   on the device.
 - [x] Keep the V1-to-coprocessor line protocol and client as an independent
@@ -112,16 +112,17 @@ mixing/resampling and hardware configuration, has been demonstrated.
 - [x] Embedded FLAC PICTURE / MP3 APIC, PNG, and progressive JPEG cover art
   decoding (`tags.c`, `png.c`, `jpeg.c`, `cover.c`; host-tested). Still open:
   decode time and memory on the physical X1600.
-- [x] On-device Device Name & OLED Accent switcher in `ui.c` + `ui_theme.h`
+- [x] On-device Device Name & Accent colour switcher in `ui.c` + `ui_theme.h`
   (Ice Blue, Amber Pager, Monochrome persisted via `settings.c`; host-tested).
 - [x] CUE sheet parser & gapless album splitter (`player/src/cue.c` + `ui.c`,
   75 fps CD-DA frames, `INDEX 01` ranges, UTF-8 BOM, `engine_play_at()` jump
   on `.cue` files in `MODE_BROWSE`; host-tested). Still open: verify gapless
   chapter transitions on physical V1 hardware.
-- [ ] Revisit headphone-unplug pause only if a reliable hardware signal can
-  be identified; current investigations have not found one.
-- [ ] Consider WAV, AAC/M4A, and OGG only after the existing FLAC/MP3 path is
-  stable and measured.
+- [x] Headphone-unplug pause: closed 2026-12-26, the V1 has no jack signal
+  (`docs/earphones-plan.md`).
+- [x] WAV and AIFF (`decode.c`).
+- [ ] Consider AAC/M4A and OGG only after the FLAC/MP3 path is stable and
+  measured.
 - [x] Bluetooth headphone output through the V1's own BlueALSA (2026-12-25,
   `docs/bt-headphones.md`). Not yet tried with real headphones.
 
@@ -175,7 +176,7 @@ and utilities over adding large dependencies.
   SIRC-12/RC-5), Flipper `/card/ir/*.ir` loader, one-button Power Sweep
   ("TV-B-Gone"), 48/96 kHz inverted-stereo carrier synthesis, and 32-bar LCD
   pulse envelope preview. Still open: physical 3.5 mm dual-IR LED range check.
-- [x] Audio FSK Modem (`Tools > Audio Modem`, `MODE_MODEM` in `ui.c` +
+- [x] Audio FSK Modem (`Tools > Modem`, `MODE_MODEM` in `ui.c` +
   `modem.c`, host-tested): 1200/2200 Hz Hamming-protected acoustic TX over the
   3.5 mm output. Still open: two-way interactive FSK terminal UI.
 - [x] Audio Lab Signal & Sweep Generator (`Tools > Signal Gen`, `MODE_SIGGEN` in
@@ -184,8 +185,9 @@ and utilities over adding large dependencies.
 - [x] Offline TOTP 2FA Vault & QR Display (`Tools > 2FA Vault`, `MODE_VAULT`)
   and MicroSD Hex Viewer & SHA-256 Verifier (`Tools > Hex / SHA-256`,
   `MODE_HEX`, host-tested on 240×320 LCD).
-- [ ] Read-Only ISO / Rescue Disk mode: mount `.iso` / `.img` files from
-  microSD as a read-only ConfigFS USB mass-storage image.
+- [x] Read-only rescue ISO (Tools > Rescue ISO, `v1-usbdisk on --iso`):
+  `.iso` / `.img` files from `<card>/iso` as a read-only ConfigFS USB
+  mass-storage image; host-tested.
 - [x] Bluetooth Radar: nearby LE devices, and a hot / cold hunt with clicks
   (2026-12-25, `player/README.md`). Installed and tried on the V1.
 - [ ] Bluetooth Radar: warn about a tag that travels with you. At home the

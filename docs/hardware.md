@@ -37,7 +37,7 @@ VID:PID, not on the presence of a disk.**
 | Flash | NAND (`flashtype=nand`), 7 MTD partitions, 125 MiB in total, 128 KiB erase blocks | `/proc/mtd` |
 | Root | `root=/dev/mtdblock_bbt_ro2` (mtd2), squashfs, read-only | `/proc/cmdline`, `/proc/mounts` |
 | `/usr/data` | UBIFS on `ubi1_0` (mtd6 `userdata`), mounted `sync` | `/proc/mounts` |
-| ADB gadget | `18d1:d002`, product `composite-adb`, serial `ingenic_2233`, **12 Mb/s** (full speed) | `system_profiler` |
+| ADB gadget | `18d1:d002`, product `composite-adb`, serial `ingenic_2233`. `system_profiler` once showed **12 Mb/s**, but copies over USB ran at 4.7–5.9 MB/s (`docs/music-sync.md`), which full speed cannot carry, so the link is high speed. Unconfirmed until `cat /sys/class/udc/*/current_speed` is recorded (Tools > USB Inspector shows it) | `system_profiler`, `music-sync.md` |
 | adbd | old Ingenic build: `shell` and `pull` work, `exec-out` does not; long shells drop with `error: closed` now and then | observed |
 
 | mtd | Name | Size | Role |
@@ -89,11 +89,10 @@ Read over `/dev/i2c-3` (bit-banged, `cs43198_i2c_bus_num=3`) with
 | `/sys/class/switch/headset/state` | always `1`: `sa_sound_switch.ko` is loaded with `sass_headset_det_gpio=-1` and an ADC window of 0–3300 mV |
 | Other signals | `/dev/jz_adc_aux_0..3` showed no clear difference between an unplugged reading and later plugged ones. **GPIO not compared properly:** one snapshot of ports A-D whose plug state is unknown, against plugged ones. No interrupt named for a jack in `/proc/interrupts` |
 
-So no jack signal has been found **so far**. That is not proof there is none.
-Deferred on 2026-12-02: the owner searched and found people saying the V1 has
-no jack sensor (second-hand, source not recorded, **unconfirmed**). If it is
-picked up again: log every GPIO bit with known plug times, and check whether
-HiBy's own player pauses when the headphones come out.
+Closed on 2026-12-26: the V1 has no jack signal. ADC 2 stayed flat and every
+GPIO of ports A–D, sampled about 8 times a second, did not change with the
+plug (`docs/earphones-plan.md`). The player does not pause when the earphones
+come out, and cannot.
 
 ### Writing large files over USB storage mode, 2026-12-01
 

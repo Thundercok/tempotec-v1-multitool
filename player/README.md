@@ -187,7 +187,7 @@ parts of this.
   Playing goes back to where the first song came from; before, the queue and
   Now Playing led to each other.
 - Home's top line shows the sleep timer while it runs, the Connect card the
-  USB DAC, the headphones or Wi-Fi.
+  headphones or Wi-Fi.
 - The saved settings keep their files and values.
 
 ## 2026-12-25: songs by their own names
@@ -424,8 +424,8 @@ off). Host-tested only; not tried on the V1.
 
 - Rows: **Charge only** (closes it; ADB untouched), **USB storage** (the same
   `v1-usbdisk` path as Tools; while music plays, the first press only asks,
-  the second stops it), **USB DAC** (opens the DAC screen, still simulated:
-  no `uac_sa` gadget is bound), **Home**. Back or Power closes it; the screen
+  the second stops it), **Cable details**. Since 2026-12-26 there is no USB
+  DAC row: it was a simulation (no `uac_sa` gadget is bound). Back or Power closes it; the screen
   under it and the music stay as they were. Volume keys still work. Pulling
   the cable closes it.
 - Status, read once a second while it shows (`src/usbplug.c`):

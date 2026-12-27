@@ -1,5 +1,10 @@
 # Plan: LAN scanner + Network toolkit (multitool), USB DAC mode (player)
 
+> **Superseded (2026-12-27).** This plan was not built as written: none of
+> `ui_core.h`, `lan_scan.c`, `net_ui.c`, `oui_data.c`, `palette.h`, `usbdac.c`
+> or `v1-usbdac` exists, the player has more than one thread now, and its line
+> numbers are old. The current plan is [overhaul-v2.md](overhaul-v2.md).
+
 ## Rule (owner 2026-12-11)
 - **Build upon existing systems first — no bloated or speculative features.**
 - Every change must extend existing player primitives (`ui.c` list/header/mini/toast, `wifi_ui.c` tick/action pattern, `v1-usbdisk` configfs gadget hook, `audio_open`/`audio_write`) inside hard V1 constraints.

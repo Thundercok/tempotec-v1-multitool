@@ -17,11 +17,12 @@ as the direct rival: full-featured, but not the look and feel they want.
 
 ## Already on par (code; most tried on the V1, see `player/README.md`)
 
-Folders, Artists, Albums, search, favourites, queue, Recent, Top plays,
+Folders, Artists, Albums, search, favourites, queue, History, Most played,
 shuffle, repeat, gapless, resume after power off, ReplayGain (off, track,
 album), screen timeout, brightness, key lock with the screen off, battery
-level, auto power off when idle, USB storage. A USB DAC screen exists in
-the code (`v1_dac.c`, Tools card), but no doc records a try on the V1.
+level, auto power off when idle, USB storage. A simulated USB DAC screen is
+still in the code (`v1_dac.c`, `ui_dac_open`) but in no menu since 2026-12-26:
+nothing reads `/dev/uac_sa` yet.
 
 ## Gaps, in the suggested order
 
@@ -39,7 +40,7 @@ Effort is a guess from the code, not measured. V1 limits that drive it:
 | 7 | Playlists | Make, rename, reorder; save and load extended `.m3u` on the card | Done on host 2026-12-13: Lists > Playlists reads `.m3u`/`.m3u8` (no editing) | medium | Read `.m3u` from the card; the card stays read-only |
 | 8 | Browse by genre and album artist | Album artist; A to Z strip; sort ignores case, accents, "The"; CUE sheets | Done on host 2026-12-13: Library > Genres; albums by album artist; Settings > Artists list; CUE sheets (`cue.c`) | medium | `tags.c` reads GENRE and ALBUMARTIST; index cache version 4 |
 | 9 | Lyrics (.lrc, embedded or beside the file) | Not listed | Done on host 2026-12-13: `.lrc` beside the file or embedded, synced or plain | medium | Already in the owner's backlog (2026-12-11). A lead over Sonix |
-| 10 | EQ, MSEB | 10-band EQ, 10-band PEQ (loads Equalizer APO files), MSEB, crossfeed, width | PEQ done on host 2026-12-13: 5 bands (low/high shelf, peak), preamp, presets, Playback > Equalizer; AutoEQ/APO ParametricEQ.txt import (fitted onto 5 bands) and crossfeed done on host the same day. Left: more bands, MSEB, width | large | Owner's backlog; fixed-point filters because there is no FPU; measure CPU |
+| 10 | EQ, MSEB | 10-band EQ, 10-band PEQ (loads Equalizer APO files), MSEB, crossfeed, width | PEQ done on host 2026-12-13: 5 bands (low/high shelf, peak), preamp, presets, Playback > Equalizer; AutoEQ/APO ParametricEQ.txt import (fitted onto 5 bands) and crossfeed done on host the same day. Left: more bands, MSEB, width | large | Owner's backlog; the filters are fixed point (`eq.h`), which the FPU does not require: measure float against fixed point before changing; measure CPU |
 | 11 | Theme colour, UI themes, font size | Dark, light and three palettes; six fonts plus your own; boot screens | One look | large | Theme engine idea in `docs/overhaul-plan.md`, not approved. Look is where the owner wants to differ from Sonix |
 | 12 | Bluetooth output (LDAC, aptX, AAC, SBC) | Bluetooth out and in (code; README says not confirmed on the V1) | Out: BT Headphones screen, 2026-12-25 (`docs/bt-headphones.md`; no real headphones tried yet). In: Bluetooth DAC mode (A2DP sink: phone plays through the V1), `tools/bt-dac.sh` + Tools screen, host-tested only (see `docs/bt-dac.md`) | unknown | The stock firmware already runs `bluealsa -p a2dp-source` (docs/bt-dac.md); our player does not use it yet |
 | 13 | Gain setting, DSD, more formats | High gain, DAC filters, DSD (DoP or PCM), Opus, AAC/ALAC, APE, WavPack, AIFF | FLAC, MP3, WAV, AIFF; CUE sheets for single-file FLAC/WAV albums | unknown | No DSD, Opus, AAC/ALAC, APE, WavPack yet |

@@ -47,7 +47,8 @@
 #define RC_FIFO_PATH "/tmp/v1ctl"
 #define RC_STATE_PATH "/tmp/v1ctl.state"
 /* `art` writes the cover here (JPEG or PNG bytes as found, at most
- * RC_ART_MAX); the host reads it with `adb exec-out cat`. */
+ * RC_ART_MAX); the host reads it with `adb pull` (the V1's adbd has no
+ * working exec-out, docs/hardware.md). */
 #define RC_ART_PATH "/tmp/v1ctl.art"
 #define RC_ART_MAX (4u << 20)
 #define RC_DIAG_PATH "/tmp/v1ctl.diag"
