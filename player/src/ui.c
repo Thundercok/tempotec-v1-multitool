@@ -5742,6 +5742,7 @@ void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out)
 /* ---- Gapless CUE Sheet Album Splitting + ReplayGain & AutoEQ APIs ---- */
 static cue_sheet_t active_cue;
 static char active_cue_dir[LIB_PATH];
+static char cue_file[CUE_STR_MAX];          /* the sheet's FILE that plays now */
 static int cue_loaded = 0;
 static int cue_cursor = 0;
 static int cue_top = 0;
@@ -5762,7 +5763,13 @@ int ui_cue_open_path(const char *cue_path)
     }
     size_t rd = fread(buf, 1, 65535u, f);
     buf[rd] = '\0';
+    int too_long = rd == 65535u && fgetc(f) != EOF;
     fclose(f);
+    if (too_long) {                      /* cut, it would lose tracks without a word */
+        free(buf);
+        show_toast("That CUE file is too long");
+        return -1;
+    }
     int rc = cue_parse(buf, 0, &active_cue);
     free(buf);
     if (rc != 0 || active_cue.ntracks <= 0) {
@@ -5859,9 +5866,14 @@ static void cue_sync_live(void)
     if (st == ENG_STOPPED)
         return;
     unsigned long long total = engine_length_ms();
-    cue_track_t *last = &active_cue.tracks[active_cue.ntracks - 1];
-    if (total > last->start_ms && last->end_ms == 0)
-        last->end_ms = total;
+    for (int i = active_cue.ntracks - 1; i >= 0; i--) {   /* the last track of this file */
+        cue_track_t *last = &active_cue.tracks[i];
+        if (strcmp(last->file, cue_file) != 0)
+            continue;
+        if (total > last->start_ms && last->end_ms == 0)
+            last->end_ms = total;
+        break;
+    }
 
     unsigned long long el = engine_elapsed_ms();
     if (opt_repeat == REP_ONE && cue_track_idx >= 0 && cue_track_idx < active_cue.ntracks) {
@@ -5872,7 +5884,7 @@ static void cue_sync_live(void)
             return;
         }
     }
-    int live_idx = cue_track_at_ms(&active_cue, el);
+    int live_idx = cue_track_in_file(&active_cue, cue_file, el);
     if (live_idx >= 0 && live_idx != cue_track_idx) {
         cue_apply_track_tags(live_idx);
         dirty = 1;
@@ -5885,7 +5897,8 @@ static int cue_jump_track(int track_idx, int show_msg)
         return -1;
     const cue_track_t *tr = &active_cue.tracks[track_idx];
     char audio_path[LIB_PATH];
-    if (lib_join(audio_path, sizeof audio_path, active_cue_dir, active_cue.file) != 0)
+    const char *file = tr->file[0] ? tr->file : active_cue.file;
+    if (lib_join(audio_path, sizeof audio_path, active_cue_dir, file) != 0)
         return -1;
 
     int same_live = cue_playing && cur_path[0] &&
@@ -5907,6 +5920,7 @@ static int cue_jump_track(int track_idx, int show_msg)
     }
     cue_playing = 1;
     snprintf(cue_audio_path, sizeof cue_audio_path, "%s", audio_path);
+    snprintf(cue_file, sizeof cue_file, "%s", file);
     cue_apply_track_tags(track_idx);
     if (show_msg) {
         char msg[48];
@@ -9869,6 +9883,12 @@ void ui_track_finished(void)
         return;
     }
     if (cue_playing && cue_loaded && active_cue.ntracks > 0) {
+        int nx = cue_track_idx + 1;
+        if (opt_repeat != REP_ONE && cue_track_idx >= 0 && nx < active_cue.ntracks &&
+            strcmp(active_cue.tracks[nx].file, cue_file) != 0) {
+            (void)cue_jump_track(nx, 0);     /* one file per track: the next file */
+            return;
+        }
         if (opt_repeat == REP_ONE && cue_track_idx >= 0) {
             (void)cue_jump_track(cue_track_idx, 0);
         } else if (opt_repeat == REP_ALL) {

@@ -5164,6 +5164,35 @@ int main(int argc, char **argv)
         sleep_ms(100);
         unlink(cue_path);
         ui_action(ACT_BACK);
+
+        /* One FILE per track: the end of one file starts the next track's file. */
+        cf = fopen(cue_path, "w");
+        if (cf) {
+            fprintf(cf,
+                "TITLE \"Split Files\"\n"
+                "FILE \"01 Sine.flac\" WAVE\n"
+                "  TRACK 01 AUDIO\n"
+                "    TITLE \"Sine\"\n"
+                "    INDEX 01 00:00:00\n"
+                "FILE \"02 Tone.mp3\" MP3\n"
+                "  TRACK 02 AUDIO\n"
+                "    TITLE \"Tone\"\n"
+                "    INDEX 01 00:00:00\n");
+            fclose(cf);
+        }
+        check(ui_cue_open_path(cue_path) == 0 && ui_cue_play_track(0) == 0 &&
+              strcmp(ui_now_title(), "01. Sine") == 0, "CUE with a FILE per track plays track 1 from its file");
+        sleep_ms(150);
+        ui_track_finished();                  /* the first file ended */
+        sleep_ms(150);
+        ui_cue_status(&c_act, &c_nt, &c_cur, NULL, 0, c_trk, sizeof c_trk);
+        check(c_cur == 1 && strcmp(ui_now_title(), "02. Tone") == 0 && engine_state() == ENG_PLAYING &&
+                  engine_elapsed_ms() < 1000ULL,
+              "CUE with a FILE per track goes on with track 2's own file, from its start");
+        engine_halt();
+        sleep_ms(100);
+        unlink(cue_path);
+        ui_action(ACT_BACK);
     }
 
     /* If playing (2 h by default): music left playing on battery with

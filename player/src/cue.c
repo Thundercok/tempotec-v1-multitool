@@ -118,7 +118,8 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
         text += 3;
     }
 
-    int cur = -1;
+    int cur = -1;                   /* -1: album lines; -2: inside a refused TRACK */
+    char cur_file[CUE_STR_MAX] = "";
     int has_idx01[CUE_MAX_TRACKS];
     memset(has_idx01, 0, sizeof has_idx01);
 
@@ -142,7 +143,10 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
             continue;
 
         if (starts_kw(s, "FILE")) {
-            extract_filename(s + 4, out->file, sizeof out->file);
+            /* One FILE per track (EAC "split" sheets) or one for all. */
+            extract_filename(s + 4, cur_file, sizeof cur_file);
+            if (!out->file[0])
+                snprintf(out->file, sizeof out->file, "%s", cur_file);
         } else if (starts_kw(s, "TRACK")) {
             const char *arg = skip_ws(s + 5);
             unsigned num = 0;
@@ -157,13 +161,20 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
                 cue_track_t *t = &out->tracks[cur];
                 memset(t, 0, sizeof *t);
                 t->number = (int)num;
+                snprintf(t->file, sizeof t->file, "%s", cur_file);
+            } else {
+                cur = -2;   /* its TITLE and INDEX lines must not land on the track before */
             }
         } else if (starts_kw(s, "TITLE")) {
+            if (cur == -2)
+                continue;
             if (cur < 0)
                 extract_value(s + 5, out->title, sizeof out->title);
             else
                 extract_value(s + 5, out->tracks[cur].title, sizeof out->tracks[cur].title);
         } else if (starts_kw(s, "PERFORMER")) {
+            if (cur == -2)
+                continue;
             if (cur < 0)
                 extract_value(s + 9, out->performer, sizeof out->performer);
             else
@@ -177,6 +188,8 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
                     if (idx == 1u) {
                         out->tracks[cur].start_ms = ms;
                         has_idx01[cur] = 1;
+                        /* a pregap in the file before: INDEX 01 decides */
+                        snprintf(out->tracks[cur].file, sizeof out->tracks[cur].file, "%s", cur_file);
                     } else if (idx == 0u && !has_idx01[cur]) {
                         out->tracks[cur].start_ms = ms;
                     }
@@ -192,8 +205,10 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
         cue_track_t *t = &out->tracks[i];
         if (!t->performer[0] && out->performer[0])
             snprintf(t->performer, sizeof t->performer, "%s", out->performer);
-        if (i + 1 < out->ntracks) {
+        if (i + 1 < out->ntracks && strcmp(out->tracks[i + 1].file, t->file) == 0) {
             t->end_ms = out->tracks[i + 1].start_ms;
+        } else if (i + 1 < out->ntracks) {
+            t->end_ms = 0;      /* the next track is in another file: this one runs to its end */
         } else {
             t->end_ms = total_ms > t->start_ms ? total_ms : 0;
         }
@@ -208,6 +223,22 @@ int cue_track_at_ms(const cue_sheet_t *sheet, uint64_t pos_ms)
     int hit = 0;
     for (int i = 0; i < sheet->ntracks; i++) {
         if (pos_ms >= sheet->tracks[i].start_ms)
+            hit = i;
+        else
+            break;
+    }
+    return hit;
+}
+
+int cue_track_in_file(const cue_sheet_t *sheet, const char *file, uint64_t pos_ms)
+{
+    if (!sheet || !file)
+        return -1;
+    int hit = -1;
+    for (int i = 0; i < sheet->ntracks; i++) {
+        if (strcmp(sheet->tracks[i].file, file) != 0)
+            continue;
+        if (hit < 0 || pos_ms >= sheet->tracks[i].start_ms)
             hit = i;
         else
             break;
