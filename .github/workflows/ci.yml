@@ -24,3 +24,15 @@ jobs:
         run: make test
       - name: Player unit tests under ASan and UBSan
         run: make -C player check-san
+
+  host-32bit:
+    # The V1 is 32-bit: size_t and long are 32 bits there. Builds and runs the
+    # player unit tests as 32-bit x86, plain and under ASan/UBSan.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 32-bit toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential gcc-multilib
+      - name: Player unit tests, 32-bit
+        run: make -C player check-32

@@ -49,7 +49,7 @@ int main(void)
     const double A = 1.2e9;
     for (unsigned i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
         unsigned in = pairs[i][0], out = pairs[i][1], n = in / 2;
-        int32_t *a = malloc(n * 8), *b = malloc(((size_t)n * out / in + 4096) * 8);
+        int32_t *a = malloc(n * 8), *b = malloc((size_t)((unsigned long long)n * out / in + 4096) * 8);
         for (unsigned k = 0; k < 4; k++) {
             if (freq[k] > 0.45 * (in < out ? in : out))
                 continue;

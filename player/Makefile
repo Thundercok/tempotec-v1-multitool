@@ -23,7 +23,7 @@ CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 
-.PHONY: boot test test-drivers check check-san check-lists check-deps check-elf device hidserver elf-report clean render check-bt-dac
+.PHONY: boot test test-drivers check check-san check-32 check-lists check-deps check-elf device hidserver elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -242,6 +242,15 @@ render: tests/render_ui
 # overflows that a plain build only shows as wrong pixels or sound.
 SAN_FLAGS = -O1 -g -Wall -Wextra -std=gnu99 -fsanitize=address,undefined \
             -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+# The unit tests built for 32-bit x86 (the V1 is 32-bit MIPS: 32-bit size_t
+# and long), plain and under ASan/UBSan. Needs gcc-multilib.
+check-32:
+	rm -rf build/m32
+	mkdir -p build/m32
+	cp -R Makefile .gitignore src tests third_party build/m32/
+	$(MAKE) -C build/m32 check CC="$(CC) -m32"
+	$(MAKE) -C build/m32 check-san CC="$(CC) -m32"
+
 check-san:
 	rm -rf build/san
 	mkdir -p build/san
