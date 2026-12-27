@@ -225,7 +225,7 @@ static int id3v2(FILE *f, tags_t *t)
         if (buf[pos] == 0)
             break;                              /* padding */
         unsigned fsz = ver == 4 ? syncsafe(buf + pos + 4) : be32(buf + pos + 4);
-        if (fsz == 0 || pos + 10 + fsz > size)
+        if (fsz == 0 || fsz > size - pos - 10)      /* no wrap on 32-bit size_t */
             break;
         const unsigned char *id = buf + pos;
         const unsigned char *body = buf + pos + 10;
@@ -464,7 +464,7 @@ static int id3_lyrics(FILE *f, char *out, unsigned size)
     int got = 0, from_txxx = 0;
     while (!got && pos + 10 <= tsize && buf[pos]) {
         unsigned fsz = ver == 4 ? syncsafe(buf + pos + 4) : be32(buf + pos + 4);
-        if (fsz == 0 || pos + 10 + fsz > tsize)
+        if (fsz == 0 || fsz > tsize - pos - 10)     /* no wrap on 32-bit size_t */
             break;
         const unsigned char *body = buf + pos + 10;
         if (memcmp(buf + pos, "USLT", 4) == 0 && fsz > 5) {
@@ -616,7 +616,7 @@ static int id3_cover(FILE *f, unsigned char **out_data, unsigned *out_size)
         if (fread(fh, 1, 10, f) != 10 || fh[0] == 0)
             break;
         unsigned fsz = ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
-        if (fsz == 0 || pos + 10 + fsz > tsize)
+        if (fsz == 0 || fsz > tsize - pos - 10)     /* no wrap on 32-bit size_t */
             break;
         if (memcmp(fh, "APIC", 4) == 0 && fsz > 4 && fsz <= MAX_COVER) {
             unsigned char *buf = malloc(fsz);
