@@ -10,6 +10,9 @@
 
 #include "settings.h"
 
+/* The whole file: every bookmark with two full paths and its numbers. */
+#define BM_FILE_MAX (V1_BM_MAX * (2 * V1_BM_PATH_MAX + 48))
+
 void v1_bm_init(v1_bookmark_store_t *s)
 {
     if (!s) return;
@@ -19,7 +22,10 @@ void v1_bm_init(v1_bookmark_store_t *s)
 static int path_has_unsafe(const char *p)
 {
     if (!p || !p[0]) return 1;
-    if (strstr(p, "..") != NULL) return 1;
+    /* ".." as a path part only: "Live..." or "Vol.. 2" are ordinary names. */
+    for (const char *q = p; (q = strstr(q, "..")) != NULL; q += 2)
+        if ((q == p || q[-1] == '/') && (q[2] == '/' || q[2] == '\0'))
+            return 1;
     for (const unsigned char *c = (const unsigned char *)p; *c; c++) {
         if (*c < 0x20 || *c == '\t' || *c == '\r' || *c == '\n')
             return 1;
@@ -84,8 +90,8 @@ int v1_bm_find_folder(const v1_bookmark_store_t *s, const char *folder)
 int v1_bm_set(v1_bookmark_store_t *s, const char *track_path,
               uint64_t pos_ms, int64_t updated_ts)
 {
-    if (!s || path_has_unsafe(track_path))
-        return -1;
+    if (!s || path_has_unsafe(track_path) || strlen(track_path) >= V1_BM_PATH_MAX)
+        return -1;   /* refused, not cut: a cut path never resumes */
 
     char folder[V1_BM_PATH_MAX];
     v1_bm_folder_of(track_path, folder, sizeof folder);
@@ -94,8 +100,8 @@ int v1_bm_set(v1_bookmark_store_t *s, const char *track_path,
 
     v1_bookmark_t entry;
     memset(&entry, 0, sizeof entry);
-    snprintf(entry.folder, sizeof entry.folder, "%.255s", folder);
-    snprintf(entry.track_path, sizeof entry.track_path, "%.255s", track_path);
+    snprintf(entry.folder, sizeof entry.folder, "%s", folder);
+    snprintf(entry.track_path, sizeof entry.track_path, "%s", track_path);
     basename_clean(folder, entry.folder_label, sizeof entry.folder_label);
     if (!entry.folder_label[0])
         snprintf(entry.folder_label, sizeof entry.folder_label, "Root");
@@ -161,12 +167,14 @@ int v1_bm_parse(v1_bookmark_store_t *s, const char *text, const char *card_root)
 
     const char *p = text;
     while (*p && s->count < V1_BM_MAX) {
-        char line[640];
+        char line[2 * V1_BM_PATH_MAX + 64];
         size_t len = 0;
+        int cut = 0;
         while (*p && *p != '\n' && len + 1 < sizeof line)
             line[len++] = *p++;
-        while (*p && *p != '\n') p++;
+        while (*p && *p != '\n') { p++; cut = 1; }
         if (*p == '\n') p++;
+        if (cut) continue;            /* a cut line would hold a cut path */
         while (len > 0 && line[len - 1] == '\r') len--;
         line[len] = '\0';
         if (!line[0] || line[0] == '#') continue;
@@ -185,15 +193,16 @@ int v1_bm_parse(v1_bookmark_store_t *s, const char *text, const char *card_root)
         uint64_t pos_ms = strtoull(t2 + 1, NULL, 10);
         int64_t updated = t3 ? strtoll(t3 + 1, NULL, 10) : 0;
 
-        if (path_has_unsafe(folder) || path_has_unsafe(track))
+        if (path_has_unsafe(folder) || path_has_unsafe(track) ||
+            strlen(folder) >= V1_BM_PATH_MAX || strlen(track) >= V1_BM_PATH_MAX)
             continue;
         if (!path_inside_root(track, card_root))
             continue;
 
         v1_bookmark_t *e = &s->items[s->count];
         memset(e, 0, sizeof *e);
-        snprintf(e->folder, sizeof e->folder, "%.255s", folder);
-        snprintf(e->track_path, sizeof e->track_path, "%.255s", track);
+        snprintf(e->folder, sizeof e->folder, "%s", folder);
+        snprintf(e->track_path, sizeof e->track_path, "%s", track);
         basename_clean(folder, e->folder_label, sizeof e->folder_label);
         if (!e->folder_label[0])
             snprintf(e->folder_label, sizeof e->folder_label, "Root");
@@ -213,17 +222,27 @@ int v1_bm_load_settings(v1_bookmark_store_t *s, const char *card_root)
     settings_path(path, sizeof path, "bookmarks.tsv");
     FILE *f = fopen(path, "r");
     if (!f) return 0;
-    char buf[12288];
-    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    size_t cap = BM_FILE_MAX;
+    char *buf = malloc(cap);
+    if (!buf) {
+        fclose(f);
+        return 0;
+    }
+    size_t n = fread(buf, 1, cap - 1, f);
     fclose(f);
     buf[n] = '\0';
-    return v1_bm_parse(s, buf, card_root);
+    int got = v1_bm_parse(s, buf, card_root);
+    free(buf);
+    return got;
 }
 
 int v1_bm_save_settings(const v1_bookmark_store_t *s)
 {
     if (!s) return -1;
-    char buf[12288];
-    v1_bm_format(s, buf, sizeof buf);
-    return settings_write("bookmarks.tsv", buf);
+    char *buf = malloc(BM_FILE_MAX);
+    if (!buf) return -1;
+    v1_bm_format(s, buf, BM_FILE_MAX);
+    int rc = settings_write("bookmarks.tsv", buf);
+    free(buf);
+    return rc;
 }

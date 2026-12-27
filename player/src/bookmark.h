@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define V1_BM_MAX       32
-#define V1_BM_PATH_MAX  256
+#define V1_BM_PATH_MAX  512   /* as LIB_PATH: a library path always fits */
 #define V1_BM_LABEL_MAX 48
 
 typedef struct {
