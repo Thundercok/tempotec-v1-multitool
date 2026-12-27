@@ -6,6 +6,9 @@
 
 #define PNG_MAX_DIM 2048
 #define PNG_MAX_FILE (8 * 1024 * 1024)
+/* Peak heap of one decode (inflated rows + output pixels). 16-bit RGBA at
+ * 2048x2048 needed ~50 MB on the host; the V1 has ~27 MB free. */
+#define PNG_MAX_MEM (16u * 1024 * 1024)
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -476,6 +479,8 @@ int png_decode(const uint8_t *data, size_t size, int min_w, int min_h, cover_img
         }
     }
 
+    if (raw_need > PNG_MAX_MEM || (size_t)w * h * 4 > PNG_MAX_MEM - raw_need)
+        goto fail;   /* no cover rather than the player killed for memory */
     uint8_t *raw = malloc(raw_need ? raw_need : 1);
     if (!raw)
         goto fail;
