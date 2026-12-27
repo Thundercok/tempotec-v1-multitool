@@ -111,6 +111,12 @@ int main(void)
         CHECK(n == 0, "no lyrics: 0 lines");
         rmdir(dir);
     }
+    {
+        lyrics_t H;
+        int n = lrc_parse("[offset:-99999999999999999999]\n[00:01.00]A\n[00:02.00]B\n", &H);
+        int at = lrc_at(&H, 1500);
+        CHECK(n == 2 && at < 2, "a huge [offset:] is clamped, no overflow");
+    }
     printf("%s: %d failed\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;
 }

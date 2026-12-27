@@ -105,6 +105,17 @@ int main(void)
           "the track before a refused one keeps its title and start");
     check(strcmp(s.title, "") == 0, "a refused track's TITLE does not become the album's");
 
+    const char *up = "FILE \"../../../usr/data/player/settings\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+    check(cue_parse(up, 0, &s) == -1, "FILE with .. is refused");
+    const char *abs_ = "FILE \"/etc/passwd\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+    check(cue_parse(abs_, 0, &s) == -1, "absolute FILE is refused");
+    const char *sub = "FILE \"CD1/a..b.flac\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+    check(cue_parse(sub, 0, &s) == 0 && strcmp(s.file, "CD1/a..b.flac") == 0,
+          "a FILE in a sub-folder, with .. inside a name, is kept");
+    const char *back = "FILE \"a.flac\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 04:00:00\n"
+                       "  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n";
+    check(cue_parse(back, 0, &s) == -1, "INDEX going backwards in one file is refused");
+
     if (failed) {
         printf("cue: %d failed\n", failed);
         return 1;

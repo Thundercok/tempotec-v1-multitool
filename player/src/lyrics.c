@@ -91,8 +91,11 @@ int lrc_parse(const char *src, lyrics_t *l)
                         times[nt++] = t;
                 } else {
                     tagged = 1;
-                    if (close - q > 8 && strncmp(q + 1, "offset:", 7) == 0)
-                        offset = strtol(q + 8, NULL, 10);
+                    if (close - q > 8 && strncmp(q + 1, "offset:", 7) == 0) {
+                        long o = strtol(q + 8, NULL, 10);
+                        /* keep ms - offset from overflowing a 32-bit long */
+                        offset = o > 3600000L ? 3600000L : o < -3600000L ? -3600000L : o;
+                    }
                 }
                 q = close + 1;
             }

@@ -285,6 +285,11 @@ void rc_reader_feed(rc_reader_t *r, const char *data, size_t n, rc_line_fn fn, v
             r->len = 0;
             continue;
         }
+        if (c == '\0') {      /* a NUL would hide the rest of the line */
+            r->discarding = 1;
+            r->len = 0;
+            continue;
+        }
         r->buf[r->len++] = c;
     }
 }
@@ -413,7 +418,7 @@ int rc_write_bytes(const char *path, const void *data, size_t n)
     char tmp[512];
     if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
         return -1;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0)
         return -1;
     size_t done = 0;

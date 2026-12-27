@@ -635,25 +635,22 @@ static int id3_cover(FILE *f, unsigned char **out_data, unsigned *out_size)
                 while (p + wide < fsz && (buf[p] || (wide && buf[p + 1])))
                     p += wide ? 2 : 1;
                 p += wide ? 2 : 1;
-                if (p < fsz) {
+                if (p < fsz && (pic_type == 3 || !best)) {
+                    /* reuse the frame buffer: no second copy of a big cover */
                     unsigned dlen = (unsigned)(fsz - p);
-                    unsigned char *pic = malloc(dlen);
-                    if (pic) {
-                        memcpy(pic, buf + p, dlen);
-                        if (pic_type == 3) {
-                            free(buf);
-                            free(best);
-                            *out_data = pic;
-                            *out_size = dlen;
-                            return 1;
-                        }
-                        if (!best) {
-                            best = pic;
-                            best_size = dlen;
-                        } else {
-                            free(pic);
-                        }
+                    memmove(buf, buf + p, dlen);
+                    unsigned char *pic = realloc(buf, dlen);
+                    if (pic)
+                        buf = pic;
+                    if (pic_type == 3) {
+                        free(best);
+                        *out_data = buf;
+                        *out_size = dlen;
+                        return 1;
                     }
+                    best = buf;
+                    best_size = dlen;
+                    buf = NULL;
                 }
             }
             free(buf);

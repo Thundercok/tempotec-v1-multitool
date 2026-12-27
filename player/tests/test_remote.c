@@ -213,6 +213,32 @@ int main(void)
     check(ngot == 3 && strcmp(got[0], "next") == 0 && strcmp(got[1], "vol +") == 0 &&
               strcmp(got[2], "status") == 0 && nover == 1,
           "reader splits lines, joins partial reads, drops an overlong line");
+    ngot = nover = 0;
+    rc_reader_feed(&r, "next\0 rm -rf / #12\nstatus\n", 26, collect, NULL);
+    check(ngot == 1 && strcmp(got[0], "status") == 0 && nover == 1,
+          "a line with a NUL byte is dropped whole, not cut at the NUL");
+    {
+        char dir[] = "/tmp/rc_nofollow.XXXXXX";
+        check(mkdtemp(dir) != NULL, "temp dir");
+        char target[256], path[256], tmp[300];
+        snprintf(target, sizeof target, "%s/victim", dir);
+        snprintf(path, sizeof path, "%s/state", dir);
+        snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        FILE *v = fopen(target, "w");
+        fputs("keep", v);
+        fclose(v);
+        check(symlink(target, tmp) == 0, "plant a symlink at the .tmp name");
+        check(rc_write_bytes(path, "x", 1) != 0, "a symlink at the .tmp name is not followed");
+        char back[8] = "";
+        v = fopen(target, "r");
+        fgets(back, sizeof back, v);
+        fclose(v);
+        check(strcmp(back, "keep") == 0, "the symlink's target is untouched");
+        unlink(tmp);
+        unlink(target);
+        unlink(path);
+        rmdir(dir);
+    }
 
     /* State format */
     rc_state_t st;

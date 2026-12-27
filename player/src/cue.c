@@ -65,6 +65,23 @@ static void extract_filename(const char *s, char *out, size_t cap)
     out[i] = '\0';
 }
 
+/* A FILE must stay inside the sheet's folder: no absolute path, no "..". */
+static int file_is_unsafe(const char *f)
+{
+    if (f[0] == '/' || f[0] == '\\')
+        return 1;
+    const char *seg = f;
+    for (const char *p = f;; p++) {
+        if (*p == '/' || *p == '\\' || *p == '\0') {
+            if (p - seg == 2 && seg[0] == '.' && seg[1] == '.')
+                return 1;
+            if (*p == '\0')
+                return 0;
+            seg = p + 1;
+        }
+    }
+}
+
 static int parse_2digits(const char *s, unsigned *out)
 {
     if (!isdigit((unsigned char)s[0]) || !isdigit((unsigned char)s[1]))
@@ -145,6 +162,8 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
         if (starts_kw(s, "FILE")) {
             /* One FILE per track (EAC "split" sheets) or one for all. */
             extract_filename(s + 4, cur_file, sizeof cur_file);
+            if (file_is_unsafe(cur_file))
+                return -1;
             if (!out->file[0])
                 snprintf(out->file, sizeof out->file, "%s", cur_file);
         } else if (starts_kw(s, "TRACK")) {
@@ -206,6 +225,8 @@ int cue_parse(const char *text, uint64_t total_ms, cue_sheet_t *out)
         if (!t->performer[0] && out->performer[0])
             snprintf(t->performer, sizeof t->performer, "%s", out->performer);
         if (i + 1 < out->ntracks && strcmp(out->tracks[i + 1].file, t->file) == 0) {
+            if (out->tracks[i + 1].start_ms < t->start_ms)
+                return -1;      /* INDEX going backwards in one file: broken sheet */
             t->end_ms = out->tracks[i + 1].start_ms;
         } else if (i + 1 < out->ntracks) {
             t->end_ms = 0;      /* the next track is in another file: this one runs to its end */

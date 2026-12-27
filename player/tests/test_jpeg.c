@@ -534,7 +534,42 @@ int main(void)
         free(edata);
         edata = NULL;
         CHECK(tags_cover(emp3, &edata, &esize) == 1 && edata && esize > 0, "tags_cover extracts MP3 APIC");
+        {
+            FILE *jf = fopen("tests/jpeg/s420.jpg", "rb");
+            unsigned char *want = malloc(esize + 1);
+            size_t wn = jf && want ? fread(want, 1, esize + 1, jf) : 0;
+            CHECK(wn == esize && memcmp(want, edata, esize) == 0, "MP3 APIC bytes match the JPEG written");
+            free(want);
+            if (jf)
+                fclose(jf);
+        }
         free(edata);
+        {
+            /* two APIC frames: "other" (0) then front (3); then "other" alone */
+            static const unsigned char other[] = "APIC\0\0\0\x0e\0\0\0image/\0\x00\0AAAA";
+            static const unsigned char front[] = "APIC\0\0\0\x0e\0\0\0image/\0\x03\0BBBB";
+            char two[512];
+            snprintf(two, sizeof two, "%s/06 Two.mp3", dir);
+            for (int pass = 0; pass < 2; pass++) {
+                unsigned body = pass == 0 ? 2u * 24u : 24u;
+                unsigned char hdr[10] = {'I', 'D', '3', 3, 0, 0, 0, 0, 0, (unsigned char)body};
+                FILE *tf = fopen(two, "wb");
+                fwrite(hdr, 1, 10, tf);
+                fwrite(other, 1, 24, tf);
+                if (pass == 0)
+                    fwrite(front, 1, 24, tf);
+                fclose(tf);
+                edata = NULL;
+                esize = 0;
+                int got = tags_cover(two, &edata, &esize);
+                if (pass == 0)
+                    CHECK(got == 1 && esize == 4 && memcmp(edata, "BBBB", 4) == 0, "the front-cover APIC wins over an earlier one");
+                else
+                    CHECK(got == 1 && esize == 4 && memcmp(edata, "AAAA", 4) == 0, "a lone non-front APIC is still used");
+                free(edata);
+            }
+            unlink(two);
+        }
 
         cover_want(eflac, 122, 122);
         cover_wait();
