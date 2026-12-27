@@ -19,26 +19,40 @@
 # This tool ships no keystrokes. It only opens the keyboard endpoint; what gets
 # typed comes from the Ducky scripts you put on the SD card and choose in the
 # player, to run on machines you are allowed to use.
-G=/sys/kernel/config/usb_gadget/adb_demo
+# The V1_* names move it onto a fake configfs for tests/test_v1_hid.sh.
+CFS=${V1_CONFIGFS:-/sys/kernel/config/usb_gadget}
+UDC_CLASS=${V1_UDC_CLASS:-/sys/class/udc}
+G=$CFS/adb_demo
 F=$G/functions/hid.usb0
-HIDG=/dev/hidg0
-LOG=/tmp/v1-hid.log
+HIDG=${V1_HIDG:-/dev/hidg0}
+LOG=${V1_HID_LOG:-/tmp/v1-hid.log}
+SLEEP=${V1_SLEEP:-sleep 1}
 
 # Standard USB HID boot keyboard report descriptor (63 bytes, USB HID 1.11
 # App. E.6). Written as octal escapes so busybox printf emits the raw bytes.
 REPORT_DESC='\005\001\011\006\241\001\005\007\031\340\051\347\025\000\045\001\165\001\225\010\201\002\225\001\165\010\201\003\225\005\165\001\005\010\031\001\051\005\221\002\225\001\165\003\221\003\225\006\165\010\025\000\045\145\005\007\031\000\051\145\201\000\300'
 
-udc_name() { ls /sys/class/udc/ 2>/dev/null | head -1; }
+udc_name() { ls "$UDC_CLASS" 2>/dev/null | head -1; }
 
 # Unbind then rebind the UDC, letting adbd reclaim it first (as v1-usbdisk).
+# 0 only when the gadget is bound again.
 rebind() {
   udc=$(udc_name)
+  [ -n "$udc" ] || { echo "no UDC in $UDC_CLASS"; return 1; }
   echo "" > $G/UDC 2>/dev/null
   for i in 1 2 3 4 5; do
-    sleep 1
+    $SLEEP
     [ -n "$(cat $G/UDC 2>/dev/null)" ] && return 0
   done
-  [ -n "$udc" ] && echo "$udc" > $G/UDC 2>/dev/null
+  echo "$udc" > $G/UDC 2>/dev/null
+  [ -n "$(cat $G/UDC 2>/dev/null)" ] || { echo "the USB controller did not bind"; return 1; }
+}
+
+# Take the HID function back out and give the controller back to ADB alone.
+undo() {
+  rm -f $G/configs/c.1/hid.usb0
+  rmdir $F 2>/dev/null
+  rebind
 }
 
 hid_supported() {
@@ -51,7 +65,7 @@ hid_supported() {
 }
 
 do_probe() {
-  if [ ! -d /sys/kernel/config/usb_gadget ]; then
+  if [ ! -d "$CFS" ]; then
     echo "configfs usb_gadget not mounted: not the enable-adb firmware?"
     exit 1
   fi
@@ -79,11 +93,19 @@ do_on() {
   echo 8 > $F/report_length   # 8-byte boot report
   printf "$REPORT_DESC" > $F/report_desc || { echo "report_desc write failed"; rmdir $F; exit 1; }
   [ -e $G/configs/c.1/hid.usb0 ] || ln -s $F $G/configs/c.1/ 2>/dev/null
-  rebind
+  if ! rebind; then
+    echo "undoing, so ADB comes back"
+    undo
+    exit 1
+  fi
+  # mdev makes the node a moment after the bind.
+  n=0
+  until [ -c $HIDG ] || [ $n -ge 3 ]; do $SLEEP; n=$((n + 1)); done
   if [ -c $HIDG ]; then
     echo "on: $HIDG ready, UDC=$(cat $G/UDC)"
   else
-    echo "bound but $HIDG did not appear; check dmesg"
+    echo "bound but $HIDG did not appear (check dmesg); undoing"
+    undo
     exit 1
   fi
 }
@@ -108,7 +130,7 @@ case "$1" in
       echo "started, log in $LOG"
       exit 0
     fi
-    sleep 2
+    $SLEEP; $SLEEP
     date
     if [ "$1" = on ]; then do_on; else do_off; fi
     ;;
