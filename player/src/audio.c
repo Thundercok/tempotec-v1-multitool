@@ -57,6 +57,7 @@ static snd_ctl_t *ctl;
 static int hw_vol = -1;             /* last volume step written, -1 none */
 static int hw_gain;                 /* the ReplayGain it was written with */
 static int hw_bal;                  /* the balance it was written with */
+static long hw_al = 255, hw_ar = 255; /* the attenuation written, for open_it() */
 
 static int ctl_set(const char *name, long v)
 {
@@ -108,6 +109,8 @@ int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
     if (ctl_set("Left Playback Volume", al) != 0 || ctl_set("Right Playback Volume", ar) != 0)
         return 0;
     ctl_set("Mute Output", step <= 0);
+    hw_al = al;
+    hw_ar = ar;
     hw_vol = step;
     hw_gain = gain_hd;
     hw_bal = bal_hd;
@@ -161,6 +164,11 @@ static int open_bt(unsigned rate)
 static int open_it(unsigned rate, unsigned channels)
 {
     ctl_set("Output Port Switch", PORT_HEADSET);   /* again, in case a reset cleared it */
+    if (hw_vol >= 0) {   /* the same reset would leave the volume at 0 dB: write it again */
+        ctl_set("Left Playback Volume", hw_al);
+        ctl_set("Right Playback Volume", hw_ar);
+        ctl_set("Mute Output", hw_vol <= 0);
+    }
     for (unsigned i = 0; i < OUT_BT24; i++) {
         if (outs[i].fmt == SND_PCM_FORMAT_S24_LE && (no24 || getenv("PLAYER_16BIT")))
             continue;
