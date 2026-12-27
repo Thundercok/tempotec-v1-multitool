@@ -24,6 +24,9 @@ static pthread_t thread;
 static int started, busy, seen;
 static idx_t *pending;           /* made by the thread, not yet taken */
 static idx_t held;               /* the main thread's */
+/* 1 while held is the cached list that the scan thread still looks up in:
+ * the main thread must not free or move its entries until the next publish. */
+static int pending_shared, held_shared;
 static char scan_root[LIB_PATH];
 
 /* ---- one track: the six strings in one block ---- */
@@ -260,7 +263,7 @@ static void walk(scan_t *s, const char *dir, int depth)
     closedir(d);
 }
 
-static void publish(idx_t *x)
+static void publish(idx_t *x, int shared)
 {
     idx_t *p = malloc(sizeof *p);
     if (!p) {
@@ -274,6 +277,7 @@ static void publish(idx_t *x)
         free(pending);
     }
     pending = p;
+    pending_shared = shared;
     pthread_mutex_unlock(&mu);
 }
 
@@ -292,7 +296,7 @@ static void *run(void *arg)
         /* The main thread may take it; it frees it only when it takes the
          * next one, which is published after the last lookup below. */
         idx_t copy = *cache;
-        publish(&copy);
+        publish(&copy, 1);
     }
 
     /* 2. Walk the card; reuse cached tags of unchanged files. */
@@ -307,7 +311,7 @@ static void *run(void *arg)
     if (!from_cache && cache)
         free_index(cache);   /* never published: still ours */
     free(cache);             /* the struct only; the published copy owns the data */
-    publish(&s.out);
+    publish(&s.out, 0);
 
     pthread_mutex_lock(&mu);
     busy = 0;
@@ -358,6 +362,7 @@ int index_poll(void)
 {
     pthread_mutex_lock(&mu);
     idx_t *p = pending;
+    int sh = pending_shared;
     pending = NULL;
     pthread_mutex_unlock(&mu);
     if (again && !scanning())
@@ -366,6 +371,7 @@ int index_poll(void)
         return 0;
     free_index(&held);
     held = *p;
+    held_shared = sh;
     free(p);
     return 1;
 }
@@ -382,6 +388,8 @@ const idx_track_t *index_find(const char *path)
 
 int index_forget(const char *path)
 {
+    if (held_shared)
+        return 0;   /* the scan thread reads this array; the final list leaves deleted files out */
     for (int i = 0; i < held.n; i++) {
         if (strcmp(held.t[i].path, path) == 0) {
             free(held.t[i].path);
