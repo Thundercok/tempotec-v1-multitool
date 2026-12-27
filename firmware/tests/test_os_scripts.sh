@@ -270,6 +270,10 @@ check rck_order 'order "^killall.*player" "^umount .*sd_0" && order "^umount .*s
 check rck_guard_before_player_stops 'order "^nanddump" "^killall.*player"'
 check rck_marks_stopping '[ -e $T/run/v1-stopping ]'
 check rck_bluetooth_not_touched_if_never_used '! grep -q "bluetoothd" $T/calls'
+check rck_stops_a_music_sync_before_the_card 'order "^killall -TERM v1-sync" "^umount .*sd_0"'
+
+setup; echo 'case "$*" in *sd_0) exit 1 ;; esac' > "$T/do/umount"; run /etc/init.d/rcK
+check rck_busy_card_goes_read_only 'grep -q "^mount -o remount,ro .*sd_0" $T/calls'
 
 PATH=$SAVED_PATH
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
