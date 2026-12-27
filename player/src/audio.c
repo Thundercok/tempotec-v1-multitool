@@ -41,6 +41,7 @@ static unsigned link_rate;          /* what it was opened at */
 static rs_t rs;                     /* the music's rate to the link's */
 static int out;                     /* the row in use */
 static int no24;                    /* 24-bit opened but would not play */
+static unsigned long long played;   /* frames written since the output opened */
 static int gap_ok;                  /* the output may have run dry on purpose */
 static audio_stats_t stats;
 static uint32_t seed = 1;
@@ -131,6 +132,7 @@ static void close_it(void)
     }
     pcm = NULL;
     on_bt = 0;
+    played = 0;
     cur_rate = cur_ch = 0;
 }
 
@@ -272,6 +274,8 @@ static int write_raw(const char *b, unsigned frames)
             waited += BT_POLL_MS;
             continue;
         }
+        if (n > 0)
+            played += (unsigned long long)n;
         if (n <= 0) {
             if (n == -EPIPE && !gap_ok)
                 stats.underruns++;
@@ -350,8 +354,9 @@ static int write_any(const int32_t *b, const int16_t *b16, unsigned frames)
         return rc;
     }
     int rc = pcm ? write_it(b, b16, frames) : -1;
-    if (rc != 0 && pcm && outs[out].fmt == SND_PCM_FORMAT_S24_LE) {
-        /* Accepted but not played: 16-bit from now on, and this block again. */
+    if (rc != 0 && pcm && outs[out].fmt == SND_PCM_FORMAT_S24_LE && played == 0) {
+        /* Accepted but never played: 16-bit from now on, and this block again.
+         * After sound has played, a write error is the link's, not the format's. */
         unsigned r = cur_rate, ch = cur_ch;
         no24 = 1;
         snd_pcm_drop(pcm);
