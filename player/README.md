@@ -22,7 +22,10 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 
 ## 2026-12-29 (2): the Deck: logins, scripts, deleted files, Rewind
 
-Tools is now called **Deck**. Tested on a computer only until the V1 lines below say so.
+Tools is now called **Deck**. On the V1 since 2026-12-29. Seen there: the network address, a
+script run to its end, Rewind (25 s of a tone, whole), hold Back with the sound on, the glide,
+and the Mac taking the V1 as a keyboard. **Not seen yet:** a code typed into a real login, the
+safe, deleted files from a real stick (nor whether the V1 gives a stick enough power), a TV.
 
 - **The V1 asks for a network address** (`netaddr.c`, busybox `udhcpc`). Until now it only
   joined the Wi-Fi, so the listen link, Throw to TV and Wake a PC could not work on it.

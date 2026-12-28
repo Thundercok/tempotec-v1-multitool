@@ -260,15 +260,40 @@ void ks_hmac(const uint8_t *key, size_t kn, const uint8_t *a, size_t an, const u
     ks_wipe(pad, sizeof pad);
 }
 
+/* The key's own half of an HMAC is the same every time: hashed once and kept, which
+ * leaves two blocks a round instead of four. */
+static void half(const uint8_t k[64], uint8_t x, v1_sha256_ctx_t *c)
+{
+    uint8_t pad[64];
+    for (int i = 0; i < 64; i++)
+        pad[i] = k[i] ^ x;
+    v1_sha256_init(c);
+    v1_sha256_update(c, pad, 64);
+    ks_wipe(pad, sizeof pad);
+}
+
 void ks_pbkdf2(const char *pass, const uint8_t *salt, size_t sn, unsigned iter, uint8_t *out, size_t n)
 {
     size_t pn = strlen(pass);
+    uint8_t key[64] = {0};
+    v1_sha256_ctx_t in, ou, c;
+    if (pn > 64)
+        v1_sha256((const uint8_t *)pass, pn, key);
+    else
+        memcpy(key, pass, pn);
+    half(key, 0x36, &in);
+    half(key, 0x5c, &ou);
     for (uint32_t blk = 1; n; blk++) {
         uint8_t u[32], t[32], be[4] = {(uint8_t)(blk >> 24), (uint8_t)(blk >> 16), (uint8_t)(blk >> 8), (uint8_t)blk};
         ks_hmac((const uint8_t *)pass, pn, salt, sn, be, 4, u);
         memcpy(t, u, 32);
         for (unsigned i = 1; i < iter; i++) {
-            ks_hmac((const uint8_t *)pass, pn, u, 32, NULL, 0, u);
+            c = in;
+            v1_sha256_update(&c, u, 32);
+            v1_sha256_final(&c, u);
+            c = ou;
+            v1_sha256_update(&c, u, 32);
+            v1_sha256_final(&c, u);
             for (int k = 0; k < 32; k++)
                 t[k] ^= u[k];
         }
@@ -279,6 +304,10 @@ void ks_pbkdf2(const char *pass, const uint8_t *salt, size_t sn, unsigned iter, 
         ks_wipe(t, sizeof t);
         ks_wipe(u, sizeof u);
     }
+    ks_wipe(key, sizeof key);
+    ks_wipe(&in, sizeof in);
+    ks_wipe(&ou, sizeof ou);
+    ks_wipe(&c, sizeof c);
 }
 
 static uint32_t rd(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }

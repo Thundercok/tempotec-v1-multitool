@@ -58,6 +58,12 @@ int main(void)
     ks_pbkdf2("passwd", (const uint8_t *)"salt", 4, 1, out, 64);
     OK(hex_is(out, 64, "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
                        "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"), "PBKDF2");
+    uint8_t salt[16];                  /* 12000 rounds, as Python's hashlib has it */
+    for (int i = 0; i < 16; i++)
+        salt[i] = (uint8_t)i;
+    ks_pbkdf2("N> +P-", salt, 16, 12000, out, 64);
+    OK(hex_is(out, 64, "d5cefdb9d4dac151537abdf6fee4718dcd53fb448202f8f8f34f3930de06fbb0"
+                       "6a000411bc4d3188a5be0bf8ab025efe4174a60b66cabd8d6061e7fc4683f888"), "PBKDF2, many rounds");
     /* RFC 8439, 2.4.2 */
     for (int i = 0; i < 32; i++)
         key[i] = (uint8_t)i;
