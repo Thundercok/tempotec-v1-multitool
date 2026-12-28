@@ -1,4 +1,4 @@
-/* The V1 as a USB keyboard, for a moment: switched on beside ADB when a page needs it
+/* The V1 as a USB keyboard, or as a security key, for a moment: switched on beside ADB when a page needs it
  * (tools/device/v1-hid), off again a little after. The switch makes the USB link drop
  * for a second or two; it and the typing are on a thread of their own. */
 #ifndef PLAYER_USBKEY_H
@@ -10,7 +10,11 @@ typedef enum { UK_OFF, UK_STARTING, UK_READY, UK_TYPING, UK_STOPPING, UK_FAILED 
 #define UK_EVENTS 400
 #define UK_LINGER_MS 20000L            /* stays on this long after the page was left */
 
-void uk_want(int on);                  /* a page needs it, or no longer */
+enum { UK_KEYBOARD = 1, UK_KEY };
+void uk_want(int kind);                /* a page needs one of them; 0: no longer */
+/* Called on the switch's own thread, the port just became a security key (0: good), and
+ * before it stops being one. */
+void uk_hooks(int (*start)(void), void (*stop)(void));
 void uk_drop(void);                    /* off at once: something else needs the USB port */
 uk_state_t uk_state(void);
 const char *uk_why(void);              /* after UK_FAILED */

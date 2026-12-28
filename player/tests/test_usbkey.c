@@ -34,6 +34,10 @@ static int said(const char *w)
     return strstr(b, w) != NULL;
 }
 
+static int started, stopped, no_start;
+static int on_start(void) { started++; return no_start ? -1 : 0; }
+static void on_stop(void) { stopped++; }
+
 int main(void)
 {
     char dir[] = "/tmp/usbkeyXXXXXX";
@@ -77,6 +81,28 @@ int main(void)
     uk_add(NULL, &e);
     uk_send();
     OK(until(UK_FAILED, 2000) && strstr(uk_why(), "did not take"), "a keyboard that is gone");
+    /* The same port as a security key: let go of before each switch, taken up after. */
+    rmdir("hidg");
+    put("hidg", "");
+    unlink("calls");
+    uk_hooks(on_start, on_stop);
+    uk_want(UK_KEYBOARD);
+    until(UK_READY, 2000);
+    uk_want(UK_KEY);
+    OK(uk_state() == UK_STARTING, "from keyboard to key: not ready at once");
+    OK(until(UK_READY, 2000) && said("key") && !said("off") && started == 1 && !stopped, "one switch, and it is served");
+    uk_add(NULL, &e);
+    OK(uk_send() == -1, "a key does not type");
+    uk_clear();
+    uk_want(UK_KEYBOARD);
+    OK(until(UK_READY, 2000) && stopped == 1 && started == 1, "and back: no longer served");
+    uk_want(UK_KEY);
+    until(UK_READY, 2000);
+    uk_drop();
+    OK(until(UK_OFF, 2000) && stopped == 2, "something else needs the port: off");
+    no_start = 1;
+    uk_want(UK_KEY);
+    OK(until(UK_FAILED, 2000) && strstr(uk_why(), "does not answer"), "a key that cannot be opened");
     if (chdir("/") == 0) {
         char c[64];
         snprintf(c, sizeof c, "rm -rf %s", dir);

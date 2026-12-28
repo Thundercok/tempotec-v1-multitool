@@ -35,3 +35,17 @@ keeps out whoever finds the V1. It does not keep out somebody who can copy its m
 has a fast computer, because a knock is short; and a card may keep an old copy of an
 erased file. The computer has to use a US or ABC keyboard: with Vietnamese Telex on, a
 user name comes out wrong (password fields switch it off by themselves).
+
+## Deck > Passkey
+
+1. Plug the V1 into the computer, open **Passkey**, knock. The first time it asks for a new
+   knock; it is the same safe as the 2FA Vault's.
+2. If the computer asks whether to allow the accessory, allow it.
+3. On the site: add a passkey, and pick **security key** (not this device, not a phone).
+4. The V1 shows the site's name. Play is yes, Back is no.
+
+Look at the name before Play: a copy of a site has another one. Hold Play on a passkey to
+remove it; remove it on the site too.
+
+A passkey cannot be copied off the V1. If the V1 breaks, is wiped, or the knock is forgotten,
+it is gone. So never let it be the only way into an account: keep backup codes and a phone.

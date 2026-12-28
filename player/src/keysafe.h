@@ -20,7 +20,7 @@
 #include "ducky.h"
 
 #define KS_MAX 24
-#define KS_TEXT_MAX 12000
+#define KS_TEXT_MAX 24000
 #define KS_MIN_KNOCK 6                 /* presses */
 #define KS_MAX_KNOCK 24
 #define KS_ITER 12000                  /* about a second on the V1 */
@@ -28,6 +28,18 @@
 typedef struct {
     char name[32], user[64], pass[96], secret[64], steps[192];
 } ks_entry_t;
+
+/* A passkey: one site, one account, one key of its own. */
+#define KS_PK_MAX 32
+#define KS_PK_ID 32
+typedef struct {
+    char site[64], user[64], shown[64];
+    uint8_t uid[64], id[KS_PK_ID], key[32];
+    int uid_n;
+} ks_pk_t;
+/* In the safe's text they are lines of their own, which ks_parse() passes over. */
+int ks_pk_parse(const char *text, ks_pk_t *out, int max);
+int ks_pk_format(const ks_pk_t *p, int n, char *out, size_t cap);     /* length, -1: does not fit */
 
 /* Reads what is in one text. Returns how many were added after out[n]. */
 int ks_parse(const char *text, int codes_only, ks_entry_t *out, int n, int max);

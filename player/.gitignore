@@ -54,6 +54,9 @@ tests/test_input
 tests/test_netaddr
 tests/test_rewind
 tests/test_keysafe
+tests/test_p256
+tests/test_ctap
+tests/test_passkey
 tests/test_usbkey
 tests/test_recover
 tests/test_deck

@@ -45,6 +45,7 @@
 #include "rewind.h"
 #include "room_ui.h"
 #include "safe_ui.h"
+#include "passkey.h"
 #include "usbdac.h"
 #include "usbkey.h"
 #include "vis.h"
@@ -82,7 +83,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
                MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_TAGS,
-               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER } mode_t_;
+               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER, MODE_PASSKEY } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
@@ -109,7 +110,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 47  /* numbers of the screens in the groups (open_tile): 1-46, some unused */
+#define N_TILES 48  /* numbers of the screens in the groups (open_tile): 1-47, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 
 #define N_KEYS 5    /* the keys whose job can be changed */
@@ -146,8 +147,8 @@ static const hgroup_t hgroups[N_GRP] = {
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
       39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), GRP_LINE,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"DECK", 17,
-     {19, 41, 37, 21, 44, GRP_LINE,                       /* 2FA Vault, Profiler, Tag Watch, Net Diag, Wake a PC */
+    {"DECK", 18,
+     {19, 47, 41, 37, 21, 44, GRP_LINE,                   /* 2FA Vault, Passkey, Profiler, Tag Watch, Net Diag, Wake a PC */
       45, 46, 31, 22, 24, GRP_LINE,                        /* Scripts, Recover files, Ducky Script, Rescue ISO, USB Serial */
       17, 18, 16, GRP_LINE, 32}},                          /* IR Blaster, Signal Gen, Modem, This V1 */
     {"LISTS", 4,
@@ -187,6 +188,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {44, "wake", "Turns on a sleeping computer"},
     {45, "serial2", "Your own .sh files, one press each"},
     {46, "undo", "Deleted files back from a USB stick"},
+    {47, "shield", "Your security key for websites"},
     {SET(R_TIMEOUT), "screen", "Goes dark without a key"},
     {SET(R_BRIGHT), "sun", "Light of the screen"},
     {SET(R_ACCENT), "style", "Colours of the screen"},
@@ -222,7 +224,7 @@ static const char *const tile_names[N_TILES + 1] = {
     [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler", [42] = "Lists",
     [43] = "Throw to TV", [44] = "Wake a PC",
-    [45] = "Scripts", [46] = "Recover files",
+    [45] = "Scripts", [46] = "Recover files", [47] = "Passkey",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -276,7 +278,7 @@ typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
                M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
                M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO,
                M_NET_WHERE, M_NET_PORT, M_NET_SAVE, M_ISO_LOOK, M_SER_SPEED, M_SER_HOLD,
-               M_V_QR, M_V_SAFE, M_V_LOCK, M_V_ADD, M_V_KNOCK, M_V_ERASE, M_V_ERASE_YES } mitem_t;
+               M_V_QR, M_V_SAFE, M_V_LOCK, M_V_ADD, M_V_KNOCK, M_V_ERASE, M_V_ERASE_YES, M_PK_DEL, M_PK_DEL_YES } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static int menu_confirm;             /* the menu asks "delete?" */
 static mode_t_ menu_mode;            /* the screen the menu opened on */
@@ -294,7 +296,8 @@ static page_t page;
 static int home_cursor, set_cursor, set_top;
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
-static long last_key_ms;            /* time of the last key */
+static long last_key_ms;            /* time of the last key, or of what lit the screen */
+static long pressed_at;             /* of a key only: the safe locks by it, whatever a computer asks */
 static long now_cache;              /* last ui_tick time */
 static long vol_until_ms;           /* show the volume until then */
 static int vol_shown;
@@ -4380,10 +4383,10 @@ static void vault_load_entries(void)
     if (safeui_open()) {
         for (const ks_entry_t *e; (e = safeui_get(vault_n)) != NULL; vault_n++)
             vault_login[vault_n] = *e;
-        vault_from_card = 1;
-    } else if ((vault_n = vault_card(vault_login)) > 0) {
-        vault_from_card = 1;
+        vault_from_card = vault_n > 0;
     }
+    if (!vault_n && (vault_n = vault_card(vault_login)) > 0)      /* a safe may hold only passkeys */
+        vault_from_card = 1;
     for (int i = 0; i < vault_n; i++) {       /* the QR and all that comes with a code */
         char line[200];
         const ks_entry_t *e = &vault_login[i];
@@ -4442,13 +4445,14 @@ static void open_vault(void)
     vault_qr = 0;
     mode = MODE_VAULT;
     dirty = 1;
+    safeui_title("2FA VAULT", "");
     if (safeui_exists() && !safeui_open()) {
         safeui_ask();
         return;
     }
     vault_load_entries();
     if (!usbdac_active() && usb_state == USB_OFF)
-        uk_want(1);                      /* ready by the time an account is chosen */
+        uk_want(UK_KEYBOARD);                      /* ready by the time an account is chosen */
 }
 
 /* Types the next step of the chosen login into the computer. */
@@ -4463,7 +4467,7 @@ static void vault_type(void)
     }
     uk_state_t k = uk_state();
     if (k == UK_FAILED || k == UK_OFF) {
-        uk_want(1);
+        uk_want(UK_KEYBOARD);
         show_toast(k == UK_FAILED ? uk_why() : "Getting ready to type…");
         return;
     }
@@ -4498,6 +4502,15 @@ static void vault_leave(void)
     uk_want(0);
     vault_qr = vault_due = 0;
     mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+    dirty = 1;
+}
+
+static void passkey_key(action_t a)
+{
+    if (passkey_action(a, last_key_ms, key_repeats)) {
+        uk_want(0);
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+    }
     dirty = 1;
 }
 
@@ -4538,10 +4551,34 @@ static void vault_action(action_t a)
     }
 }
 
+static void open_passkey(void)
+{
+    if (usbdac_active() || usb_state != USB_OFF) {
+        show_toast(usbdac_active() ? "Stop USB DAC first" : "Stop USB storage first");
+        return;
+    }
+    passkey_open();
+    mode = MODE_PASSKEY;
+    dirty = 1;
+}
+
+/* A site asks: its question comes up wherever you are. */
+static void passkey_up(long now_ms)
+{
+    menu_on = quick_on = plug_on = usbi_on = 0;
+    mode = MODE_PASSKEY;
+    if (!screen_on) {
+        screen_on = 1;
+        backlight_set(1);
+    }
+    last_key_ms = now_ms;
+    dirty = 1;
+}
+
 /* 1: draw again. The safe and the keyboard go on while the page is not open. */
 static int vault_tick(long now_ms)
 {
-    int d = safeui_tick(now_ms, last_key_ms), was = safeui_busy();
+    int d = safeui_tick(now_ms, pressed_at), was = safeui_busy();
     static int open_was;
     d |= uk_tick(now_ms);
     if (safeui_open() != open_was) {
@@ -4552,7 +4589,7 @@ static int vault_tick(long now_ms)
         if (open_was) {
             vault_load_entries();
             if (mode == MODE_VAULT && !usbdac_active() && usb_state == USB_OFF)
-                uk_want(1);
+                uk_want(UK_KEYBOARD);
         } else if (mode == MODE_VAULT && !was) {
             safeui_ask();                /* it locked itself in front of you */
             vault_qr = 0;
@@ -6743,7 +6780,7 @@ static void duck_scan_card(void)
 static void open_ducky(void)
 {
     if (!usbdac_active() && usb_state == USB_OFF)
-        uk_want(1);
+        uk_want(UK_KEYBOARD);
     duck_scan_card();
     mode = MODE_DUCKY;
     dirty = 1;
@@ -7032,6 +7069,7 @@ static void open_tile(int t)
         throwui_open(now_cache);
         mode = MODE_THROW;
         break;
+    case 47: open_passkey(); return;
     case 45:
         scriptui_open();
         mode = MODE_SCRIPTS;
@@ -7437,6 +7475,16 @@ static int menu_open(void)
         if (!menu_n)
             return 0;
         break;
+    case MODE_PASSKEY:
+        if (safeui_busy() || !safeui_open() || passkey_asked())
+            return 0;
+        menu_group = 1;
+        snprintf(menu_path, sizeof menu_path, "%s", passkey_count() ? passkey_cursor_name() : "Passkey");
+        if (passkey_count())
+            menu_add(M_PK_DEL);
+        menu_add(M_V_LOCK);
+        menu_add(M_V_KNOCK);
+        break;
     case MODE_ISO:
         menu_group = 1;
         snprintf(menu_path, sizeof menu_path, "Rescue ISO");
@@ -7471,6 +7519,8 @@ static const char *menu_label(mitem_t m)
     case M_V_KNOCK: return "Change the knock";
     case M_V_ERASE: return "Erase the card's files…";
     case M_V_ERASE_YES: return "Erase both files";
+    case M_PK_DEL: return "Remove this passkey…";
+    case M_PK_DEL_YES: return "Remove it for good";
     case M_SER_SPEED: snprintf(v, sizeof v, "Speed: %d baud", ser_con.baud); return v;
     case M_SER_HOLD: return ser_con.frozen ? "Go on" : "Hold the text";
     case M_PLAY_NEXT: return "Play next";
@@ -7793,6 +7843,15 @@ static void menu_run(mitem_t m)
         menu_on = 1;
         break;
     case M_V_ERASE_YES: show_toast(vault_card_erase() == 0 ? "Erased from the card" : "The card is read-only"); break;
+    case M_PK_DEL:                       /* asks first, on Cancel */
+        menu_n = 0;
+        snprintf(menu_path, sizeof menu_path, "No more login to %.60s", passkey_cursor_name());
+        menu_add(M_PK_DEL_YES);
+        menu_add(M_DEL_NO);
+        menu_cursor = 1;
+        menu_on = 1;
+        break;
+    case M_PK_DEL_YES: passkey_remove(); break;
     case M_ISO_LOOK:
         iso_scan();
         show_toast("Looked again");
@@ -8790,7 +8849,7 @@ static const char *const plug_labels[N_PLUG_ROWS] = {
 static int plug_mode_busy(void)
 {
     return mode == MODE_USB || mode == MODE_DAC || mode == MODE_ISO || mode == MODE_SERIAL || mode == MODE_DUCKY ||
-           mode == MODE_PROF || usb_state != USB_OFF || usbdac_active();
+           mode == MODE_PROF || mode == MODE_VAULT || mode == MODE_PASSKEY || usb_state != USB_OFF || usbdac_active();
 }
 
 static void plug_light(long now_ms)
@@ -9401,6 +9460,8 @@ const char *ui_cursor_name(void)
     case MODE_SCRIPTS:
     case MODE_RECOVER:
         return deckui_cursor_name(mode == MODE_RECOVER);
+    case MODE_PASSKEY:
+        return passkey_cursor_name();
     case MODE_STORAGE:
         return stor_n ? stor_name(-1) : "";
     case MODE_SYSINFO:
@@ -9443,7 +9504,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover"};
+                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover", "passkey"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -9923,8 +9984,11 @@ static void ui_action_(action_t a)
             return;
     }
     /* Volume works on every screen. */
-    if (mode == MODE_VAULT && safeui_busy() && !menu_on && !plug_on && !usbi_on) {
-        vault_action(a);
+    if ((mode == MODE_VAULT || mode == MODE_PASSKEY) && safeui_busy() && !menu_on && !plug_on && !usbi_on) {
+        if (mode == MODE_VAULT)
+            vault_action(a);
+        else
+            passkey_key(a);
         return;
     }
     if ((a == ACT_VOL_UP || a == ACT_VOL_DOWN) && !(mode == MODE_PROF && !menu_on && profui_takes_volume())) {
@@ -9973,6 +10037,7 @@ static void ui_action_(action_t a)
     case MODE_IR: ir_action(a); break;
     case MODE_SIGGEN: siggen_action(a); break;
     case MODE_VAULT: vault_action(a); break;
+    case MODE_PASSKEY: passkey_key(a); break;
     case MODE_HEX: hex_action(a); break;
     case MODE_CUE: cue_action(a); break;
     case MODE_NETDIAG: netdiag_action(a); break;
@@ -10099,7 +10164,7 @@ void ui_track_finished(void)
 
 void ui_mark(long now_ms)
 {
-    last_key_ms = now_ms;
+    last_key_ms = pressed_at = now_ms;
 }
 
 void ui_set_battery(int pct, int charging)
@@ -10265,8 +10330,16 @@ void ui_tick(long now_ms)
         if (screen_on && (mode == MODE_WIFI || mode == MODE_GROUP || mode == MODE_HOME))
             dirty = 1;
     }
-    if (vault_tick(now_ms) && mode == MODE_VAULT)
+    if (vault_tick(now_ms) && (mode == MODE_VAULT || mode == MODE_PASSKEY))
         dirty = 1;
+    int asks = passkey_tick(now_ms, mode == MODE_PASSKEY);
+    if (asks == 2 && !powering_off)
+        passkey_up(now_ms);
+    else if (asks && mode == MODE_PASSKEY)
+        dirty = 1;
+    const char *pk_news = passkey_say();
+    if (pk_news)
+        hp_toast(pk_news);
     if (deckui_tick(now_ms, mode == MODE_SCRIPTS || mode == MODE_RECOVER))
         dirty = 1;
     const char *deck_news = deckui_say();
@@ -11144,7 +11217,7 @@ static const char *mode_icon(void)
         {MODE_GENRES, 14}, {MODE_PLAYLISTS, 15}, {MODE_PLTRACKS, 15}, {MODE_MODEM, 16}, {MODE_IR, 17},
         {MODE_SIGGEN, 18}, {MODE_VAULT, 19}, {MODE_NETDIAG, 21}, {MODE_ISO, 22}, {MODE_SERIAL, 24},
         {MODE_BTDAC, 30}, {MODE_DUCKY, 31}, {MODE_BTHP, 34}, {MODE_TAGS, 37}, {MODE_WIFI, 38},
-        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
+        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_PASSKEY, 47}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
     const char *about;
     for (unsigned i = 0; i < sizeof of / sizeof of[0]; i++)
         if (of[i].m == mode)
@@ -13422,7 +13495,7 @@ static void draw_vault(void)
     snprintf(v, sizeof v, "%d / %d", vault_idx + 1, vault_n);
     draw_info(!vault_from_card ? "SAMPLES: SEE LOGINS.TXT IN THE GUIDE"
               : vault_qr       ? "SCAN IT WITH A PHONE"
-              : safeui_open()  ? "OPEN, LOCKS ITSELF AFTER 2 MIN"
+              : safeui_count() ? "OPEN, LOCKS ITSELF AFTER 2 MIN"
                                : "ON THE CARD, NOT LOCKED", C_DIM, v, C_MUTED);
 
     const v1_vault_entry_t *e = &vault_entries[vault_idx];
@@ -14661,6 +14734,7 @@ void ui_draw(void)
     case MODE_IR: draw_ir(); break;
     case MODE_SIGGEN: draw_siggen(); break;
     case MODE_VAULT: draw_vault(); break;
+    case MODE_PASSKEY: passkey_draw(); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     case MODE_NETDIAG: draw_netdiag(); break;

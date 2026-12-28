@@ -87,6 +87,70 @@ int ks_parse(const char *text, int codes_only, ks_entry_t *out, int n, int max)
     return n - was;
 }
 
+static int unhex(const char *h, size_t n, uint8_t *out, size_t cap)
+{
+    if (n % 2 || n / 2 > cap)
+        return -1;
+    for (size_t i = 0; i < n; i++) {
+        int c = h[i], v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0)
+            return -1;
+        out[i / 2] = (uint8_t)(i % 2 ? out[i / 2] << 4 | v : v);
+    }
+    return (int)(n / 2);
+}
+
+int ks_pk_parse(const char *text, ks_pk_t *out, int max)
+{
+    int n = 0;
+    for (; *text && n < max; text += *text == '\n') {
+        size_t len = strcspn(text, "\n"), from = 0, fl[7];
+        const char *f[7];
+        int k = 0;
+        if (len > 3 && memcmp(text, "#pk\t", 4) == 0) {
+            for (size_t i = 0; i <= len && k < 7; i++)
+                if (i == len || text[i] == '\t')
+                    f[k] = text + from, fl[k++] = i - from, from = i + 1;
+            ks_pk_t *p = &out[n];
+            memset(p, 0, sizeof *p);
+            if (k == 7) {
+                snprintf(p->site, sizeof p->site, "%.*s", (int)fl[1], f[1]);
+                snprintf(p->user, sizeof p->user, "%.*s", (int)fl[2], f[2]);
+                snprintf(p->shown, sizeof p->shown, "%.*s", (int)fl[3], f[3]);
+                p->uid_n = unhex(f[4], fl[4], p->uid, sizeof p->uid);
+                n += p->uid_n >= 0 && unhex(f[5], fl[5], p->id, sizeof p->id) == KS_PK_ID &&
+                     unhex(f[6], fl[6], p->key, sizeof p->key) == 32;
+            }
+        }
+        text += len;
+    }
+    return n;
+}
+
+int ks_pk_format(const ks_pk_t *p, int n, char *out, size_t cap)
+{
+    size_t at = 0;
+    if (cap)
+        out[0] = '\0';
+    for (int i = 0; i < n; i++, p++) {
+        int w = snprintf(out + at, cap - at, "#pk\t%s\t%s\t%s\t", p->site, p->user, p->shown);
+        if (w < 0 || (size_t)w + 2 * (64 + 32 + 32) + 4 >= cap - at)
+            return -1;
+        at += (size_t)w;
+        for (int k = 0; k < p->uid_n; k++)
+            at += (size_t)sprintf(out + at, "%02x", p->uid[k]);
+        out[at++] = '\t';
+        for (int k = 0; k < KS_PK_ID; k++)
+            at += (size_t)sprintf(out + at, "%02x", p->id[k]);
+        out[at++] = '\t';
+        for (int k = 0; k < 32; k++)
+            at += (size_t)sprintf(out + at, "%02x", p->key[k]);
+        out[at++] = '\n';
+        out[at] = '\0';
+    }
+    return (int)at;
+}
+
 int ks_format(const ks_entry_t *e, int n, char *out, size_t cap)
 {
     size_t at = 0;

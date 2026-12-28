@@ -40,6 +40,7 @@
 #include "deck_ui.h"
 #include "room_ui.h"
 #include "safe_ui.h"
+#include "passkey.h"
 #include "usbdac.h"
 #include "usbkey.h"
 #include <stdint.h>
@@ -2283,7 +2284,7 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Deck", "2FA Vault,Profiler,Tag Watch,Net Diag,Wake a PC,Scripts,Recover files,"
+        {"Deck", "2FA Vault,Passkey,Profiler,Tag Watch,Net Diag,Wake a PC,Scripts,Recover files,"
                   "Ducky Script,Rescue ISO,USB Serial,IR Blaster,Signal Gen,Modem,This V1"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
@@ -5135,6 +5136,97 @@ int main(int argc, char **argv)
                     ui_draw(), shot(out, "66zb-safe-wrong");
             }
             check(ui_vault_count() == 2, "and the logins are back");
+
+            /* A passkey: made, used, taken away again, by a site that asks over the cable. */
+            static uint8_t a[CTAP_MSG];
+            static const uint8_t mk[] = "\x01\xa4\x01\x58\x20" "0123456789abcdef0123456789abcdef"
+                "\x02\xa1\x62id\x6agoogle.com" "\x03\xa2\x62id\x43xyz\x64name\x6e" "an@example.com"
+                "\x04\x81\xa2\x63" "alg\x26\x64type\x6apublic-key";
+            static const uint8_t lg[] = "\x02\xa2\x01\x6agoogle.com" "\x02\x58\x20" "0123456789abcdef0123456789abcdef";
+            size_t an = 0;
+            ui_action(ACT_BACK);
+            set_open("Deck", "Passkey");
+            ui_action(ACT_PLAYPAUSE);
+            ui_say("");
+            ui_tick(t += 100);
+            ui_draw();
+            shot(out, "66zc-passkey-none");
+            check(strcmp(ui_screen(), "passkey") == 0 && !safeui_busy(), "Passkey opens; the safe was open");
+            ui_home(0);
+#define SOON(c) for (int k = 0; k < 400 && !(c); k++) usleep(5000), ui_tick(t += 5)
+            passkey_sim(mk, sizeof mk - 1);
+            SOON(passkey_asked());
+            check(strcmp(ui_screen(), "passkey") == 0 && strcmp(ui_cursor_name(), "google.com") == 0, "a site asks: its name comes up, from Home too");
+            ui_mark(t += 100);
+            ui_action(ACT_PLAYPAUSE);
+            check(passkey_asked(), "a Play that was already on its way is not a yes");
+            ui_draw();
+            shot(out, "66zd-passkey-make");
+            ui_mark(t += 1000);
+            ui_action(ACT_PLAYPAUSE);
+            SOON(passkey_sim_answer(a, &an));
+            check(an > 100 && a[0] == 0 && passkey_count() == 1 && ui_vault_reload() == 2, "Play makes it, beside the logins");
+            passkey_sim(lg, sizeof lg - 1);
+            SOON(passkey_asked());
+            ui_say("");
+            ui_draw();
+            shot(out, "66ze-passkey-login");
+            ui_mark(t += 1000);
+            ui_action(ACT_PLAYPAUSE);
+            an = 0;
+            SOON(passkey_sim_answer(a, &an));
+            check(an > 100 && a[0] == 0, "and logs in with it");
+            passkey_sim(lg, sizeof lg - 1);
+            SOON(passkey_asked());
+            ui_action(ACT_BACK);
+            SOON(passkey_sim_answer(a, &an));
+            check(an == 1 && a[0] == 0x27 && strcmp(ui_screen(), "passkey") == 0, "Back is no");
+            ui_say("");
+            ui_draw();
+            shot(out, "66zf-passkeys");
+            safeui_lock();
+            passkey_sim(lg, sizeof lg - 1);
+            SOON(passkey_asked());
+            ui_tick(t += 10);
+            check(safeui_busy() && strcmp(ui_screen(), "passkey") == 0, "the safe is locked: the knock first");
+            ui_say("");
+            ui_draw();
+            shot(out, "66zg-passkey-knock");
+            for (int k = 0; k < 6; k++) {
+                ui_tick(t += k == 3 ? 900 : 200);
+                ui_mark(t);
+                ui_action(kn[k]);
+            }
+            ui_action(ACT_PLAY_HOLD);
+            SOON(safeui_open());
+            check(passkey_asked() && passkey_count() == 1, "then the question; the passkey was in the file");
+            ui_mark(t += 1000);
+            ui_action(ACT_PLAYPAUSE);
+            an = 0;
+            SOON(passkey_sim_answer(a, &an));
+            check(an > 100 && a[0] == 0, "and in");
+            ui_action(ACT_PLAY_HOLD);
+            ui_draw();
+            shot(out, "66zh-passkey-menu");
+            ui_action(ACT_PLAYPAUSE);
+            check(ui_menu_open(), "removing one asks first");
+            ui_action(ACT_PLAYPAUSE);
+            check(passkey_count() == 1, "on Cancel");
+            ui_action(ACT_PLAY_HOLD);
+            ui_action(ACT_PLAYPAUSE);
+            ui_action(ACT_PREV);
+            ui_action(ACT_PLAYPAUSE);
+            SOON(safeui_saved() != 1);
+            check(passkey_count() == 0 && safeui_saved() == 0, "yes: gone, and the safe is written");
+            passkey_sim(lg, sizeof lg - 1);
+            SOON(passkey_asked());
+            ui_mark(t += 1000);
+            ui_action(ACT_PLAYPAUSE);
+            SOON(passkey_sim_answer(a, &an));
+            check(an == 1 && a[0] == 0x2e, "and no login with it any more");
+#undef SOON
+            settings_path(f, sizeof f, "passkey_id");
+            unlink(f);
             settings_path(f, sizeof f, "safe");
             unlink(f);
             safeui_lock();
