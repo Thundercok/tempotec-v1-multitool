@@ -48,3 +48,5 @@ tests/test_diag
 tests/test_mac_report
 tests/test_proc
 tests/test_usbdac
+tests/test_roomctl
+tests/test_throw

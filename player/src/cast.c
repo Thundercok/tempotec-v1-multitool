@@ -412,8 +412,12 @@ static void *serve(void *arg)
             int fd = accept(lfd, NULL, NULL);
             if (fd >= 0) {
                 char line[512];
-                cast_req_t req = read_request(fd, line, sizeof line) == 0 ? cast_parse_request(line)
-                                                                          : CAST_REQ_BAD;
+                int got = read_request(fd, line, sizeof line) == 0;
+                /* A TV asks what it is before it takes it. */
+                int head = got && strncmp(line, "HEAD ", 5) == 0;
+                if (head)
+                    memmove(line, "GET", 3), memmove(line + 3, line + 4, strlen(line + 4) + 1);
+                cast_req_t req = got ? cast_parse_request(line) : CAST_REQ_BAD;
                 if (req != CAST_REQ_BAD && !key_ok(line)) {
                     reply(fd, "403 Forbidden", "text/plain", "bad key: open the whole link, with ?k=\n");
                     close(fd);
@@ -422,6 +426,9 @@ static void *serve(void *arg)
                     close(fd);
                 } else if (req == CAST_REQ_API) {
                     handle_api(fd, line);
+                    close(fd);
+                } else if (head) {
+                    reply(fd, "200 OK", req == CAST_REQ_LIVE ? "audio/wav" : "text/html", "");
                     close(fd);
                 } else if (req == CAST_REQ_LIVE && cfd >= 0) {
                     reply(fd, "503 Busy", "text/plain", "one listener at a time\n");

@@ -36,6 +36,7 @@
 #include "sync_stub.h"
 #include "diag.h"
 #include "serial_ui.h"
+#include "room_ui.h"
 #include "usbdac.h"
 #include <stdint.h>
 
@@ -1842,6 +1843,7 @@ static void test_quick(const char *out, const char *song_dir)
     static unsigned char s0[SCR_MAX], s1[SCR_MAX];
     size_t n0 = screen_read(out, s0);
     ui_tick(960000);                          /* it is up, and the toasts are gone */
+    ui_say("");
     ui_draw();
     size_t n1 = screen_read(out, s1), row = n1 / 320;
     check(n0 && n0 == n1 && memcmp(s0, s1, 90 * row) == 0 && memcmp(s0 + 100 * row, s1 + 100 * row, 200 * row) != 0,
@@ -2274,10 +2276,10 @@ static void test_map(const char *out)
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
         {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
-        {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
+        {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
+        {"Tools", "Profiler,Tag Watch,Net Diag,Wake a PC,IR Blaster,Signal Gen,Modem,"
                   "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
@@ -2378,9 +2380,9 @@ static void strip_check(const char *out, const char *what, const char *msg)
         fclose(f);
     unlink(p);
     size_t row = na / 320;
-    int shown = na && memcmp(a, b, 36 * row) != 0;
-    int clean = na == nb && na && memcmp(a + 36 * row, b + 36 * row, na - 36 * row) == 0;
-    snprintf(line, sizeof line, "message strip: %s: shown, and nothing below it covered", what);
+    int shown = na && memcmp(a + 294 * row, b + 294 * row, na - 294 * row) != 0;
+    int clean = na == nb && na && memcmp(a, b, 294 * row) == 0;
+    snprintf(line, sizeof line, "message strip: %s: at the bottom, title, clock and list stay", what);
     check(shown && clean, line);
 }
 
@@ -4935,6 +4937,102 @@ int main(int argc, char **argv)
             usbdac_sim(NULL);
         }
         check(strcmp(ui_screen(), "home") == 0, "Back leaves USB DAC to Home");
+
+        /* A page comes in from its side, and is where it belongs 110 ms later. */
+        {
+            static unsigned char m0[SCR_MAX], m1[SCR_MAX];
+            ui_home(0);
+            ui_set_motion(1);
+            ui_draw();
+            ui_mark(t);
+            ui_action(ACT_NEXT);
+            ui_tick(t += 10);
+            ui_mark(t);
+            ui_action(ACT_PLAYPAUSE);
+            ui_draw();
+            size_t n = screen_read(out, m0), row = n / 320;
+            check(ui_trans_shift() > 20, "a deeper page comes in from the right");
+            shot(out, "66n-slide");
+            ui_tick(t += 60);
+            check(ui_wants_draw() && ui_trans_shift() > 0 && ui_trans_shift() < 20, "it slows down on the way");
+            ui_tick(t += 60);
+            ui_draw();
+            check(ui_trans_shift() == 0, "and then stands still");
+            (void)screen_read(out, m1);
+            check(memcmp(m0, m1, 36 * row) == 0 && memcmp(m0 + 294 * row, m1 + 294 * row, 26 * row) == 0 &&
+                  memcmp(m0 + 60 * row, m1 + 60 * row, 200 * row) != 0, "title and bottom bar stand still meanwhile");
+            ui_mark(t);
+            ui_action(ACT_BACK);
+            ui_draw();
+            check(ui_trans_shift() < -20, "Back: from the left");
+            ui_set_motion(0);
+            ui_tick(t += 500);
+            ui_home(0);
+        }
+
+        /* Throw to TV and Wake a PC: the network side is tests/test_throw.c. */
+        {
+            room_renderer_t tvs[2];
+            room_wol_target_t pcs[3];
+            memset(tvs, 0, sizeof tvs);
+            memset(pcs, 0, sizeof pcs);
+            snprintf(tvs[0].name, sizeof tvs[0].name, "Living room TV");
+            snprintf(tvs[0].host, sizeof tvs[0].host, "192.168.1.40");
+            snprintf(tvs[1].name, sizeof tvs[1].name, "Loa phòng ngủ");
+            snprintf(tvs[1].host, sizeof tvs[1].host, "192.168.1.41");
+            tvs[0].has_avt = tvs[0].has_rc = tvs[1].has_avt = 1;
+            tvs[0].volume = 35;
+            tvs[1].volume = -1;
+            set_open("Connect", "Throw to TV");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "throw") == 0, "Throw to TV opens");
+            roomui_show(NULL, 0, 0);
+            ui_say("");
+            ui_draw();
+            shot(out, "66h-throw-none");
+            roomui_show(tvs, 2, 0);
+            ui_draw();
+            shot(out, "66i-throw-found");
+            roomui_show(tvs, 2, 1);
+            ui_draw();
+            shot(out, "66j-throw-on");
+            int v = engine_volume();
+            ui_mark(t);
+            ui_action(ACT_VOL_UP);
+            check(engine_volume() == v, "on its page the volume keys are the TV's");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "group") == 0 && throwui_on(), "Back leaves it playing there");
+            ui_action(ACT_VOL_DOWN);
+            check(engine_volume() == v - 1, "anywhere else they are the V1's");
+            ui_action(ACT_VOL_UP);
+            roomui_show(NULL, 0, 0);
+            snprintf(pcs[0].name, sizeof pcs[0].name, "Desk PC");
+            snprintf(pcs[0].ip, sizeof pcs[0].ip, "192.168.1.10");
+            snprintf(pcs[1].name, sizeof pcs[1].name, "NAS");
+            snprintf(pcs[1].ip, sizeof pcs[1].ip, "192.168.1.88");
+            snprintf(pcs[2].name, sizeof pcs[2].name, "192.168.1.15");
+            pcs[1].awake = pcs[2].awake = 1;
+            set_open("Tools", "Wake a PC");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "wake") == 0, "Wake a PC opens");
+            usleep(50000);
+            roomui_show_wake(pcs, 0, 0);
+            ui_say("");
+            ui_draw();
+            shot(out, "66k-wake-none");
+            roomui_show_wake(pcs, 2, 3);
+            ui_draw();
+            shot(out, "66l-wake");
+            ui_action(ACT_PLAY_HOLD);
+            ui_draw();
+            shot(out, "66m-wake-forget");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "wake") == 0, "Back takes the question back, not the page");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "group") == 0, "Back leaves Wake a PC");
+            roomui_show_wake(pcs, 0, 0);
+            ui_home(0);
+        }
 
         ui_vault_open();
         check(strcmp(ui_screen(), "vault") == 0, "2FA Vault screen opens");

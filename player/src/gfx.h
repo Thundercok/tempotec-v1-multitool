@@ -25,6 +25,8 @@ int gfx_height(void);
 
 void gfx_clear(uint32_t rgb);
 void gfx_rect(int x, int y, int w, int h, uint32_t rgb);
+/* Moves the rows y0 to y1 - 1 sideways; what comes free is `c`. */
+void gfx_shift(int y0, int y1, int dx, uint32_t c);
 void gfx_dim(int x, int y, int w, int h);   /* what is there steps back, behind a menu */
 /* Copies w x h pixels (0xRRGGBB, row by row) to x, y; clipped to the screen. */
 void gfx_blit(int x, int y, int w, int h, const uint32_t *px);

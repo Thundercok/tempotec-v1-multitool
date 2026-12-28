@@ -237,6 +237,18 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
             buf[(size_t)yy * W + xx] = c;
 }
 
+void gfx_shift(int y0, int y1, int dx, uint32_t c)
+{
+    int n = dx < 0 ? -dx : dx;
+    if (!buf || !n || n >= W || y0 < 0 || y1 > H)
+        return;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *l = buf + (size_t)y * W;
+        memmove(dx > 0 ? l + n : l, dx > 0 ? l : l + n, (size_t)(W - n) * sizeof *l);
+    }
+    gfx_rect(dx > 0 ? 0 : W - n, y0, n, y1 - y0, c);
+}
+
 void gfx_dim(int x, int y, int w, int h)
 {
     if (!buf)

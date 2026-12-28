@@ -194,7 +194,7 @@ int main(void)
 
     put("refuse", "");
     usbdac_start();
-    OK(until(USBDAC_FAILED, 2000) && strcmp(now_is().msg, "no way in") == 0, "a script that gives up: its last line");
+    OK(until(USBDAC_FAILED, 2000) && strcmp(now_is().msg, "No way in") == 0, "a script that gives up: its last line");
     usbdac_stop();
     OK(now_is().state == USBDAC_OFF, "Stop after a failure is Off, not Stopping for ever");
     unlink("refuse");

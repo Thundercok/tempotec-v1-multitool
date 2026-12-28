@@ -20,6 +20,41 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-29: USB DAC, Throw to TV, Wake a PC, and one set of rules for every screen
+
+Tested on a computer only, **not yet on the V1** (the USB DAC pump ran there as a
+program of its own, `docs/hardware.md`). Where the sections below say otherwise
+about rows, volume and messages, this one is right.
+
+- **USB DAC** (Connect, and the pop-up when a cable goes in): the computer plays, the
+  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "composite-adb" in
+  the computer's sound settings. The volume is the player's own and is set before the
+  DAC opens; the engine writes it only while it plays a song, so the pump does it here.
+  Back stops it, hold Back goes Home and leaves it on. While it is on, songs, tones,
+  Bluetooth and USB storage say "Stop USB DAC first". The simulated screen is gone.
+- **Throw to TV** (Connect): finds TVs and speakers on the Wi-Fi (UPnP/DLNA) and has one
+  play the listen link of `cast.h`; the V1 sounds too. On its page the volume keys are
+  the TV's. A song at another sample rate ends the stream, so it is thrown again, three
+  times at most. The search only takes addresses of the local network. No real TV has
+  been tried.
+- **Wake a PC** (Tools): sends the wake-up packet and says when the computer answers.
+  Computers that are on show by themselves, Play keeps one; or `wake.txt` on the card,
+  one a line: `Name | AA:BB:CC:DD:EE:FF | 192.168.1.10`. Wake-on-LAN has to be on in
+  that computer.
+- Both wait for the network on a thread of their own (`room_ui.c`, `roomctl.c`).
+- **The rules**, measured on every test picture by `tests/check_layout.py`:
+  - title block 36 high, then a line of grey capitals (what the page holds, or what the
+    marked row is for) and where the cursor is; names keep their own letters
+  - the clock and the battery on the same pixels everywhere, Home and Now Playing too
+  - one-line rows 28 high, two-line rows 39, facts 22, headings 16, the first card at
+    y 62 and rows 6 under it; nothing outside x 12 to 228
+  - › on every row that opens a page, on no other. The marked row no longer grows
+  - the volume and messages stand in the bottom bar, so the title and clock stay
+  - a page with nothing on it has its picture, what is missing and what to do, in the middle
+- Search and the Wi-Fi password use the same field and the same strip of letters.
+- A page slides in from its side in 110 ms, the title and the bottom bar stand still. If
+  three frames take over 50 ms the player stops doing it (`TRANS_SLOW_MS`).
+
 ## 2026-12-26: cards behind Home, values both ways, Home on Power
 
 On the V1 since 2026-12-26 (start-up seen, the rest checked on the
@@ -102,8 +137,8 @@ sections below are the old ones.
   CUE sheets and ReplayGain.
 - Lists by name put "Đen" at D and "Ánh" at A, not after Z; holding Next stops at
   those letters too.
-- USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until
-  something reads `/dev/uac_sa`. The code is still there (`ui_dac_open`).
+- USB DAC left Connect and the USB pop-up, as it was a simulation (back since
+  2026-12-29, for real).
 - Start volume is in Sound, next to Max volume.
 - Music > Lists has the four that make themselves: New songs, Unplayed, History,
   Most played (`GRP_LISTS`, a page behind a page: Back is Music). Favourites, the
@@ -464,7 +499,7 @@ the Mac palette in `host/quickpick`. Host-tested only; not tried on the V1.
   (2) `seek S`, `art`.
 - The screen does not change except for `now`; `next`/`prev` skip tracks
   even in the browser. Playback commands are refused while the card is on
-  USB or in USB DAC mode (`vol +/-` then sets the DAC volume), and everything
+  USB or in USB DAC mode, and everything
   is refused while powering off. Settings changed this way are saved like the
   menu does.
 - State file: `req ok err state vol vol_max track eq_on eq_name xf rg screen

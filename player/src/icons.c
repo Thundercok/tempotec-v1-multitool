@@ -545,6 +545,30 @@ static const struct { const char *name; const char *row[ICON_PX]; } icons[] = {
         ".#...#...#.",
         "..#.....#..",
         "...#####..."}},
+    {"tv", {
+        "...#...#...",
+        "....#.#....",
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########",
+        "....###....",
+        "..#######.."}},
+    {"wake", {
+        ".....#.....",
+        ".#...#...#.",
+        "..#.....#..",
+        "....###....",
+        "...#####...",
+        "#.#######.#",
+        "...........",
+        "###########",
+        "...........",
+        "..#######..",
+        "..........."}},
     {"tag", {
         "...........",
         "#####......",
@@ -711,7 +735,7 @@ int icon_has(const char *name)
     return 0;
 }
 
-/* k 1 or 2: 11 or 22 pixels, the larger one smoothed. The left edge of the ink
+/* k 1 or 2: 11 or 22 pixels, the larger one smoothed; more: in whole pixels. The left edge of the ink
  * is at x: narrow pictures line up with the text under them. */
 void icon_draw(const char *name, int x, int y, int k, uint32_t c)
 {
@@ -732,7 +756,7 @@ void icon_draw(const char *name, int x, int y, int k, uint32_t c)
         }
         for (int n = 0; n < ICON_PX * ICON_PX; n++)
             if (px[n])
-                gfx_rect(x + n % ICON_PX - left, y + n / ICON_PX, 1, 1, c);
+                gfx_rect(x + (n % ICON_PX - (k == 1 ? left : 0)) * k, y + n / ICON_PX * k, k, k, c);
         return;
     }
 }

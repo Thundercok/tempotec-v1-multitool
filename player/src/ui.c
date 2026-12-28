@@ -40,6 +40,7 @@
 #include "prof_ui.h"
 #include "tag_ui.h"
 #include "ui_parts.h"
+#include "room_ui.h"
 #include "usbdac.h"
 #include "vis.h"
 #include "wifi_ui.h"
@@ -76,7 +77,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
                MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_TAGS,
-               MODE_PROF } mode_t_;
+               MODE_PROF, MODE_THROW, MODE_WAKE } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
@@ -103,7 +104,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 43  /* numbers of the screens in the groups (open_tile): 1-42, some unused */
+#define N_TILES 45  /* numbers of the screens in the groups (open_tile): 1-44, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 
 #define N_KEYS 5    /* the keys whose job can be changed */
@@ -132,14 +133,16 @@ static const hgroup_t hgroups[N_GRP] = {
       28, 8, 42}},                                         /* Shuffle all, Favourites, Lists */
     {"SOUND", 7,
      {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
-    {"CONNECT", 6,
-     {38, 34, 30, 11, 12, SET(R_USBRO)}},                  /* Wi-Fi, Headphones, BT DAC, USB DAC, USB storage */
+    {"CONNECT", 9,
+     {38, 34, 43, GRP_LINE,                               /* Wi-Fi, Headphones, Throw to TV */
+      30, 11, GRP_LINE,                                    /* BT DAC, USB DAC */
+      12, SET(R_USBRO)}},                                  /* USB storage */
     {"SETTINGS", 15,
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
       39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), GRP_LINE,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"TOOLS", 13,
-     {41, 37, 21, GRP_LINE,                               /* Profiler, Tag Watch, Net Diag */
+    {"TOOLS", 14,
+     {41, 37, 21, 44, GRP_LINE,                           /* Profiler, Tag Watch, Net Diag, Wake a PC */
       17, 18, 16, 24, 31, 22, GRP_LINE,                   /* IR Blaster, Signal Gen, Modem, USB Serial, Ducky Script, Rescue ISO */
       32, 19}},                                            /* This V1, 2FA Vault */
     {"LISTS", 4,
@@ -175,6 +178,8 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {12, "usb", "Copy music from a computer"},
     {SET(R_USBRO), "lock", "What the computer may do"},
     {11, "dac", "Sound card for a computer"},
+    {43, "tv", "A TV or speaker on the Wi-Fi plays"},
+    {44, "wake", "Turns on a sleeping computer"},
     {SET(R_TIMEOUT), "screen", "Goes dark without a key"},
     {SET(R_BRIGHT), "sun", "Light of the screen"},
     {SET(R_ACCENT), "style", "Colours of the screen"},
@@ -209,13 +214,13 @@ static const char *const tile_names[N_TILES + 1] = {
     [28] = "Shuffle all", [30] = "BT DAC",
     [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler", [42] = "Lists",
+    [43] = "Throw to TV", [44] = "Wake a PC",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
 static int list_bottom(void);
 static void mmss(char *out, unsigned size, unsigned long long ms);
 static int grp_top;                   /* the first row that shows */
-static int grp_from, grp_from_top;    /* both before the last move, for the way there */
 static int grp_was[N_GRP];            /* the card each group was left on */
 static mode_t_ wifi_back = MODE_HOME;
 static v1_bookmark_store_t bm_store;
@@ -3276,6 +3281,7 @@ static const char *usbdisk_tool(void)
 
 static int hp_music;
 static void hp_to_jack(const char *why);
+static void hp_toast(const char *msg);
 static void jack_take(void);
 static void jack_give(void);
 
@@ -3300,6 +3306,7 @@ static int usbdac_begin(void)
             hp_to_jack("Headphones off");
         bthp_quit(&hp);
     }
+    throwui_stop();                      /* there will be no music to send */
     jack_take();                         /* waits for the engine, fade included */
     if (jack_lent)
         jack_lent = 2;
@@ -4790,8 +4797,8 @@ static void netdiag_action(action_t a)
 /* ---- This V1 (Tools): how it is now and was in the last two hours, and behind
  * the rows what happened to it (the black box, diag.h), its card, its programs and
  * the machine. The battery has its own screen in Settings. ---- */
-#define SYS_LIST_ROWS 7
-#define SYS_ROW_H 32
+#define SYS_LIST_ROWS ((PART_END - PART_TOP) / PART_ROW2)
+#define SYS_ROW_H PART_ROW2
 #define SYS_POWER_ROWS 3
 #define SYS_PAST_ROWS 10
 #define SYS_LIVE_MS 2000
@@ -6202,7 +6209,8 @@ static void battlog_write(void)
 /* Something is on the network, or about to be. */
 static int wifi_in_use(void)
 {
-    return mode == MODE_WIFI || mode == MODE_NETDIAG || mode == MODE_PROF || cast_listening() || wifi_bg_active();
+    return mode == MODE_WIFI || mode == MODE_NETDIAG || mode == MODE_PROF || mode == MODE_THROW || mode == MODE_WAKE ||
+           cast_listening() || roomui_busy() || wifi_bg_active();
 }
 
 static void wifi_save_tick(long now_ms)
@@ -6817,6 +6825,18 @@ static void open_tile(int t)
         tagui_open(now_cache);
         mode = MODE_TAGS;
         break;
+    case 43:
+        if (usbdac_active()) {
+            show_toast("Stop USB DAC first");
+            return;
+        }
+        throwui_open(now_cache);
+        mode = MODE_THROW;
+        break;
+    case 44:
+        wakeui_open(now_cache);
+        mode = MODE_WAKE;
+        break;
     case 38:
         wifi_back = MODE_GROUP;
         wifi_open();
@@ -6834,11 +6854,10 @@ static void open_tile(int t)
     dirty = 1;
 }
 
-/* The pages behind Home: one column, as Prev and Next go. The marked row is
- * taller, with a larger picture and what the thing is for. */
+/* The pages behind Home: one column, as Prev and Next go. What the marked row
+ * is for stands under the title, where every list says what it holds. */
 #define GRP_VIS 8
-#define GRP_H 30
-#define GRP_BIG 48                     /* 7 rows and this fill the page */
+#define GRP_H ROW1_H                   /* as every one-line row; 8 fill the page */
 
 /* The row of item i (the lines between are not rows); of g->n, how many. */
 static int grp_row(const hgroup_t *g, int i)
@@ -6865,17 +6884,13 @@ static void grp_show(const hgroup_t *g)
 
 static void grp_move(const hgroup_t *g, int d)
 {
-    grp_from = grp_row(g, grp_cursor);
-    grp_from_top = grp_top;
+    int was = grp_top;
     do
         grp_cursor = (grp_cursor + d + g->n) % g->n;
     while (g->items[grp_cursor] == GRP_LINE);
     grp_show(g);
-    slide_from = 0;
-    if (key_repeats == 0) {
-        slide_from = 100;                    /* per cent of the way left */
-        slide_at = last_key_ms;
-    }
+    slide_from = key_repeats == 0 && abs(grp_top - was) == 1 ? (grp_top - was) * GRP_H : 0;
+    slide_at = last_key_ms;
 }
 
 static void home_action(action_t a)
@@ -8900,6 +8915,7 @@ void ui_init(const char *r)
 {
     usbi_ensure_init();
     snprintf(root, sizeof root, "%s", r);
+    roomui_set_card(root);
     snprintf(dir, sizeof dir, "%s", r);
     srand((unsigned)time(NULL));
     opt_shuffle = settings_load_int("shuffle", 0) != 0;
@@ -9054,6 +9070,7 @@ void ui_shutdown(void)
     jack_lent = 0;
     profui_close();
     tagui_pause();
+    throwui_stop();
     usbi_close(&usbi_mon);
     siggen_stop();
     if (hp.state != HP_OFF)
@@ -9115,6 +9132,9 @@ const char *ui_cursor_name(void)
         return profui_cursor_name();
     case MODE_TAGS:
         return tagui_cursor_name();
+    case MODE_THROW:
+    case MODE_WAKE:
+        return roomui_cursor_name(mode == MODE_WAKE);
     case MODE_STORAGE:
         return stor_n ? stor_name(-1) : "";
     case MODE_SYSINFO:
@@ -9157,7 +9177,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "tags", "profiler"};
+                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -9636,12 +9656,11 @@ static void ui_action_(action_t a)
         if (a == ACT_NONE)
             return;
     }
-    /* Volume works on every screen; in USB DAC mode routes directly to dual
-     * CS43131 lockstep hardware passthrough attenuation (2.0 dB / 4-step detent). */
+    /* Volume works on every screen. */
     if ((a == ACT_VOL_UP || a == ACT_VOL_DOWN) && !(mode == MODE_PROF && !menu_on && profui_takes_volume())) {
-        {
+        if (mode != MODE_THROW || menu_on || !throwui_volume(a == ACT_VOL_UP ? 1 : -1))
             set_volume(a == ACT_VOL_UP ? 1 : -1);
-        }
+        dirty = 1;
         return;
     }
     if (menu_on) {
@@ -9652,7 +9671,8 @@ static void ui_action_(action_t a)
         quick_open();
         return;
     }
-    if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && mode != MODE_STORAGE && !(mode == MODE_SEARCH && !s_focus)) {
+    if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && mode != MODE_STORAGE && mode != MODE_WAKE &&
+        mode != MODE_THROW && !(mode == MODE_SEARCH && !s_focus)) {
         menu_open();
         return;
     }
@@ -9696,6 +9716,12 @@ static void ui_action_(action_t a)
     case MODE_STORAGE: storage_action(a); break;
     case MODE_PROF:
         if (profui_action(a, now_cache))
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    case MODE_THROW:
+    case MODE_WAKE:
+        if (mode == MODE_THROW ? throwui_action(a, now_cache) : wakeui_action(a, now_cache))
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
@@ -9846,9 +9872,10 @@ static int panel_offset(long at, int h)
     return (int)(h * k * k);
 }
 
+static int trans_dir;
 static int animating(void)
 {
-    return screen_on && (marq_moving || slide_from || (quick_on && mode == MODE_NOW && panel_offset(quick_at, QUICK_H)) ||
+    return screen_on && (marq_moving || slide_from || trans_dir || (quick_on && mode == MODE_NOW && panel_offset(quick_at, QUICK_H)) ||
                          (plug_on && !usbi_on && panel_offset(plug_at, PLUG_H)));
 }
 
@@ -10055,6 +10082,11 @@ void ui_tick(long now_ms)
     if (bt_inited && btdac_tick(&bt_dac, now_ms) && mode == MODE_BTDAC)
         dirty = 1;
     usbdac_tick_ui(now_ms);
+    if (roomui_tick(now_ms, engine_state() == ENG_PLAYING) && (mode == MODE_THROW || mode == MODE_WAKE || mode == MODE_GROUP))
+        dirty = 1;
+    const char *news = roomui_say();
+    if (news && mode != MODE_THROW)
+        hp_toast(news);
     hp_tick(now_ms);
     if (mode == MODE_SERIAL) {
         serial_ensure_init();
@@ -10583,11 +10615,6 @@ static void battery_c(int x, int y, uint32_t ink, uint32_t soft, uint32_t mark)
     gfx_rect(x + 2, y + 2, fw, 5, fill_c);
 }
 
-static void battery(int x, int y)
-{
-    battery_c(x, y, C_FG, C_MUTED, C_GOLD);
-}
-
 /* ---- the parts every screen shares: one-line row, info bar, scroll bar,
  * help bar ---- */
 
@@ -10641,13 +10668,33 @@ static const char *caps(const char *s)
     return b;
 }
 
-/* The bar under the header: what the screen holds, and where the cursor is. */
-void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc)
+/* The line under the title, one look on every screen: what the page holds in
+ * grey capitals, where the cursor is in a darker grey, red only for what is on
+ * or wrong. */
+static void info_line(const char *left, uint32_t lc, const char *right, uint32_t rc)
 {
     gfx_rect(0, HDR_H, SCREEN_W, BAR_H, C_BG);
     gfx_rect(0, LIST_Y - 1, SCREEN_W, 1, C_HAIR);
-    int rx = right && right[0] ? text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, right, rc) : 228;
-    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, left, lc, rx - 22);
+    int rx = 228;
+    if (right && right[0])
+        rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, right, rc == C_GOLD ? C_GOLD : C_MUTED);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, left, lc == C_GOLD ? C_GOLD : C_DIM, rx - 22);
+}
+
+void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc)
+{
+    char b[96];
+    unsigned i = 0;
+    for (; left[i] && i + 1 < sizeof b; i++)
+        b[i] = left[i] >= 'a' && left[i] <= 'z' ? (char)(left[i] - 32) : left[i];
+    b[i] = '\0';
+    info_line(b, lc, right, rc);
+}
+
+/* The same over a name (a network, a file), which keeps its own letters. */
+void draw_info_name(const char *name, const char *right, uint32_t rc)
+{
+    info_line(name, C_DIM, right, rc);
 }
 
 void draw_scroll(int y, int h, int top_row, int vis, int n)
@@ -10663,12 +10710,27 @@ void draw_scroll(int y, int h, int top_row, int vis, int n)
 }
 
 /* The help bar: what the keys do here, and on the right what Back does. */
+static void volume_text(char *out, unsigned size);
+
+/* The bottom bar: what the keys do here. While the volume changes it is that,
+ * on every screen; a message (draw_toast) stands here too. */
 static void draw_help2(const char *left, uint32_t lc, const char *right, uint32_t rc)
 {
+    char vol[32];
+    if (vol_shown) {
+        volume_text(vol, sizeof vol);
+        left = "";
+        right = vol;
+        rc = C_GOLD;
+    }
     gfx_rect(0, HELP_Y, SCREEN_W, HELP_H, C_WELL);
     gfx_rect(0, HELP_Y, SCREEN_W, 1, C_HAIR);
     int rx = text_mid_right(&font_g7, 228, HELP_Y + 1, HELP_H - 1, right, rc);
     text_mid(&font_g7, 12, HELP_Y + 1, HELP_H - 1, left, lc, rx - 22);
+    if (vol_shown) {
+        gfx_rect(12, HELP_Y + 10, 140, 6, C_TRACK);
+        gfx_rect(12, HELP_Y + 10, 140 * engine_volume() / VOL_MAX, 6, C_ACCENT);
+    }
 }
 
 void draw_help(const char *hint)
@@ -10706,6 +10768,38 @@ void draw_fact(int y, const char *label, const char *val, uint32_t c)
 }
 
 /* A small heading over a block of facts, HEAD_H high. */
+/* The letters to pick from: a band, REEL_H high, with the one Play adds larger
+ * in the middle (at 0) and three on each side. */
+void draw_reel(int y)
+{
+    gfx_rect(0, y, SCREEN_W, REEL_H, C_WELL);
+    gfx_rect(0, y, SCREEN_W, 1, C_HAIR);
+    gfx_rect(0, y + REEL_H - 1, SCREEN_W, 1, C_HAIR);
+}
+
+void draw_reel_key(int y, int at, const char *label)
+{
+    int x = SCREEN_W / 2 - 15 + at * 30, word = label[0] && label[1];
+    if (at == 0)
+        gfx_rect(x, y - 3, 30, REEL_H + 6, C_BLUE);
+    text_mid_center(word ? (at ? &font_g7 : &font_g9) : &font_g11, x, 30, y, REEL_H, label,
+                    at == 0 ? C_ON_BLUE : at == -1 || at == 1 ? C_MUTED : C_DIM);
+}
+
+/* What is typed so far, in a card at the top; its end shows when it is long. */
+void draw_typed(const char *s, const char *hint)
+{
+    int x = 22;
+    draw_card(PART_TOP + 6, 32);
+    while (*s && gfx_text_width(&font_g11, s) > 184)
+        do s++; while ((*s & 0xC0) == 0x80);
+    if (*s)
+        x = text_mid(&font_g11, 22, PART_TOP + 6, 32, s, C_FG, 0) + 3;
+    else
+        text_mid(&font_g9, 28, PART_TOP + 6, 32, hint, C_DIM, 188);
+    gfx_rect(x, PART_TOP + 14, 2, 16, C_ACCENT);
+}
+
 void draw_head(int y, const char *s)
 {
     text_mid(&font_g7, 12, y + 2, HEAD_H - 2, s, C_MUTED, 216);
@@ -10742,11 +10836,40 @@ static void draw_share(int x, int y, int w, unsigned long long used, unsigned lo
 }
 
 /* An empty screen: what is missing, and what to do about it. */
+void draw_state(int y, int end, const char *icon, uint32_t ic, const char *what, const char *hint)
+{
+    int k = 3, ih = icon && end - y >= 110 ? ICON_PX * k + 14 : 0;
+    int h = ih + 20 + (hint && hint[0] ? 18 : 0);
+    y += (end - y - h) / 2;
+    if (ih)
+        icon_draw(icon, (SCREEN_W - ICON_PX * k) / 2, y, k, ic);
+    text_mid_center(&font_g11, 12, 216, y + ih, 20, what, C_FG);
+    if (hint && hint[0])
+        text_mid_center(&font_g9, 12, 216, y + ih + 21, 16, hint, C_MUTED);
+}
+
+static const char *item_icon(int it, const char **about);
+
+/* The screen's own picture, as on the page it was opened from. */
+static const char *mode_icon(void)
+{
+    static const struct { mode_t_ m; int item; } of[] = {
+        {MODE_BROWSE, 1}, {MODE_ARTISTS, 2}, {MODE_ALBUMS, 3}, {MODE_TRACKS, 3}, {MODE_SEARCH, 4},
+        {MODE_RECENT, 5}, {MODE_TOP, 6}, {MODE_FAVS, 8}, {MODE_QUEUE, 42}, {MODE_DAC, 11}, {MODE_USB, 12},
+        {MODE_GENRES, 14}, {MODE_PLAYLISTS, 15}, {MODE_PLTRACKS, 15}, {MODE_MODEM, 16}, {MODE_IR, 17},
+        {MODE_SIGGEN, 18}, {MODE_VAULT, 19}, {MODE_NETDIAG, 21}, {MODE_ISO, 22}, {MODE_SERIAL, 24},
+        {MODE_BTDAC, 30}, {MODE_DUCKY, 31}, {MODE_BTHP, 34}, {MODE_TAGS, 37}, {MODE_WIFI, 38},
+        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
+    const char *about;
+    for (unsigned i = 0; i < sizeof of / sizeof of[0]; i++)
+        if (of[i].m == mode)
+            return item_icon(of[i].item, &about);
+    return item_icon(32, &about);
+}
+
 void draw_none(int y, const char *what, const char *hint)
 {
-    text_mid(&font_g11, 12, y + 10, 20, what, C_SOFT, 216);
-    if (hint)
-        text_mid(&font_g9, 12, y + 32, 16, hint, C_MUTED, 216);
+    draw_state(y, HELP_Y - (mini_on() ? MINI_H : 0), mode_icon(), C_BORDER, what, hint);
 }
 
 /* Where the rows of a list end: over the mini bar, or the help bar. */
@@ -10756,6 +10879,15 @@ static int list_bottom(void)
 }
 
 /* The title block, as wide as the title, with the clock or volume at the right. */
+/* The clock and the battery: on every screen on the same pixels. */
+static void draw_clock(uint32_t c, uint32_t ink, uint32_t frame, uint32_t mark)
+{
+    char t[8];
+    clock_text(t, sizeof t);
+    text_mid_right(&font_g9, batt_pct < 0 ? 228 : batt_charging ? 194 : 202, 0, HDR_H - 1, t, c);
+    battery_c(208, (HDR_H - 1 - 9) / 2, ink, frame, mark);
+}
+
 void draw_header(const char *title)
 {
     int tw = gfx_text_width(&font_g11, title);
@@ -10764,16 +10896,7 @@ void draw_header(const char *title)
         rw = 156;
     ui_header_reload(SCREEN_W, HDR_H, rw);
     text_mid(&font_g11, 12, 0, HDR_H - 1, title, C_INK_DARK, rw - 24);
-    char right[32];
-    if (vol_shown) {
-        volume_text(right, sizeof right);
-        text_mid_right(&font_g9, 228, 0, HDR_H - 1, right, C_GOLD);
-        return;
-    }
-    clock_text(right, sizeof right);
-    int cx = batt_pct >= 0 ? (batt_charging ? 194 : 202) : 228;
-    text_mid_right(&font_g9, cx, 0, HDR_H - 1, right, C_MUTED);
-    battery(208, (HDR_H - 1 - 9) / 2);
+    draw_clock(C_MUTED, C_FG, C_MUTED, C_GOLD);
 }
 
 /* The tracks under a folder, from the index; 0 when it does not know. The
@@ -10890,9 +11013,9 @@ static void draw_mini(void)
             gfx_rect(0, y, fw, 2, C_GOLD);
         int cy = y + 2 + (MINI_H - 2) / 2;
         if (u.state == USBDAC_PLAYING)
-            icon_play(13, cy, 4, C_GOLD);
+            icon_play(14, cy, 4, C_GOLD);
         else
-            icon_pause(14, cy, 4, C_MUTED);
+            icon_pause(15, cy, 4, C_MUTED);
         char sub[32], vol[16];
         if (u.state == USBDAC_PLAYING) {
             char rb[16];
@@ -10919,9 +11042,9 @@ static void draw_mini(void)
     }
     int cy = y + 2 + (MINI_H - 2) / 2;
     if (engine_state() == ENG_PLAYING)         /* how it is, as in the lists and on Now Playing */
-        icon_play(13, cy, 4, C_FG);
+        icon_play(14, cy, 4, C_FG);
     else
-        icon_pause(14, cy, 4, C_FG);
+        icon_pause(15, cy, 4, C_FG);
     char t[32];
     mmss(t, sizeof t, el);
     int tx = text_mid_right(&font_g9, 228, y + 2, MINI_H - 2, t, C_MUTED);
@@ -10993,10 +11116,10 @@ static void draw_list(const char *title, const char *info, const char *hint, int
             text_mid(&font_g7, 12, y, ROW_H, num, sel ? C_ON : C_DIM, 0);
         }
         if (text_r == rx) {
-            if (r.icon || r.is_dir) {
+            if (r.icon) {
                 text_r = rx - ICON_PX;
-                icon_draw(r.icon ? r.icon : "folder", text_r, y + (ROW_H - ICON_PX) / 2, 1, quiet);
-            } else if (!r.right) {
+                icon_draw(r.icon, text_r, y + (ROW_H - ICON_PX) / 2, 1, quiet);
+            } else if (r.is_dir || !r.right) {     /* it opens */
                 text_r = text_mid_right(&font_g11, rx, y, ROW_H, "›", quiet);
             } else if (r.right[0]) {
                 text_r = text_mid_right(&font_g7, rx, y, ROW_H, r.right, quiet);
@@ -11225,32 +11348,14 @@ static void blank_text(int x, int y, int w)
     gfx_rect(x, y, w, 7, C_GRID);
 }
 
-static void draw_status_row(const char *centre, uint32_t centre_c)
+/* Home's top row: whose V1 it is, or what is on for a while. */
+static void draw_status_row(const char *what, uint32_t c)
 {
-    char clk[8];
-    if (boot_shot) {
-        blank_text(12, 11, 26);
-        text_mid_center(&font_g7, 58, 124, 0, 28, centre, centre_c);
-        return;
-    }
-    clock_text(clk, sizeof clk);
-    text_mid(&font_g9, 12, 0, 28, clk, C_FG, 0);
-    if (vol_shown) {
-        char v[32];
-        {
-            volume_text(v, sizeof v);
-        }
-        text_mid_center(&font_g9, 58, 124, 0, 28, v, C_GOLD);
-    } else if (centre && centre[0]) {
-        text_mid_center(&font_g7, 58, 124, 0, 28, centre, centre_c);
-    }
-    if (batt_pct >= 0) {
-        char bp[12];
-        snprintf(bp, sizeof bp, "%d%%", batt_pct);
-        text_mid_right(&font_g7, batt_charging ? 196 : 204, 0, 28, bp,
-                       !batt_charging && batt_pct <= 15 ? C_GOLD : C_MUTED);
-    }
-    battery(208, 9);
+    text_mid(&font_g9, 12, 0, HDR_H - 1, what, c, 150);
+    if (boot_shot)
+        blank_text(202 - 26, 14, 26);
+    else
+        draw_clock(C_MUTED, C_FG, C_MUTED, C_GOLD);
 }
 
 static char subs[N_TILES][LIB_PATH];
@@ -11333,6 +11438,8 @@ static void home_subs(void)
     subs[34][0] = '\0';
     subs[41][0] = '\0';
     snprintf(subs[36], sizeof subs[36], "%s", tagui_state());
+    snprintf(subs[42], sizeof subs[42], "%s", throwui_state());
+    subs[43][0] = '\0';
     if (wifi_asleep)
         snprintf(subs[37], sizeof subs[37], "Asleep");
     else
@@ -11387,7 +11494,7 @@ static void draw_home(void)
     eng_state_t st = engine_state();
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     int np_sel = home_cursor == 0;
-    int hx = 12, hy = 28, hw = 216, hh = 60;
+    int hx = 12, hy = HDR_H, hw = 216, hh = 56;
     ui_tile_card(hx, hy, hw, hh, np_sel);
 
     const char *tag = "NOW PLAYING";
@@ -11444,7 +11551,7 @@ static void draw_home(void)
 
     if (bars) {
         static const int mini_idx[5] = {2, 6, 10, 14, 17};
-        int eq_x = hx + hw - 43, eq_base = hy + hh - 13;
+        int eq_x = hx + hw - 43, eq_base = hy + hh - 11;
         for (int b = 0; b < 5; b++) {
             int bh = st == ENG_PLAYING ? spec_cur[mini_idx[b]] * 28 / 100 : 2;
             if (bh < 2)
@@ -11460,8 +11567,8 @@ static void draw_home(void)
         text_mid(&font_g7, tx0, hy + 5, 12, tag, C_ON_ACC, 0);
     else
         ui_tag(&font_g7, hx, hy, 14, tag, 0);
-    marquee_mid(MQ_HOME, &font_g11, tx0, hy + 20, 17, np_title, np_sel ? C_ON : C_FG, tw);
-    text_mid(&font_g9, tx0, hy + 38, 13, np_sub, np_sel ? C_ON_SOFT : C_MUTED, tw);
+    marquee_mid(MQ_HOME, &font_g11, tx0, hy + 18, 17, np_title, np_sel ? C_ON : C_FG, tw);
+    text_mid(&font_g9, tx0, hy + 36, 13, np_sub, np_sel ? C_ON_SOFT : C_MUTED, tw);
 
     /* How far the track is, along the bottom of the card. */
     if (cur_path[0] && st != ENG_STOPPED && len) {
@@ -11493,7 +11600,7 @@ static void draw_home(void)
     static const char *const labels[4] = {"Music", "Sound", "Connect", "Settings"};
     static const char *const icons[4] = {"note", "speaker", "plug", "gear"};
     for (int i = 0; i < 4; i++) {
-        int cx = 12 + (i & 1) * 112, cy = 95 + (i >> 1) * 70, cw = 104, ch = 64;
+        int cx = 12 + (i & 1) * 112, cy = 99 + (i >> 1) * 69, cw = 104, ch = 62;
         int sel = i + 1 == home_cursor;
         draw_menucard(cx, cy, cw, ch, sel, icons[i], labels[i], cs[i],
                   sel ? C_ON_SOFT : i == 2 && (dac_live) ? C_GOLD : C_MUTED);
@@ -11501,7 +11608,7 @@ static void draw_home(void)
 
     /* Cursor 5: the Tools card. */
     int tools_sel = home_cursor == 1 + GRP_TOOLS;
-    int dx = 12, dy = 236, dw = 216, dh = 48;
+    int dx = 12, dy = 237, dw = 216, dh = 48;
     ui_tile_card(dx, dy, dw, dh, tools_sel);
     icon_draw("wrench", dx + 10, dy + (dh - ICON_PX * ICON_K) / 2, ICON_K, tools_sel ? C_ON_ACC : C_FG);
     text_mid(&font_g11, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Tools", tools_sel ? C_ON : C_FG, 160);
@@ -11522,7 +11629,7 @@ static void draw_home(void)
     else
         snprintf(line, sizeof line, "PREV / NEXT: MOVE · PLAY: OPEN");
     volume_text(vol, sizeof vol);
-    draw_help2(line, C_MUTED, vol, vol_shown ? C_GOLD : C_MUTED);
+    draw_help2(line, C_MUTED, vol, C_MUTED);
 }
 
 /* ---- settings pages ---- */
@@ -11624,40 +11731,35 @@ static const char *item_words(int it, char *set, size_t cap, const char **val)
     return name;
 }
 
-/* One row of a page, h high: GRP_BIG when marked, less on the way there. */
-static void draw_grow(int it, int y, int h, int sel)
+/* 1: Play opens a page. The rest starts something or changes a value. */
+static int item_opens(int it)
+{
+    return it < SET_BASE && it != 28 && it != 12;       /* Shuffle all, USB storage */
+}
+
+static void draw_group_row(int it, int y, int right, int sel)
 {
     char set[64];
     const char *val, *about, *icon = item_icon(it, &about);
     const char *name = item_words(it, set, sizeof set, &val);
-    int editing = sel && row_edit && it >= SET_BASE, big = sel && h > GRP_BIG - 6;
-    int ny = big ? y + 7 : y, nh = big ? 18 : h, x;
+    int editing = sel && row_edit && it >= SET_BASE, h = GRP_H - 1, rx = right - 12, x;
+    uint32_t vc = editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED;
     if (sel)
-        ui_focus_bar(0, y, SCREEN_W, h);
-    if (big)
-        icon_draw(icon, 15, y + (h - ICON_PX * 2) / 2, 2, C_ON_ACC);
-    else
-        icon_draw(icon, 20, y + (h - ICON_PX) / 2, 1, sel ? C_ON_ACC : C_FG);
+        ui_focus_bar(0, y, right, h);
+    icon_draw(icon, 14, y + (h - ICON_PX) / 2, 1, sel ? C_ON_ACC : C_FG);
     if (it == SET(R_BRIGHT)) {
-        x = 226 - N_BRIGHT * 6 - (editing ? 9 : 0);
-        ui_level_meter(x, ny + (nh - 7) / 2, opt_bright + 1, N_BRIGHT, sel);
+        x = rx + 2 - N_BRIGHT * 6 - (editing ? 9 : 0);
+        ui_level_meter(x, y + (h - 7) / 2, opt_bright + 1, N_BRIGHT, sel);
         if (editing) {
-            text_mid(&font_g9, x - 9, ny, nh, "‹", C_ON_ACC, 0);
-            text_mid_right(&font_g9, 224, ny, nh, "›", C_ON_ACC);
+            text_mid(&font_g9, x - 9, y, h, "‹", C_ON_ACC, 0);
+            text_mid_right(&font_g9, rx, y, h, "›", C_ON_ACC);
         }
     } else {
-        x = text_mid_right(&font_g9, 224, ny, nh, val, editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED);
+        if (item_opens(it))
+            rx = text_mid_right(&font_g11, rx, y, h, "›", sel ? C_ON_SOFT : C_DIM) - 6;
+        x = text_mid_right(&font_g9, rx, y, h, val, vc);
     }
-    text_mid(&font_g11, 48, ny, nh, name, sel ? C_ON : C_FG, x - 54);
-    if (big)
-        text_mid(&font_g7, 48, y + 26, 14, about, C_ON_DIM, 180);
-}
-
-/* Where row r stands when row `cur` is marked and `top` is the first. */
-static int grow_y(int r, int cur, int top)
-{
-    return HDR_H + (r - top) * GRP_H + (r > cur ? GRP_BIG - GRP_H : 0) -
-           (top > cur ? GRP_BIG - GRP_H : 0);
+    text_mid(&font_g11, 36, y, h, name, sel ? C_ON : C_FG, x - 42);
 }
 
 int ui_card_ok(void)
@@ -11670,29 +11772,33 @@ int ui_card_ok(void)
     return 0;
 }
 
-/* A group: its screens and settings as cards, six on a page. */
+/* A group: its screens and settings, eight on a page. */
 static void draw_group(void)
 {
     const hgroup_t *g = &hgroups[home_group];
     int cur = g->items[grp_cursor], row = grp_row(g, grp_cursor), n = grp_row(g, g->n);
-    int left = slide_offset(now_cache), r = 0;
+    int off = slide_offset(now_cache), r = 0, right = SCREEN_W - (n > GRP_VIS ? 6 : 0);
+    const char *about;
+    char at[16];
     home_subs();
     gfx_clear(C_BG);
     for (int i = 0; i < g->n; i++) {
-        int now = grow_y(r, row, grp_top), was = grow_y(r, grp_from, grp_from_top);
-        int y = now + (was - now) * left / 100;
+        int y = LIST_Y + (r - grp_top) * GRP_H + off;
+        int shown = y > LIST_Y - GRP_H && y < LIST_Y + GRP_VIS * GRP_H;
         if (g->items[i] == GRP_LINE) {
-            gfx_rect(12, y, SCREEN_W - 24, 1, C_HAIR);
+            if (shown && y > LIST_Y)
+                gfx_rect(12, y - 1, right - 24, 1, C_HAIR);
             continue;
         }
-        now = r == row ? GRP_BIG : GRP_H;
-        was = r == grp_from ? GRP_BIG : GRP_H;
-        if (y > HDR_H - GRP_BIG && y < HELP_Y)
-            draw_grow(g->items[i], y, now + (was - now) * left / 100, r == row);
+        if (shown)
+            draw_group_row(g->items[i], y, right, r == row);
         r++;
     }
-    draw_scroll(HDR_H, HELP_Y - HDR_H, grp_top, GRP_VIS, n);
+    draw_scroll(LIST_Y, GRP_VIS * GRP_H, grp_top, GRP_VIS, n);
     draw_header(g->name);
+    (void)item_icon(cur, &about);
+    snprintf(at, sizeof at, "%d / %d", row + 1, n);
+    draw_info(about, C_MUTED, at, C_MUTED);
     draw_help(row_edit                         ? "PREV / NEXT: SET · PLAY: KEEP"
               : cur == 28                      ? "PLAY: START"
               : cur < SET_BASE                 ? "PLAY: OPEN"
@@ -12220,12 +12326,12 @@ static void draw_now(void)
      * for a while (sleep, speed, A-B), the clock. */
     if (st == ENG_PLAYING) {
         for (int i = 0; i < 5; i++)
-            gfx_rect(12 + i, 9 + i, 1, 9 - 2 * i, C_ON_ACC);
+            gfx_rect(12 + i, 13 + i, 1, 9 - 2 * i, C_ON_ACC);
     } else if (st == ENG_PAUSED) {
-        gfx_rect(12, 9, 2, 9, C_ON_ACC);
-        gfx_rect(16, 9, 2, 9, C_ON_ACC);
+        gfx_rect(12, 13, 2, 9, C_ON_ACC);
+        gfx_rect(16, 13, 2, 9, C_ON_ACC);
     } else {
-        gfx_rect(12, 10, 7, 7, C_ON_DIM);
+        gfx_rect(12, 14, 7, 7, C_ON_DIM);
     }
     if (cue_playing && cue_loaded && cue_track_idx >= 0)
         snprintf(line, sizeof line, "%d / %d", cue_track_idx + 1, active_cue.ntracks);
@@ -12233,7 +12339,7 @@ static void draw_now(void)
         snprintf(line, sizeof line, "QUEUE");
     else
         snprintf(line, sizeof line, "%d / %d", pidx + 1, nplist);
-    text_mid(&font_g7, 24, 0, 28, line, C_ON, 56);
+    text_mid(&font_g9, 24, 0, HDR_H - 1, line, C_ON, 60);
 
     line[0] = '\0';
     if (sleep_mode_val == -1)
@@ -12248,12 +12354,9 @@ static void draw_now(void)
         snprintf(line, sizeof line, "A SET");
     else if (engine_speed() != 100)
         snprintf(line, sizeof line, "%d.%02dx", engine_speed() / 100, engine_speed() % 100);
-    text_mid_center(&font_g7, 82, 84, 0, 28, line, C_ON_ACC);
+    text_mid_center(&font_g7, 82, 84, 0, HDR_H - 1, line, C_ON_ACC);
 
-    char clk[8];
-    clock_text(clk, sizeof clk);
-    text_mid_right(&font_g7, batt_pct < 0 ? 228 : batt_charging ? 194 : 202, 0, 28, clk, C_ON_SOFT);
-    battery_c(208, 9, C_ON, C_ON_SOFT, C_ON_ACC);
+    draw_clock(C_ON_SOFT, C_ON, C_ON_SOFT, C_ON_ACC);
 
     /* The panel: 20 live bands, lyrics, cover or waves. */
     if (opt_view == VIEW_LYRICS) {
@@ -12379,11 +12482,7 @@ static void draw_now(void)
         mmss(at, sizeof at, undo.ms);
         snprintf(hint, sizeof hint, "PREV: BACK TO %s", at);
     }
-    draw_help2(vol_shown ? "" : hint, C_MUTED, line, vol_shown ? C_GOLD : C_FG);
-    if (vol_shown) {
-        gfx_rect(12, HELP_Y + 10, 140, 6, C_TRACK);
-        gfx_rect(12, HELP_Y + 10, 140 * engine_volume() / VOL_MAX, 6, C_ACCENT);
-    }
+    draw_help2(hint, C_MUTED, line, C_FG);
 }
 
 static void recent_row(int i, row_t *r)
@@ -12463,19 +12562,9 @@ static void draw_search(void)
         snprintf(info, sizeof info, "%s", index_busy() ? "NO MATCH YET · READING TAGS" : "NO MATCHES");
     draw_info(info, C_DIM, NULL, 0);
 
-    /* The words typed so far, and the caret. */
-    int qy = LIST_Y + 10;
-    gfx_rect(12, qy, 216, 30, C_SURF);
-    int cx = sq_len ? text_mid(&font_g11, 12, qy, 30, sq, C_FG, 200) + 3 : 12;
-    if (!sq_len)
-        text_mid(&font_g11, 18, qy, 30, "Artist, title, album…", C_DIM, 200);
-    gfx_rect(cx, qy + 7, 2, 16, C_GOLD);
-
-    /* The reel of 7 letters; the middle one is typed by Play. */
-    int py = qy + 42, cw = 30;
-    gfx_rect(0, py, SCREEN_W, 38, C_WELL);
-    gfx_rect(0, py, SCREEN_W, 1, C_HAIR);
-    gfx_rect(0, py + 37, SCREEN_W, 1, C_HAIR);
+    draw_typed(sq_len ? sq : "", "Artist, title, album…");
+    const int py = REEL_Y;
+    draw_reel(py);
     int live = 0;
     for (int k = 0; k < N_PICK; k++)
         live += s_live[k];
@@ -12486,19 +12575,11 @@ static void draw_search(void)
         for (int j = d; j; j += j < 0 ? 1 : -1)
             k = pick_step(k, d < 0 ? -1 : 1);
         char buf[2];
-        const char *lab = pick_label(k, buf);
-        int x = SCREEN_W / 2 - cw / 2 + d * cw;
-        if (d == 0) {
-            gfx_rect(x, py - 3, cw, 44, C_BLUE);
-            text_mid_center(lab[1] ? &font_g9 : &font_g11, x, cw, py - 1, 42, lab, C_ON_BLUE);
-        } else {
-            uint32_t c = d == -1 || d == 1 ? C_MUTED : C_DIM;
-            text_mid_center(lab[1] ? &font_g7 : &font_g11, x, cw, py, 38, lab, c);
-        }
+        draw_reel_key(py, d, pick_label(k, buf));
     }
 
     /* Preview results / quiet instructions. */
-    int y = py + 46, bottom = list_bottom();
+    int y = py + REEL_H + 8, bottom = list_bottom();
     if (!sq_len) {
         text_mid(&font_g9, 12, y + 4, 16, "Prev / Next: move along the letters", C_DIM, 212);
         text_mid(&font_g9, 12, y + 22, 16, "Play: add it. No accents needed", C_DIM, 212);
@@ -12662,18 +12743,18 @@ static void draw_quick(void)
  * (firmware/os/rootfs/etc/v1-boot.raw). */
 void ui_splash(const char *status)
 {
-    static const short card[6][4] = {{12, 28, 216, 60}, {12, 95, 104, 64}, {124, 95, 104, 64},
-                                     {12, 165, 104, 64}, {124, 165, 104, 64}, {12, 236, 216, 48}};
+    static const short card[6][4] = {{12, HDR_H, 216, 56}, {12, 99, 104, 62}, {124, 99, 104, 62},
+                                     {12, 168, 104, 62}, {124, 168, 104, 62}, {12, 237, 216, 48}};
     style_load();
     gfx_clear(C_BG);
-    blank_text(12, 11, 26);
-    blank_text(92, 11, 56);
+    blank_text(12, 14, 72);
+    blank_text(202 - 26, 14, 26);
     for (int i = 0; i < 6; i++) {
         int x = card[i][0], y = card[i][1], w = card[i][2], h = card[i][3];
         ui_tile_card(x, y, w, h, 0);
         if (i == 0) {
-            blank_text(x + 10, y + 26, 110);
-            blank_text(x + 10, y + 43, 84);
+            blank_text(x + 10, y + 23, 110);
+            blank_text(x + 10, y + 39, 84);
         } else if (i == 5) {
             gfx_rect(x + 10, y + 14, 20, 20, C_GRID);
             blank_text(x + 43, y + 13, 44);
@@ -12754,13 +12835,11 @@ int ui_boot_save(const char *path)
  * too long for one. */
 static void draw_toast(void)
 {
-    int bare = !usbi_on && (mode == MODE_HOME || mode == MODE_NOW);
-    int h = bare ? 28 : HDR_H - 1;            /* those two have a lower top row */
-    gfx_rect(0, 0, SCREEN_W, h, C_SURFHI);
-    gfx_rect(0, 0, 4, h, C_GOLD);
-    gfx_rect(0, h - 1, SCREEN_W, 1, C_GOLD);
+    int y = HELP_Y, h = HELP_H;
+    gfx_rect(0, y, SCREEN_W, h, C_SURFHI);
+    gfx_rect(0, y, 4, h, C_GOLD);
     if (gfx_text_width(&font_g9, toast) <= 212) {
-        text_mid(&font_g9, 12, 0, h - 1, toast, C_ON, 216);
+        text_mid(&font_g9, 12, y, h, toast, C_ON, 216);
         return;
     }
     char l1[sizeof toast];
@@ -12769,9 +12848,9 @@ static void draw_toast(void)
     const char *l2 = toast + n;
     while (*l2 == ' ')
         l2++;
-    int m = (h - 1) / 2;
-    text_mid(&font_g7, 12, 1, m, l1, C_ON, 216);
-    text_mid(&font_g7, 12, m, h - 1 - m, l2, C_ON, 216);
+    int m = h / 2;
+    text_mid(&font_g7, 12, y + 1, m, l1, C_ON, 216);
+    text_mid(&font_g7, 12, y + m, h - 1 - m, l2, C_ON, 216);
 }
 
 /* A new state is drawn at once, wherever it shows; the level moves meanwhile. */
@@ -12786,11 +12865,14 @@ static void usbdac_tick_ui(long now_ms)
     if (u.state == was && !moving)
         return;
     if (u.state == USBDAC_FAILED && was != u.state && mode != MODE_DAC)
-        show_toast(u.msg);
+        hp_toast(u.msg);
     was = u.state;
     drawn_ms = now_ms;
     dirty = 1;
 }
+
+/* The facts of a status page stand at the bottom; the state fills the rest. */
+#define FACTS_Y(n) (HELP_Y - 6 - (n) * FACT_H)
 
 static void draw_dac(void)
 {
@@ -12798,73 +12880,53 @@ static void draw_dac(void)
     usbdac_get_info(&u);
     gfx_clear(C_BG);
     draw_header("USB DAC");
-    const char *st = u.state == USBDAC_PLAYING ? "PLAYING"
-                   : u.state == USBDAC_WAITING ? "READY"
-                   : u.state == USBDAC_NO_CABLE ? "NO CABLE"
-                   : u.state == USBDAC_STARTING ? "STARTING"
-                   : u.state == USBDAC_STOPPING ? "STOPPING"
-                   : u.state == USBDAC_FAILED ? "ERROR" : "OFF";
-    draw_info("SOUND FROM A COMPUTER", C_DIM, st,
-              u.state == USBDAC_PLAYING ? C_GOLD : C_MUTED);
-    char v[48], vol[32];
-    volume_text(vol, sizeof vol);        /* "VOL -39 dB" */
-    int y = LIST_Y + 6;
-    if (u.state == USBDAC_PLAYING) {
-        char rbuf[20];
-        dac_rate_text(u.rate, rbuf, sizeof rbuf);
-        draw_card(y, 56);
-        snprintf(v, sizeof v, "%s · %u-bit", rbuf, u.bits ? u.bits : 24u);
-        text_mid(&font_g11, 22, y + 6, 16, v, C_FG, 196);
-        text_mid(&font_g9, 22, y + 25, 13, "Playing on headphones", C_MUTED, 196);
-        /* Thin live level bar so the user sees audio flowing at a glance. */
-        int bx = 22, bw = 196, by = y + 43, bh = 5;
-        int fw = (u.peak_pct * bw) / 100;
-        if (fw > bw) fw = bw;
-        gfx_rect(bx, by, bw, bh, C_TRACK);
-        if (fw > 0)
-            gfx_rect(bx, by, fw, bh, C_GOLD);
-        y += 64;
-        draw_fact(y, "Volume", vol + 4, C_FG);
-        y += FACT_H;
-        draw_fact(y, "Buffer", u.ring_half ? "Steady" : "Filling", C_FG);
-        y += FACT_H;
+    static const char *const name[] = {
+        [USBDAC_OFF] = "OFF", [USBDAC_STARTING] = "STARTING", [USBDAC_NO_CABLE] = "NO CABLE",
+        [USBDAC_WAITING] = "READY", [USBDAC_PLAYING] = "PLAYING", [USBDAC_STOPPING] = "STOPPING",
+        [USBDAC_FAILED] = "FAILED"};
+    int bad = u.state == USBDAC_FAILED || strstr(u.msg, "refused");
+    draw_info("SOUND FROM A COMPUTER", C_DIM, name[u.state], u.state == USBDAC_PLAYING || bad ? C_GOLD : C_MUTED);
+    const char *help = "PLAY: STOP · HOLD BACK: HOME";
+    int end = HELP_Y;
+    char v[48], rate[20];
+    switch (u.state) {
+    case USBDAC_PLAYING:
+        end = FACTS_Y(3);
+        dac_rate_text(u.rate, rate, sizeof rate);
+        snprintf(v, sizeof v, "%s, %u bit", rate, u.bits ? u.bits : 24u);
+        draw_fact(end, "Sound", v, C_FG);
+        draw_fact(end + FACT_H, "Buffer", u.ring_half ? "Steady" : "Filling", C_FG);
         snprintf(v, sizeof v, "%u", u.underruns);
-        draw_fact(y, "Dropouts", v, u.underruns ? C_GOLD : C_FG);
-    } else if (u.state == USBDAC_NO_CABLE) {
-        draw_card(y, 44);
-        text_mid(&font_g11, 22, y + 6, 16, "No USB cable", C_FG, 196);
-        text_mid(&font_g9, 22, y + 25, 13, "Connect to a computer", C_MUTED, 196);
-        y += 52;
-        draw_fact(y, "Volume", vol + 4, C_FG);
-        y += FACT_H;
-        draw_fact(y, "Keys", "VOL +/- adjust level", C_MUTED);
-    } else if (u.state == USBDAC_WAITING) {
-        draw_card(y, 44);
-        text_mid(&font_g11, 22, y + 6, 16, "Pick \"composite-adb\"", C_FG, 196);
-        text_mid(&font_g9, 22, y + 25, 13, "in your computer's sound output", C_MUTED, 196);
-        y += 52;
-        draw_fact(y, "Volume", vol + 4, C_FG);
-        y += FACT_H;
-        if (u.rate) {
-            dac_rate_text(u.rate, v, sizeof v);
-            draw_fact(y, "Last rate", v, C_FG);
-            y += FACT_H;
-        }
-        draw_fact(y, "Keys", "VOL +/- adjust level", C_MUTED);
-    } else if (u.state == USBDAC_STARTING) {
-        draw_none(LIST_Y, "Starting USB DAC", "USB will blink for a second");
-    } else if (u.state == USBDAC_STOPPING) {
-        draw_none(LIST_Y, "Stopping USB DAC", "Restoring USB...");
-    } else if (u.state == USBDAC_FAILED) {
-        draw_none(LIST_Y, "Couldn't start USB DAC", u.msg);
-    } else {
-        draw_none(LIST_Y, "Computer plays, V1 sounds", "Play stops your music and binds USB");
+        draw_fact(end + 2 * FACT_H, "Dropouts", u.underruns ? v : "None", u.underruns ? C_GOLD : C_FG);
+        end -= 18;
+        gfx_rect(12, end + 2, 216, 6, C_TRACK);
+        gfx_rect(12, end + 2, 216 * (u.peak_pct > 100 ? 100 : u.peak_pct) / 100, 6, C_ACCENT);
+        draw_state(LIST_Y, end, "dac", C_ACCENT, "The computer plays here", "Out of the headphone jack");
+        break;
+    case USBDAC_WAITING:
+        draw_state(LIST_Y, end, "dac", C_FG, "Pick \"composite-adb\"",
+                   bad ? u.msg : "in the computer's sound settings");
+        break;
+    case USBDAC_NO_CABLE:
+        draw_state(LIST_Y, end, "plug", C_BORDER, "No cable", "Connect the V1 to a computer");
+        break;
+    case USBDAC_STARTING:
+        draw_state(LIST_Y, end, "dac", C_BORDER, "Starting…", "The USB link drops for a moment");
+        help = "";
+        break;
+    case USBDAC_STOPPING:
+        draw_state(LIST_Y, end, "dac", C_BORDER, "Stopping…", "The USB link drops for a moment");
+        help = "";
+        break;
+    case USBDAC_FAILED:
+        draw_state(LIST_Y, end, "dac", C_ACCENT, "It did not start", u.msg);
+        help = "PLAY: TRY AGAIN";
+        break;
+    default:
+        draw_state(LIST_Y, end, "dac", C_BORDER, "The computer plays, V1 sounds", "Play stops your music and starts it");
+        help = "PLAY: START";
     }
-    snprintf(v, sizeof v, u.state == USBDAC_OFF ? "PLAY: START · %s"
-             : u.state == USBDAC_FAILED ? "PLAY: RETRY · %s"
-             : (u.state == USBDAC_STARTING || u.state == USBDAC_STOPPING) ? "PLEASE WAIT · %s"
-             : "PLAY: STOP · %s", vol);
-    draw_help(v);
+    draw_help(help);
 }
 
 static void draw_modem(void)
@@ -13076,22 +13138,22 @@ static void draw_vault(void)
 
     /* The chosen account: whose it is, the code, how long it still holds */
     int late = synced && rem <= 5;
-    draw_card(64, 88);
+    draw_card(62, 88);
     int rx = 218;
     if (synced) {
         snprintf(v, sizeof v, "%d s", rem);
-        rx = text_mid_right(&font_g9, 218, 71, 14, v, late ? C_GOLD : C_MUTED);
+        rx = text_mid_right(&font_g9, 218, 69, 14, v, late ? C_GOLD : C_MUTED);
     }
-    text_mid(&font_g9, 22, 71, 14, e->label, C_FG, rx - 32);
+    text_mid(&font_g9, 22, 69, 14, e->label, C_FG, rx - 32);
     if (synced)
         snprintf(v, sizeof v, "%03d %03d", code / 1000, code % 1000);
-    gfx_text_scaled(&font_g11, 22, 117, synced ? v : "--- ---", synced ? C_FG : C_DIM, 2);
+    gfx_text_scaled(&font_g11, 22, 115, synced ? v : "--- ---", synced ? C_FG : C_DIM, 2);
     if (synced) {
-        gfx_rect(22, 126, 196, 4, C_TRACK);
-        gfx_rect(22, 126, 196 * rem / 30, 4, late ? C_GOLD : C_BLUE);
-        text_mid(&font_g7, 22, 134, 12, e->issuer, C_MUTED, 196);
+        gfx_rect(22, 124, 196, 4, C_TRACK);
+        gfx_rect(22, 124, 196 * rem / 30, 4, late ? C_GOLD : C_BLUE);
+        text_mid(&font_g7, 22, 132, 12, e->issuer, C_MUTED, 196);
     } else {
-        text_mid(&font_g9, 22, 128, 16, "Join Wi-Fi to set the clock", C_GOLD, 196);
+        text_mid(&font_g9, 22, 126, 16, "Join Wi-Fi to set the clock", C_GOLD, 196);
     }
 
     /* The accounts, a window of four */
@@ -13109,9 +13171,9 @@ static void draw_vault(void)
         } else {
             snprintf(v, sizeof v, "-");
         }
-        draw_row1(158 + row * ROW1_H, i == vault_idx, vault_entries[i].label, v, 1);
+        draw_row1(156 + row * ROW1_H, i == vault_idx, vault_entries[i].label, v, 1);
     }
-    draw_scroll(158, vis * ROW1_H, top, vis, vault_n);
+    draw_scroll(156, vis * ROW1_H, top, vis, vault_n);
     draw_help("PLAY: SHOW THE QR");
 }
 
@@ -13137,7 +13199,7 @@ static void draw_hex(void)
         snprintf(sz, sizeof sz, "%u B", (unsigned)hex_size);
     else
         v1_sys_format_kb(hex_size / 1024, sz, sizeof sz);
-    draw_info(base_name(hex_path), C_FG, sz, C_MUTED);
+    draw_info_name(base_name(hex_path), sz, C_MUTED);
     if (txt_on) {
         draw_txt();
         return;
@@ -13239,13 +13301,13 @@ static void draw_netdiag(void)
     draw_header("NET DIAG");
     draw_tabs(tabs, 3, net_view);
 
-    int y = LIST_Y + 4;
+    int y = LIST_Y;
     if (net_view == 0) {
         int up = net_snap.primary_ip[0] != '\0';
         draw_fact(y, "Address", up ? net_snap.primary_ip : "Not on a network", up ? C_FG : C_DIM);
         draw_fact(y + FACT_H, "Router", net_snap.default_gw[0] ? net_snap.default_gw : "None",
                   net_snap.default_gw[0] ? C_FG : C_DIM);
-        y += 2 * FACT_H + 8;
+        y += 2 * FACT_H;
         for (int i = 0, k = 0; i < net_snap.n_ifaces && k < 3; i++) {
             const v1_net_iface_t *inf = &net_snap.ifaces[i];
             if (inf->loopback)
@@ -13257,7 +13319,6 @@ static void draw_netdiag(void)
             draw_fact(y, inf->name, inf->up ? inf->ip : "Down", inf->up ? C_FG : C_DIM);
             y += FACT_H;
         }
-        y += 8;
         if (net_snap.n_routes > 0) {
             draw_head(y, "ROUTES");
             y += HEAD_H;
@@ -13284,7 +13345,7 @@ static void draw_netdiag(void)
         snprintf(v, sizeof v, "%u", (unsigned)net_preset_ports[net_port_idx]);
         draw_fact(y + FACT_H, "Port", v, C_FG);
 
-        y += 2 * FACT_H + 12;
+        y += 2 * FACT_H + 6;
         draw_card(y, 88);
         if (pr->rtt_us > 0)
             snprintf(v, sizeof v, "%.1f ms", (double)pr->rtt_us / 1000.0);
@@ -13311,12 +13372,16 @@ static void draw_netdiag(void)
 
 /* A figure of the whole machine with its bar under it, METER_H high. */
 #define METER_H 32
-static void draw_meter(int y, const char *label, const char *value,
-                       unsigned long long used, unsigned long long total)
+static int draw_meter(int y, const char *label, const char *value,
+                      unsigned long long used, unsigned long long total)
 {
+    if (!total) {                      /* no bar: a plain fact */
+        draw_fact(y, label, value, C_DIM);
+        return FACT_H;
+    }
     fact_at(12, 228, y, 20, label, value, C_FG);
-    if (total)
-        draw_share(12, y + 22, 216, used, total);
+    draw_share(12, y + 22, 216, used, total);
+    return METER_H + 4;
 }
 
 /* "3 d 4 h", "5 h", "12 min" */
@@ -13443,7 +13508,7 @@ static void draw_sys_machine(void)
 {
     const blackbox_t *bb = diag_blackbox();
     char a[24], b[24], v[64];
-    int y = LIST_Y + 4;
+    int y = LIST_Y;
     draw_info("WHAT IT IS, AND ITS RECORDS", C_MUTED, "1 / 3", C_DIM);
     draw_fact(y, "Kernel", sys_info.kernel[0] ? sys_info.kernel : "Unknown", C_FG);
     snprintf(v, sizeof v, "%d", sys_info.ncpus);
@@ -13459,20 +13524,19 @@ static void draw_sys_machine(void)
     draw_fact(y += FACT_H, "Busiest seen", bb->hist_count ? v : "Unknown", C_FG);
     snprintf(v, sizeof v, "%u, sound breaks %u", bb->crash_count, bb->audio_count);
     draw_fact(y += FACT_H, "Crashes", v, bb->crash_count ? C_GOLD : C_FG);
-    y += FACT_H + 10;
+    y += FACT_H;
 
     unsigned long long avail = sys_info.mem_avail_kb ? sys_info.mem_avail_kb : sys_info.mem_free_kb;
     unsigned long long used = sys_info.mem_total_kb > avail ? sys_info.mem_total_kb - avail : 0;
     v1_sys_format_kb(used, a, sizeof a);
     v1_sys_format_kb(sys_info.mem_total_kb, b, sizeof b);
     snprintf(v, sizeof v, "%s of %s", a, b);
-    draw_meter(y, "Memory", sys_info.mem_total_kb ? v : "Unknown", used, sys_info.mem_total_kb);
-    y += METER_H + 4;
+    y += draw_meter(y, "Memory", sys_info.mem_total_kb ? v : "Unknown", used, sys_info.mem_total_kb);
     used = sys_info.swap_total_kb > sys_info.swap_free_kb ? sys_info.swap_total_kb - sys_info.swap_free_kb : 0;
     v1_sys_format_kb(used, a, sizeof a);
     v1_sys_format_kb(sys_info.swap_total_kb, b, sizeof b);
     snprintf(v, sizeof v, "%s of %s", a, b);
-    draw_meter(y, "Swap", sys_info.swap_total_kb ? v : "None", used, sys_info.swap_total_kb);
+    (void)draw_meter(y, "Swap", sys_info.swap_total_kb ? v : "None", used, sys_info.swap_total_kb);
 }
 
 static void draw_sysinfo(void)
@@ -13497,16 +13561,13 @@ static void draw_sysinfo(void)
             draw_none(LIST_Y, "No disks to show", NULL);
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++, y += SYS_ROW_H) {
             const v1_sys_mount_t *m = &sys_info.mounts[i];
-            int rx = text_mid_right(&font_g7, 226, y, 15, m->readonly ? "READ-ONLY" : m->fstype, C_DIM);
-            text_mid(&font_g9, 12, y, 15, m->mount, C_FG, rx - 24);
             v1_sys_format_kb(m->free_kb, a, sizeof a);
             v1_sys_format_kb(m->total_kb, b, sizeof b);
             snprintf(v, sizeof v, m->total_kb ? "%s free of %s" : "Takes no room", a, b);
-            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 214);
-            gfx_rect(12, y + SYS_ROW_H - 4, 214, 1, C_HAIR);
+            draw_row2(y, 0, m->mount, v, C_MUTED, m->readonly ? "READ-ONLY" : m->fstype, C_DIM);
             if (m->total_kb > 0) {
                 unsigned long long used = m->total_kb > m->free_kb ? m->total_kb - m->free_kb : 0;
-                gfx_rect(12, y + SYS_ROW_H - 5, (int)(used * 214ULL / m->total_kb), 2, C_BLUE);
+                gfx_rect(12, y + ROW_H - 2, (int)(used * 216ULL / m->total_kb), 2, C_BLUE);
             }
         }
     } else if (sys_view == SYS_POWER) {
@@ -13517,11 +13578,11 @@ static void draw_sysinfo(void)
             const v1_sys_supply_t *sp = &sys_info.supplies[i];
             char st[48], ms[64];
             v1_sys_supply_lines(sp, st, sizeof st, ms, sizeof ms);
-            int rx = text_mid_right(&font_g7, 226, y + 4, 16, sp->type, C_DIM);
+            int rx = text_mid_right(&font_g7, 228, y + 4, 16, sp->type, C_DIM);
             text_mid(&font_g11, 12, y + 4, 16, sp->name, C_FG, rx - 24);
-            text_mid(&font_g9, 12, y + 24, 14, st, C_FG, 214);
-            text_mid(&font_g9, 12, y + 42, 14, ms, C_MUTED, 214);
-            gfx_rect(12, y + 64, 214, 1, C_HAIR);
+            text_mid(&font_g9, 12, y + 24, 14, st, C_FG, 216);
+            text_mid(&font_g9, 12, y + 42, 14, ms, C_MUTED, 216);
+            gfx_rect(12, y + 64, 216, 1, C_HAIR);
         }
     } else {
         snprintf(v, sizeof v, "%d RUNNING, BIGGEST FIRST", sys_info.n_procs_total);
@@ -13531,13 +13592,10 @@ static void draw_sysinfo(void)
         for (int i = sys_top; i < n && i < sys_top + SYS_LIST_ROWS; i++, y += SYS_ROW_H) {
             const v1_sys_proc_t *pr = &sys_info.procs[i];
             v1_sys_format_kb(pr->rss_kb, a, sizeof a);
-            int rx = text_mid_right(&font_g9, 226, y, 15, pr->rss_kb ? a : "-", pr->rss_kb ? C_FG : C_DIM);
-            text_mid(&font_g9, 12, y, 15, pr->name, C_FG, rx - 24);
             snprintf(v, sizeof v, "Number %d, %s", pr->pid,
                      pr->state == 'R' ? "working" : pr->state == 'Z' ? "ended" : pr->state == 'T' ? "stopped"
                      : pr->state == 'D' ? "waiting for the disk" : "asleep");
-            text_mid(&font_g7, 12, y + 15, 11, v, C_MUTED, 214);
-            gfx_rect(12, y + SYS_ROW_H - 4, 214, 1, C_HAIR);
+            draw_row2(y, 0, pr->name, v, C_MUTED, pr->rss_kb ? a : "-", C_DIM);
         }
     }
     if (n)
@@ -13561,15 +13619,18 @@ static void draw_storage(void)
             *slash = '\0';
         snprintf(where, sizeof where, "IN %s", strcmp(up, stor_root) == 0 ? "CARD" : base_name(up));
     }
-    draw_info(where, C_DIM, v, C_MUTED);
+    if (top)
+        draw_info(where, C_DIM, v, C_MUTED);
+    else
+        draw_info_name(where, v, C_MUTED);
 
-    int y = LIST_Y + 4;
+    int y = LIST_Y;
     unsigned long long used = stor_total_kb > stor_free_kb ? stor_total_kb - stor_free_kb : 0;
     v1_sys_format_kb(stor_free_kb, a, sizeof a);
     v1_sys_format_kb(stor_total_kb, b, sizeof b);
     snprintf(v, sizeof v, "%s of %s", a, b);
-    draw_meter(y, "Free", stor_total_kb ? v : "Unknown", used, stor_total_kb);
-    y += METER_H;
+    (void)draw_meter(y, "Free", stor_total_kb ? v : "Unknown", used, stor_total_kb);
+    y += ROW_H - 1;
     gfx_rect(12, y, 216, 1, C_HAIR);
     y++;
     if (stor_err)
@@ -13661,12 +13722,9 @@ static void draw_btdac(void)
     char v[64];
     draw_info("SOUND FROM A PHONE", C_DIM, caps(btdac_state_text(b)), b->connected ? C_GOLD : C_MUTED);
 
-    int y = LIST_Y + 6;
+    int y = FACTS_Y(b->connected ? 1 + !!b->codec[0] + !!b->rate : 2);
     if (b->connected) {
-        draw_card(y, 44);
-        text_mid(&font_g11, 22, y + 6, 16, b->name[0] ? b->name : "A phone", C_FG, 196);
-        text_mid(&font_g7, 22, y + 25, 13, b->mac, C_MUTED, 196);
-        y += 50;
+        draw_state(LIST_Y, y, "btdac", C_ACCENT, b->name[0] ? b->name : "A phone", "The phone plays here");
         if (b->codec[0]) {
             draw_fact(y, "Codec", b->codec, C_FG);
             y += FACT_H;
@@ -13678,15 +13736,12 @@ static void draw_btdac(void)
         }
         draw_fact(y, "Volume", "On the phone", C_FG);
     } else if (b->state == BTD_READY) {
-        draw_card(y, 44);
-        text_mid(&font_g11, 22, y + 6, 16, "Pick \"TempoTec V1\"", C_FG, 196);
-        text_mid(&font_g9, 22, y + 25, 13, "in the phone's Bluetooth list", C_MUTED, 196);
-        y += 50;
+        draw_state(LIST_Y, y, "btdac", C_FG, "Pick \"TempoTec V1\"", "in the phone's Bluetooth list");
         snprintf(v, sizeof v, "%d", b->paired);
         draw_fact(y, "Phones it knows", b->paired ? v : "None yet", C_FG);
         draw_fact(y + FACT_H, "New phones", "Any may join now", C_FG);
     } else if (b->state == BTD_FAILED) {
-        draw_none(LIST_Y, "It did not start", b->msg);
+        draw_state(LIST_Y, HELP_Y, "btdac", C_ACCENT, "It did not start", b->msg);
     } else if (b->state == BTD_OFF) {
         draw_none(LIST_Y, "The phone plays, the V1 sounds", "Play stops your music and lets it join");
     } else {
@@ -13702,31 +13757,34 @@ static void draw_battery(void)
     gfx_clear(C_BG);
     draw_header("BATTERY");
 
+    int left = battlog_left_min(b);
+    if (b->seen) {
+        battlog_time(b->use_s / 60, t, sizeof t);
+        snprintf(v, sizeof v, b->live ? "%s on battery" : "Last run %s", t);
+    } else {
+        snprintf(v, sizeof v, "Since the cable came out");
+    }
+    draw_info(v, C_MUTED, !batt_charging ? "" : batt_pct >= 100 ? "FULL" : "CHARGING", C_GOLD);
+
     /* How much, and how long that lasts */
     if (batt_pct >= 0)
         snprintf(v, sizeof v, "%d%%", batt_pct);
     else
         snprintf(v, sizeof v, "--");
-    gfx_text_scaled(&font_g11, 12, 70, v, batt_pct <= 15 ? C_GOLD : C_FG, 2);
-    int left = battlog_left_min(b);
+    gfx_text_scaled(&font_g11, 12, 86, v, batt_pct <= 15 ? C_GOLD : C_FG, 2);
     if (batt_charging) {
-        snprintf(v, sizeof v, batt_pct >= 100 ? "Full" : "Charging");
+        snprintf(v, sizeof v, batt_pct >= 100 ? "Full" : "On the cable");
     } else if (left >= 0) {
         battlog_time(left >= 120 ? (left + 30) / 60 * 60 : left / 10 * 10, t, sizeof t);
         snprintf(v, sizeof v, "About %s left", t);
     } else {
         snprintf(v, sizeof v, batt_pct < 0 ? "No reading" : "Learning your use");
     }
-    text_mid_right(&font_g11, 228, 44, 18, v, C_SOFT);
-    if (b->seen) {
-        battlog_time(b->use_s / 60, t, sizeof t);
-        snprintf(v, sizeof v, b->live ? "%s on battery" : "Last run %s", t);
-        text_mid_right(&font_g7, 228, 62, 14, v, C_MUTED);
-    }
+    text_mid_right(&font_g11, 228, 66, 20, v, C_SOFT);
 
     /* The fall since the cable came out: an ink line over a light fill, with
      * the quarters of the battery behind it */
-    int gx = 12, gy = 84, gw = 216, gh = 156;
+    int gx = 12, gy = 98, gw = 216, gh = 142;
     gfx_rect(gx, gy, gw, gh, C_WELL);
     int have = b->n && b->use_s >= 60;
     if (have) {
@@ -13805,9 +13863,8 @@ static void draw_bthp(void)
         l1 = n ? "Pick your headphones" : "New headphones?";
         l2 = n ? "The music stops if they go" : "Put them in pairing mode";
     }
-    draw_card(236, 48);
-    text_mid(&font_g11, 22, 243, 16, l1, C_FG, 196);
-    text_mid(&font_g9, 22, 262, 14, l2, C_MUTED, 196);
+    draw_state(LIST_Y + (total < vis ? total : vis) * ROW1_H, HELP_Y, "phones", hp.state == HP_ON ? C_ACCENT : C_BORDER,
+               l1, l2);
 
     const char *hint = "PLAY: CHOOSE";
     if (hp_cursor < n)
@@ -13902,17 +13959,17 @@ static void draw_usb(void)
     draw_info(usb_iso_active ? (usb_iso_cdrom ? "AS A CD, READ-ONLY" : "AS A DISK, READ-ONLY")
               : usb_ro ? "READ-ONLY" : "READ AND WRITE", C_DIM, on ? "CONNECTED" : "", C_GOLD);
 
-    text_mid(&font_g11, 12, 74, 20, !on ? "One moment"
-             : usb_iso_active ? "The image is on the computer" : "The card is on the computer", C_FG, 216);
-    text_mid(&font_g9, 12, 97, 16, usb_msg, C_MUTED, 216);
-    if (usb_iso_active && usb_iso_name[0])
-        draw_fact(124, "Image", usb_iso_name, C_FG);
+    int y = on ? 226 - (usb_iso_active ? FACT_H : 0) : HELP_Y;
+    draw_state(LIST_Y, y, usb_iso_active ? "cdrom" : "usb", on ? C_ACCENT : C_BORDER, !on ? "One moment"
+               : usb_iso_active ? "The image is on the computer" : "The card is on the computer", usb_msg);
     if (on) {
+        if (usb_iso_active)
+            draw_fact(y, "Image", usb_iso_name, C_FG);
         char io[48];
         io_text(io, sizeof io);
-        draw_fact(124 + (usb_iso_active ? FACT_H : 0), "Written to the card", io, io_kbs ? C_GOLD : C_FG);
-        text_mid(&font_g9, 12, 252, 14, "The player comes back by itself.", C_MUTED, 216);
-        text_mid(&font_g9, 12, 268, 14, "Not ejected? Press Back twice.", C_MUTED, 216);
+        draw_fact(226, "Written to the card", io, io_kbs ? C_GOLD : C_FG);
+        text_mid(&font_g9, 12, 254, 14, "The player comes back by itself.", C_MUTED, 216);
+        text_mid(&font_g9, 12, 270, 14, "Not ejected? Press Back twice.", C_MUTED, 216);
     }
     draw_help2("", C_MUTED, on ? "BACK: END NOW" : "BACK", C_FG);
 }
@@ -13992,7 +14049,7 @@ static void draw_usb_inspect(void)
     for (int i = 0; i < p->n_notes; i++)
         warn_cnt += p->notes[i].severity == USBI_NOTE_WARN;
 
-    int y = LIST_Y + 4;
+    int y = LIST_Y;
     if (usbi_tab == USBI_TAB_ID) {
         static const char *const k_usb[] = {"Maker", "Product", "Serial", "Kind", "USB", "Speed", "Power", "Revision"};
         static const char *const k_diag[] = {"Name", "System", "Chip type", "Processor", "Battery", "Kernel"};
@@ -14030,9 +14087,9 @@ static void draw_usb_inspect(void)
             draw_fact(y + i * FACT_H, k[i], known ? f[i] : "Not given", known ? C_FG : C_DIM);
         }
     } else if (usbi_tab == USBI_TAB_CAPS) {
-        draw_card(y + 2, 40);
-        text_mid(&font_g11, 22, y + 2, 40, p->caps_text[0] ? p->caps_text : "Unknown", C_FG, 196);
-        y += 48;
+        draw_card(y + 6, 40);
+        text_mid(&font_g11, 22, y + 6, 40, p->caps_text[0] ? p->caps_text : "Unknown", C_FG, 196);
+        y += 52;
         if (has_diag_rows) {
             draw_fact(y, "How deep", p->diag_level[0] ? p->diag_level : "Old report", C_FG);
             draw_fact(y + FACT_H, "Covers", p->diag_cats[0] ? p->diag_cats : "Everything", C_FG);
@@ -14132,10 +14189,57 @@ static void draw_poweroff(void)
     text_mid_center(&font_g11, 0, SCREEN_W, cy - 8, 22, "Powering off", C_FG);
 }
 
+/* How far a screen is from Home: a deeper one comes in from the right, the way
+ * back from the left. */
+static int depth_now(void)
+{
+    return usbi_on ? 4 : mode == MODE_HOME ? 0 : mode == MODE_GROUP ? 1 + (home_group == GRP_LISTS)
+         : mode == MODE_NOW ? 5 : mode == MODE_TRACKS || mode == MODE_PLTRACKS || mode == MODE_HEX ? 4 : 3;
+}
+
+#define TRANS_PX 36
+#define TRANS_SLOW_MS 50               /* a frame that takes this long: no more of it */
+static int motion;
+static long trans_at;
+
+void ui_set_motion(int on) { motion = on; }
+
+int ui_trans_shift(void)
+{
+    long t = now_cache - trans_at;
+    if (!trans_dir || t < 0 || t >= SLIDE_MS)
+        return trans_dir = 0;
+    float k = 1.0f - (float)t / SLIDE_MS;
+    return (int)(trans_dir * TRANS_PX * k * k);
+}
+
+static void trans_note(void)
+{
+    static int was_mode = -1, was_group = -1, was_depth;
+    int m = usbi_on ? -2 : (int)mode, d = depth_now();
+    if (motion && was_mode != -1 && (m != was_mode || home_group != was_group) && key_repeats == 0 &&
+        now_cache - last_key_ms < 400) {
+        trans_dir = d >= was_depth ? 1 : -1;
+        trans_at = now_cache;
+    }
+    was_mode = m;
+    was_group = home_group;
+    was_depth = d;
+}
+
+static long mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
 void ui_draw(void)
 {
     if (!screen_on)
         return;
+    trans_note();
+    const long t0 = trans_dir ? mono_ms() : 0;
     marq_moving = 0;
     marq_wake = 0;
     if (usbi_on)
@@ -14170,6 +14274,8 @@ void ui_draw(void)
     case MODE_STORAGE: draw_storage(); break;
     case MODE_PROF: profui_draw(); break;
     case MODE_TAGS: tagui_draw(); break;
+    case MODE_THROW: throwui_draw(); break;
+    case MODE_WAKE: wakeui_draw(); break;
     case MODE_ISO: draw_iso(); break;
     case MODE_SERIAL: draw_serial(); break;
     case MODE_BTDAC: draw_btdac(); break;
@@ -14179,6 +14285,9 @@ void ui_draw(void)
     case MODE_SMART: draw_smart(); break;
     default: draw_settings(); break;
     }
+    int dx = ui_trans_shift();
+    if (dx)
+        gfx_shift(HDR_H, HELP_Y, dx, C_BG);     /* the title and the bottom bar stand still */
     int letter = jump_until_ms && now_cache < jump_until_ms ? jump_letter() : 0;
     if (letter && !menu_on && !plug_on && !usbi_on)
         draw_jump(letter);
@@ -14199,6 +14308,9 @@ void ui_draw(void)
     drawn_min = (long)(time(NULL) / 60);
     drawn_at = now_cache;
     dirty = 0;
+    static int slow;
+    if (t0 && mono_ms() - t0 > TRANS_SLOW_MS && ++slow >= 3)
+        motion = trans_dir = 0;               /* a jump is better than a stutter */
 }
 
 /* ---- Remote control (remote.h): commands from `player --ctl` over the FIFO ----

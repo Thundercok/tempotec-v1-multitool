@@ -167,6 +167,8 @@ static void script_reason(char *out, size_t cap)
             snprintf(out, cap, "%.*s", (int)cap - 1, line);
     }
     fclose(f);
+    if (out[0] >= 'a' && out[0] <= 'z')
+        out[0] = (char)(out[0] - 32);
 }
 
 /* The engine writes the volume only while it plays, and here it does not: the

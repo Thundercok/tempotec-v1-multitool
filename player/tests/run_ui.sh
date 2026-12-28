@@ -64,6 +64,7 @@ ffmpeg -v error -f lavfi -i "sine=frequency=100:duration=4:sample_rate=44100" \
     -af "pan=stereo|c0=c0|c1=0*c0" -c:a flac "$tmp/xf.flac"
 RG_FILE="$tmp/rg.flac" XF_FILE="$tmp/xf.flac" ./tests/render_ui "$card" "$out" || status=1
 python3 tests/raw_to_png.py 240 320 "$out"/*.raw >/dev/null
+python3 tests/check_layout.py "$out" || status=1
 ls "$out"/*.png
 echo "screens: $out"
 exit $status

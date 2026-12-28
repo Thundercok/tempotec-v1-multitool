@@ -20,9 +20,8 @@ as the direct rival: full-featured, but not the look and feel they want.
 Folders, Artists, Albums, search, favourites, queue, History, Most played,
 shuffle, repeat, gapless, resume after power off, ReplayGain (off, track,
 album), screen timeout, brightness, key lock with the screen off, battery
-level, auto power off when idle, USB storage. A simulated USB DAC screen is
-still in the code (`v1_dac.c`, `ui_dac_open`) but in no menu since 2026-12-26:
-nothing reads `/dev/uac_sa` yet.
+level, auto power off when idle, USB storage. USB DAC since 2026-12-29,
+through `/dev/uac_sa`; its screen has not run on the V1 yet.
 
 ## Gaps, in the suggested order
 

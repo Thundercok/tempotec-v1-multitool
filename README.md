@@ -41,6 +41,8 @@
 - A queue you can see and change, sleep timer, A-B repeat, speed, lyrics (`.lrc` or
   embedded), ReplayGain.
 - Five-band equalizer, AutoEQ / Equalizer APO files from the card, crossfeed, balance, fades.
+- The sound card of a computer: it plays, the V1 sounds, with the V1's own volume keys.
+- Send the music to a TV or speaker on the Wi-Fi (DLNA).
 - Hand the card to a computer over USB and get it back when you eject it. Delete moves a
   song to `.trash` on the card; nothing is erased.
 - Letters for Vietnamese, Japanese, Korean and Chinese titles, in one pixel font.
@@ -49,17 +51,18 @@
 
 - A map of the Bluetooth and Wi-Fi devices around you, and a watch for trackers that
   travel with you.
-- Net diagnostics, signal generator, IR blaster over the headphone jack, text modem,
+- Net diagnostics, wake a sleeping computer, signal generator, IR blaster over the headphone jack, text modem,
   USB serial console, read-only rescue ISO for a computer, 2FA codes, hex viewer.
 
 Each feature's state is in the [player log](player/README.md): seen on the V1, or tested
 on a computer only. **Tested on a computer only, so far:** CUE sheets, AIFF, playlists,
-ReplayGain by ear, Bluetooth headphones with real headphones, most of the tools.
+ReplayGain by ear, Bluetooth headphones with real headphones, the USB DAC screen, sending
+music to a TV, waking a computer, most of the tools.
 
 ## What it does not do
 
-- No streaming, DLNA, AirPlay or podcasts. No DSD, AAC, Ogg, Opus, APE or WavPack.
-- It is not a USB DAC. No touch: everything is on the keys.
+- No streaming services, AirPlay or podcasts; it sends to a DLNA TV but plays from none. No DSD, AAC, Ogg, Opus, APE or WavPack.
+- No touch: everything is on the keys.
 - It cannot pause when you pull the headphones out; we measured, and the jack does not tell.
 - It does not claim to sound better. The path to the DAC has not been measured.
 

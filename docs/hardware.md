@@ -208,7 +208,7 @@ Third run, same day (`uacpump.c` + `firmware/tools/device/v1-usbdac`):
 | Output | Real music from the Mac played cleanly through the headphone jack at **44.1 kHz, 24-bit** (`S24_LE`) |
 | Drift (12+ min continuous) | 44083–44134 Hz (512-frame read granularity), **0 empty reads, 0 errors, 0 underruns**, `ring>=half` steady at `10/10 s` |
 | Volume | Controlled via `/tmp/uacpump.vol` (`audio_set_volume`, 8/20 = -36 dB -> 11/20 = -27 dB confirmed); macOS volume keys do not control `uac_sa` |
-| Integrated player | `player/src/usbdac.c/.h` + `v1-usbdac gadget-on/off` cross-compiled into `player/build/player.v1` so V1's physical VOL+/VOL− keys drive the DAC directly (not yet flashed/tested on device) |
+| In the player | `player/src/usbdac.c` and `v1-usbdac gadget-on/off`; built and tested on a computer, not run on the V1 yet |
 
 ## Unconfirmed
 

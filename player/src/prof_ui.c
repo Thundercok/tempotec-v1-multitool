@@ -1000,7 +1000,7 @@ static void draw_place(void)
     draw_row1(y, place_row == PLACE_CHANNELS, "Wi-Fi channels", ap_seen && w.n_24g ? v : "›", 1);
     y += PLACE_ROW_H;
     draw_row1(y, place_row == PLACE_SOUND, "Hear them all", sing ? "On" : "Off", 1);
-    y += PLACE_ROW_H + 2;
+    y += PLACE_ROW_H;
     draw_head(y, "WHAT CHANGED");
     y += HEAD_H;
     if (!n_event)

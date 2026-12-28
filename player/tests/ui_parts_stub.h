@@ -21,7 +21,13 @@ void draw_scroll(int y, int h, int top, int vis, int n)
     (void)y; (void)h; (void)top; (void)vis; (void)n;
 }
 void draw_help(const char *hint) { (void)hint; }
+void draw_info_name(const char *n, const char *r, uint32_t c) { (void)n; (void)r; (void)c; }
+void draw_typed(const char *s, const char *h) { (void)s; (void)h; }
+void draw_reel(int y) { (void)y; }
+void draw_reel_key(int y, int a, const char *l) { (void)y; (void)a; (void)l; }
 void draw_card(int y, int h) { (void)y; (void)h; }
 void draw_fact(int y, const char *l, const char *v, uint32_t c) { (void)y; (void)l; (void)v; (void)c; }
 void draw_head(int y, const char *s) { (void)y; (void)s; }
+void draw_state(int y, int end, const char *i, uint32_t ic, const char *w, const char *h)
+{ (void)y; (void)end; (void)i; (void)ic; (void)w; (void)h; }
 void draw_none(int y, const char *w, const char *h) { (void)y; (void)w; (void)h; }

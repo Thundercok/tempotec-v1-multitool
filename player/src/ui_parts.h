@@ -13,6 +13,7 @@ int text_mid_right(const font_t *f, int x1, int y, int h, const char *s, uint32_
 void draw_header(const char *title);
 /* Under the header: what the screen holds, and where the cursor is. */
 void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc);
+void draw_info_name(const char *name, const char *right, uint32_t rc);
 /* One line, 28 high: the label left, its value right. live: Play does something. */
 void draw_row1(int y, int sel, const char *label, const char *val, int live);
 void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
@@ -23,8 +24,16 @@ void draw_help(const char *hint);
 #define FACT_H 22                  /* a fact, with the line under it */
 #define HEAD_H 16                  /* a small heading */
 void draw_card(int y, int h);
+#define REEL_Y 104                 /* letters to pick from, under what is typed */
+#define REEL_H 38
+void draw_typed(const char *s, const char *hint);
+void draw_reel(int y);
+void draw_reel_key(int y, int at, const char *label);
 void draw_fact(int y, const char *label, const char *val, uint32_t c);
 void draw_head(int y, const char *s);
+/* A picture, what goes on, and what to do: in the middle between y and end. */
+void draw_state(int y, int end, const char *icon, uint32_t ic, const char *what, const char *hint);
+/* The same for a page with nothing on it, from y down. */
 void draw_none(int y, const char *what, const char *hint);
 
 #define PART_TOP 56                /* first row, under the info bar */

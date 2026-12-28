@@ -277,6 +277,7 @@ int main(int argc, char **argv)
     int card_ok = card_mount(root);
 #endif
     ui_init(root);
+    ui_set_motion(1);
 #ifdef PLAYER_DEVICE
     ui_set_card_missing(!card_ok);
 #endif
