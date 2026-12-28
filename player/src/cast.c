@@ -550,9 +550,10 @@ int cast_set_enabled(int on)
     if (running)
         return 0;
     new_key();
-    lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);   /* no child keeps the port */
+    lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0)
         return -1;
+    fcntl(lfd, F_SETFD, FD_CLOEXEC);                        /* no child keeps the port */
     int one = 1;
     setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in sa;

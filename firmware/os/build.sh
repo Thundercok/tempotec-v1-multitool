@@ -21,6 +21,7 @@ btdac=$here/../tools/device/bt-dac.sh
 set -- --add "$player:/usr/bin/v1-player:755" \
   --add "$here/../tools/device/v1-player-launcher:/usr/bin/hiby_player.sh:755" \
   --add "$here/../tools/device/v1-usbdisk:/usr/bin/v1-usbdisk:755" \
+  --add "$here/../tools/device/v1-usbdac:/usr/bin/v1-usbdac:755" \
   --add "$btdac:/usr/bin/v1-bt-dac:755" \
   --add "$boot:/usr/bin/v1-boot:755" \
   --add "$here/rootfs/etc/v1-boot.raw:/etc/v1-boot.raw:644" \

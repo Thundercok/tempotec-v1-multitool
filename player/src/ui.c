@@ -40,7 +40,7 @@
 #include "prof_ui.h"
 #include "tag_ui.h"
 #include "ui_parts.h"
-#include "v1_dac.h"
+#include "usbdac.h"
 #include "vis.h"
 #include "wifi_ui.h"
 #include <dirent.h>
@@ -132,9 +132,8 @@ static const hgroup_t hgroups[N_GRP] = {
       28, 8, 42}},                                         /* Shuffle all, Favourites, Lists */
     {"SOUND", 7,
      {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
-    /* Not here: 11, USB DAC. It is a simulation until something reads /dev/uac_sa. */
-    {"CONNECT", 5,
-     {38, 34, 30, 12, SET(R_USBRO)}},                      /* Wi-Fi, Headphones, BT DAC, USB storage */
+    {"CONNECT", 6,
+     {38, 34, 30, 11, 12, SET(R_USBRO)}},                  /* Wi-Fi, Headphones, BT DAC, USB DAC, USB storage */
     {"SETTINGS", 15,
      {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
       39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), GRP_LINE,  /* 39: Battery */
@@ -525,8 +524,8 @@ static unsigned io_kbs;
  * Charging/Full; then the link says whether a computer is on the other end. A
  * charger gets one line, no question. Back, Charge only, or no key for a while
  * closes the panel and leaves the screen and the music as they were. */
-#define N_PLUG_ROWS 3
-enum { PLUG_CHARGE, PLUG_STORAGE, PLUG_DETAILS };
+#define N_PLUG_ROWS 4
+enum { PLUG_CHARGE, PLUG_DAC, PLUG_STORAGE, PLUG_DETAILS };
 #define PLUG_POLL_MS 2000           /* the charging status, to see the cable go in */
 #define PLUG_SAMPLE_MS 1000         /* the panel's figures */
 #define PLUG_LOOK_MS 300            /* the link, while it is not known who is there */
@@ -556,45 +555,16 @@ static long usbi_quiet_until;   /* what is plugged in at start does not open the
 #define V1_DEFAULT_DEVICE_NAME "V1 MULTITOOL"
 static char opt_device_name[32] = V1_DEFAULT_DEVICE_NAME;
 
-/* USB DAC (UAC2 Async + Dual CS43131 hardware passthrough volume) state. */
-#define N_DAC_ROWS 4
-static v1_uac2_state_t uac2;
-static int dac_cursor;
-static v1_dac_probe_t dac_probe;
-static int dac_probed;
-static long last_uac2_tick_ms;
-static long last_uac2_draw_ms;
+static void usbdac_tick_ui(long now_ms);
+static void open_dac(void);
+static void draw_dac(void);
 
-static int uac2_active(void)
-{
-    return uac2.mode == V1_UAC2_STREAMING || uac2.mode == V1_UAC2_MUTED;
-}
-
-static const char *dac_filter_name(int f)
-{
-    return f == V1_DAC_FILT_NOS ? "NOS" : f == V1_DAC_FILT_SLOW ? "Slow" : "Fast";
-}
-
-static void uac2_rate_khz(uint32_t hz, char *out, unsigned size)
+static void dac_rate_text(uint32_t hz, char *out, unsigned size)
 {
     if (hz % 1000u == 0)
         snprintf(out, size, "%u kHz", (unsigned)(hz / 1000u));
     else
         snprintf(out, size, "%u.%u kHz", (unsigned)(hz / 1000u), (unsigned)((hz % 1000u) / 100u));
-}
-
-static void uac2_vol_text(uint8_t steps, char *out, unsigned size)
-{
-    if (steps >= V1_UAC2_VOL_MAX_STEPS) {
-        snprintf(out, size, "MUTE");
-        return;
-    }
-    int db10 = v1_uac2_volume_db_x10(steps);
-    int mag = db10 < 0 ? -db10 : db10;
-    if (mag == 0)
-        snprintf(out, size, "0.0 dB");
-    else
-        snprintf(out, size, "-%d.%d dB", mag / 10, mag % 10);
 }
 
 static char resume_path[LIB_PATH];  /* the last track at start, and where it was */
@@ -693,6 +663,8 @@ static char cur_path[LIB_PATH];      /* the track now loaded */
 static int mini_on(void)
 {
     /* A page of cards has no bar: its cards would change size with the song. */
+    if (mode != MODE_GROUP && usbdac_active())
+        return 1;
     return mode != MODE_GROUP && cur_path[0] && engine_state() != ENG_STOPPED;
 }
 
@@ -1539,10 +1511,13 @@ static unsigned long long start_at_ms;  /* the next start_track begins here */
 static int jack_lent;                    /* a song gave the jack to a tool: 1 it played, 2 paused */
 static unsigned long long jack_ms;       /* and it was here */
 static void start_track(const char *path, int show);
+static int dac_has_jack(void);
 
 /* Loads and plays `path`; show: switch to Now Playing. */
 static void start_track(const char *path, int show)
 {
+    if (dac_has_jack())
+        return;
     jack_lent = 0;
     siggen_stop();
     if (profui_noisy()) {                    /* it has the jack */
@@ -1810,6 +1785,11 @@ static int resume_last(void)
 
 static void open_now(void)
 {
+    if (usbdac_active()) {
+        open_dac();
+        dirty = 1;
+        return;
+    }
     if (!cur_path[0]) {
         if (!resume_last())
             show_toast("Nothing is playing");
@@ -3215,11 +3195,6 @@ static void now_action(action_t a)
 
 static void open_dac(void)
 {
-    if (!dac_probed) {
-        v1_dac_probe_dual(&dac_probe);
-        dac_probed = 1;
-    }
-    dac_cursor = 0;
     mode = MODE_DAC;
     dirty = 1;
 }
@@ -3299,160 +3274,67 @@ static const char *usbdisk_tool(void)
     return "/usr/bin/v1-usbdisk";
 }
 
-int ui_dac_set_streaming(int on)
-{
-    if (on)
-        siggen_stop();
-    if (!dac_probed) {
-        v1_dac_probe_dual(&dac_probe);
-        dac_probed = 1;
-    }
-    /* Single UDC exclusivity: detach USB mass storage before claiming UAC2 */
-    if (on && usb_state != USB_OFF) {
-        if (usb_exported()) {          /* the computer may have the card open */
-            show_toast("Eject the USB drive first");
-            return -1;
-        }
-        (void)run_tool(usbdisk_tool(), "off --detached");
-        usb_state = USB_OFF;
-        musicsync_release(&sync_lock);
-    }
-    int rc = v1_uac2_set_mode(&uac2, on ? 1 : 0, 0);
-    if (rc == 0) {
-        if (on && engine_state() == ENG_PLAYING)
-            engine_toggle_pause();
-        last_uac2_tick_ms = now_cache;
-        last_uac2_draw_ms = now_cache;
-        dirty = 1;
-    }
-    return rc;
-}
+static int hp_music;
+static void hp_to_jack(const char *why);
+static void jack_take(void);
+static void jack_give(void);
 
-int ui_dac_set_rate(uint32_t hz)
+/* The Mac plays, the V1 sounds. Everything else that makes sound goes first, and
+ * the song waits where it was. 0 when the switch has begun. */
+static int usbdac_begin(void)
 {
-    int rc = v1_uac2_set_sample_rate(&uac2, hz, 0);
-    if (rc == 0) {
-        settings_save_int("dac_rate", (int)hz);
-        dirty = 1;
-    }
-    return rc;
-}
-
-int ui_dac_set_hw_vol(int steps)
-{
-    if (steps < 0)
-        steps = 0;
-    if (steps > (int)V1_UAC2_VOL_MAX_STEPS)
-        steps = (int)V1_UAC2_VOL_MAX_STEPS;
-    int rc = v1_uac2_set_hw_volume(&uac2, (uint8_t)steps, 0);
-    if (rc == 0) {
-        settings_save_int("dac_hw_vol", steps);
-        vol_shown = 1;
-        vol_until_ms = now_cache + 1600;
-        dirty = 1;
-    }
-    return rc;
-}
-
-int ui_dac_set_filter(int filter)
-{
-    if (filter < 0 || filter > 2)
+    if (usbdac_active())
+        return 0;
+    if (usb_state != USB_OFF) {
+        show_toast("Stop USB storage first");
         return -1;
-    int rc = v1_uac2_set_filter(&uac2, (v1_dac_filter_t)filter, 0);
-    if (rc == 0) {
-        settings_save_int("dac_filter", filter);
-        dirty = 1;
     }
-    return rc;
+    if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED) {
+        show_toast("Stop Bluetooth DAC first");
+        return -1;
+    }
+    siggen_stop();
+    save_position();
+    if (hp.state != HP_OFF) {            /* else the volume keys would be theirs */
+        if (hp_music)
+            hp_to_jack("Headphones off");
+        bthp_quit(&hp);
+    }
+    jack_take();                         /* waits for the engine, fade included */
+    if (jack_lent)
+        jack_lent = 2;
+    jack_give();
+    return usbdac_start();
 }
 
-int ui_dac_set_gain(int high_gain)
+/* While the computer has the jack nothing else may write to it. */
+static int dac_has_jack(void)
 {
-    int rc = v1_uac2_set_gain(&uac2, high_gain ? 1 : 0, 0);
-    if (rc == 0) {
-        settings_save_int("dac_gain", high_gain ? 1 : 0);
-        dirty = 1;
-    }
-    return rc;
-}
-
-void ui_dac_get_state(v1_uac2_state_t *out)
-{
-    if (out)
-        *out = uac2;
-}
-
-void ui_dac_get_probe(v1_dac_probe_t *out)
-{
-    if (!dac_probed) {
-        v1_dac_probe_dual(&dac_probe);
-        dac_probed = 1;
-    }
-    if (out)
-        *out = dac_probe;
+    if (!usbdac_active())
+        return 0;
+    show_toast("Stop USB DAC first");
+    return 1;
 }
 
 static void dac_action(action_t a)
 {
+    usbdac_info_t u;
+    usbdac_get_info(&u);
     switch (a) {
-    case ACT_NEXT:
-        dac_cursor = (dac_cursor + 1) % N_DAC_ROWS;
-        dirty = 1;
-        break;
-    case ACT_PREV:
-        dac_cursor = (dac_cursor + N_DAC_ROWS - 1) % N_DAC_ROWS;
-        dirty = 1;
-        break;
     case ACT_PLAYPAUSE:
-        if (dac_cursor == 0) {
-            int next_on = !uac2_active();
-            if (ui_dac_set_streaming(next_on) == 0) {
-                char rbuf[16], msg[64];
-                uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
-                if (next_on) {
-                    if (uac2.simulated)
-                        snprintf(msg, sizeof msg, "USB DAC: test only");
-                    else
-                        snprintf(msg, sizeof msg, "USB DAC on, %s", rbuf);
-                } else {
-                    snprintf(msg, sizeof msg, "USB DAC off");
-                }
-                show_toast(msg);
-            }
-        } else if (dac_cursor == 1) {
-            uint32_t next_hz = v1_uac2_next_sample_rate(uac2.sample_rate_hz, 1);
-            if (ui_dac_set_rate(next_hz) == 0) {
-                char rbuf[16], msg[64];
-                uac2_rate_khz(uac2.sample_rate_hz, rbuf, sizeof rbuf);
-                snprintf(msg, sizeof msg, uac2.hw_i2c_applied
-                         ? "Sample rate: %s"
-                         : "%s, kept for later", rbuf);
-                show_toast(msg);
-            }
-        } else if (dac_cursor == 2) {
-            int nf = ((int)uac2.filter + 1) % 3;
-            if (ui_dac_set_filter(nf) == 0) {
-                char msg[56];
-                snprintf(msg, sizeof msg, uac2.hw_i2c_applied
-                         ? "Filter: %s"
-                         : "%s filter, kept for later", dac_filter_name(nf));
-                show_toast(msg);
-            }
+        if (u.state == USBDAC_STARTING || u.state == USBDAC_STOPPING)
+            break;
+        if (usbdac_active()) {
+            usbdac_stop();
         } else {
-            int ng = !uac2.gain_high;
-            if (ui_dac_set_gain(ng) == 0) {
-                if (uac2.hw_i2c_applied)
-                    show_toast(ng ? "Gain: High, 2.0 V"
-                                  : "Gain: Low, 1.0 V");
-                else
-                    show_toast(ng ? "High gain, kept for later"
-                                  : "Low gain, kept for later");
-            }
+            (void)usbdac_begin();        /* the screen says how it goes */
         }
         dirty = 1;
         break;
     case ACT_BACK:
-        mode = MODE_HOME;
+        if (u.state != USBDAC_OFF && u.state != USBDAC_FAILED && u.state != USBDAC_STOPPING)
+            usbdac_stop();
+        mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
     default:
@@ -3603,6 +3485,8 @@ static int modem_tx_(void)
 
 static int modem_tx(void)
 {
+    if (dac_has_jack())
+        return -1;
     siggen_stop();
     jack_take();
     int rc = modem_tx_();
@@ -3865,6 +3749,8 @@ static int ir_tx_(void)
 
 static int ir_tx(void)
 {
+    if (dac_has_jack())
+        return -1;
     siggen_stop();
     jack_take();
     int rc = ir_tx_();
@@ -3906,6 +3792,8 @@ static int ir_sweep_tx_(v1_ir_cat_t cat)
 
 static int ir_sweep_tx(v1_ir_cat_t cat)
 {
+    if (dac_has_jack())
+        return -1;
     siggen_stop();
     jack_take();
     int rc = ir_sweep_tx_(cat);
@@ -4172,6 +4060,8 @@ static void siggen_stop(void)
 
 static int siggen_start(void)
 {
+    if (dac_has_jack())
+        return -1;
     if (sig_thread_alive) {
         pthread_mutex_lock(&sig_mu);
         int alive = sig_running;
@@ -4258,6 +4148,8 @@ static int siggen_emit_burst_(void)
 
 static int siggen_emit_burst(void)
 {
+    if (dac_has_jack())
+        return -1;
     siggen_stop();
     jack_take();
     int rc = siggen_emit_burst_();
@@ -5906,7 +5798,7 @@ static void cue_sync_live(void)
 
 static int cue_jump_track(int track_idx, int show_msg)
 {
-    if (!cue_loaded || track_idx < 0 || track_idx >= active_cue.ntracks)
+    if (!cue_loaded || track_idx < 0 || track_idx >= active_cue.ntracks || dac_has_jack())
         return -1;
     const cue_track_t *tr = &active_cue.tracks[track_idx];
     char audio_path[LIB_PATH];
@@ -6250,6 +6142,8 @@ static int hp_rows(int idx[BTHP_MAX])
 
 static void open_bthp(void)
 {
+    if (dac_has_jack())
+        return;
     if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED) {
         show_toast("Stop Bluetooth DAC first");
         return;
@@ -6512,10 +6406,8 @@ static void btdac_begin(void)
     bt_ensure_init();
     if (bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED)
         return;
-    if (uac2_active()) {
-        show_toast("Stop USB DAC first");
+    if (dac_has_jack())
         return;
-    }
     save_position();
     if (hp.state != HP_OFF) {            /* one radio, one use at a time */
         if (hp_music)
@@ -6851,10 +6743,8 @@ static void prof_jack(int mine)
  * go: the radio does one thing at a time. */
 static void open_profiler(void)
 {
-    if (uac2_active()) {
-        show_toast("Stop USB DAC first");
+    if (dac_has_jack())
         return;
-    }
     if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED) {
         show_toast("Stop Bluetooth DAC first");
         return;
@@ -8326,10 +8216,9 @@ static void usb_begin_common(int is_iso, const v1_iso_entry_t *entry)
         show_toast("USB storage is not installed");
         return;
     }
-    /* Single UDC exclusivity: release UAC2 audio streaming before exporting card or ISO */
+    if (dac_has_jack())                  /* one USB port, one use; giving it back takes seconds */
+        return;
     siggen_stop();
-    if (uac2_active())
-        (void)v1_uac2_set_mode(&uac2, 0, 0);
     usb_iso_active = is_iso ? 1 : 0;
     if (is_iso && entry) {
         usb_iso_cdrom = entry->is_iso ? 1 : 0;
@@ -8617,7 +8506,7 @@ static void io_text(char *out, size_t cap)
 }
 
 static const char *const plug_labels[N_PLUG_ROWS] = {
-    "Charge only", "USB storage", "Cable details"
+    "Charge only", "USB DAC", "USB storage", "Cable details"
 };
 
 /* A screen that is itself about the cable: whoever plugs in there has already
@@ -8625,7 +8514,7 @@ static const char *const plug_labels[N_PLUG_ROWS] = {
 static int plug_mode_busy(void)
 {
     return mode == MODE_USB || mode == MODE_DAC || mode == MODE_ISO || mode == MODE_SERIAL || mode == MODE_DUCKY ||
-           mode == MODE_PROF || usb_state != USB_OFF || uac2_active();
+           mode == MODE_PROF || usb_state != USB_OFF || usbdac_active();
 }
 
 static void plug_light(long now_ms)
@@ -8734,6 +8623,16 @@ static void plug_action(action_t a)
         switch (plug_cursor) {
         case PLUG_CHARGE:
             plug_close();
+            return;
+        case PLUG_DAC:
+            if (engine_state() == ENG_PLAYING && !plug_confirm) {
+                plug_confirm = 1;
+                break;
+            }
+            plug_close();
+            open_dac();
+            (void)usbdac_begin();
+            dirty = 1;
             return;
         case PLUG_STORAGE:
             /* The card has to leave the V1, so the music stops: ask once. */
@@ -8931,7 +8830,7 @@ static void poweroff_now(long now_ms);
 static void autooff_tick(long now_ms)
 {
     if (engine_state() == ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
-        !opt_autooff || (bt_inited && bt_dac.state != BTD_OFF)) {
+        !opt_autooff || usbdac_active() || (bt_inited && bt_dac.state != BTD_OFF)) {
         active_ms = now_ms;
         return;
     }
@@ -9094,27 +8993,6 @@ void ui_init(const char *r)
         }
     }
     style_load();
-    v1_uac2_init(&uac2);
-    {
-        int saved_rate = settings_load_int("dac_rate", (int)V1_UAC2_DEFAULT_RATE_HZ);
-        if (saved_rate > 0 && v1_uac2_rate_valid((uint32_t)saved_rate))
-            (void)v1_uac2_set_sample_rate(&uac2, (uint32_t)saved_rate, 0);
-        int saved_filt = settings_load_int("dac_filter", V1_DAC_FILT_FAST);
-        if (saved_filt >= 0 && saved_filt <= 2)
-            (void)v1_uac2_set_filter(&uac2, (v1_dac_filter_t)saved_filt, 0);
-        int saved_gain = settings_load_int("dac_gain", 0) != 0;
-        (void)v1_uac2_set_gain(&uac2, saved_gain, 0);
-        int saved_vol = settings_load_int("dac_hw_vol", (int)V1_UAC2_VOL_DEFAULT_STEPS);
-        if (saved_vol < 0)
-            saved_vol = 0;
-        if (saved_vol > (int)V1_UAC2_VOL_MAX_STEPS)
-            saved_vol = (int)V1_UAC2_VOL_MAX_STEPS;
-        (void)v1_uac2_set_hw_volume(&uac2, (uint8_t)saved_vol, 0);
-    }
-    dac_cursor = 0;
-    dac_probed = 0;
-    last_uac2_tick_ms = 0;
-    last_uac2_draw_ms = 0;
     usb_ro = settings_load_int("usb_ro", 0) != 0;
     usb_apply_ro_sysfs(usb_ro);
     if (settings_load_int("tagwatch", 0))
@@ -9202,9 +9080,6 @@ static const char *item_name(int it);
 
 const char *ui_cursor_name(void)
 {
-    static const char *const dac_rows[N_DAC_ROWS] = {
-        "USB DAC Stream", "PCM Rate", "DAC Filter", "HW Vol · Gain"
-    };
     switch (mode) {
     case MODE_GROUP:
         return home_group >= 0 ? item_name(hgroups[home_group].items[grp_cursor]) : "";
@@ -9222,8 +9097,6 @@ const char *ui_cursor_name(void)
         return plm.n ? base_name(plm_path(plm_cursor)) : "";
     case MODE_WIFI:
         return wifi_cursor_name();
-    case MODE_DAC:
-        return dac_cursor >= 0 && dac_cursor < N_DAC_ROWS ? dac_rows[dac_cursor] : "";
     case MODE_MODEM:
         return (modem_n > 0 && modem_idx >= 0 && modem_idx < modem_n)
                    ? modem_msgs[modem_idx].label : "";
@@ -9670,6 +9543,8 @@ static void go_home(void)
     if (plug_on)
         plug_close();
     usbi_on = menu_on = quick_on = 0;
+    if (mode == MODE_DAC)
+        mode = MODE_HOME;                     /* the computer plays on; Back stops it */
     if (mode == MODE_NOW) {
         mode = now_back;
         list_follow();                        /* the list will be on this song */
@@ -9764,10 +9639,7 @@ static void ui_action_(action_t a)
     /* Volume works on every screen; in USB DAC mode routes directly to dual
      * CS43131 lockstep hardware passthrough attenuation (2.0 dB / 4-step detent). */
     if ((a == ACT_VOL_UP || a == ACT_VOL_DOWN) && !(mode == MODE_PROF && !menu_on && profui_takes_volume())) {
-        if (mode == MODE_DAC || uac2_active()) {
-            int delta = (a == ACT_VOL_UP) ? -4 : 4;
-            (void)ui_dac_set_hw_vol((int)uac2.hw_vol_steps + delta);
-        } else {
+        {
             set_volume(a == ACT_VOL_UP ? 1 : -1);
         }
         return;
@@ -10063,16 +9935,6 @@ void ui_tick(long now_ms)
         undo_shown = !undo_shown;
         dirty = 1;
     }
-    if (uac2_active()) {
-        if (last_uac2_tick_ms > 0 && now_ms > last_uac2_tick_ms)
-            v1_uac2_tick(&uac2, (uint32_t)(now_ms - last_uac2_tick_ms));
-        last_uac2_tick_ms = now_ms;
-        if (screen_on && (mode == MODE_DAC || mode == MODE_HOME) &&
-            now_ms - last_uac2_draw_ms >= 250) {
-            last_uac2_draw_ms = now_ms;
-            dirty = 1;
-        }
-    }
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
         if (now_ms - sig_last_draw_ms >= 250) {
             sig_last_draw_ms = now_ms;
@@ -10180,6 +10042,8 @@ void ui_tick(long now_ms)
                 engine_toggle_pause();
                 save_position();
             }
+            if (usbdac_active())
+                usbdac_stop();
             sleep_cancel_fade_restore();
             screen_on = 0;
             backlight_set(0);
@@ -10190,6 +10054,7 @@ void ui_tick(long now_ms)
     }
     if (bt_inited && btdac_tick(&bt_dac, now_ms) && mode == MODE_BTDAC)
         dirty = 1;
+    usbdac_tick_ui(now_ms);
     hp_tick(now_ms);
     if (mode == MODE_SERIAL) {
         serial_ensure_init();
@@ -10840,11 +10705,6 @@ void draw_fact(int y, const char *label, const char *val, uint32_t c)
     gfx_rect(12, y + FACT_H - 1, SCREEN_W - 24, 1, C_HAIR);
 }
 
-static void draw_fact_in(int y, const char *label, const char *val, uint32_t c)
-{
-    fact_at(22, 218, y, FACT_H, label, val, c);
-}
-
 /* A small heading over a block of facts, HEAD_H high. */
 void draw_head(int y, const char *s)
 {
@@ -11020,6 +10880,33 @@ static void draw_mini(void)
 {
     int y = HELP_Y - MINI_H;
     gfx_rect(0, y, SCREEN_W, MINI_H, C_WELL);
+    if (usbdac_active()) {
+        usbdac_info_t u;
+        usbdac_get_info(&u);
+        gfx_rect(0, y, SCREEN_W, 2, C_TRACK);
+        int fw = (u.peak_pct * SCREEN_W) / 100;
+        if (fw > SCREEN_W) fw = SCREEN_W;
+        if (fw > 0)
+            gfx_rect(0, y, fw, 2, C_GOLD);
+        int cy = y + 2 + (MINI_H - 2) / 2;
+        if (u.state == USBDAC_PLAYING)
+            icon_play(13, cy, 4, C_GOLD);
+        else
+            icon_pause(14, cy, 4, C_MUTED);
+        char sub[32], vol[16];
+        if (u.state == USBDAC_PLAYING) {
+            char rb[16];
+            dac_rate_text(u.rate, rb, sizeof rb);
+            snprintf(sub, sizeof sub, "%s · %u-bit", rb, u.bits ? u.bits : 24u);
+        } else {
+            snprintf(sub, sizeof sub, u.state == USBDAC_STARTING ? "Starting..." : "Ready");
+        }
+        volume_text(vol, sizeof vol);
+        int tx = text_mid_right(&font_g9, 228, y + 2, MINI_H - 2, vol, C_MUTED);
+        text_mid(&font_g9, 28, y + 5, 14, "USB DAC", C_FG, tx - 38);
+        text_mid(&font_g7, 28, y + 20, 12, sub, C_DIM, tx - 38);
+        return;
+    }
     unsigned long long len = engine_length_ms(), el = engine_elapsed_ms();
     gfx_rect(0, y, SCREEN_W, 2, C_TRACK);
     if (len) {
@@ -11350,11 +11237,7 @@ static void draw_status_row(const char *centre, uint32_t centre_c)
     text_mid(&font_g9, 12, 0, 28, clk, C_FG, 0);
     if (vol_shown) {
         char v[32];
-        if (mode == MODE_DAC || uac2_active()) {
-            char dv[16];
-            uac2_vol_text(uac2.hw_vol_steps, dv, sizeof dv);
-            snprintf(v, sizeof v, "HW %s", dv);
-        } else {
+        {
             volume_text(v, sizeof v);
         }
         text_mid_center(&font_g9, 58, 124, 0, 28, v, C_GOLD);
@@ -11396,15 +11279,13 @@ static void home_subs(void)
     else
         snprintf(subs[5], sizeof subs[5], "None yet");
     snprintf(subs[7], sizeof subs[7], "%d song%s", nfav, nfav == 1 ? "" : "s");
-    if (uac2.mode == V1_UAC2_STREAMING) {
-        char rs[16];
-        uac2_rate_khz(uac2.sample_rate_hz, rs, sizeof rs);
-        if (uac2.simulated)
-            snprintf(subs[10], sizeof subs[10], "Test only");
+    {
+        usbdac_info_t u;
+        usbdac_get_info(&u);
+        if (u.state == USBDAC_PLAYING && u.rate)
+            dac_rate_text(u.rate, subs[10], sizeof subs[10]);
         else
-            snprintf(subs[10], sizeof subs[10], "On, %s", rs);
-    } else {
-        snprintf(subs[10], sizeof subs[10], uac2.mode == V1_UAC2_MUTED ? "Muted" : "Off");
+            snprintf(subs[10], sizeof subs[10], "%s", usbdac_active() ? "On" : "Off");
     }
     snprintf(subs[11], sizeof subs[11], usb_state == USB_ON && !usb_iso_active ? "On the computer" : "Off");
     if (ngen)
@@ -11472,12 +11353,22 @@ static void draw_home(void)
 {
     gfx_clear(C_BG);
     char line[56], rate[16], vol[32];
-    int dac_live = uac2_active(), dac_muted = uac2.mode == V1_UAC2_MUTED;
-    uac2_rate_khz(uac2.sample_rate_hz, rate, sizeof rate);
-    if (dac_live || dac_muted) {
-        snprintf(line, sizeof line, uac2.simulated ? "USB DAC · TEST" : dac_muted ? "USB DAC · MUTED" : "USB DAC · ON");
-        draw_status_row(line, C_GOLD);
-    } else if (hp_music) {
+    int dac_live = usbdac_active();
+    usbdac_info_t udi;
+    usbdac_get_info(&udi);
+    if (udi.rate)
+        dac_rate_text(udi.rate, rate, sizeof rate);
+    else
+        rate[0] = '\0';
+    if (dac_live) {
+        const char *badge = udi.state == USBDAC_PLAYING ? "USB DAC · PLAYING"
+                          : udi.state == USBDAC_NO_CABLE ? "USB DAC · NO CABLE"
+                          : udi.state == USBDAC_STARTING ? "USB DAC · STARTING"
+                          : udi.state == USBDAC_STOPPING ? "USB DAC · STOPPING"
+                          : "USB DAC · READY";
+        draw_status_row(badge, C_GOLD);
+    } else
+    if (hp_music) {
         snprintf(line, sizeof line, "BT%s%s", hp.codec[0] ? " · " : "", hp.codec);
         draw_status_row(line, C_CYAN);
     } else if (sleep_mode_val == -1 || sleep_until) {
@@ -11503,6 +11394,27 @@ static void draw_home(void)
     char np_title[LIB_PATH];
     char np_sub[LIB_PATH] = "";
     int bars = 0;
+    if (dac_live) {
+        tag = udi.state == USBDAC_PLAYING ? "USB DAC" : "USB DAC READY";
+        bars = udi.state == USBDAC_PLAYING;
+        if (udi.state == USBDAC_PLAYING) {
+            snprintf(np_title, sizeof np_title, "%s · %u-bit", rate[0] ? rate : "USB audio",
+                     udi.bits ? udi.bits : 24u);
+            snprintf(np_sub, sizeof np_sub, "From the computer");
+        } else if (udi.state == USBDAC_NO_CABLE) {
+            snprintf(np_title, sizeof np_title, "No USB cable");
+            snprintf(np_sub, sizeof np_sub, "Connect to a computer");
+        } else if (udi.state == USBDAC_STARTING) {
+            snprintf(np_title, sizeof np_title, "Starting...");
+            snprintf(np_sub, sizeof np_sub, "USB will blink briefly");
+        } else if (udi.state == USBDAC_STOPPING) {
+            snprintf(np_title, sizeof np_title, "Stopping...");
+            snprintf(np_sub, sizeof np_sub, "Restoring USB");
+        } else {
+            snprintf(np_title, sizeof np_title, "Pick \"composite-adb\"");
+            snprintf(np_sub, sizeof np_sub, "%s", udi.msg[0] ? udi.msg : "Computer sound output");
+        }
+    } else
     if (cur_path[0] && st != ENG_STOPPED) {
         tag = st == ENG_PLAYING ? "NOW PLAYING" : "PAUSED";
         bars = 1;
@@ -11564,8 +11476,12 @@ static void draw_home(void)
     home_subs();
     snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
     snprintf(cs[1], sizeof cs[1], eq_cfg.on ? "EQ %.40s" : "EQ off", sound_name());
-    if (dac_live || dac_muted)
-        snprintf(cs[2], sizeof cs[2], uac2.simulated ? "USB DAC, test" : dac_muted ? "USB DAC, muted" : "USB DAC on");
+    if (dac_live)
+        snprintf(cs[2], sizeof cs[2], udi.state == USBDAC_PLAYING ? "USB DAC playing"
+                 : udi.state == USBDAC_NO_CABLE ? "USB DAC, no cable"
+                 : udi.state == USBDAC_STARTING ? "USB DAC starting"
+                 : udi.state == USBDAC_STOPPING ? "USB DAC stopping"
+                 : "USB DAC ready");
     else if (hp.state == HP_ON)
         snprintf(cs[2], sizeof cs[2], "%.60s", hp_name(hp.mac));
     else if (wifi_asleep)
@@ -11580,7 +11496,7 @@ static void draw_home(void)
         int cx = 12 + (i & 1) * 112, cy = 95 + (i >> 1) * 70, cw = 104, ch = 64;
         int sel = i + 1 == home_cursor;
         draw_menucard(cx, cy, cw, ch, sel, icons[i], labels[i], cs[i],
-                  sel ? C_ON_SOFT : i == 2 && (dac_live || dac_muted) ? C_GOLD : C_MUTED);
+                  sel ? C_ON_SOFT : i == 2 && (dac_live) ? C_GOLD : C_MUTED);
     }
 
     /* Cursor 5: the Tools card. */
@@ -11600,15 +11516,12 @@ static void draw_home(void)
     char khz[16];
     rate_text(khz, sizeof khz);
     if (dac_live)
-        snprintf(line, sizeof line, "USB DAC · %s", rate);
+        snprintf(line, sizeof line, "USB DAC%s%s", rate[0] ? " · " : "", rate);
     else if (cur_path[0] && khz[0])
         snprintf(line, sizeof line, "%s %s", cur_codec, khz);
     else
         snprintf(line, sizeof line, "PREV / NEXT: MOVE · PLAY: OPEN");
-    if (dac_live)
-        uac2_vol_text(uac2.hw_vol_steps, vol, sizeof vol);
-    else
-        volume_text(vol, sizeof vol);
+    volume_text(vol, sizeof vol);
     draw_help2(line, C_MUTED, vol, vol_shown ? C_GOLD : C_MUTED);
 }
 
@@ -12269,6 +12182,10 @@ static int fit_title(const char *title)
 
 static void draw_now(void)
 {
+    if (usbdac_active()) {
+        draw_dac();
+        return;
+    }
     eng_state_t st = engine_state();
     char line[TAG_MAX + 64], khz[16];
     gfx_clear(C_BG);
@@ -12857,42 +12774,96 @@ static void draw_toast(void)
     text_mid(&font_g7, 12, m, h - 1 - m, l2, C_ON, 216);
 }
 
+/* A new state is drawn at once, wherever it shows; the level moves meanwhile. */
+static void usbdac_tick_ui(long now_ms)
+{
+    static long drawn_ms;
+    static usbdac_state_t was;
+    usbdac_info_t u;
+    usbdac_get_info(&u);
+    int moving = u.state == USBDAC_PLAYING && screen_on &&
+                 now_ms - drawn_ms >= (mode == MODE_DAC ? 150 : 1000);
+    if (u.state == was && !moving)
+        return;
+    if (u.state == USBDAC_FAILED && was != u.state && mode != MODE_DAC)
+        show_toast(u.msg);
+    was = u.state;
+    drawn_ms = now_ms;
+    dirty = 1;
+}
+
 static void draw_dac(void)
 {
+    usbdac_info_t u;
+    usbdac_get_info(&u);
     gfx_clear(C_BG);
     draw_header("USB DAC");
-    draw_info("SOUND FROM A COMPUTER", C_DIM,
-              uac2.mode == V1_UAC2_STREAMING ? (uac2.simulated ? "TEST ONLY" : "ON")
-              : uac2.mode == V1_UAC2_MUTED ? "MUTED" : "OFF",
-              uac2_active() ? C_GOLD : C_MUTED);
-
-    char rate[20], vol[16], v[48];
-    uac2_rate_khz(uac2.sample_rate_hz, rate, sizeof rate);
-    uac2_vol_text(uac2.hw_vol_steps, vol, sizeof vol);
-
-    /* What the chips and the cable say, never more than was really read. */
-    draw_card(62, 3 * FACT_H + 8);
-    draw_fact_in(66, "DAC chips", dac_probe.simulated ? "Not on this machine"
-                 : dac_probe.bus_ok ? "2 x CS43131" : "No answer", C_FG);
-    draw_fact_in(66 + FACT_H, "Settings", uac2.hw_i2c_applied ? "In the chips" : "Kept for later", C_FG);
-    if (uac2.simulated)
-        snprintf(v, sizeof v, "No USB sound here");
-    else if (uac2_active())
-        snprintf(v, sizeof v, "Locked, %u.%04u", (unsigned)(uac2.async_feedback_q16 >> 16),
-                 (unsigned)(((uint64_t)(uac2.async_feedback_q16 & 0xFFFFu) * 10000u) >> 16));
-    else
-        snprintf(v, sizeof v, "Waiting");
-    draw_fact_in(66 + 2 * FACT_H, "Computer clock", v, C_FG);
-
-    static const char *const labels[N_DAC_ROWS] = {"USB DAC", "Sample rate", "Filter", "Gain"};
-    char vals[N_DAC_ROWS][32];
-    snprintf(vals[0], sizeof vals[0], "%s", uac2_active() ? "On" : "Off");
-    snprintf(vals[1], sizeof vals[1], "%s", rate);
-    snprintf(vals[2], sizeof vals[2], "%s", dac_filter_name((int)uac2.filter));
-    snprintf(vals[3], sizeof vals[3], "%s", uac2.gain_high ? "High" : "Low");
-    for (int i = 0; i < N_DAC_ROWS; i++)
-        draw_row1(62 + 3 * FACT_H + 14 + i * ROW1_H, i == dac_cursor, labels[i], vals[i], 1);
-    snprintf(v, sizeof v, "PLAY: CHANGE · VOL %s", vol);
+    const char *st = u.state == USBDAC_PLAYING ? "PLAYING"
+                   : u.state == USBDAC_WAITING ? "READY"
+                   : u.state == USBDAC_NO_CABLE ? "NO CABLE"
+                   : u.state == USBDAC_STARTING ? "STARTING"
+                   : u.state == USBDAC_STOPPING ? "STOPPING"
+                   : u.state == USBDAC_FAILED ? "ERROR" : "OFF";
+    draw_info("SOUND FROM A COMPUTER", C_DIM, st,
+              u.state == USBDAC_PLAYING ? C_GOLD : C_MUTED);
+    char v[48], vol[32];
+    volume_text(vol, sizeof vol);        /* "VOL -39 dB" */
+    int y = LIST_Y + 6;
+    if (u.state == USBDAC_PLAYING) {
+        char rbuf[20];
+        dac_rate_text(u.rate, rbuf, sizeof rbuf);
+        draw_card(y, 56);
+        snprintf(v, sizeof v, "%s · %u-bit", rbuf, u.bits ? u.bits : 24u);
+        text_mid(&font_g11, 22, y + 6, 16, v, C_FG, 196);
+        text_mid(&font_g9, 22, y + 25, 13, "Playing on headphones", C_MUTED, 196);
+        /* Thin live level bar so the user sees audio flowing at a glance. */
+        int bx = 22, bw = 196, by = y + 43, bh = 5;
+        int fw = (u.peak_pct * bw) / 100;
+        if (fw > bw) fw = bw;
+        gfx_rect(bx, by, bw, bh, C_TRACK);
+        if (fw > 0)
+            gfx_rect(bx, by, fw, bh, C_GOLD);
+        y += 64;
+        draw_fact(y, "Volume", vol + 4, C_FG);
+        y += FACT_H;
+        draw_fact(y, "Buffer", u.ring_half ? "Steady" : "Filling", C_FG);
+        y += FACT_H;
+        snprintf(v, sizeof v, "%u", u.underruns);
+        draw_fact(y, "Dropouts", v, u.underruns ? C_GOLD : C_FG);
+    } else if (u.state == USBDAC_NO_CABLE) {
+        draw_card(y, 44);
+        text_mid(&font_g11, 22, y + 6, 16, "No USB cable", C_FG, 196);
+        text_mid(&font_g9, 22, y + 25, 13, "Connect to a computer", C_MUTED, 196);
+        y += 52;
+        draw_fact(y, "Volume", vol + 4, C_FG);
+        y += FACT_H;
+        draw_fact(y, "Keys", "VOL +/- adjust level", C_MUTED);
+    } else if (u.state == USBDAC_WAITING) {
+        draw_card(y, 44);
+        text_mid(&font_g11, 22, y + 6, 16, "Pick \"composite-adb\"", C_FG, 196);
+        text_mid(&font_g9, 22, y + 25, 13, "in your computer's sound output", C_MUTED, 196);
+        y += 52;
+        draw_fact(y, "Volume", vol + 4, C_FG);
+        y += FACT_H;
+        if (u.rate) {
+            dac_rate_text(u.rate, v, sizeof v);
+            draw_fact(y, "Last rate", v, C_FG);
+            y += FACT_H;
+        }
+        draw_fact(y, "Keys", "VOL +/- adjust level", C_MUTED);
+    } else if (u.state == USBDAC_STARTING) {
+        draw_none(LIST_Y, "Starting USB DAC", "USB will blink for a second");
+    } else if (u.state == USBDAC_STOPPING) {
+        draw_none(LIST_Y, "Stopping USB DAC", "Restoring USB...");
+    } else if (u.state == USBDAC_FAILED) {
+        draw_none(LIST_Y, "Couldn't start USB DAC", u.msg);
+    } else {
+        draw_none(LIST_Y, "Computer plays, V1 sounds", "Play stops your music and binds USB");
+    }
+    snprintf(v, sizeof v, u.state == USBDAC_OFF ? "PLAY: START · %s"
+             : u.state == USBDAC_FAILED ? "PLAY: RETRY · %s"
+             : (u.state == USBDAC_STARTING || u.state == USBDAC_STOPPING) ? "PLEASE WAIT · %s"
+             : "PLAY: STOP · %s", vol);
     draw_help(v);
 }
 
@@ -13979,7 +13950,10 @@ static void draw_plug(void)
 
     const char *vals[N_PLUG_ROWS] = {
         [PLUG_CHARGE] = "",
-        [PLUG_STORAGE] = plug_confirm ? "Stop the music?" : engine_state() == ENG_PLAYING ? "Stops the music"
+        [PLUG_DAC] = plug_confirm && plug_cursor == PLUG_DAC ? "Stop the music?"
+                     : engine_state() == ENG_PLAYING ? "Stops the music" : "Sound card",
+        [PLUG_STORAGE] = plug_confirm && plug_cursor == PLUG_STORAGE ? "Stop the music?"
+                         : engine_state() == ENG_PLAYING ? "Stops the music"
                          : usb_ro ? "Read-only" : "Read and write",
         [PLUG_DETAILS] = "›"};
     for (int i = 0; i < N_PLUG_ROWS; i++)
@@ -14275,7 +14249,7 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
                    c->verb == RC_ART;
     if (playback && usb_state != USB_OFF)
         RC_FAIL("card is on USB");
-    if (playback && uac2_active())
+    if (playback && usbdac_active())
         RC_FAIL("USB DAC mode");
 
     switch (c->verb) {
@@ -14316,14 +14290,9 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
         break;
     case RC_VOL_UP:
     case RC_VOL_DOWN:
-        if (mode == MODE_DAC || uac2_active())
-            (void)ui_dac_set_hw_vol((int)uac2.hw_vol_steps + (c->verb == RC_VOL_UP ? -4 : 4));
-        else
             set_volume(c->verb == RC_VOL_UP ? 1 : -1);
         break;
     case RC_VOL_SET: {
-        if (mode == MODE_DAC || uac2_active())
-            RC_FAIL("USB DAC mode: use vol + or vol -");
         int v = c->arg > vol_cap() ? vol_cap() : c->arg;
         set_volume(v - engine_volume());
         break;
@@ -14444,7 +14413,7 @@ void ui_remote_state(rc_state_t *s)
     if (cast_enabled() && cast_url(s->cast, sizeof s->cast) != 0)
         snprintf(s->cast, sizeof s->cast, "on");
     s->screen = screen_on;
-    s->usb = usb_state != USB_OFF ? "storage" : uac2_active() ? "dac" : "off";
+    s->usb = usb_state != USB_OFF ? "storage" : usbdac_active() ? "dac" : "off";
     if (cur_path[0] && es != ENG_STOPPED) {
         unsigned long long el = engine_elapsed_ms(), len = engine_length_ms();
         s->pos_ms = el > 0x7fffffffull ? 0x7fffffff : (int)el;

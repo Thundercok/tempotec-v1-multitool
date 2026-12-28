@@ -28,6 +28,7 @@
 #include "remote.h"
 #include "settings.h"
 #include "ui.h"
+#include "usbdac.h"
 
 #define FB_PATH "/dev/fb0"
 #define DEFAULT_ROOT "/usr/data/mnt/sd_0"
@@ -262,15 +263,16 @@ int main(int argc, char **argv)
     }
 
     faults_init();
-    backlight_init();
-    /* Start screen while the card is read, shown at least SPLASH_MS. */
-    /* Our own OS has put Home there already (firmware/os/v1-boot.c): leave it. */
+    /* Start screen while the card is read, shown at least SPLASH_MS.
+     * Draw BEFORE backlight_init() so the panel never unblanks onto
+     * uninitialized framebuffer memory (static flash at startup). */
     long t0 = now_ms();
     int shown = unlink(BOOT_SHOWN) == 0;
     if (!shown) {
         ui_splash("Reading the card\u2026");
         gfx_present();
     }
+    backlight_init();
 #ifdef PLAYER_DEVICE
     int card_ok = card_mount(root);
 #endif
@@ -350,6 +352,7 @@ int main(int argc, char **argv)
         rc_server_close(rcfd, ctl_fifo());
     diag_shutdown();
     ui_shutdown();
+    usbdac_shutdown();
     char boot[1024];
     settings_path(boot, sizeof boot, "boot.raw");
     if (ui_boot_save(boot) != 0)

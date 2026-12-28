@@ -47,3 +47,4 @@ tests/test_diag_engines
 tests/test_diag
 tests/test_mac_report
 tests/test_proc
+tests/test_usbdac

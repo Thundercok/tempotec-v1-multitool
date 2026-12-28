@@ -1,0 +1,195 @@
+#!/bin/sh
+# Runs ON THE V1 (enable-adb firmware). USB DAC, stage 1: the computer sees the
+# V1 as a sound output while ADB stays up. The kernel's uac_sa function is
+# added to S440adb's gadget (`adb_demo`), the way v1-usbdisk adds a disk, and
+# uacpump plays what arrives on the DAC. docs/hardware.md, "USB DAC beside ADB".
+#
+#   v1-usbdac on [--minutes N] [--vol 0..20]   switch on; back to ADB alone after
+#                                               N minutes (default 30, 0 = never)
+#   v1-usbdac off                               stop, ADB alone again
+#   v1-usbdac gadget-on                         bind uac_sa.a only (for player)
+#   v1-usbdac gadget-off                        unbind uac_sa.a only (for player)
+#   v1-usbdac status
+#   echo 12 > /tmp/uacpump.vol                  volume while on (3 dB steps, 20 = 0 dB)
+#
+# Rebinding drops the adb connection for a second, so on/off detach and log to
+# /tmp/v1-usbdac.log. The player must not hold the DAC: pause the music and wait
+# 30 s (it lets go after 30 s of quiet).
+# The V1_* names move it onto a fake configfs for firmware/tests/test_v1_usbdac.sh.
+G=${V1_CONFIGFS:-/sys/kernel/config/usb_gadget}/adb_demo
+UDC_CLASS=${V1_UDC_CLASS:-/sys/class/udc}
+SLEEP=${V1_SLEEP:-sleep 1}
+F=$G/functions/uac_sa.a
+L=$G/configs/c.1/uac_sa.a
+BIN=$(dirname "$0")
+PUMP=${UACPUMP:-$BIN/uacpump}
+LOG=/tmp/v1-usbdac.log
+PUMPLOG=/tmp/uacpump.log
+STATE=${V1_USBDAC_STATE:-/tmp/v1-usbdac.class}       # the gadget's class before `on`
+PUMPPID=/tmp/uacpump.pid
+TIMERPID=/tmp/v1-usbdac.timer
+
+rebind() {
+  udc=$(ls "$UDC_CLASS" 2>/dev/null | head -n 1)
+  [ -n "$udc" ] || { echo "no UDC in $UDC_CLASS"; return 1; }
+  echo "" > $G/UDC 2>/dev/null
+  for i in 1 2 3 4 5; do
+    $SLEEP
+    [ -n "$(cat $G/UDC 2>/dev/null)" ] && return 0
+  done
+  echo "$udc" > $G/UDC 2>/dev/null
+  [ -n "$(cat $G/UDC 2>/dev/null)" ] || { echo "the USB controller did not bind"; return 1; }
+}
+
+restore_class() {
+  if [ -f $STATE ]; then
+    set -- $(cat $STATE)
+    echo "$1" > $G/bDeviceClass
+    echo "$2" > $G/bDeviceSubClass
+    echo "$3" > $G/bDeviceProtocol
+    rm -f $STATE
+  fi
+}
+
+# Who has the DAC's playback device open, if anyone.
+dac_holder() {
+  for p in /proc/[0-9]*; do
+    ls -l $p/fd 2>/dev/null | grep -q 'pcmC0D0p' && { tr '\0' ' ' < $p/cmdline; echo; return 0; }
+  done
+  return 1
+}
+
+is_on() { [ -d $F ] && [ -e $L ]; }
+
+do_gadget_on() {
+  [ -d $G ] || { echo "no adb_demo gadget: is this the enable-adb firmware?"; exit 1; }
+  is_on && { echo "already on"; return 0; }
+  [ -d $G/functions/mass_storage.0 ] && { echo "USB storage is on: v1-usbdisk off first"; exit 1; }
+  rmdir $F 2>/dev/null               # half-made by a run that was cut off
+  mkdir $F || { echo "the kernel refused uac_sa"; exit 1; }
+  echo 0x03  > $F/c_chmask 2>/dev/null || true
+  echo 2     > $F/c_ssize  2>/dev/null || true
+  echo 48000 > $F/c_srate  2>/dev/null || true
+  echo "$(cat $G/bDeviceClass) $(cat $G/bDeviceSubClass) $(cat $G/bDeviceProtocol)" > $STATE
+  # Composite with an audio function: Interface Association class, as
+  # uac_device_config.sh does. Rate and size are the host's choice (the driver
+  # offers 32..384 kHz, 16/24/32-bit), whatever c_srate says.
+  echo 0xEF > $G/bDeviceClass; echo 0x02 > $G/bDeviceSubClass; echo 0x01 > $G/bDeviceProtocol
+  ln -s $F $L || {
+    restore_class; rmdir $F 2>/dev/null; echo "could not link uac_sa.a"; exit 1;
+  }
+  if ! rebind; then
+    echo "rebind failed; rolling back uac_sa"
+    rm -f $L
+    rmdir $F 2>/dev/null
+    restore_class
+    rebind || true
+    exit 1
+  fi
+  echo "gadget-on: UDC=$(cat $G/UDC) $(ls -l /dev/uac_sa 2>&1)"
+}
+
+do_gadget_off() {
+  rm -f $L
+  [ ! -d $F ] || rmdir $F || echo "gadget-off: uac_sa.a is still there"
+  restore_class
+  rebind || { echo "gadget-off: rebind failed"; exit 1; }
+  echo "gadget-off: UDC=$(cat $G/UDC)"
+}
+
+do_on() {
+  [ -x "$PUMP" ] || { echo "missing $PUMP"; exit 1; }
+  do_gadget_on
+  setsid "$PUMP" -v "$VOL" > $PUMPLOG 2>&1 < /dev/null &
+  echo $! > $PUMPPID
+  if [ "$MINUTES" -gt 0 ]; then
+    setsid sh -c "sleep $((MINUTES * 60)); sh '$0' off --detached" > /dev/null 2>&1 < /dev/null &
+    echo $! > $TIMERPID
+    echo "back to ADB alone in $MINUTES min"
+  fi
+}
+
+do_off() {
+  [ -f $TIMERPID ] && { kill $(cat $TIMERPID) 2>/dev/null; rm -f $TIMERPID; }
+  if [ -f $PUMPPID ]; then
+    kill $(cat $PUMPPID) 2>/dev/null
+    for i in 1 2 3 4 5; do kill -0 $(cat $PUMPPID) 2>/dev/null || break; sleep 1; done
+    kill -9 $(cat $PUMPPID) 2>/dev/null
+    rm -f $PUMPPID
+  fi
+  do_gadget_off
+  echo "off: UDC=$(cat $G/UDC)"
+}
+
+do_status() {
+  if is_on; then echo "USB DAC: on"; else echo "USB DAC: off"; fi
+  [ -f $PUMPPID ] && kill -0 $(cat $PUMPPID) 2>/dev/null && echo "uacpump: running (pid $(cat $PUMPPID))"
+  [ -f $TIMERPID ] && kill -0 $(cat $TIMERPID) 2>/dev/null && echo "timer: running"
+  h=$(dac_holder) && echo "DAC held by: $h" || echo "DAC: free"
+  [ -f /tmp/uacpump.vol ] && echo "volume: $(cat /tmp/uacpump.vol)/20"
+  [ -f $PUMPLOG ] && { echo "--- $PUMPLOG"; tail -5 $PUMPLOG; }
+}
+
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+DETACHED=0
+MINUTES=30
+VOL=8
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --detached) DETACHED=1 ;;
+    --minutes)  shift; MINUTES="${1:-30}" ;;
+    --vol)      shift; VOL="${1:-8}" ;;
+    *) echo "usage: $0 on [--minutes N] [--vol 0..20] | off | gadget-on | gadget-off | status"; exit 1 ;;
+  esac
+  shift
+done
+case "$MINUTES" in ''|*[!0-9]*) echo "--minutes takes a number"; exit 1 ;; esac
+case "$VOL" in ''|*[!0-9]*) echo "--vol takes 0..20"; exit 1 ;; esac
+
+# One change to the USB gadget at a time, across v1-usbdisk, v1-hid,
+# v1-badusb and v1-usbdac: two editors at once can leave it half-built with
+# ADB gone. A lock whose owner died is taken over.
+GADGET_LOCK=${V1_GADGET_LOCK:-/tmp/v1-gadget.lock}
+gadget_lock() {
+  n=0
+  until mkdir "$GADGET_LOCK" 2>/dev/null; do
+    p=$(cat "$GADGET_LOCK/pid" 2>/dev/null)
+    if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+      rm -rf "$GADGET_LOCK"
+      continue
+    fi
+    n=$((n + 1))
+    [ "$n" -ge "${V1_LOCK_TRIES:-30}" ] && { echo "another USB mode change is running; try again"; exit 1; }
+    sleep 1
+  done
+  echo $$ > "$GADGET_LOCK/pid"
+  trap 'rm -rf "$GADGET_LOCK"' EXIT
+}
+
+case "$CMD" in
+  on|off|gadget-on|gadget-off)
+    if [ "$CMD" = on ] && [ "$DETACHED" -ne 1 ]; then
+      if h=$(dac_holder); then
+        echo "the DAC is held by: $h"
+        echo "pause the music and wait 30 s, then try again"
+        exit 1
+      fi
+    fi
+    if [ "$DETACHED" -ne 1 ]; then
+      setsid sh "$0" "$CMD" --detached --minutes "$MINUTES" --vol "$VOL" < /dev/null > $LOG 2>&1 &
+      sleep 1
+      echo "started, log in $LOG"
+      exit 0
+    fi
+    gadget_lock
+    case "$CMD" in
+      on)         do_on ;;
+      off)        do_off ;;
+      gadget-on)  do_gadget_on ;;
+      gadget-off) do_gadget_off ;;
+    esac
+    ;;
+  status) do_status ;;
+  *) echo "usage: $0 on [--minutes N] [--vol 0..20] | off | gadget-on | gadget-off | status"; exit 1 ;;
+esac

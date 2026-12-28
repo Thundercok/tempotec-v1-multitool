@@ -36,6 +36,7 @@
 #include "sync_stub.h"
 #include "diag.h"
 #include "serial_ui.h"
+#include "usbdac.h"
 #include <stdint.h>
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
@@ -2273,7 +2274,7 @@ static void test_map(const char *out)
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
         {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
-        {"Connect", "Wi-Fi,Headphones,BT DAC,USB storage,Card access"},
+        {"Connect", "Wi-Fi,Headphones,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
         {"Tools", "Profiler,Tag Watch,Net Diag,IR Blaster,Signal Gen,Modem,"
@@ -3753,10 +3754,12 @@ int main(int argc, char **argv)
     shot(out, "31b-plug");
     ui_mark(t);
     ui_action(ACT_NEXT);
+    check(strcmp(ui_plug_row(), "USB DAC") == 0, "plug: USB DAC is one of the choices");
+    ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);
     check(strcmp(ui_plug_row(), "Charge only") == 0 && strcmp(ui_screen(), "now") == 0,
-          "plug: Next wraps the three rows; Now Playing's key map is not used");
+          "plug: Next wraps the four rows; Now Playing's key map is not used");
     ui_action(ACT_BACK);
     check(!ui_plug_shown() && strcmp(ui_screen(), "now") == 0 && engine_state() == ENG_PLAYING,
           "plug: Back closes it, Now Playing and the music as they were");
@@ -3832,6 +3835,7 @@ int main(int argc, char **argv)
     ui_sim_plug(0);
     check(!ui_plug_shown(), "plug: the cable out closes it");
     ui_sim_plug(1);
+    ui_action(ACT_NEXT);                      /* USB DAC */
     ui_action(ACT_NEXT);                      /* USB storage */
     ui_action(ACT_PLAYPAUSE);
     check(ui_plug_shown() && engine_state() == ENG_PLAYING,
@@ -4867,23 +4871,69 @@ int main(int argc, char **argv)
         check(ui_siggen_running() == 0 && strcmp(ui_screen(), "home") == 0,
               "Back stops continuous SigGen and returns to Home");
 
-        /* USB DAC simulated/dry-run honest state */
-        ui_dac_open();
-        check(strcmp(ui_screen(), "dac") == 0, "USB DAC screen opens");
+        /* USB DAC: the pump itself is tests/test_usbdac.c; here, its screens. */
         {
-            v1_uac2_state_t dst;
-            v1_dac_probe_t dpr;
-            check(ui_dac_set_streaming(1) == 0, "USB DAC enters dry-run state cleanly");
-            ui_dac_get_state(&dst);
-            ui_dac_get_probe(&dpr);
-            check(dst.simulated == 1 && dst.hw_i2c_applied == 0 &&
-                  dst.gadget_bound == 0 && dst.host_connected == 0 &&
-                  dpr.simulated == 1,
-                  "USB DAC explicitly marks host/unbound state as simulated dry-run");
+            usbdac_info_t d;
+            rc_cmd_t rc = {.verb = RC_TOGGLE};
+            char err[64];
+            memset(&d, 0, sizeof d);
+            usbdac_sim(&d);
+            ui_dac_open();
+            ui_tick(t += 200);
             ui_draw();
-            check(ui_dac_set_streaming(0) == 0, "USB DAC returns to standby");
+            shot(out, "66b-dac-off");
+            check(strcmp(ui_screen(), "dac") == 0, "USB DAC screen opens");
+            ui_mark(t);
+            ui_action(ACT_PLAYPAUSE);
+            usbdac_get_info(&d);
+            check(d.state == USBDAC_STARTING && engine_state() == ENG_STOPPED, "Play starts it, with the engine stopped");
+            ui_draw();
+            shot(out, "66c-dac-starting");
+            d.state = USBDAC_FAILED;
+            snprintf(d.msg, sizeof d.msg, "the USB controller did not bind");
+            usbdac_sim(&d);
+            ui_tick(t += 200);
+            check(ui_wants_draw(), "a start that fails is drawn at once, not left on Starting");
+            ui_draw();
+            shot(out, "66d-dac-failed");
+            d.state = USBDAC_WAITING;
+            d.cable_ok = 1;
+            d.msg[0] = 0;
+            usbdac_sim(&d);
+            ui_tick(t += 200);
+            ui_draw();
+            shot(out, "66e-dac-waiting");
+            d.state = USBDAC_PLAYING;
+            d.rate = 44100;
+            d.bits = 24;
+            d.ring_half = 1;
+            d.peak_pct = 62;
+            usbdac_sim(&d);
+            ui_tick(t += 200);
+            ui_draw();
+            shot(out, "66f-dac-playing");
+            int v = engine_volume();
+            ui_mark(t);
+            ui_action(ACT_VOL_DOWN);
+            check(engine_volume() == v - 1, "the volume keys work in USB DAC mode");
+            ui_action(ACT_VOL_UP);
+            check(ui_remote(&rc, err, sizeof err) != 0, "no song from outside while the computer plays");
+            ui_action(ACT_HOME);
+            ui_tick(t += 3000);
+            ui_draw();
+            shot(out, "66g-dac-home");
+            usbdac_get_info(&d);
+            check(d.state == USBDAC_PLAYING, "hold Back leaves it playing");
+            ui_mark(t);
+            check(ui_siggen_start() != 0 && strstr(ui_toast_text(), "USB DAC"), "a tone does not take the jack from it");
+            ui_usb_open();
+            check(strcmp(ui_screen(), "usb") != 0, "USB storage does not start under it");
+            ui_dac_open();
+            ui_action(ACT_BACK);
+            usbdac_get_info(&d);
+            check(d.state == USBDAC_OFF, "Back stops it");
+            usbdac_sim(NULL);
         }
-        ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "home") == 0, "Back leaves USB DAC to Home");
 
         ui_vault_open();

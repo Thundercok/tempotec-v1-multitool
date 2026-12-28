@@ -1,0 +1,252 @@
+<uac_open>
+80368f04: lui	$3, 0x808f
+80368f08: lw	$2, 0x3698($3)
+80368f0c: bnez	$2, 0x80368f1c   ; uac_open+18
+80368f10: addiu	$4, $zero, 0x1
+80368f14: jr	$ra
+80368f18: sw	$4, 0x3698($3)
+80368f1c: jr	$ra
+80368f20: addiu	$2, $zero, -0x10
+
+<uac_close>
+80368f24: lui	$2, 0x808f
+80368f28: sw	$zero, 0x3698($2)
+80368f2c: jr	$ra
+80368f30: move	$2, $zero
+
+<dsd_native_enable_store>
+80368f34: lui	$3, 0x8073
+80368f38: move	$2, $7
+80368f3c: addiu	$3, $3, 0x2eb0
+80368f40: addiu	$4, $zero, 0x2
+80368f44: lbu	$5, 0x0($6)
+80368f48: beqz	$4, 0x80368f64   ; dsd_native_enable_store+30
+80368f4c: lbu	$1, 0x0($3)
+80368f50: addiu	$4, $4, -0x1
+80368f54: bne	$1, $5, 0x80368f68   ; dsd_native_enable_store+34
+80368f58: addiu	$6, $6, 0x1
+80368f5c: bnez	$5, 0x80368f44   ; dsd_native_enable_store+10
+80368f60: addiu	$3, $3, 0x1
+80368f64: move	$5, $1
+80368f68: subu	$5, $5, $1
+80368f6c: bnez	$5, 0x80368f80   ; dsd_native_enable_store+4c
+80368f70: lui	$3, 0x8079
+80368f74: addiu	$4, $zero, 0x1
+80368f78: jr	$ra
+80368f7c: sw	$4, 0x1c7c($3)
+80368f80: jr	$ra
+80368f84: sw	$zero, 0x1c7c($3)
+
+<afunc_get_alt>
+80368f88: lbu	$2, -0x10($4)
+80368f8c: bne	$2, $5, 0x80368f9c   ; afunc_get_alt+14
+80368f90: nop
+80368f94: jr	$ra
+80368f98: lbu	$2, -0xf($4)
+80368f9c: lbu	$3, -0xe($4)
+80368fa0: bne	$5, $3, 0x80368fac   ; afunc_get_alt+24
+80368fa4: addiu	$2, $zero, -0x16
+80368fa8: lbu	$2, -0xd($4)
+80368fac: jr	$ra
+80368fb0: nop
+
+<uac_setup_complete>
+80368fb4: lui	$2, 0x808f
+80368fb8: addiu	$2, $2, 0x3690
+80368fbc: lbu	$4, 0x1($2)
+80368fc0: addiu	$3, $zero, 0x1
+80368fc4: bne	$4, $3, 0x80369014   ; uac_setup_complete+60
+80368fc8: nop
+80368fcc: lhu	$3, 0x2($2)
+80368fd0: srl	$3, $3, 0x8
+80368fd4: bne	$3, $4, 0x80369014   ; uac_setup_complete+60
+80368fd8: nop
+80368fdc: lhu	$2, 0x4($2)
+80368fe0: srl	$2, $2, 0x8
+80368fe4: bne	$2, $3, 0x80369014   ; uac_setup_complete+60
+80368fe8: lui	$3, 0x808f
+80368fec: lw	$4, 0x0($5)
+80368ff0: lw	$3, 0x369c($3)
+80368ff4: lw	$4, 0x0($4)
+80368ff8: lw	$5, 0x2e8($3)
+80368ffc: beq	$4, $5, 0x80369014   ; uac_setup_complete+60
+80369000: nop
+80369004: beqz	$4, 0x80369014   ; uac_setup_complete+60
+80369008: nop
+8036900c: sw	$4, 0x2e8($3)
+80369010: sw	$2, 0x2f0($3)
+80369014: jr	$ra
+80369018: nop
+
+<uac_read>
+8036901c: lui	$2, 0x808f
+80369020: lw	$25, 0x369c($2)
+80369024: move	$13, $5
+80369028: addiu	$3, $zero, 0x2
+8036902c: lw	$5, 0x2dc($25)
+80369030: move	$7, $6
+80369034: addiu	$2, $zero, -0x1
+80369038: div	$zero, $5, $3
+8036903c: mflo	$3
+80369040: sltu	$3, $3, $7
+80369044: bnez	$3, 0x8036918c   ; uac_read+170
+80369048: lw	$6, 0x2d0($25)
+8036904c: lw	$2, 0x2f0($25)
+80369050: beqz	$2, 0x80369060   ; uac_read+44
+80369054: nop
+80369058: b	0x803690c0   ; uac_read+a4
+8036905c: sw	$zero, 0x2f0($25)
+80369060: beqz	$6, 0x803690c0   ; uac_read+a4
+80369064: nop
+80369068: addiu	$sp, $sp, -0x8
+8036906c: sw	$ra, 0x4($sp)
+80369070: sw	$16, 0x0($sp)
+80369074: lw	$3, 0x2d8($25)
+80369078: lw	$4, 0x2d4($25)
+8036907c: beq	$3, $4, 0x803690ac   ; uac_read+90
+80369080: move	$2, $zero
+80369084: sltu	$2, $4, $3
+80369088: beqz	$2, 0x803690a4   ; uac_read+88
+8036908c: addiu	$5, $5, -0x1
+80369090: addu	$5, $6, $5
+80369094: subu	$16, $5, $3
+80369098: subu	$2, $4, $6
+8036909c: b	0x803690ac   ; uac_read+90
+803690a0: addu	$2, $2, $16
+803690a4: subu	$2, $4, $3
+803690a8: addiu	$2, $2, -0x1
+803690ac: sltu	$5, $2, $7
+803690b0: beqz	$5, 0x803690c8   ; uac_read+ac
+803690b4: move	$2, $zero
+803690b8: b	0x80369184   ; uac_read+168
+803690bc: lw	$ra, 0x4($sp)
+803690c0: jr	$ra
+803690c4: addiu	$2, $zero, -0x1
+803690c8: sltu	$4, $4, $3
+803690cc: beqz	$4, 0x8036914c   ; uac_read+130
+803690d0: addu	$4, $7, $13
+803690d4: sltu	$2, $16, $7
+803690d8: beqz	$2, 0x80369150   ; uac_read+134
+803690dc: or	$2, $7, $13
+803690e0: addiu	$2, $16, 0x1
+803690e4: or	$5, $13, $2
+803690e8: addu	$4, $13, $2
+803690ec: or	$4, $4, $5
+803690f0: lw	$5, 0x18($gp)
+803690f4: and	$4, $4, $5
+803690f8: bnez	$4, 0x8036910c   ; uac_read+f0
+803690fc: move	$4, $13
+80369100: move	$5, $3
+80369104: jal	0x252e24
+80369108: move	$6, $2
+8036910c: addu	$4, $13, $2
+80369110: addiu	$2, $7, -0x1
+80369114: subu	$2, $2, $16
+80369118: or	$6, $2, $4
+8036911c: addu	$3, $2, $4
+80369120: or	$3, $3, $6
+80369124: lw	$6, 0x18($gp)
+80369128: and	$3, $3, $6
+8036912c: bnez	$3, 0x80369140   ; uac_read+124
+80369130: lw	$5, 0x2d0($25)
+80369134: move	$6, $2
+80369138: jal	0x252e24
+8036913c: nop
+80369140: lw	$3, 0x2d0($25)
+80369144: b	0x80369178   ; uac_read+15c
+80369148: addu	$3, $3, $2
+8036914c: or	$2, $7, $13
+80369150: or	$2, $2, $4
+80369154: lw	$4, 0x18($gp)
+80369158: and	$2, $2, $4
+8036915c: bnez	$2, 0x80369174   ; uac_read+158
+80369160: nop
+80369164: move	$4, $13
+80369168: move	$5, $3
+8036916c: jal	0x252e24
+80369170: move	$6, $7
+80369174: addu	$3, $3, $7
+80369178: sw	$3, 0x2d8($25)
+8036917c: move	$2, $7
+80369180: lw	$ra, 0x4($sp)
+80369184: lw	$16, 0x0($sp)
+80369188: addiu	$sp, $sp, 0x8
+8036918c: jr	$ra
+80369190: nop
+
+<uac_ioctl>
+80369194: lui	$2, 0x808f
+80369198: lw	$7, 0x369c($2)
+8036919c: addiu	$sp, $sp, -0x18
+803691a0: addiu	$2, $zero, -0x1
+803691a4: sw	$ra, 0x14($sp)
+803691a8: beqz	$7, 0x803692ac   ; uac_ioctl+118
+803691ac: sw	$zero, 0xc($sp)
+803691b0: beqz	$5, 0x803691cc   ; uac_ioctl+38
+803691b4: move	$4, $6
+803691b8: addiu	$2, $zero, 0x1
+803691bc: beq	$5, $2, 0x80369254   ; uac_ioctl+c0
+803691c0: move	$2, $zero
+803691c4: b	0x803692b0   ; uac_ioctl+11c
+803691c8: lw	$ra, 0x14($sp)
+803691cc: lw	$9, 0x2d0($7)
+803691d0: beqz	$9, 0x8036922c   ; uac_ioctl+98
+803691d4: addiu	$3, $4, 0x4
+803691d8: lw	$8, 0x2d8($7)
+803691dc: lw	$5, 0x2d4($7)
+803691e0: lw	$6, 0x2dc($7)
+803691e4: beq	$8, $5, 0x8036920c   ; uac_ioctl+78
+803691e8: move	$2, $zero
+803691ec: sltu	$3, $5, $8
+803691f0: beqz	$3, 0x8036920c   ; uac_ioctl+78
+803691f4: subu	$2, $5, $8
+803691f8: addiu	$3, $6, -0x1
+803691fc: addu	$3, $9, $3
+80369200: subu	$3, $3, $8
+80369204: subu	$5, $5, $9
+80369208: addu	$2, $3, $5
+8036920c: addiu	$3, $zero, 0x2
+80369210: div	$zero, $6, $3
+80369214: mflo	$6
+80369218: slt	$2, $2, $6
+8036921c: bnez	$2, 0x8036922c   ; uac_ioctl+98
+80369220: addiu	$3, $4, 0x4
+80369224: addiu	$2, $zero, 0x1
+80369228: sw	$2, 0xc($sp)
+8036922c: or	$2, $3, $4
+80369230: lw	$3, 0x18($gp)
+80369234: and	$3, $2, $3
+80369238: bnez	$3, 0x803692ac   ; uac_ioctl+118
+8036923c: move	$2, $zero
+80369240: addiu	$5, $sp, 0xc
+80369244: jal	0x252e24
+80369248: addiu	$6, $zero, 0x4
+8036924c: b	0x803692b0   ; uac_ioctl+11c
+80369250: lw	$ra, 0x14($sp)
+80369254: lbu	$3, 0x3($7)
+80369258: addiu	$2, $zero, 0x4
+8036925c: bne	$3, $2, 0x8036926c   ; uac_ioctl+d8
+80369260: addiu	$2, $zero, 0x2
+80369264: b	0x80369270   ; uac_ioctl+dc
+80369268: sw	$2, 0x0($sp)
+8036926c: sw	$5, 0x0($sp)
+80369270: lw	$2, 0x2e8($7)
+80369274: lw	$3, 0x18($gp)
+80369278: sw	$2, 0x4($sp)
+8036927c: addiu	$2, $zero, 0x20
+80369280: sw	$2, 0x8($sp)
+80369284: addiu	$2, $4, 0xc
+80369288: or	$2, $2, $4
+8036928c: and	$2, $2, $3
+80369290: bnez	$2, 0x803692a4   ; uac_ioctl+110
+80369294: move	$5, $sp
+80369298: addiu	$6, $zero, 0xc
+8036929c: jal	0x252e24
+803692a0: nop
+803692a4: sw	$zero, 0x2f0($7)
+803692a8: move	$2, $zero
+803692ac: lw	$ra, 0x14($sp)
+803692b0: jr	$ra
+803692b4: addiu	$sp, $sp, 0x18
+
+<afunc_free>

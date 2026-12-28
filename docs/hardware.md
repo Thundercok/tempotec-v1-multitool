@@ -163,6 +163,53 @@ If the new card also fails in the V1, the cause is the V1.
 
 Played with the volume at 0: how it sounds was not checked.
 
+### USB DAC beside ADB (tried on the V1, 2026-12-27)
+
+Test: add the kernel's `uac_sa` function to ADB's gadget `adb_demo` (class
+`0xEF/2/1`), rebind, read `/dev/uac_sa` with `dd`, play a 1 kHz tone from the Mac
+with `ffmpeg -f audiotoolbox`, then take the function out and rebind. Script and log:
+`reports/evidence/usbdac-20261227/`, run twice.
+
+| Item | Seen |
+|---|---|
+| Link speed | **high speed** (`/sys/class/udc/*/current_speed`). The 12 Mb/s in the table above was not seen this time |
+| Kernel | `uac_sa` is built in: HiBy's function on top of `f_uac2`, char device `/dev/uac_sa` (major 247) with `uac_read` and `uac_ioctl`; `f_hid` is built in too |
+| ADB | stays up beside the DAC; both times the function came out on its own after the test and ADB came back |
+| Mac | lists "composite-adb" as a 2-channel output and picked **44.1 kHz**, although `c_srate` was set to 48000 (the default `c_srate` reads 64000) |
+| `read()` before the Mac streams | fails with `EPERM` |
+| `read()` while the Mac streams | plain PCM, no ioctl needed: stereo **32-bit little-endian frames, 16-bit sample in the upper half**, low 16 bits zero |
+| Tone check | 44.10 samples per cycle for 1 kHz, so 44.1 kHz; L = R; peak 2896 |
+| `dd` | stopped after 64 KiB of the 1 MiB asked for: a read returned 0 while the tone was still playing |
+
+Second run, same day: `uacprobe.c` on the V1 while `coreaudio.swift` on the Mac
+switched the rate. The protocol was first read from the 1.3 kernel
+(`uac_sa-kernel-1.3.dis`, addresses from `/proc/kallsyms`).
+
+| Item | Kernel says | Seen |
+|---|---|---|
+| `open` | one reader at a time (`EBUSY`) | - |
+| `ioctl(fd, 1, u32[3])` | `{kind, rate, 32}`; kind is 1, or 2 when one byte of the device is 4 (not understood) | rate followed 44100 → 48000 → 96000 → 192000 at once; kind 1 each time |
+| `ioctl(fd, 0, int*)` | 1 when the ring buffer is at least half full | always 0 while drained quickly |
+| `read(fd, buf, n)` | -1 (`EPERM`) when there is no buffer, `n` is over half of it, or the rate just changed; 0 when fewer than `n` bytes wait; never blocks | `EPERM` before the first stream; **0, not an error, after the Mac stops** |
+| Byte rate | - | 352 kB/s at 44.1, 385 kB/s at 48, 770 kB/s at 96, 1536 kB/s at 192 kHz: 8 bytes per frame at the reported rate |
+| Default rate | `afunc_disable` resets the rate to 44100 and 16 bits | why the Mac starts at 44.1 kHz: it keeps the device's current rate. `c_srate` is not used for this |
+| Offered to the Mac | - | 32, 44.1, 48, 88.2, 96, 176.4, 192, 352.8, 384 kHz; 16-, 24- and 32-bit; the Mac chose 16-bit |
+| Conversion | `audio_copy_16to32`, `24to32`, `32to32`: the reader always gets 32-bit frames | - |
+
+Still open: whether the driver's feedback keeps the computer's clock in step with
+the DAC over minutes (`agdev_feedback_complete`, `dynamic_feedback`), the size of
+the ring buffer (4096-byte reads work), and whether `hw:0,0` plays 352.8 and
+384 kHz.
+
+Third run, same day (`uacpump.c` + `firmware/tools/device/v1-usbdac`):
+
+| Item | Seen |
+|---|---|
+| Output | Real music from the Mac played cleanly through the headphone jack at **44.1 kHz, 24-bit** (`S24_LE`) |
+| Drift (12+ min continuous) | 44083–44134 Hz (512-frame read granularity), **0 empty reads, 0 errors, 0 underruns**, `ring>=half` steady at `10/10 s` |
+| Volume | Controlled via `/tmp/uacpump.vol` (`audio_set_volume`, 8/20 = -36 dB -> 11/20 = -27 dB confirmed); macOS volume keys do not control `uac_sa` |
+| Integrated player | `player/src/usbdac.c/.h` + `v1-usbdac gadget-on/off` cross-compiled into `player/build/player.v1` so V1's physical VOL+/VOL− keys drive the DAC directly (not yet flashed/tested on device) |
+
 ## Unconfirmed
 
 | Claim | Source | How to confirm |

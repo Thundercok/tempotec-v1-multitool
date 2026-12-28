@@ -19,11 +19,11 @@ OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/fold.c src/plays.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
-       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/wifi_ui.c \
+       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 
-.PHONY: boot test test-drivers check check-san check-32 check-lists check-deps check-elf device hidserver elf-report clean render check-bt-dac
+.PHONY: boot test test-drivers check check-san check-32 check-lists check-deps check-elf device hidserver uacpump elf-report clean render check-bt-dac
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -128,6 +128,9 @@ tests/test_bthp: tests/test_bthp.c src/bthp.c src/bthp.h src/btdac.c src/btdac.h
 tests/test_btdac: tests/test_btdac.c src/btdac.c src/btdac.h tests/bthp_stub.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_btdac.c src/btdac.c
 
+tests/test_usbdac: tests/test_usbdac.c src/usbdac.c src/usbdac.h src/audio.h src/engine.h src/proc.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_usbdac.c -lpthread
+
 tests/test_proc: tests/test_proc.c src/proc.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_proc.c
 
@@ -182,7 +185,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist test_fold test_plays \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc
+       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc test_usbdac
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags
@@ -287,9 +290,16 @@ hidserver:
 	mkdir -p build
 	$(CC) $(CFLAGS) -DPLAYER_DEVICE $(CPPFLAGS) -o build/hidserver $(HIDSERVER_SRC)
 
+# V1: USB DAC stage 1, /dev/uac_sa to the DAC (standalone; firmware/tools/device/v1-usbdac).
+#   make uacpump CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc
+uacpump:
+	mkdir -p build
+	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o build/uacpump \
+	    src/uacpump.c src/audio.c src/pcm.c src/resample.c -lasound -lpthread -lm
+
 # After `make device`: interpreter, libraries, symbol versions (needs readelf).
 elf-report:
 	sh tools/elf_report.sh $(OUT)
 
 clean:
-	rm -f $(SCRIPT_BINS) $(UNIT_BINS) tests/player_host tests/hidserver_host build/player build/player.v1 build/hidserver
+	rm -f $(SCRIPT_BINS) $(UNIT_BINS) tests/player_host tests/hidserver_host build/player build/player.v1 build/hidserver build/uacpump

@@ -1,0 +1,67 @@
+[19105.25] start, old class 0x00 0x00 0x00
+[19105.26] function attrs:
+  c_chmask=3
+  c_srate=64000
+  c_ssize=2
+  p_chmask=3
+  p_srate=48000
+  p_ssize=2
+[19106.35] bound UDC=13500000.otg_new state=configured
+ls: /dev/hidg*: No such file or directory
+crw-rw----    1 root     root      247,   0 Dec 27 00:50 /dev/uac_sa
+247 uac_sa
+[19052.843099] android_work: sent uevent USB_STATE=CONFIGURED
+[19052.843141] android_work: sent uevent USB_EVENT=NONE
+[19105.331031] configfs-gadget gadget: unbind function 'Function FS Gadget'/817e2624
+[19105.332792] android_work: sent uevent USB_STATE=DISCONNECTED
+[19105.332841] android_work: sent uevent USB_EVENT=NONE
+[19105.333264] read descriptors
+[19105.333292] read strings
+[19105.352422] dwc2 13500000.otg_new: bound driver configfs-gadget
+[19105.415702] x1600_phy_get_power: Charging Downstream Port
+[19105.595080] dwc2 13500000.otg_new: new address 2
+[19105.598532] android_work: sent uevent USB_STATE=CONNECTED
+[19105.598597] android_work: sent uevent USB_EVENT=NONE
+[19105.621954] configfs-gadget gadget: high-speed config #1: c
+[19105.622142] android_work: sent uevent USB_STATE=CONFIGURED
+[19105.622183] android_work: sent uevent USB_EVENT=NONE
+[19106.39] dd first try: dd: /dev/uac_sa: Operation not permitted 
+[19105.621954] configfs-gadget gadget: high-speed config #1: c
+[19105.622142] android_work: sent uevent USB_STATE=CONFIGURED
+[19105.622183] android_work: sent uevent USB_EVENT=NONE
+[19111.39] t=5 state=configured cap=0
+[19113.68] dd got data after 7s: 16+0 records in 16+0 records out 
+[19113.72] reader loop ended n=7 last: 16+0 records in 16+0 records out 
+[19116.55] t=10 state=configured cap=65536
+[19121.73] t=15 state=configured cap=65536
+[19126.90] t=20 state=configured cap=65536
+[19132.08] t=25 state=configured cap=65536
+[19137.25] t=30 state=configured cap=65536
+[19142.42] t=35 state=configured cap=65536
+[19147.59] t=40 state=configured cap=65536
+[19152.76] t=45 state=configured cap=65536
+[19157.93] t=50 state=configured cap=65536
+[19163.10] t=55 state=configured cap=65536
+[19168.27] t=60 state=configured cap=65536
+[19168.31] revert
+[19169.65] reverted UDC=13500000.otg_new
+[19168.621509] read descriptors
+[19168.621532] read strings
+[19168.647929] dwc2 13500000.otg_new: bound driver configfs-gadget
+[19168.711188] x1600_phy_get_power: Charging Downstream Port
+[19168.928058] dwc2 13500000.otg_new: new address 1
+[19168.931132] android_work: sent uevent USB_STATE=CONNECTED
+[19168.931195] android_work: sent uevent USB_EVENT=NONE
+[19168.949427] configfs-gadget gadget: high-speed config #1: c
+[19168.949607] android_work: sent uevent USB_STATE=CONFIGURED
+[19168.949649] android_work: sent uevent USB_EVENT=NONE
+[19169.67] first bytes:
+00000000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+*
+00005cc0  00 00 01 00 00 00 01 00  00 00 ff ff 00 00 ff ff  |................|
+00005cd0  00 00 02 00 00 00 02 00  00 00 fd ff 00 00 fd ff  |................|
+00005ce0  00 00 04 00 00 00 04 00  00 00 fc ff 00 00 fc ff  |................|
+00005cf0  00 00 03 00 00 00 03 00  00 00 00 00 00 00 00 00  |................|
+00005d00  00 00 f6 ff 00 00 f6 ff  00 00 44 01 00 00 44 01  |..........D...D.|
+00005d10  00 00 fb 02 00 00 fb 02  00 00 6a 04 00 00 6a 04  |..........j...j.|
+[19169.81] done
