@@ -41,16 +41,20 @@
 - A queue you can see and change, sleep timer, A-B repeat, speed, lyrics (`.lrc` or
   embedded), ReplayGain.
 - Five-band equalizer, AutoEQ / Equalizer APO files from the card, crossfeed, balance, fades.
-- The sound card of a computer: it plays, the V1 sounds, with the V1's own volume keys.
+- The sound card of a computer: it plays, the V1 sounds, with the V1's own volume keys. One
+  press saves the last two minutes of it to the card.
 - Send the music to a TV or speaker on the Wi-Fi (DLNA).
 - Hand the card to a computer over USB and get it back when you eject it. Delete moves a
   song to `.trash` on the card; nothing is erased.
 - Letters for Vietnamese, Japanese, Korean and Chinese titles, in one pixel font.
 
-**Tools**, because it is a small Linux computer after all
+**Deck**, because it is a small Linux computer after all
 
 - A map of the Bluetooth and Wi-Fi devices around you, and a watch for trackers that
   travel with you.
+- Logs you in to a computer over the cable: user, password and 2FA code, from a safe that
+  opens with a knock.
+- Your own shell scripts, one press each; deleted files back from a USB stick.
 - Net diagnostics, wake a sleeping computer, signal generator, IR blaster over the headphone jack, text modem,
   USB serial console, read-only rescue ISO for a computer, 2FA codes, hex viewer.
 

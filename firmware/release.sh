@@ -24,7 +24,7 @@ cp -R "$root/firmware/os" "$d/firmware/os"
 cp "$root/firmware/tools/upt_pack.py" "$root/firmware/tools/upt_unpack.py" "$root/firmware/tools/dump_mtd.sh" "$d/firmware/tools/"
 cp "$root/firmware/tools/device/v1-player-launcher" "$root/firmware/tools/device/v1-usbdisk" \
   "$root/firmware/tools/device/v1-usbdac" \
-   "$root/player/tools/bt-dac.sh" "$d/firmware/tools/device/"
+   "$root/player/tools/bt-dac.sh" "$root/player/tools/device/v1-hid" "$d/firmware/tools/device/"
 cp "$root/player/third_party/README.md" "$d/licences/third-party.md"
 cp "$root/player/third_party/Galmuri-OFL.md" "$d/licences/"
 find "$d" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +

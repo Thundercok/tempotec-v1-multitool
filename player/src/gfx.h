@@ -26,6 +26,11 @@ int gfx_height(void);
 void gfx_clear(uint32_t rgb);
 void gfx_rect(int x, int y, int w, int h, uint32_t rgb);
 /* Moves the rows y0 to y1 - 1 sideways; what comes free is `c`. */
+void gfx_mark(int x, int y, int w, int h, int kind);     /* what is marked on this page; the last counts */
+int gfx_marked(int out[5]);            /* x, y, w, h, kind; 0: nothing is */
+void gfx_mark_clear(void);
+/* Every pixel between the colours a and b becomes the same step between c and d. */
+void gfx_recolour(int x, int y, int w, int h, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 void gfx_shift(int y0, int y1, int dx, uint32_t c);
 void gfx_dim(int x, int y, int w, int h);   /* what is there steps back, behind a menu */
 /* Copies w x h pixels (0xRRGGBB, row by row) to x, y; clipped to the screen. */
@@ -50,6 +55,7 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t rgb, int max
 void gfx_text_clip(int x0, int x1);
 void gfx_text_noclip(void);
 /* A picture of w x h bytes (not 0 is ink) at twice its size, steps smoothed. */
+void gfx_mask4x(const uint8_t *px, int w, int h, int x, int y, uint32_t c);     /* smoothed twice */
 void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t rgb);
 /* Larger text: twice the size is smoothed, more is in scale x scale blocks. */
 int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t rgb, int scale);

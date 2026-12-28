@@ -36,8 +36,12 @@
 #include "sync_stub.h"
 #include "diag.h"
 #include "serial_ui.h"
+#include "deck.h"
+#include "deck_ui.h"
 #include "room_ui.h"
+#include "safe_ui.h"
 #include "usbdac.h"
+#include "usbkey.h"
 #include <stdint.h>
 
 #define SKIP_WAIT_TEST_MS 500   /* past SKIP_WAIT_MS (420) in ui.c */
@@ -85,7 +89,7 @@ static int row_to(const char *label)
  * first). "Buttons" is the page under Settings. */
 static void set_open(const char *card, const char *label)
 {
-    static const char *const cards[] = {"Music", "Sound", "Connect", "Settings", "Tools"};
+    static const char *const cards[] = {"Music", "Sound", "Connect", "Settings", "Deck"};
     int buttons = strcmp(card, "Buttons") == 0, lists = strcmp(card, "Lists") == 0;
     static const char *const in_lists[] = {"New songs", "Unplayed", "History", "Most played"};
     for (int i = 0; i < 4 && label && strcmp(card, "Music") == 0; i++)
@@ -2279,8 +2283,8 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Tools", "Profiler,Tag Watch,Net Diag,Wake a PC,IR Blaster,Signal Gen,Modem,"
-                  "USB Serial,Ducky Script,Rescue ISO,This V1,2FA Vault"},
+        {"Deck", "2FA Vault,Profiler,Tag Watch,Net Diag,Wake a PC,Scripts,Recover files,"
+                  "Ducky Script,Rescue ISO,USB Serial,IR Blaster,Signal Gen,Modem,This V1"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
     };
@@ -2352,7 +2356,7 @@ static void test_map(const char *out)
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "Profiler") == 0, "Tools has a row of its own to remember");
+    check(strcmp(ui_cursor_name(), "2FA Vault") == 0, "the Deck has a row of its own to remember");
     ui_home(8);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "favs") == 0, "Favourites opens the favourites");
@@ -2600,7 +2604,7 @@ static void test_go_home(const char *song_dir)
 {
     static const struct { const char *card, *row; } deep[] = {
         {"Music", "Artists"}, {"Music", "Search"}, {"Connect", "Wi-Fi"}, {"Sound", "Equalizer"}, {"Settings", "Battery"},
-        {"Tools", "Profiler"}, {"Tools", "Signal Gen"}, {"Tools", "2FA Vault"}, {"Tools", "This V1"}};
+        {"Deck", "Profiler"}, {"Deck", "Signal Gen"}, {"Deck", "2FA Vault"}, {"Deck", "This V1"}};
     char what[128];
     for (unsigned i = 0; i < sizeof deep / sizeof deep[0]; i++) {
         set_open(deep[i].card, deep[i].row);
@@ -4965,8 +4969,178 @@ int main(int argc, char **argv)
             ui_action(ACT_BACK);
             ui_draw();
             check(ui_trans_shift() < -20, "Back: from the left");
+            ui_tick(t += 500);
+            ui_draw();
+            ui_mark(t);
+            ui_action(ACT_NEXT);
+            ui_tick(t += 1);
+            ui_draw();
+            check(ui_glide(), "the mark goes to the next card, it does not jump");
+            ui_tick(t += 40);
+            ui_draw();
+            shot(out, "66n2-glide-slide");
+            ui_tick(t += 200);
+            ui_draw();
+            check(!ui_glide(), "and is there");
+            size_t g = screen_read(out, m0);
+            ui_set_motion(0);
+            ui_draw();
+            check(g && screen_read(out, m1) == g && memcmp(m0, m1, g) == 0, "the page then is the same as without");
+            ui_set_motion(1);
             ui_set_motion(0);
             ui_tick(t += 500);
+            ui_home(0);
+        }
+
+        /* Scripts, Recover files and the safe: their own work is in tests of their own. */
+        {
+            char d[1024], f[1100];
+            rv_source_t stick = {"/dev/sda", "SanDisk Ultra", 32010928128ull};
+            rv_info_t ri = {RV_RUNNING, 9800000000ull, 32010928128ull, {41, 6, 3, 9, 4}, 7, 0, "0063.jpg, 3.1 MB", ""};
+            set_open("Deck", "Scripts");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "scripts") == 0, "Scripts opens");
+            ui_say("");
+            ui_draw();
+            shot(out, "66o-scripts-none");
+            ui_action(ACT_BACK);
+            snprintf(d, sizeof d, "%s/deck", root);
+            mkdir(d, 0755);
+            snprintf(f, sizeof f, "%s/home.sh", d);
+            put_line(f, "# name: Who is home\n# about: Every machine on this Wi-Fi\necho 'Nhà trọ: 3 máy'; for i in 1 2 3; do echo \"192.168.1.$i  on\"; done\n");
+            snprintf(f, sizeof f, "%s/x.sh", d);
+            put_line(f, "exit 2\n");
+            ui_action(ACT_PLAYPAUSE);
+            ui_draw();
+            shot(out, "66p-scripts");
+            check(strcmp(ui_cursor_name(), "Who is home") == 0, "a script goes by the name it gives itself");
+            ui_action(ACT_PLAYPAUSE);
+            for (int k = 0; k < 100 && deck_state(NULL, NULL) == DK_RUNNING; k++)
+                usleep(20000);
+            ui_tick(t += 1000);
+            ui_draw();
+            shot(out, "66q-script-ran");
+            check(deck_state(NULL, NULL) == DK_DONE && deck_lines() == 4, "Play runs it, its words are on the screen");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "scripts") == 0, "Back: the list again");
+            ui_action(ACT_BACK);
+            snprintf(f, sizeof f, "%s/home.sh", d), unlink(f);
+            snprintf(f, sizeof f, "%s/x.sh", d), unlink(f);
+            rmdir(d);
+
+            set_open("Deck", "Recover files");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "recover") == 0, "Recover files opens");
+            recui_show(NULL, 0, &(rv_info_t){0});
+            ui_draw();
+            shot(out, "66r-recover-none");
+            recui_show(&stick, 1, NULL);
+            ui_draw();
+            shot(out, "66s-recover-stick");
+            recui_show(&stick, 1, &ri);
+            ui_draw();
+            shot(out, "66t-recover-runs");
+            ui_action(ACT_HOME);
+            ui_tick(t += 1000);
+            ui_draw();
+            shot(out, "66u-home-busy");
+            ri.state = RV_DONE, ri.done = ri.total;
+            recui_show(&stick, 1, &ri);
+            set_open("Deck", "Recover files");
+            ui_action(ACT_PLAYPAUSE);
+            ui_say("");
+            ui_draw();
+            shot(out, "66v-recover-done");
+            recui_show(NULL, 0, NULL);
+            ui_action(ACT_BACK);
+
+            /* The safe: a login from the card, locked with a knock, opened with it. */
+            snprintf(f, sizeof f, "%s/logins.txt", root);
+            put_line(f, "Lab | an | s3cret | JBSWY3DPEHPK3PXP | ssh an@lab{enter};{pass}{enter};{code}{enter}\nMail | me@example.com | pw12345\n");
+            ui_vault_set_clock_override(1, 1750000000);
+            ui_vault_open();
+            ui_tick(t += 100);
+            ui_say("");
+            ui_draw();
+            shot(out, "66w-login");
+            check(ui_vault_count() == 2 && uk_state() == UK_READY, "logins.txt is read, the keyboard gets ready");
+            int sent = uk_sent();
+            ui_mark(t);
+            ui_action(ACT_PLAYPAUSE);
+            check(uk_sent() - sent == 11, "Play types the first step: the command and Enter");
+            ui_action(ACT_PLAYPAUSE);
+            ui_action(ACT_PLAYPAUSE);
+            check(uk_sent() - sent == 11 + 7 + 7, "then the password, then the code");
+            ui_vault_set_clock_override(1, 1750000000 / 30 * 30 + 28);
+            ui_action(ACT_PLAYPAUSE), ui_action(ACT_PLAYPAUSE);
+            sent = uk_sent();
+            ui_action(ACT_PLAYPAUSE);
+            check(uk_sent() == sent, "a code with 2 s left is not typed");
+            ui_vault_set_clock_override(1, 1750000000 / 30 * 30 + 31);
+            ui_tick(t += 100);
+            check(uk_sent() - sent == 7, "the next one is, by itself");
+            static const action_t kn[] = {ACT_NEXT, ACT_NEXT, ACT_PREV, ACT_VOL_UP, ACT_VOL_DOWN, ACT_PLAYPAUSE};
+            int v0 = engine_volume();
+            ui_action(ACT_PLAY_HOLD);
+            check(ui_menu_open(), "hold Play: what else it does");
+            ui_draw();
+            shot(out, "66x0-vault-menu");
+            ui_action(ACT_NEXT);
+            ui_action(ACT_PLAYPAUSE);
+            check(!ui_menu_open() && safeui_busy(), "Lock them with a knock asks for one");
+            ui_say("");
+            ui_draw();
+            shot(out, "66x-knock-new");
+            for (int twice = 0; twice < 2; twice++) {
+                for (int k = 0; k < 6; k++) {
+                    ui_tick(t += k == 3 ? 900 : 200);
+                    ui_mark(t);
+                    ui_action(kn[k]);
+                }
+                ui_tick(t += 100);
+                if (!twice)
+                    ui_draw(), shot(out, "66y-knock");
+                ui_action(ACT_PLAY_HOLD);
+            }
+            for (int k = 0; k < 300 && !safeui_open(); k++)
+                usleep(10000), ui_tick(t += 10);
+            check(safeui_open() && safeui_exists() && engine_volume() == v0, "twice the same: the safe is made; the volume was not touched");
+            ui_draw();
+            shot(out, "66z-safe-open");
+            unlink(f);
+            ui_tick(t += 1000);
+            ui_mark(t);
+            check(ui_vault_reload() == 2, "the card's file is gone, the safe has them");
+            ui_tick(t += SAFE_IDLE_MS + 1000);
+            check(!safeui_open() && ui_vault_count() != 2 && safeui_busy(), "two minutes without a key: locked");
+            ui_mark(t);
+            ui_action(ACT_POWER);              /* the screen went dark too: this only wakes it */
+            ui_say("");
+            ui_draw();
+            shot(out, "66za-safe-locked");
+            for (int right = 0; right < 2; right++) {
+                for (int k = 0; k < 6; k++) {
+                    ui_tick(t += k == (right ? 3 : 4) ? 900 : 200);
+                    ui_mark(t);
+                    ui_action(kn[k]);
+                }
+                ui_action(ACT_PLAY_HOLD);
+                for (int k = 0; k < 300; k++) {
+                    usleep(10000);
+                    if (ui_tick(t += 10), k > 5 && (safeui_open() || k > 200))
+                        break;
+                }
+                check(safeui_open() == right, right ? "the right knock opens it" : "the pause in another place does not");
+                if (!right)
+                    ui_draw(), shot(out, "66zb-safe-wrong");
+            }
+            check(ui_vault_count() == 2, "and the logins are back");
+            settings_path(f, sizeof f, "safe");
+            unlink(f);
+            safeui_lock();
+            ui_action(ACT_BACK);
+            ui_vault_set_clock_override(0, 0);
+            ui_vault_reload();
             ui_home(0);
         }
 
@@ -5012,7 +5186,7 @@ int main(int argc, char **argv)
             snprintf(pcs[1].ip, sizeof pcs[1].ip, "192.168.1.88");
             snprintf(pcs[2].name, sizeof pcs[2].name, "192.168.1.15");
             pcs[1].awake = pcs[2].awake = 1;
-            set_open("Tools", "Wake a PC");
+            set_open("Deck", "Wake a PC");
             ui_action(ACT_PLAYPAUSE);
             check(strcmp(ui_screen(), "wake") == 0, "Wake a PC opens");
             usleep(50000);

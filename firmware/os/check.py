@@ -142,6 +142,10 @@ def main() -> int:
     if not btdac.exists():
         btdac = HERE.parent.parent / "player/tools/bt-dac.sh"  # a clone
     ours["usr/bin/v1-bt-dac"] = btdac.read_bytes()
+    hid = HERE.parent / "tools/device/v1-hid"
+    if not hid.exists():
+        hid = HERE.parent.parent / "player/tools/device/v1-hid"
+    ours["usr/bin/v1-hid"] = hid.read_bytes()
     ours["usr/bin/v1-player"] = player.read_bytes()
     ours["usr/bin/v1-boot"] = boot.read_bytes()
     removed = [line.strip("/") for line in (HERE / "remove.txt").read_text().split("\n")

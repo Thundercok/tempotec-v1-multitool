@@ -237,6 +237,54 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
             buf[(size_t)yy * W + xx] = c;
 }
 
+static int mark[5], marked;
+
+void gfx_mark(int x, int y, int w, int h, int kind)
+{
+    const int m[5] = {x, y, w, h, kind};
+    memcpy(mark, m, sizeof mark);
+    marked = 1;
+}
+
+int gfx_marked(int out[5])
+{
+    memcpy(out, mark, sizeof mark);
+    return marked;
+}
+
+void gfx_mark_clear(void) { marked = 0; }
+
+void gfx_recolour(int x, int y, int w, int h, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    if (!buf)
+        return;
+    int ch[4][3], sq = 0;
+    const uint32_t v[4] = {a, b, c, d};
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 3; k++)
+            ch[i][k] = (int)(v[i] >> (16 - 8 * k) & 0xFF);
+    for (int k = 0; k < 3; k++)
+        sq += (ch[1][k] - ch[0][k]) * (ch[1][k] - ch[0][k]);
+    if (!sq)
+        return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
+    uint32_t last = ~0u, put = 0;      /* runs of one colour are most of a row */
+    for (int yy = y0; yy < y1; yy++)
+        for (uint32_t *p = buf + (size_t)yy * W + x0, *e = p + (x1 - x0); p < e; p++) {
+            if (*p != last) {
+                int t = 0;
+                last = *p;
+                for (int k = 0; k < 3; k++)
+                    t += ((int)(last >> (16 - 8 * k) & 0xFF) - ch[0][k]) * (ch[1][k] - ch[0][k]);
+                t = t <= 0 ? 0 : t >= sq ? 256 : (int)((int64_t)t * 256 / sq);
+                put = 0;
+                for (int k = 0; k < 3; k++)
+                    put = put << 8 | (uint32_t)(ch[2][k] + (ch[3][k] - ch[2][k]) * t / 256);
+            }
+            *p = put;
+        }
+}
+
 void gfx_shift(int y0, int y1, int dx, uint32_t c)
 {
     int n = dx < 0 ? -dx : dx;
@@ -603,6 +651,26 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
 
 /* w x h bytes, not 0 is ink, drawn at twice the size with the steps of slanted
  * and round lines filled in (Scale2x), so they do not look like blocks. */
+void gfx_mask4x(const uint8_t *px, int w, int h, int x, int y, uint32_t c)
+{
+    static uint8_t big[64 * 64];
+    if (w > 32 || h > 32)
+        return;
+    memset(big, 0, sizeof big);
+#define AT(i, j) ((i) >= 0 && (i) < w && (j) >= 0 && (j) < h && px[(j) * w + (i)])
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            int p = AT(i, j), a = AT(i, j - 1), b = AT(i + 1, j), l = AT(i - 1, j), d = AT(i, j + 1);
+            uint8_t *o = big + j * 2 * w * 2 + i * 2;
+            o[0] = (uint8_t)(l == a && l != d && a != b ? a : p);
+            o[1] = (uint8_t)(a == b && a != l && b != d ? b : p);
+            o[w * 2] = (uint8_t)(d == l && d != b && l != a ? l : p);
+            o[w * 2 + 1] = (uint8_t)(b == d && b != a && d != l ? d : p);
+        }
+#undef AT
+    gfx_mask2x(big, w * 2, h * 2, x, y, c);
+}
+
 void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t c)
 {
 #define AT(i, j) ((i) >= 0 && (i) < w && (j) >= 0 && (j) < h && px[(j) * w + (i)])

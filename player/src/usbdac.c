@@ -47,6 +47,7 @@ int usbdac_active(void)
 
 #include "audio.h"
 #include "engine.h"
+#include "rewind.h"
 #include "proc.h"
 #ifdef PLAYER_ALSA
 #include <sched.h>
@@ -72,7 +73,7 @@ static pthread_t worker;
 static int worker_running;            /* to be joined: it may be over */
 static volatile int stop_req;
 
-static int usb_configured(void)
+int usbdac_cable(void)
 {
     DIR *d = opendir(UDC_CLASS);
     if (!d)
@@ -251,7 +252,7 @@ static void *pump_thread(void *arg)
     unsigned rate = query_rate(fd), open_rate = 0;
     double last_data = 0, next_poll = now_sec() + 1.0;
 
-    int cable = usb_configured();
+    int cable = usbdac_cable();
     pthread_mutex_lock(&mu);
     info.cable_ok = cable;
     info.rate = rate;
@@ -266,6 +267,7 @@ static void *pump_thread(void *arg)
     pthread_mutex_unlock(&mu);
 
     int open_err = 0, vol;
+    (void)rw_open(0);                      /* without the memory for it: no Rewind */
     rush(1);
     while (!stop_req) {
         ssize_t n = read(fd, buf, sizeof buf);
@@ -312,6 +314,7 @@ static void *pump_thread(void *arg)
                         pk = v;
                 }
                 int pct = peak_meter_pct(pk);
+                rw_feed(buf, f, rate);          /* as the computer sent it */
                 if (!hw)
                     soft_volume(buf, f * 2, vol);
                 if (audio_write32(buf, f) != 0) {
@@ -345,7 +348,7 @@ static void *pump_thread(void *arg)
             if (open_rate && t - last_data > IDLE_SEC) {
                 audio_close();
                 open_rate = 0;
-                int c = usb_configured();
+                int c = usbdac_cable();
                 pthread_mutex_lock(&mu);
                 info.cable_ok = c;
                 info.peak_pct = 0;
@@ -359,7 +362,7 @@ static void *pump_thread(void *arg)
             int ready = 0;
             if (ioctl(fd, 0, &ready) != 0)
                 ready = 0;
-            int c = usb_configured();
+            int c = usbdac_cable();
             unsigned r = query_rate(fd);
             audio_stats_t s;
             audio_get_stats(&s);
@@ -394,6 +397,7 @@ static void *pump_thread(void *arg)
         audio_close();
     close(fd);
     rush(0);
+    rw_close();
     run_script("gadget-off");
     set_state(USBDAC_OFF, "");
     return NULL;
@@ -448,6 +452,8 @@ void usbdac_shutdown(void)
 }
 
 #else /* host build: nothing plays; a test shows what it wants shown */
+
+int usbdac_cable(void) { return 1; }
 
 static int sim;
 

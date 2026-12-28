@@ -175,6 +175,7 @@ static inline void ui_focus_bar(int x, int y, int w, int h)
         return;
     gfx_rect(x, y, w, h, C_SURFHI);
     gfx_rect(x, y, 4, h, C_ACCENT);
+    gfx_mark(x, y, w, h, 0);
 }
 
 /* A tag: a short label in an ink block as wide as the label, and after it the
@@ -197,6 +198,7 @@ static inline void ui_tile_card(int x, int y, int w, int h, int sel)
     if (sel) {
         gfx_rect(x + 3, y + 3, w, h, C_ACCENT);       /* offset accent layer */
         gfx_rect(x, y, w, h, C_SURFHI);
+        gfx_mark(x, y, w, h, 1);
     } else {
         gfx_rect(x, y, w, h, C_CARD);
         ui_outline(x, y, w, h, C_BORDER);

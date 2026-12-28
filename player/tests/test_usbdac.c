@@ -150,6 +150,8 @@ int main(void)
     WAIT(opened_rate == 96000, 1500);
     OK(opened_rate == 96000, "follows a new rate");
 
+    WAIT(rw_seconds() >= 1, 3000);
+    OK(rw_seconds() >= 1, "Rewind keeps what the computer plays");
     no_mixer = 1;
     vol = 0;
     WAIT(last_sample == 0, 500);

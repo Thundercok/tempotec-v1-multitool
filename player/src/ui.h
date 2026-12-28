@@ -21,6 +21,7 @@ int ui_set_device_name(const char *name); /* updates & persists device name */
 int ui_accent(void);                 /* 0=Paper, 1=Ice Blue, 2=Amber Pager, 3=Monochrome */
 int ui_set_accent(int accent);       /* updates & persists the style */
 void ui_set_motion(int on);          /* screens slide in; off in tests */
+int ui_glide(void);                  /* 1: the marked row is on its way */
 int ui_trans_shift(void);            /* how far the page still is from its place, in pixels */
 void ui_dac_open(void);              /* opens the USB DAC screen directly */
 void ui_usb_open(void);              /* starts USB mass storage (v1-usbdisk on) */

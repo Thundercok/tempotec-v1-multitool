@@ -51,3 +51,9 @@ tests/test_usbdac
 tests/test_roomctl
 tests/test_throw
 tests/test_input
+tests/test_netaddr
+tests/test_rewind
+tests/test_keysafe
+tests/test_usbkey
+tests/test_recover
+tests/test_deck

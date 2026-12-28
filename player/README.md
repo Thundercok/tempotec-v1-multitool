@@ -20,6 +20,30 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-29 (2): the Deck: logins, scripts, deleted files, Rewind
+
+Tools is now called **Deck**. Tested on a computer only until the V1 lines below say so.
+
+- **The V1 asks for a network address** (`netaddr.c`, busybox `udhcpc`). Until now it only
+  joined the Wi-Fi, so the listen link, Throw to TV and Wake a PC could not work on it.
+- **2FA Vault logs in over the cable** (`keysafe.c`, `usbkey.c`): `logins.txt` on the card,
+  each Play types the next step (user and password, then the code). A code that ends in 4 s
+  is not typed, the next one is. The V1 is a keyboard only while the page is open and 20 s
+  after. Hold Play: a QR, or **the safe**: the logins move to the internal memory, locked by a
+  knock (which keys, and the pauses). Wrong knocks cost time, two minutes without a key lock
+  it. What it is good for and what not: `docs/deck/README.md`.
+- **Rewind** (`rewind.c`): in USB DAC mode the last two minutes or so stay in memory; Play
+  saves them to `Rewind` on the card as a WAV, with no gap. Back stops USB DAC now.
+- **Scripts** (`deck.c`): `.sh` files in `deck` on the card, their words on the screen. Four to
+  begin with in `docs/deck/`.
+- **Recover files** (`recover.c`): deleted photos, PDFs, documents and videos from a USB stick,
+  copied to the card. The stick is only read; it looks where FAT and exFAT say room is free,
+  and leaves out what is in pieces. Names do not come back.
+- The marked row or card glides to its new place (`glide_step`) on every page, at 50 frames a
+  second where the V1 can. The pictures of quiet pages are smooth.
+- Ducky Script switches the keyboard on by itself, and holds each key 25 ms: macOS drops a
+  shorter press.
+
 ## 2026-12-29: USB DAC, Throw to TV, Wake a PC, and one set of rules for every screen
 
 Tested on a computer only, **not yet on the V1** (the USB DAC pump ran there as a

@@ -50,6 +50,7 @@ void usbdac_shutdown(void);
 void usbdac_get_info(usbdac_info_t *out);
 /* Returns 1 if USB DAC is active (starting, no_cable, waiting, playing, stopping). */
 int usbdac_active(void);
+int usbdac_cable(void);                 /* 1: a computer is on the cable (asleep too) */
 #ifndef PLAYER_DEVICE
 void usbdac_sim(const usbdac_info_t *i);     /* tests: shows this state; NULL: off */
 #endif
