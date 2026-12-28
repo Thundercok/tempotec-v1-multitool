@@ -50,3 +50,4 @@ tests/test_proc
 tests/test_usbdac
 tests/test_roomctl
 tests/test_throw
+tests/test_input

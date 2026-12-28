@@ -137,6 +137,9 @@ tests/test_throw: tests/test_throw.c $(CORE)
 tests/test_usbdac: tests/test_usbdac.c src/usbdac.c src/usbdac.h src/audio.h src/engine.h src/proc.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_usbdac.c -lpthread
 
+tests/test_input: tests/test_input.c src/input.c src/input.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_input.c src/input.c
+
 tests/test_proc: tests/test_proc.c src/proc.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_proc.c
 
@@ -191,7 +194,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist test_fold test_plays \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc test_usbdac test_roomctl test_throw
+       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc test_usbdac test_roomctl test_throw test_input
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags
