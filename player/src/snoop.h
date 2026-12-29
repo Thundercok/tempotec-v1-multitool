@@ -25,6 +25,8 @@ typedef struct {
     long from, since, gone;  /* begun; link holds since; the link was first missing (0: it is there) */
     long end;                /* stopped, when !on */
     int slept;               /* it slept at least once */
+    snoop_link_t was;        /* asleep or awake, whichever was seen last: a cable out does not change it */
+    int woke;                /* awake now, and asleep before that */
     long asleep;             /* seconds, up to `since` */
     int wakes, selfs;        /* wakes of SNOOP_SELF_S and more; shorter ones */
     int n;

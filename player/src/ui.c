@@ -206,7 +206,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {11, "dac", "Sound card for a computer"},
     {43, "tv", "A TV or speaker on the Wi-Fi plays"},
     {44, "wake", "Turns on a sleeping computer"},
-    {45, "serial2", "Run on the V1, or type on a computer"},
+    {45, "serial2", "Runs here, or types on a computer"},
     {46, "undo", "Deleted files back from a USB stick"},
     {47, "shield", "Your security key for websites"},
     {48, "skull", "Shareware, episode 1"},
@@ -7229,7 +7229,10 @@ static void open_tile(int t)
 #define GRP_H ROW1_H                   /* as every one-line row */
 #define GRP_ROOM (HELP_Y - LIST_Y)
 
-static int grp_h(const hgroup_t *g, int i) { return g->items[i] < 0 ? HEAD_H : GRP_H; }
+/* The Deck and the groups behind another one are short: a second line has room. */
+static int grp_two(const hgroup_t *g) { return g == &hgroups[GRP_TOOLS] || grp_from[g - hgroups].item; }
+
+static int grp_h(const hgroup_t *g, int i) { return g->items[i] < 0 ? HEAD_H : grp_two(g) ? ROW_H : GRP_H; }
 
 /* The first item that does not fit whole, with item `top` as the first on the page. */
 static int grp_end(const hgroup_t *g, int top)
@@ -12387,16 +12390,51 @@ static int item_opens(int it)
     return it < SET_BASE && it != 28 && it != 12;       /* Shuffle all, USB storage */
 }
 
-static void draw_group_row(int it, int y, int right, int sel)
+/* Under a row's name: what is inside a group, from its own list, in whole names and how many
+ * more ("Doom +2") when they do not all fit in w; else what the row is for. */
+static void grp_second(int it, char *o, size_t cap, int w)
+{
+    const char *about;
+    (void)item_icon(it, &about);
+    snprintf(o, cap, "%s", about);
+    for (int g = 0; g < N_GRP; g++)
+        if (grp_from[g].item == it) {
+            const int n = hgroups[g].n;
+            for (int show = n; show > 0; show--) {
+                o[0] = '\0';
+                for (int i = 0; i < show; i++) {
+                    size_t l = strlen(o);
+                    snprintf(o + l, cap - l, "%s%s", i ? ", " : "", tile_names[hgroups[g].items[i]]);
+                }
+                if (show < n) {
+                    size_t l = strlen(o);
+                    snprintf(o + l, cap - l, " +%d", n - show);
+                }
+                if (gfx_text_width(&font_g9, o) <= w)
+                    break;
+            }
+        }
+}
+
+static void draw_group_row(int it, int y, int right, int sel, int two_lines)
 {
     char set[64];
     const char *val, *about, *icon = item_icon(it, &about);
     const char *name = item_words(it, set, sizeof set, &val);
-    int editing = sel && row_edit && it >= SET_BASE, h = GRP_H - 1, rx = right - 12, x;
+    int editing = sel && row_edit && it >= SET_BASE, h = (two_lines ? ROW_H : GRP_H) - 1, rx = right - 12, x;
     uint32_t vc = editing ? C_ON_ACC : sel ? C_ON_SOFT : C_MUTED;
     if (sel)
         ui_focus_bar(0, y, right, h);
     icon_draw(icon, 14, y + (h - ICON_PX) / 2, 1, sel ? C_ON_ACC : C_FG);
+    if (two_lines) {
+        char l2[96];
+        grp_second(it, l2, sizeof l2, right - 48);
+        if (!sel)
+            gfx_rect(36, y + h, right - 48, 1, C_HAIR);
+        text_mid(&font_g9, 36, y + ROW_2, 14, l2, sel ? C_ON_SOFT : C_MUTED, right - 48);
+        y += ROW_1;                    /* the name and the value beside it */
+        h = 17;
+    }
     if (it == SET(R_BRIGHT)) {
         x = rx + 2 - N_BRIGHT * 6 - (editing ? 9 : 0);
         ui_level_meter(x, y + (h - 7) / 2, opt_bright + 1, N_BRIGHT, sel);
@@ -12453,13 +12491,14 @@ static void draw_group(void)
         if (off ? y <= LIST_Y - GRP_H || y >= HELP_Y : i < grp_top || i >= end)
             continue;
         if (g->items[i] > 0)
-            draw_group_row(g->items[i], y, right, i == grp_cursor);
+            draw_group_row(g->items[i], y, right, i == grp_cursor, grp_two(g));
         else if (off || i + 1 < end)
             draw_head(y, grp_heads[-g->items[i]]);
     }
     draw_scroll(LIST_Y, GRP_ROOM, first, vis, n);
     draw_header(g->name);
-    (void)item_icon(cur, &about);
+    /* With a second line each row says it itself: here is what the group is for. */
+    (void)item_icon(grp_from[home_group].item ? grp_from[home_group].item : cur, &about);
     snprintf(at, sizeof at, "%d / %d", row + 1, n);
     draw_info(about, C_MUTED, at, C_MUTED);
     draw_help(row_edit                         ? "PREV / NEXT: SET · PLAY: KEEP"
@@ -14617,7 +14656,10 @@ static void draw_duck(void)
         snprintf(v, sizeof v, "%u line%s, %u key press%s", duck_sum.commands, duck_sum.commands == 1 ? "" : "s",
                  duck_sum.chords, duck_sum.chords == 1 ? "" : "es");
         text_mid(&font_g9, 22, 87, 14, v, C_MUTED, 196);
-        snprintf(v, sizeof v, "Takes about %u.%u s", duck_sum.total_ms / 1000, (duck_sum.total_ms % 1000) / 100);
+        if (duck_sum.total_ms < 1000)
+            snprintf(v, sizeof v, "Takes less than a second");
+        else
+            snprintf(v, sizeof v, "Takes about %u.%u s", duck_sum.total_ms / 1000, (duck_sum.total_ms % 1000) / 100);
         text_mid(&font_g9, 22, 105, 14, v, C_MUTED, 196);
     } else {
         snprintf(v, sizeof v, "Line %d", duck_sum.status.line);

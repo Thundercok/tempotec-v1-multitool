@@ -135,10 +135,10 @@ void snoopui_draw(long now_ms)
                   bare ? "Plug the V1 into the Mac" : log_.on ? "The log begins when it sleeps" : "So there is nothing to tell");
         return;
     }
-    span(snoop_asleep(&log_, now), v, sizeof v);
-    draw_fact(PART_TOP, "Asleep", v, C_FG);
     snprintf(v, sizeof v, "%d time%s", log_.wakes, log_.wakes == 1 ? "" : "s");
-    draw_fact(PART_TOP + FACT_H, "Woken", log_.wakes ? v : "No", log_.wakes ? C_ACCENT : C_FG);
+    draw_fact(PART_TOP, "Woken", log_.wakes ? v : "No", log_.wakes ? C_ACCENT : C_FG);
+    span(snoop_asleep(&log_, now), v, sizeof v);
+    draw_fact(PART_TOP + FACT_H, "Asleep", v, C_FG);
     snprintf(v, sizeof v, "%d time%s", log_.selfs, log_.selfs == 1 ? "" : "s");
     draw_fact(PART_TOP + 2 * FACT_H, "For a few seconds, by itself", log_.selfs ? v : "No", C_MUTED);
     if (!log_.n) {

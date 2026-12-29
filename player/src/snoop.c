@@ -29,7 +29,7 @@ static void leave(snoop_t *s, long at)
         s->asleep += at - s->since;
     if (e)
         e->len = at - e->at;
-    else if (s->link == SN_AWAKE && s->slept)
+    else if (s->link == SN_AWAKE && s->woke)
         s->selfs++;                    /* never got as long as SNOOP_SELF_S */
 }
 
@@ -41,6 +41,10 @@ static void enter(snoop_t *s, snoop_link_t l, long at)
     s->since = at;
     if (l == SN_ASLEEP)
         s->slept = 1;
+    if (l == SN_AWAKE)
+        s->woke = s->was == SN_ASLEEP;
+    if (l != SN_GONE)
+        s->was = l;
     if (l == SN_GONE)
         add(s, SE_OUT, at);
 }
@@ -64,7 +68,7 @@ int snoop_step(snoop_t *s, snoop_link_t l, long now)
         return 1;
     }
     /* Awake after a sleep: an event once it is no blink. */
-    if (l == SN_AWAKE && s->slept && !open_event(s) && now - s->since >= SNOOP_SELF_S) {
+    if (l == SN_AWAKE && s->woke && !open_event(s) && now - s->since >= SNOOP_SELF_S) {
         add(s, SE_WAKE, s->since);
         s->wakes++;
         return 1;

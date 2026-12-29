@@ -71,6 +71,21 @@ int main(void)
     }
     check(s.n == SNOOP_KEEP && s.wakes == SNOOP_KEEP + 5 && s.ev[0].len == 25 && s.ev[s.n - 1].len == -1,
           "too many: the oldest go, the count stays");
+    /* The cable out and in, seen from a computer that was awake before and after. */
+    snoop_start(&s, now);
+    run(&s, SN_ASLEEP, 100);
+    run(&s, SN_AWAKE, 100);
+    run(&s, SN_GONE, 20);
+    run(&s, SN_AWAKE, 60);
+    check(s.wakes == 1 && s.n == 2 && snoop_awake_now(&s, now) == -1, "the cable out and in while it is awake is no wake");
+    run(&s, SN_GONE, 20);
+    run(&s, SN_AWAKE, 5);
+    run(&s, SN_ASLEEP, 50);
+    check(s.selfs == 0, "nor a short one");
+    run(&s, SN_GONE, 20);
+    run(&s, SN_AWAKE, 60);
+    check(s.wakes == 2 && snoop_awake_now(&s, now) == 60, "asleep, no link, then awake is one");
+
     snoop_start(&s, 0);
     now = 0;
     run(&s, SN_GONE, 10);
