@@ -405,7 +405,7 @@ static void *serve(void *arg)
             pf[np].events = POLLIN;
             np++;
         }
-        poll(pf, (nfds_t)np, 20);
+        poll(pf, (nfds_t)np, cfd >= 0 ? 20 : 500);      /* nobody listens: sleep until somebody comes */
         long long now = now_ns();
 
         if (pf[0].revents & POLLIN) {

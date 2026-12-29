@@ -526,8 +526,8 @@ void passkey_draw(void)
         if (kind == PK_TOUCH) {
             draw_state(PART_TOP, PART_END, "key", C_ACCENT, "Use this key?", "");
         } else {
-            draw_state(PART_TOP, PART_TOP + 108, "key", C_ACCENT, "", "");
-            int y = draw_name(PART_TOP + 94, site);
+            draw_state(PART_TOP, PART_TOP + 124, "key", C_ACCENT, "", "");
+            int y = draw_name(PART_TOP + 108, site);
             text_mid(&font_g9, (240 - (gfx_text_width(&font_g9, user) < 208 ? gfx_text_width(&font_g9, user) : 208)) / 2, y + 4, 16,
                      user, C_MUTED, 208);
         }

@@ -119,11 +119,18 @@ void gfx_present(void)
         uint32_t *old = shadow ? shadow + (size_t)y * W : NULL;
         if (!full && old && memcmp(src, old, (size_t)W * sizeof *src) == 0)
             continue;
+        int from = 0, to = W;          /* only from the first pixel that changed to the last */
+        if (!full && old) {
+            while (src[from] == old[from])
+                from++;
+            while (src[to - 1] == old[to - 1])
+                to--;
+        }
         if (old)
-            memcpy(old, src, (size_t)W * sizeof *src);
+            memcpy(old + from, src + from, (size_t)(to - from) * sizeof *src);
         uint16_t *row = (uint16_t *)(fb + (size_t)y * fb_stride);
         const int by = (y & 3) << 2;
-        for (int x = 0; x < W; x++) {
+        for (int x = from; x < to; x++) {
             uint32_t c = src[x];
             int cell = by | (x & 3);
             row[x] = (uint16_t)(lut_r[cell][(c >> 16) & 0xFF] |
@@ -203,12 +210,6 @@ static inline void put(int x, int y, uint32_t c)
         buf[(size_t)y * W + x] = c;
 }
 
-static inline void put_clipped(int x, int y, uint32_t c)
-{
-    if (x >= clip_x0 && x < clip_x1)
-        put(x, y, c);
-}
-
 /* Blends c over the pixel with coverage a (0..255). */
 static inline void blend(int x, int y, uint32_t c, unsigned a)
 {
@@ -232,9 +233,21 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
         return;
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
-    for (int yy = y0; yy < y1; yy++)
-        for (int xx = x0; xx < x1; xx++)
-            buf[(size_t)yy * W + xx] = c;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    uint32_t *first = buf + (size_t)y0 * W + x0, *p = first;
+    for (uint32_t *e = first + (x1 - x0); p < e; p++)
+        *p = c;
+    if (x1 - x0 < 8) {                 /* narrow: a copy costs more than the pixels */
+        for (int yy = y0 + 1; yy < y1; yy++) {
+            p = buf + (size_t)yy * W + x0;
+            for (uint32_t *e = p + (x1 - x0); p < e; p++)
+                *p = c;
+        }
+        return;
+    }
+    for (int yy = y0 + 1; yy < y1; yy++)
+        memcpy(buf + (size_t)yy * W + x0, first, (size_t)(x1 - x0) * sizeof *first);
 }
 
 static int mark[5], marked;
@@ -303,17 +316,22 @@ void gfx_dim(int x, int y, int w, int h)
         return;
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
+    const int dark = ui_theme_accent != 0;
+    uint32_t last = ~0u, out = 0;      /* runs of one colour are most of a row */
     for (int yy = y0; yy < y1; yy++)
-        for (int xx = x0; xx < x1; xx++) {
-            uint32_t c = buf[(size_t)yy * W + xx];
-            if (ui_theme_accent != 0) {       /* a dark style: 3/8 of its light */
-                buf[(size_t)yy * W + xx] = ((c >> 2) & 0x3F3F3F) + ((c >> 3) & 0x1F1F1F);
-                continue;
+        for (uint32_t *p = buf + (size_t)yy * W + x0, *e = p + (x1 - x0); p < e; p++) {
+            uint32_t c = *p;
+            if (c != last) {
+                last = c;
+                if (dark) {            /* 3/8 of its light */
+                    out = ((c >> 2) & 0x3F3F3F) + ((c >> 3) & 0x1F1F1F);
+                } else {               /* paper: all of it moves towards one warm grey, ink too */
+                    unsigned r = 168 + ((c >> 16 & 0xFF) * 56 >> 8), g = 160 + ((c >> 8 & 0xFF) * 56 >> 8),
+                             b = 150 + ((c & 0xFF) * 56 >> 8);
+                    out = (r & 0xF8) << 16 | (g & 0xFC) << 8 | (b & 0xF8);
+                }
             }
-            /* paper: all of it moves towards one warm grey, ink too */
-            unsigned r = 168 + ((c >> 16 & 0xFF) * 56 >> 8), g = 160 + ((c >> 8 & 0xFF) * 56 >> 8),
-                     b = 150 + ((c & 0xFF) * 56 >> 8);
-            buf[(size_t)yy * W + xx] = (r & 0xF8) << 16 | (g & 0xFC) << 8 | (b & 0xF8);
+            *p = out;
         }
 }
 
@@ -364,7 +382,9 @@ void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_
     if (r * 2 > h) r = h / 2;
     for (int yy = 0; yy < h; yy++) {
         uint32_t c = top == bottom ? top : mix(top, bottom, yy, h - 1);
-        for (int xx = 0; xx < w; xx++) {
+        int round = yy < r || yy >= h - r;
+        gfx_rect(x + (round ? r : 0), y + yy, w - (round ? 2 * r : 0), 1, c);
+        for (int xx = 0; round && xx < w; xx += xx == r - 1 ? w - 2 * r + 1 : 1) {
             float cx = -1, cy = -1;
             if (xx < r) cx = (float)r;
             else if (xx >= w - r) cx = (float)(w - r);
@@ -372,8 +392,6 @@ void gfx_round_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_
             else if (yy >= h - r) cy = (float)(h - r);
             if (cx >= 0 && cy >= 0)
                 blend(x + xx, y + yy, c, disc_cov((float)xx, (float)yy, cx, cy, (float)r));
-            else
-                put(x + xx, y + yy, c);
         }
     }
 }
@@ -531,6 +549,8 @@ static int32_t compose(int32_t base, int32_t mark)
 static const font_glyph_t *glyph(const font_t *f, int32_t cp)
 {
     int lo = 0, hi = f->count - 1;
+    if (cp >= 0x20 && cp - 0x20 <= hi && f->glyphs[cp - 0x20].cp == cp)
+        return &f->glyphs[cp - 0x20];  /* plain letters come first, without a gap */
     while (lo <= hi) {
         int m = (lo + hi) / 2;
         if (f->glyphs[m].cp == cp)
@@ -581,11 +601,21 @@ static const font_glyph_t *find(const font_t *f, int32_t cp, const font_t **pf)
 static void draw_glyph(const font_t *f, const font_glyph_t *g, int x, int y, uint32_t c)
 {
     const uint8_t *bits = f->bits + g->off;
-    int rowbytes = (g->w + 7) / 8;
-    for (int r = 0; r < g->h; r++)
-        for (int i = 0; i < g->w; i++)
-            if (bits[r * rowbytes + i / 8] & (0x80 >> (i & 7)))
-                put_clipped(x + g->xoff + i, y + g->yoff + r, c);
+    int rowbytes = (g->w + 7) / 8, gx = x + g->xoff, gy = y + g->yoff;
+    int x0 = clip_x0 > 0 ? clip_x0 : 0, x1 = clip_x1 < W ? clip_x1 : W;
+    int from = x0 > gx ? x0 - gx : 0, to = x1 - gx < g->w ? x1 - gx : g->w;
+    for (int r = gy < 0 ? -gy : 0; r < g->h && gy + r < H; r++) {
+        const uint8_t *b = bits + r * rowbytes;
+        uint32_t *row = buf + (size_t)(gy + r) * W;
+        for (int i = from; i < to; i++) {
+            if (!(i & 7) && !b[i >> 3]) {      /* eight empty ones at once */
+                i += 7;
+                continue;
+            }
+            if (b[i >> 3] & (0x80 >> (i & 7)))
+                row[gx + i] = c;
+        }
+    }
 }
 
 int gfx_text_width(const font_t *f, const char *s)
@@ -688,7 +718,7 @@ void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t c)
                 q[3] = d;
             for (int k = 0; k < 4; k++)
                 if (q[k])
-                    gfx_rect(x + i * 2 + (k & 1), y + j * 2 + (k >> 1), 1, 1, c);
+                    put(x + i * 2 + (k & 1), y + j * 2 + (k >> 1), c);
         }
 #undef AT
 }

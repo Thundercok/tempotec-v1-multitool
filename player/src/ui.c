@@ -129,28 +129,33 @@ typedef enum { R_CHAIN, R_RESUME, R_FADE, R_SLEEPEND, R_PLAYIDLE,
  * or a setting, SET(row). */
 #define SET_BASE 100
 #define SET(r) (SET_BASE + (r))
-#define GRP_ITEMS 18
+#define GRP_ITEMS 28
 typedef struct { const char *name; int n; int items[GRP_ITEMS]; } hgroup_t;
 enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, GRP_LISTS, N_GRP };   /* Lists is behind Music */
-#define GRP_LINE 0                    /* in items: a line between two kinds */
+/* In items, below 0: the heading over what follows. */
+enum { HD_BROWSE = -1, HD_PLAY = -2, HD_AIR = -3, HD_USB = -4, HD_SCREEN = -5, HD_POWER = -6, HD_LISTEN = -7,
+       HD_LOGIN = -8, HD_AROUND = -9, HD_COMPUTER = -10, HD_BENCH = -11 };
+static const char *const grp_heads[] = {
+    "", "LOOK FOR IT", "PLAY IT", "WITHOUT A CABLE", "OVER THE CABLE", "SCREEN AND KEYS", "POWER",
+    "MUSIC AND NAMES", "LOG IN", "AROUND YOU", "FOR A COMPUTER", "WORKBENCH"};
 static const hgroup_t hgroups[N_GRP] = {
-    {"MUSIC", 10,
-     {1, 2, 3, 14, 15, 4, GRP_LINE,                       /* Folders, Artists, Albums, Genres, Playlists, Search */
+    {"MUSIC", 11,
+     {HD_BROWSE, 1, 2, 3, 14, 15, 4, HD_PLAY,             /* Folders, Artists, Albums, Genres, Playlists, Search */
       28, 8, 42}},                                         /* Shuffle all, Favourites, Lists */
     {"SOUND", 7,
      {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
     {"CONNECT", 9,
-     {38, 34, 43, GRP_LINE,                               /* Wi-Fi, Headphones, Throw to TV */
-      30, 11, GRP_LINE,                                    /* BT DAC, USB DAC */
-      12, SET(R_USBRO)}},                                  /* USB storage */
-    {"SETTINGS", 15,
-     {SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40, GRP_LINE,                   /* 40: Buttons */
-      39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), GRP_LINE,  /* 39: Battery */
+     {HD_AIR, 38, 34, 43, 30,                              /* Wi-Fi, Headphones, Throw to TV, BT DAC */
+      HD_USB, 11, 12, SET(R_USBRO)}},                      /* USB DAC, USB storage */
+    {"SETTINGS", 16,
+     {HD_SCREEN, SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40,                  /* 40: Buttons */
+      HD_POWER, 39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), HD_LISTEN,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"DECK", 18,
-     {19, 47, 41, 37, 21, 44, GRP_LINE,                   /* 2FA Vault, Passkey, Profiler, Tag Watch, Net Diag, Wake a PC */
-      45, 46, 31, 22, 24, GRP_LINE,                        /* Scripts, Recover files, Ducky Script, Rescue ISO, USB Serial */
-      17, 18, 16, GRP_LINE, 32}},                          /* IR Blaster, Signal Gen, Modem, This V1 */
+    {"DECK", 19,
+     {HD_LOGIN, 19, 47,                                    /* 2FA Vault, Passkey */
+      HD_AROUND, 41, 37, 21,                               /* Profiler, Tag Watch, Net Diag */
+      HD_COMPUTER, 44, 31, 22, 24, 46,                     /* Wake a PC, Ducky Script, Rescue ISO, USB Serial, Recover files */
+      HD_BENCH, 45, 17, 18, 16, 32}},                      /* Scripts, IR Blaster, Signal Gen, Modem, This V1 */
     {"LISTS", 4,
      {25, 26, 5, 6}},                                      /* New songs, Unplayed, History, Most played */
 };
@@ -324,7 +329,7 @@ static int now_dir;                     /* a song followed another: 1 the next, 
 #define MARQ_PX_S 32
 #define MARQ_GAP 36
 #define MARQ_LOOPS 3
-#define SPEC_FRAME_MS 110  /* spectrum and meters redraw, ~9 Hz */
+#define SPEC_FRAME_MS 50   /* the bars move 20 times a second: about 9 ms of work each time */
 #define SPEC_BANDS VIS_BANDS
 #define SPEC_FLOOR_DB10 (-720) /* bottom of the bars, tenths of dBFS */
 #define SPEC_FALL_DB_S 24  /* bars fall this fast; they rise at once */
@@ -7101,30 +7106,47 @@ static void open_tile(int t)
 
 /* The pages behind Home: one column, as Prev and Next go. What the marked row
  * is for stands under the title, where every list says what it holds. */
-#define GRP_VIS 8
-#define GRP_H ROW1_H                   /* as every one-line row; 8 fill the page */
+#define GRP_H ROW1_H                   /* as every one-line row */
+#define GRP_ROOM (HELP_Y - LIST_Y)
 
-/* The row of item i (the lines between are not rows); of g->n, how many. */
+static int grp_h(const hgroup_t *g, int i) { return g->items[i] < 0 ? HEAD_H : GRP_H; }
+
+/* The first item that does not fit whole, with item `top` as the first on the page. */
+static int grp_end(const hgroup_t *g, int top)
+{
+    int y = 0;
+    while (top < g->n && y + grp_h(g, top) <= GRP_ROOM)
+        y += grp_h(g, top++);
+    return top;
+}
+
+/* The row of item i (headings are not rows); of g->n, how many. */
 static int grp_row(const hgroup_t *g, int i)
 {
     int r = 0;
     for (int k = 0; k < i; k++)
-        r += g->items[k] != GRP_LINE;
+        r += g->items[k] > 0;
     return r;
 }
 
-/* Keeps one row in sight on each side of the marked one. */
+/* Keeps what is next to the marked row in sight, its heading too. */
 static void grp_show(const hgroup_t *g)
 {
-    int row = grp_row(g, grp_cursor), last = grp_row(g, g->n) - GRP_VIS;
-    if (grp_top > row - 1)
-        grp_top = row - 1;
-    if (grp_top < row - GRP_VIS + 2)
-        grp_top = row - GRP_VIS + 2;
-    if (grp_top > last)
-        grp_top = last;
-    if (grp_top < 0)
-        grp_top = 0;
+    int lo = grp_cursor > 0 ? grp_cursor - 1 : 0, hi = grp_cursor + 1;
+    if (lo > 0 && g->items[lo - 1] < 0)
+        lo--;                          /* a heading goes with its first row */
+    if (hi < g->n && g->items[hi] < 0)
+        hi++;
+    if (hi >= g->n)
+        hi = g->n - 1;
+    if (g->items[grp_cursor] < 0)      /* a new page: on its first row */
+        grp_cursor++;
+    if (grp_top > lo)
+        grp_top = lo;
+    while (grp_end(g, grp_top) <= hi)
+        grp_top++;
+    while (grp_top > 0 && grp_end(g, grp_top - 1) == g->n)
+        grp_top--;                     /* no empty room at the end */
 }
 
 static void grp_move(const hgroup_t *g, int d)
@@ -7132,9 +7154,12 @@ static void grp_move(const hgroup_t *g, int d)
     int was = grp_top;
     do
         grp_cursor = (grp_cursor + d + g->n) % g->n;
-    while (g->items[grp_cursor] == GRP_LINE);
+    while (g->items[grp_cursor] < 0);
     grp_show(g);
-    slide_from = key_repeats == 0 && abs(grp_top - was) == 1 ? (grp_top - was) * GRP_H : 0;
+    int px = 0;
+    for (int i = was < grp_top ? was : grp_top; i < (was < grp_top ? grp_top : was); i++)
+        px += grp_h(g, i);
+    slide_from = key_repeats == 0 && px <= GRP_H + HEAD_H ? (grp_top > was ? px : -px) : 0;
     slide_at = last_key_ms;
 }
 
@@ -10866,7 +10891,7 @@ int ui_now_trail(int i)
 
 static void spec_step(void)
 {
-    if (spec_at && now_cache - spec_at < 60 && now_cache >= spec_at)
+    if (spec_at && now_cache - spec_at < 40 && now_cache >= spec_at)
         return;
     long dt = spec_at && now_cache > spec_at ? now_cache - spec_at : 0;
     spec_at = now_cache;
@@ -12138,24 +12163,24 @@ static void draw_group(void)
 {
     const hgroup_t *g = &hgroups[home_group];
     int cur = g->items[grp_cursor], row = grp_row(g, grp_cursor), n = grp_row(g, g->n);
-    int off = slide_offset(now_cache), r = 0, right = SCREEN_W - (n > GRP_VIS ? 6 : 0);
+    int end = grp_end(g, grp_top), first = grp_row(g, grp_top), vis = grp_row(g, end) - first;
+    int off = slide_offset(now_cache), right = SCREEN_W - (vis < n ? 6 : 0), y = LIST_Y + off;
     const char *about;
     char at[16];
     home_subs();
     gfx_clear(C_BG);
-    for (int i = 0; i < g->n; i++) {
-        int y = LIST_Y + (r - grp_top) * GRP_H + off;
-        int shown = y > LIST_Y - GRP_H && y < LIST_Y + GRP_VIS * GRP_H;
-        if (g->items[i] == GRP_LINE) {
-            if (shown && y > LIST_Y)
-                gfx_rect(12, y - 1, right - 24, 1, C_HAIR);
+    for (int i = 0; i < grp_top; i++)
+        y -= grp_h(g, i);
+    /* Only whole rows, and no heading without one under it; while it slides, all there is. */
+    for (int i = 0; i < g->n; y += grp_h(g, i++)) {
+        if (off ? y <= LIST_Y - GRP_H || y >= HELP_Y : i < grp_top || i >= end)
             continue;
-        }
-        if (shown)
-            draw_group_row(g->items[i], y, right, r == row);
-        r++;
+        if (g->items[i] > 0)
+            draw_group_row(g->items[i], y, right, i == grp_cursor);
+        else if (off || i + 1 < end)
+            draw_head(y, grp_heads[-g->items[i]]);
     }
-    draw_scroll(LIST_Y, GRP_VIS * GRP_H, grp_top, GRP_VIS, n);
+    draw_scroll(LIST_Y, GRP_ROOM, first, vis, n);
     draw_header(g->name);
     (void)item_icon(cur, &about);
     snprintf(at, sizeof at, "%d / %d", row + 1, n);

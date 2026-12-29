@@ -2284,8 +2284,8 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Deck", "2FA Vault,Passkey,Profiler,Tag Watch,Net Diag,Wake a PC,Scripts,Recover files,"
-                  "Ducky Script,Rescue ISO,USB Serial,IR Blaster,Signal Gen,Modem,This V1"},
+        {"Deck", "2FA Vault,Passkey,Profiler,Tag Watch,Net Diag,Wake a PC,Ducky Script,Rescue ISO,"
+                  "USB Serial,Recover files,Scripts,IR Blaster,Signal Gen,Modem,This V1"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
     };
