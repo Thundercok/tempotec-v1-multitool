@@ -7056,6 +7056,7 @@ static int guest_show(char *const argv[], const char *log, const char *watch, in
     int quiet = !audio_set_volume(engine_volume(), VOL_MAX, 0, engine_balance());
     if (sound)
         *sound = !quiet;
+    long began = mono_ms();
     int rc = guest_run(argv, log, watch, guest_tick);
     audio_volume_unknown();
     (void)guest_tick();
@@ -7064,7 +7065,8 @@ static int guest_show(char *const argv[], const char *log, const char *watch, in
     backlight_level(bright_values[opt_bright]);
     backlight_set(1);
     screen_on = 1;
-    last_key_ms = active_ms = now_cache = mono_ms();     /* it may have been hours */
+    now_cache += mono_ms() - began;                      /* it may have been hours */
+    last_key_ms = active_ms = now_cache;
     dirty = 1;
     return rc;
 }
