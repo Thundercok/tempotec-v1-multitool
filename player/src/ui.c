@@ -44,7 +44,7 @@
 #include "netaddr.h"
 #include "rewind.h"
 #include "room_ui.h"
-#include "safe_ui.h"
+#include "safe.h"
 #include "passkey.h"
 #include "guest.h"
 #include "lab_ui.h"
@@ -289,7 +289,7 @@ typedef enum { M_PLAY_NEXT, M_ADD_QUEUE, M_FAV, M_ADD_FOLDER, M_SHOW_QUEUE,
                M_PLAY_NOW, M_MOVE_TOP, M_REMOVE, M_CLEAR, M_ADD_ALL,
                M_SHUFFLE, M_DELETE, M_DEL_YES, M_DEL_NO,
                M_NET_WHERE, M_NET_PORT, M_NET_SAVE, M_ISO_LOOK, M_SER_SPEED, M_SER_HOLD,
-               M_V_QR, M_V_SAFE, M_V_LOCK, M_V_ADD, M_V_KNOCK, M_V_ERASE, M_V_ERASE_YES, M_PK_DEL, M_PK_DEL_YES } mitem_t;
+               M_V_QR, M_V_SAFE, M_V_ADD, M_V_ERASE, M_V_ERASE_YES, M_PK_DEL, M_PK_DEL_YES } mitem_t;
 static int menu_on, menu_cursor, menu_n, menu_index;
 static int menu_confirm;             /* the menu asks "delete?" */
 static mode_t_ menu_mode;            /* the screen the menu opened on */
@@ -307,8 +307,7 @@ static page_t page;
 static int home_cursor, set_cursor, set_top;
 static int dirty = 1;
 static int screen_on = 1;           /* 0: backlight off, nothing is drawn */
-static long last_key_ms;            /* time of the last key, or of what lit the screen */
-static long pressed_at;             /* of a key only: the safe locks by it, whatever a computer asks */
+static long last_key_ms;            /* time of the last key */
 static long now_cache;              /* last ui_tick time */
 static long vol_until_ms;           /* show the volume until then */
 static int vol_shown;
@@ -4392,11 +4391,9 @@ static void vault_load_entries(void)
 {
     vault_from_card = 0;
     vault_n = 0;
-    if (safeui_open()) {
-        for (const ks_entry_t *e; (e = safeui_get(vault_n)) != NULL; vault_n++)
-            vault_login[vault_n] = *e;
-        vault_from_card = vault_n > 0;
-    }
+    for (const ks_entry_t *e; (e = safe_get(vault_n)) != NULL; vault_n++)
+        vault_login[vault_n] = *e;
+    vault_from_card = vault_n > 0;
     if (!vault_n && (vault_n = vault_card(vault_login)) > 0)      /* a safe may hold only passkeys */
         vault_from_card = 1;
     for (int i = 0; i < vault_n; i++) {       /* the QR and all that comes with a code */
@@ -4457,11 +4454,6 @@ static void open_vault(void)
     vault_qr = 0;
     mode = MODE_VAULT;
     dirty = 1;
-    safeui_title("2FA VAULT", "");
-    if (safeui_exists() && !safeui_open()) {
-        safeui_ask();
-        return;
-    }
     vault_load_entries();
     if (!usbdac_active() && usb_state == USB_OFF)
         uk_want(UK_KEYBOARD);                      /* ready by the time an account is chosen */
@@ -4528,12 +4520,6 @@ static void passkey_key(action_t a)
 
 static void vault_action(action_t a)
 {
-    if (safeui_busy()) {
-        if (safeui_action(a, last_key_ms, key_repeats))
-            vault_leave();
-        dirty = 1;
-        return;
-    }
     if (vault_n <= 0)
         vault_load_entries();
     switch (a) {
@@ -4587,27 +4573,10 @@ static void passkey_up(long now_ms)
     dirty = 1;
 }
 
-/* 1: draw again. The safe and the keyboard go on while the page is not open. */
+/* 1: draw again. The keyboard goes on while the page is not open. */
 static int vault_tick(long now_ms)
 {
-    int d = safeui_tick(now_ms, pressed_at), was = safeui_busy();
-    static int open_was;
-    d |= uk_tick(now_ms);
-    if (safeui_open() != open_was) {
-        open_was = safeui_open();
-        memset(vault_login, 0, sizeof vault_login);
-        memset(vault_entries, 0, sizeof vault_entries);
-        vault_n = 0;
-        if (open_was) {
-            vault_load_entries();
-            if (mode == MODE_VAULT && !usbdac_active() && usb_state == USB_OFF)
-                uk_want(UK_KEYBOARD);
-        } else if (mode == MODE_VAULT && !was) {
-            safeui_ask();                /* it locked itself in front of you */
-            vault_qr = 0;
-        }
-        d = 1;
-    }
+    int d = uk_tick(now_ms);
     if (vault_due && mode == MODE_VAULT) {
         int rem = 0;
         vault_compute(vault_idx, NULL, &rem, NULL);
@@ -4616,9 +4585,6 @@ static int vault_tick(long now_ms)
             d = 1;
         }
     }
-    const char *news = safeui_say();
-    if (news)
-        hp_toast(news);
     return d;
 }
 
@@ -7068,7 +7034,7 @@ static int guest_show(char *const argv[], const char *log, const char *watch, in
     backlight_level(bright_values[opt_bright]);
     backlight_set(1);
     screen_on = 1;
-    last_key_ms = pressed_at = active_ms = now_cache = mono_ms();     /* it may have been hours */
+    last_key_ms = active_ms = now_cache = mono_ms();     /* it may have been hours */
     dirty = 1;
     return rc;
 }
@@ -7591,36 +7557,27 @@ static int menu_open(void)
         menu_add(M_NET_SAVE);
         break;
     case MODE_VAULT:
-        if (safeui_busy() || vault_n <= 0)
+        if (vault_n <= 0)
             return 0;
         menu_group = 1;
         snprintf(menu_path, sizeof menu_path, "%s", vault_entries[vault_idx].label);
         if (vault_entries[vault_idx].qr_payload[0])
             menu_add(M_V_QR);
-        if (safeui_open()) {
-            if (!safeui_bare())
-                menu_add(M_V_LOCK);
-            if (vault_card_has()) {
-                menu_add(M_V_ADD);
-                menu_add(M_V_ERASE);
-            }
-            menu_add(M_V_KNOCK);
-        } else if (vault_from_card) {
+        if (safe_count() && vault_card_has()) {
+            menu_add(M_V_ADD);
+            menu_add(M_V_ERASE);
+        } else if (!safe_count() && vault_from_card) {
             menu_add(M_V_SAFE);
         }
         if (!menu_n)
             return 0;
         break;
     case MODE_PASSKEY:
-        if (safeui_busy() || !safeui_open() || passkey_asked())
+        if (!passkey_count() || passkey_asked())
             return 0;
         menu_group = 1;
-        snprintf(menu_path, sizeof menu_path, "%s", passkey_count() ? passkey_cursor_name() : "Passkey");
-        if (passkey_count())
-            menu_add(M_PK_DEL);
-        if (!safeui_bare())
-            menu_add(M_V_LOCK);
-        menu_add(M_V_KNOCK);
+        snprintf(menu_path, sizeof menu_path, "%s", passkey_cursor_name());
+        menu_add(M_PK_DEL);
         break;
     case MODE_ISO:
         menu_group = 1;
@@ -7650,10 +7607,8 @@ static const char *menu_label(mitem_t m)
     case M_NET_SAVE: return "Save to netdiag.txt";
     case M_ISO_LOOK: return "Look for images again";
     case M_V_QR: return "Show it as a QR";
-    case M_V_SAFE: return "Put them in the safe";
-    case M_V_LOCK: return "Lock now";
+    case M_V_SAFE: return "Keep them on the V1";
     case M_V_ADD: return "Add the card's logins";
-    case M_V_KNOCK: return safeui_bare() ? "Lock it with a knock" : "Change the knock";
     case M_V_ERASE: return "Erase the card's files…";
     case M_V_ERASE_YES: return "Erase both files";
     case M_PK_DEL: return "Remove this passkey…";
@@ -7956,24 +7911,17 @@ static void menu_run(mitem_t m)
     case M_NET_SAVE: (void)ui_netdiag_export(); break;
     case M_V_QR: vault_qr = 1; break;
     case M_V_SAFE:
-        uk_want(0);
-        safeui_set(vault_login, vault_n);
-        break;
-    case M_V_LOCK:
-        safeui_lock();
-        break;
-    case M_V_KNOCK: safeui_set(NULL, -1); break;
     case M_V_ADD: {
         static ks_entry_t e[KS_MAX];
         int n = vault_card(e);
-        show_toast(safeui_add(e, n) == 0 ? "Adding them…" : "The safe is full");
+        show_toast(safe_add(e, n) == 0 ? "Kept on the V1" : "They could not all be kept");
         ks_wipe(e, sizeof e);
         vault_load_entries();
         break;
     }
     case M_V_ERASE:                      /* asks first, on Cancel */
         menu_n = 0;
-        snprintf(menu_path, sizeof menu_path, "Only the safe has them then");
+        snprintf(menu_path, sizeof menu_path, "Only the V1 has them then");
         menu_add(M_V_ERASE_YES);
         menu_add(M_DEL_NO);
         menu_cursor = 1;
@@ -9547,7 +9495,7 @@ void ui_shutdown(void)
     profui_close();
     tagui_pause();
     throwui_stop();
-    safeui_lock();
+    safe_forget();
     usbi_close(&usbi_mon);
     siggen_stop();
     if (hp.state != HP_OFF)
@@ -10141,13 +10089,6 @@ static void ui_action_(action_t a)
             return;
     }
     /* Volume works on every screen. */
-    if ((mode == MODE_VAULT || mode == MODE_PASSKEY) && safeui_busy() && !menu_on && !plug_on && !usbi_on) {
-        if (mode == MODE_VAULT)
-            vault_action(a);
-        else
-            passkey_key(a);
-        return;
-    }
     if ((a == ACT_VOL_UP || a == ACT_VOL_DOWN) && !(mode == MODE_PROF && !menu_on && profui_takes_volume())) {
         if (mode != MODE_THROW || menu_on || !throwui_volume(a == ACT_VOL_UP ? 1 : -1))
             set_volume(a == ACT_VOL_UP ? 1 : -1);
@@ -10335,7 +10276,7 @@ void ui_track_finished(void)
 
 void ui_mark(long now_ms)
 {
-    last_key_ms = pressed_at = now_ms;
+    last_key_ms = now_ms;
 }
 
 void ui_set_battery(int pct, int charging)
@@ -13795,10 +13736,6 @@ static void draw_vault(void)
 {
     if (vault_n <= 0)
         vault_load_entries();
-    if (safeui_busy()) {
-        safeui_draw();
-        return;
-    }
     int code = 0, rem = 30, synced = 1;
     vault_compute(vault_idx, &code, &rem, &synced);
 
@@ -13808,9 +13745,8 @@ static void draw_vault(void)
     snprintf(v, sizeof v, "%d / %d", vault_idx + 1, vault_n);
     draw_info(!vault_from_card ? "SAMPLES: SEE LOGINS.TXT IN THE GUIDE"
               : vault_qr       ? "SCAN IT WITH A PHONE"
-              : safeui_count() && safeui_bare() ? "NO LOCK ON IT"
-              : safeui_count() ? "OPEN, LOCKS ITSELF AFTER 2 MIN"
-                               : "ON THE CARD, NOT LOCKED", C_DIM, v, C_MUTED);
+              : safe_count()   ? "KEPT ON THE V1"
+                               : "ON THE CARD", C_DIM, v, C_MUTED);
 
     const v1_vault_entry_t *e = &vault_entries[vault_idx];
     if (vault_qr) {

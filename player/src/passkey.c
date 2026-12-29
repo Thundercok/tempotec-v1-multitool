@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #include "gfx.h"
-#include "safe_ui.h"
+#include "safe.h"
 #include "settings.h"
 #include "ui_parts.h"
 #include "ui_theme.h"
@@ -22,7 +22,7 @@
 #ifndef PK_DEV
 #define PK_DEV "/dev/hidg0"
 #endif
-#define SAVE_MS 60000L
+#define SAVE_MS 20000L
 
 static long clock_ms(void)
 {
@@ -311,7 +311,7 @@ static void serve_stop(void)
 
 /* ---- The page ---- */
 
-static int cur, pick, saving;
+static int cur, pick;
 static unsigned nr;                    /* the question on the page */
 static int asked;                      /* one is there: W_ASK or W_PICK */
 static int kind, pick_n;
@@ -320,7 +320,7 @@ static ks_pk_t choice[KS_PK_MAX];
 static long came, now;
 
 int passkey_asked(void) { return asked; }
-int passkey_count(void) { return safeui_pk_count(); }
+int passkey_count(void) { return safe_pk_count(); }
 
 const char *passkey_say(void)
 {
@@ -334,28 +334,15 @@ const char *passkey_say(void)
 
 const char *passkey_cursor_name(void)
 {
-    const ks_pk_t *p = safeui_pk_get(cur);
+    const ks_pk_t *p = safe_pk_get(cur);
     return asked ? site : p ? p->site : "";
-}
-
-static void knock(void)
-{
-    static const ks_entry_t none;
-    if (safeui_open() || safeui_busy())
-        return;
-    if (safeui_exists())
-        safeui_ask();
-    else
-        safeui_set(&none, 0);
 }
 
 void passkey_open(void)
 {
     uk_hooks(serve_start, serve_stop);
     uk_want(UK_KEY);
-    safeui_title("PASSKEY", "");
     cur = 0;
-    knock();
 }
 
 static void answer(int rc)
@@ -373,13 +360,6 @@ static void answer(int rc)
 
 int passkey_action(action_t a, long at, int repeats)
 {
-    if (safeui_busy()) {
-        if (!safeui_action(a, at, repeats))
-            return 0;
-        if (asked)
-            answer(PK_NO);
-        return 1;
-    }
     if (asked == W_ASK) {
         if (a == ACT_BACK)
             answer(PK_NO);
@@ -396,12 +376,10 @@ int passkey_action(action_t a, long at, int repeats)
             answer(pick);
         return 0;
     }
-    int n = safeui_pk_count();
+    int n = safe_pk_count();
     if (a == ACT_BACK)
         return 1;
-    if (!safeui_open())
-        knock();
-    else if (n && (a == ACT_NEXT || a == ACT_PREV))
+    if (n && (a == ACT_NEXT || a == ACT_PREV))
         cur = (cur + (a == ACT_NEXT ? 1 : n - 1)) % n;
     else if (a == ACT_PLAYPAUSE && uk_state() == UK_FAILED)
         uk_want(UK_KEY);
@@ -410,15 +388,15 @@ int passkey_action(action_t a, long at, int repeats)
 
 void passkey_remove(void)
 {
-    if (safeui_pk_remove(cur) != 0)
-        snprintf(say, sizeof say, "Not now, try again");
-    if (cur >= safeui_pk_count())
+    if (safe_pk_remove(cur) != 0)
+        snprintf(say, sizeof say, "It could not be removed");
+    if (cur >= safe_pk_count())
         cur = 0;
 }
 
 int passkey_tick(long now_ms, int page)
 {
-    static int open_was, count_was, link_was;
+    static int count_was, link_was;
     static long looked;
     int d = 0;
     now = now_ms;
@@ -448,46 +426,29 @@ int passkey_tick(long now_ms, int page)
         } else if (w.what == W_FIND) {
             int n = 0;
             const ks_pk_t *p;
-            for (int i = 0; (p = safeui_pk_get(i)) != NULL && n < w.max; i++)
+            for (int i = 0; (p = safe_pk_get(i)) != NULL && n < w.max; i++)
                 if (strcmp(p->site, w.site) == 0)
                     w.out[n++] = *p;
             w.rc = n;
             w.done = 1;
-        } else if (w.what == W_KNOWN) {      /* locked: it may be, the knock will tell */
+        } else if (w.what == W_KNOWN) {
             const ks_pk_t *p;
-            w.rc = !safeui_open();
-            for (int i = 0; (p = safeui_pk_get(i)) != NULL; i++)
+            w.rc = 0;
+            for (int i = 0; (p = safe_pk_get(i)) != NULL; i++)
                 w.rc |= memcmp(p->id, w.one[0].id, KS_PK_ID) == 0;
             w.done = 1;
         } else {
-            saving = safeui_pk_add(&w.one[0]) == 0;
-            w.done = !saving;          /* rc is -1 */
+            w.rc = safe_pk_add(&w.one[0]);
+            w.done = 1;
+            snprintf(say, sizeof say, w.rc == 0 ? "Kept on the V1" : "It could not be kept");
+            d = 1;
         }
         pthread_cond_broadcast(&moved);
     }
-    if (saving && safeui_saved() != 1) {
-        saving = 0;
-        if (w.what == W_SAVE) {
-            w.rc = safeui_saved();
-            w.done = 1;
-            pthread_cond_broadcast(&moved);
-        }
-        d = d ? d : 1;
-    }
     pthread_mutex_unlock(&mu);
-    /* Who asks to come in has to be let in by the knock first; a press is enough to say
-     * "this is the key I mean". */
-    if (asked == W_ASK && kind != PK_TOUCH && !safeui_open() && !safeui_busy()) {
-        char v[80];
-        snprintf(v, sizeof v, "%s asks", site);
-        safeui_title("PASSKEY", v);
-        knock();
+    if (page && safe_pk_count() != count_was)
         d = d ? d : 1;
-    }
-    if (page && (safeui_open() != open_was || safeui_pk_count() != count_was))
-        d = d ? d : 1;
-    open_was = safeui_open();
-    count_was = safeui_pk_count();
+    count_was = safe_pk_count();
     if (page && now_ms - looked >= 1000) {
         int l = usbdac_cable();
         looked = now_ms;
@@ -515,10 +476,6 @@ static int draw_name(int y, const char *s)
 void passkey_draw(void)
 {
     char v[16];
-    if (safeui_busy()) {
-        safeui_draw();
-        return;
-    }
     gfx_clear(C_BG);
     draw_header("PASSKEY");
     if (asked == W_ASK) {
@@ -545,18 +502,13 @@ void passkey_draw(void)
         draw_help("PLAY: THIS ONE · BACK: NO");
         return;
     }
-    int n = safeui_pk_count();
+    int n = safe_pk_count();
     uk_state_t uk = uk_state();
     int link = uk == UK_READY && usbdac_cable();
     const char *st = uk == UK_FAILED ? "NO USB KEY" : uk != UK_READY ? "GETTING READY…"
                    : !link ? "WAITS FOR THE COMPUTER" : "READY";
     snprintf(v, sizeof v, "%d / %d", cur + 1, n);
     draw_info(st, link ? C_MUTED : C_GOLD, n ? v : "", C_MUTED);
-    if (!safeui_open()) {
-        draw_state(PART_TOP, PART_END, "lock", C_FG, "Locked", "Any key, then your knock");
-        draw_help("");
-        return;
-    }
     if (!n) {
         draw_state(PART_TOP, PART_END, "key", C_FG, uk == UK_FAILED ? uk_why() : link ? "No passkeys yet" : "Plug it into the computer",
                    uk == UK_FAILED ? "Play tries again" : link ? "On the site: Security key" : "Then allow it there, if it asks");
@@ -565,7 +517,7 @@ void passkey_draw(void)
     }
     int vis = (PART_END - PART_TOP) / PART_ROW2, top = cur >= vis ? cur - vis + 1 : 0;
     for (int i = top; i < n && i < top + vis; i++) {
-        const ks_pk_t *p = safeui_pk_get(i);
+        const ks_pk_t *p = safe_pk_get(i);
         draw_row2(PART_TOP + (i - top) * PART_ROW2, i == cur, p->site, p->user[0] ? p->user : p->shown, C_MUTED, "", 0);
     }
     draw_scroll(PART_TOP, vis * PART_ROW2, top, vis, n);

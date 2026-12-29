@@ -1,5 +1,5 @@
 /* The V1 as a security key: a site asks over the cable, the V1 shows which one, Play says
- * yes. The protocol is ctap.h, the keys are in the safe (safe_ui.h), the USB side is
+ * yes. The protocol is ctap.h, the keys are kept by safe.h, the USB side is
  * switched by usbkey.h. The cable has a thread of its own and a command another; both
  * only ask, everything that is decided happens here on the page. */
 #ifndef PLAYER_PASSKEY_H

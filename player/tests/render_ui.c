@@ -39,7 +39,7 @@
 #include "deck.h"
 #include "deck_ui.h"
 #include "room_ui.h"
-#include "safe_ui.h"
+#include "safe.h"
 #include "passkey.h"
 #include "air_ui.h"
 #include "lab_ui.h"
@@ -5058,7 +5058,7 @@ int main(int argc, char **argv)
             recui_show(NULL, 0, NULL);
             ui_action(ACT_BACK);
 
-            /* The safe: a login from the card, locked with a knock, opened with it. */
+            /* A login from the card, kept on the V1. */
             snprintf(f, sizeof f, "%s/logins.txt", root);
             put_line(f, "Lab | an | s3cret | JBSWY3DPEHPK3PXP | ssh an@lab{enter};{pass}{enter};{code}{enter}\nMail | me@example.com | pw12345\n");
             ui_vault_set_clock_override(1, 1750000000);
@@ -5083,62 +5083,19 @@ int main(int argc, char **argv)
             ui_vault_set_clock_override(1, 1750000000 / 30 * 30 + 31);
             ui_tick(t += 100);
             check(uk_sent() - sent == 7, "the next one is, by itself");
-            static const action_t kn[] = {ACT_NEXT, ACT_NEXT, ACT_PREV, ACT_VOL_UP, ACT_VOL_DOWN, ACT_PLAYPAUSE};
-            int v0 = engine_volume();
             ui_action(ACT_PLAY_HOLD);
             check(ui_menu_open(), "hold Play: what else it does");
             ui_draw();
             shot(out, "66x0-vault-menu");
             ui_action(ACT_NEXT);
             ui_action(ACT_PLAYPAUSE);
-            check(!ui_menu_open() && safeui_busy(), "Lock them with a knock asks for one");
+            check(!ui_menu_open() && safe_count() == 2 && safe_exists(), "Keep them on the V1: they are, with nothing to remember");
             ui_say("");
             ui_draw();
-            shot(out, "66x-knock-new");
-            for (int twice = 0; twice < 2; twice++) {
-                for (int k = 0; k < 6; k++) {
-                    ui_tick(t += k == 3 ? 900 : 200);
-                    ui_mark(t);
-                    ui_action(kn[k]);
-                }
-                ui_tick(t += 100);
-                if (!twice)
-                    ui_draw(), shot(out, "66y-knock");
-                ui_action(ACT_PLAY_HOLD);
-            }
-            for (int k = 0; k < 300 && !safeui_open(); k++)
-                usleep(10000), ui_tick(t += 10);
-            check(safeui_open() && safeui_exists() && engine_volume() == v0, "twice the same: the safe is made; the volume was not touched");
-            ui_draw();
-            shot(out, "66z-safe-open");
+            shot(out, "66z-logins-kept");
             unlink(f);
-            ui_tick(t += 1000);
-            ui_mark(t);
-            check(ui_vault_reload() == 2, "the card's file is gone, the safe has them");
-            ui_tick(t += SAFE_IDLE_MS + 1000);
-            check(!safeui_open() && ui_vault_count() != 2 && safeui_busy(), "two minutes without a key: locked");
-            ui_mark(t);
-            ui_action(ACT_POWER);              /* the screen went dark too: this only wakes it */
-            ui_say("");
-            ui_draw();
-            shot(out, "66za-safe-locked");
-            for (int right = 0; right < 2; right++) {
-                for (int k = 0; k < 6; k++) {
-                    ui_tick(t += k == (right ? 3 : 4) ? 900 : 200);
-                    ui_mark(t);
-                    ui_action(kn[k]);
-                }
-                ui_action(ACT_PLAY_HOLD);
-                for (int k = 0; k < 300; k++) {
-                    usleep(10000);
-                    if (ui_tick(t += 10), k > 5 && (safeui_open() || k > 200))
-                        break;
-                }
-                check(safeui_open() == right, right ? "the right knock opens it" : "the pause in another place does not");
-                if (!right)
-                    ui_draw(), shot(out, "66zb-safe-wrong");
-            }
-            check(ui_vault_count() == 2, "and the logins are back");
+            safe_forget();                     /* as after a restart */
+            check(ui_vault_reload() == 2 && ui_vault_from_card(), "the card's file is gone, a restart later they are here");
 
             /* A passkey: made, used, taken away again, by a site that asks over the cable. */
             static uint8_t a[CTAP_MSG];
@@ -5154,7 +5111,7 @@ int main(int argc, char **argv)
             ui_tick(t += 100);
             ui_draw();
             shot(out, "66zc-passkey-none");
-            check(strcmp(ui_screen(), "passkey") == 0 && !safeui_busy(), "Passkey opens; the safe was open");
+            check(strcmp(ui_screen(), "passkey") == 0, "Passkey opens, no question asked");
             ui_home(0);
 #define SOON(c) for (int k = 0; k < 400 && !(c); k++) usleep(5000), ui_tick(t += 5)
             passkey_sim(mk, sizeof mk - 1);
@@ -5187,27 +5144,14 @@ int main(int argc, char **argv)
             ui_say("");
             ui_draw();
             shot(out, "66zf-passkeys");
-            safeui_lock();
+            safe_forget();
             passkey_sim(lg, sizeof lg - 1);
             SOON(passkey_asked());
-            ui_tick(t += 10);
-            check(safeui_busy() && strcmp(ui_screen(), "passkey") == 0, "the safe is locked: the knock first");
-            ui_say("");
-            ui_draw();
-            shot(out, "66zg-passkey-knock");
-            for (int k = 0; k < 6; k++) {
-                ui_tick(t += k == 3 ? 900 : 200);
-                ui_mark(t);
-                ui_action(kn[k]);
-            }
-            ui_action(ACT_PLAY_HOLD);
-            SOON(safeui_open());
-            check(passkey_asked() && passkey_count() == 1, "then the question; the passkey was in the file");
             ui_mark(t += 1000);
             ui_action(ACT_PLAYPAUSE);
             an = 0;
             SOON(passkey_sim_answer(a, &an));
-            check(an > 100 && a[0] == 0, "and in");
+            check(an > 100 && a[0] == 0 && passkey_count() == 1, "after a restart: still in the file, and in");
             ui_action(ACT_PLAY_HOLD);
             ui_draw();
             shot(out, "66zh-passkey-menu");
@@ -5219,54 +5163,30 @@ int main(int argc, char **argv)
             ui_action(ACT_PLAYPAUSE);
             ui_action(ACT_PREV);
             ui_action(ACT_PLAYPAUSE);
-            SOON(safeui_saved() != 1);
-            check(passkey_count() == 0 && safeui_saved() == 0, "yes: gone, and the safe is written");
+            safe_forget();
+            check(passkey_count() == 0 && safe_count() == 2, "yes: gone from the file too, the logins stay");
             passkey_sim(lg, sizeof lg - 1);
             SOON(passkey_asked());
             ui_mark(t += 1000);
             ui_action(ACT_PLAYPAUSE);
             SOON(passkey_sim_answer(a, &an));
             check(an == 1 && a[0] == 0x2e, "and no login with it any more");
-            /* No lock: chosen with nothing knocked, asked once more, open from then on. */
+            /* A file that does not open is left alone. */
             settings_path(f, sizeof f, "safe");
-            unlink(f);
-            safeui_lock();
-            ui_action(ACT_BACK), ui_action(ACT_BACK);
-            set_open("Deck", "Passkey");
-            ui_action(ACT_PLAYPAUSE);
-            ui_action(ACT_PLAY_HOLD);
-            ui_say("");
-            ui_draw();
-            shot(out, "66zh2-no-lock");
-            ui_action(ACT_BACK);
-            check(safeui_busy() && !safeui_exists(), "no lock: Back returns to the knock");
-            ui_action(ACT_PLAY_HOLD);
-            ui_mark(t += 100);
-            ui_action(ACT_PLAYPAUSE);
-            SOON(safeui_open());
-            check(safeui_open() && safeui_exists() && safeui_bare(), "Play: a safe without a lock");
-            ui_mark(t);
-            ui_tick(t += SAFE_IDLE_MS + 1000);
-            check(safeui_open(), "it does not lock itself");
+            put_line(f, "V1K1 something else");
+            safe_forget();
             passkey_sim(mk, sizeof mk - 1);
             SOON(passkey_asked());
             ui_mark(t += 1000);
             ui_action(ACT_PLAYPAUSE);
             SOON(passkey_sim_answer(a, &an));
-            check(passkey_count() == 1, "a passkey goes in");
-            safeui_lock();                     /* as after a restart */
-            passkey_sim(lg, sizeof lg - 1);
-            SOON(passkey_asked() && safeui_open());
-            check(passkey_asked() && !safeui_busy(), "after a restart it opens by itself, and the site's question stands");
-            ui_action(ACT_BACK);
-            SOON(passkey_sim_answer(a, &an));
-            settings_save_int("safe_bare", 0);
+            check(an == 1 && a[0] == 0x28, "a damaged file: nothing is made, nothing written over it");
 #undef SOON
             settings_path(f, sizeof f, "passkey_id");
             unlink(f);
             settings_path(f, sizeof f, "safe");
             unlink(f);
-            safeui_lock();
+            safe_forget();
             ui_action(ACT_BACK);
             ui_vault_set_clock_override(0, 0);
             ui_vault_reload();

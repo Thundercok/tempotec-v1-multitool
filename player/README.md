@@ -56,13 +56,12 @@ safe, deleted files from a real stick (nor whether the V1 gives a stick enough p
 - **2FA Vault logs in over the cable** (`keysafe.c`, `usbkey.c`): `logins.txt` on the card,
   each Play types the next step (user and password, then the code). A code that ends in 4 s
   is not typed, the next one is. The V1 is a keyboard only while the page is open and 20 s
-  after. Hold Play: a QR, or **the safe**: the logins move to the internal memory, locked by a
-  knock (which keys, and the pauses). Wrong knocks cost time, two minutes without a key lock
-  it. What it is good for and what not: `docs/deck/README.md`.
+  after. Hold Play: a QR, or keep the logins
+  on the V1 (`safe.c`), without a lock. More: `docs/deck/README.md`.
 - **Passkey** (`passkey.c`, `ctap.c`, `p256.c`): the V1 is a FIDO2 security key on the cable
   while the page is open and 20 s after. A site asks, the V1 shows its whole name, Play says
-  yes. The passkeys (up to 32) are in the same safe as the logins, so the knock comes first.
-  ES256 only, no PIN over the cable (the knock is the check), no old U2F. **Built and tested
+  yes. The passkeys (up to 32) are kept beside the logins, without a lock: who has the V1
+  can use them. ES256 only, no PIN, no old U2F. **Built and tested
   on a computer; not yet used with a real browser or site**: macOS holds back a new USB
   device until somebody at the Mac allows it. Until then ADB is away too.
 - **Rewind** (`rewind.c`): in USB DAC mode the last two minutes or so stay in memory; Play

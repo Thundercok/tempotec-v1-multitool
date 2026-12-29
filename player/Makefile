@@ -19,7 +19,7 @@ OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/fold.c src/plays.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
-       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/roomctl.c src/room_ui.c src/netaddr.c src/rewind.c src/keysafe.c src/usbkey.c src/p256.c src/ctap.c src/passkey.c src/guest.c src/lab_ui.c src/air.c src/air_ui.c src/safe_ui.c src/recover.c src/deck.c src/deck_ui.c src/wifi_ui.c \
+       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/roomctl.c src/room_ui.c src/netaddr.c src/rewind.c src/keysafe.c src/usbkey.c src/p256.c src/ctap.c src/passkey.c src/guest.c src/lab_ui.c src/air.c src/air_ui.c src/safe.c src/recover.c src/deck.c src/deck_ui.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 

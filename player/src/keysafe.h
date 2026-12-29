@@ -8,9 +8,8 @@
  * Without steps: user, tab, password, Enter; then the code, Enter. vault.txt keeps its
  * own form (name | secret | issuer), codes only.
  *
- * The safe is a file on the internal flash: ChaCha20, HMAC-SHA256 over all of it, the
- * keys from the knock by PBKDF2. It keeps out who finds the V1. It does not keep out
- * who can copy the flash and has a graphics card: a knock is short. */
+ * The sealed form (ChaCha20, HMAC-SHA256 over all of it, the keys from a word by PBKDF2) is
+ * what safe.h writes. */
 #ifndef PLAYER_KEYSAFE_H
 #define PLAYER_KEYSAFE_H
 
@@ -21,9 +20,6 @@
 
 #define KS_MAX 24
 #define KS_TEXT_MAX 24000
-#define KS_MIN_KNOCK 6                 /* presses */
-#define KS_MAX_KNOCK 24
-#define KS_ITER 12000                  /* about a second on the V1 */
 
 typedef struct {
     char name[32], user[64], pass[96], secret[64], steps[192];
@@ -59,9 +55,6 @@ int ks_type(const ks_entry_t *e, int step, int code, ducky_emit_fn emit, void *c
 size_t ks_seal(const char *text, size_t n, const char *knock, unsigned iter, const uint8_t rnd[28], uint8_t *out);
 /* Length of the text in out (a 0 after it), or -1: the wrong knock, or a changed file. */
 int ks_open(const uint8_t *safe, size_t n, const char *knock, char *out, size_t cap);
-
-/* How long to wait after `wrong` wrong knocks in a row, in seconds. */
-unsigned ks_wait_s(int wrong);
 
 /* parts, for the tests */
 void ks_hmac(const uint8_t *key, size_t kn, const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t out[32]);

@@ -125,7 +125,6 @@ int main(void)
     OK(ks_open(safe, sn, "N> +P-", back, sizeof back) == -1, "one bit changed: no");
     safe[60] ^= 1;
     OK(ks_open(safe, 40, "N> +P-", back, sizeof back) == -1 && ks_open(safe, sn, "N> +P-", back, 10) == -1, "cut short, or no room: no");
-    OK(ks_wait_s(3) == 0 && ks_wait_s(4) == 30 && ks_wait_s(6) == 120 && ks_wait_s(50) == 3600, "wrong knocks cost more and more time");
     printf("keysafe: %d passed, %d failed\n", pass, fail);
     return fail != 0;
 }

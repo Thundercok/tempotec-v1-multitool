@@ -52,8 +52,7 @@
 
 - A map of the Bluetooth and Wi-Fi devices around you, and a watch for trackers that
   travel with you.
-- Logs you in to a computer over the cable: user, password and 2FA code, from a safe that
-  opens with a knock.
+- Logs you in to a computer over the cable: user, password and 2FA code, kept on the V1.
 - Your own shell scripts, one press each; deleted files back from a USB stick.
 - Net diagnostics, wake a sleeping computer, signal generator, IR blaster over the headphone jack, text modem,
   USB serial console, read-only rescue ISO for a computer, 2FA codes, hex viewer.

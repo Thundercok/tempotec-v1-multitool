@@ -15,7 +15,8 @@ enum { PK_CREATE, PK_LOGIN, PK_TOUCH };
 enum { PK_YES, PK_NO, PK_CANCEL, PK_TIMEOUT };
 
 typedef struct {
-    /* Shows it on the V1 and waits. PK_YES only by the person who knows the knock. */
+    /* Shows it on the V1 and waits. PK_YES: Play was pressed. There is no lock on the V1 (its
+     * owner's wish), yet the answers say "verified": sites want that for a passkey. */
     int (*ask)(int kind, const char *site, const char *user);
     /* After a yes: the passkeys of this site. Returns how many. */
     int (*find)(const char *site, ks_pk_t *out, int max);

@@ -453,10 +453,3 @@ int ks_open(const uint8_t *safe, size_t n, const char *knock, char *out, size_t 
     ks_wipe(k, sizeof k);
     return bad ? -1 : (int)len;
 }
-
-unsigned ks_wait_s(int wrong)
-{
-    if (wrong < 4)
-        return 0;
-    return wrong > 10 ? 3600 : 30u << (wrong - 4);     /* 30 s, 1 min, 2 ... 32 min, 1 h */
-}
