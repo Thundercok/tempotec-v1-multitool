@@ -5,6 +5,7 @@ Run: /usr/bin/python3 host/v1drop/test_v1drop.py
 """
 import ast
 import contextlib
+import errno
 import io
 import json
 import os
@@ -474,7 +475,12 @@ class Names(Base):
 
     def test_long_names(self):
         self.song("ế" * 60 + ".flac")               # 185 bytes: copied, with a warning
-        self.song("ế" * 90 + ".flac")               # 275 bytes: too long for the card
+        try:
+            self.song("ế" * 90 + ".flac")           # 275 bytes: too long for the card
+        except OSError as e:                        # Linux file systems stop at 255 bytes
+            if e.errno != errno.ENAMETOOLONG:
+                raise
+            self.skipTest("this file system cannot hold a 275-byte name (macOS can)")
         self.assertEqual(self.run_it(), 1)
         self.assertEqual(self.files(), ["ế" * 60 + ".flac"])
         self.assertIn("may not open", self.out)
