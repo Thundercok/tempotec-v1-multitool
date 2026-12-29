@@ -166,6 +166,15 @@ static void sample_udc(const char *root, usbplug_sample_t *s)
     closedir(d);
 }
 
+up_host_t usbplug_host(const char *root)
+{
+    usbplug_sample_t s;
+    memset(&s, 0, sizeof s);
+    s.host = UP_HOST_UNKNOWN;
+    sample_udc(root, &s);
+    return s.host;
+}
+
 static void sample_adb(const char *root, usbplug_sample_t *s)
 {
     char path[512];

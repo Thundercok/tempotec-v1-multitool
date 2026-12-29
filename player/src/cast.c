@@ -405,15 +405,19 @@ static void *serve(void *arg)
             pf[np].events = POLLIN;
             np++;
         }
-        poll(pf, (nfds_t)np, 20);
+        poll(pf, (nfds_t)np, cfd >= 0 ? 20 : 500);      /* nobody listens: sleep until somebody comes */
         long long now = now_ns();
 
         if (pf[0].revents & POLLIN) {
             int fd = accept(lfd, NULL, NULL);
             if (fd >= 0) {
                 char line[512];
-                cast_req_t req = read_request(fd, line, sizeof line) == 0 ? cast_parse_request(line)
-                                                                          : CAST_REQ_BAD;
+                int got = read_request(fd, line, sizeof line) == 0;
+                /* A TV asks what it is before it takes it. */
+                int head = got && strncmp(line, "HEAD ", 5) == 0;
+                if (head)
+                    memmove(line, "GET", 3), memmove(line + 3, line + 4, strlen(line + 4) + 1);
+                cast_req_t req = got ? cast_parse_request(line) : CAST_REQ_BAD;
                 if (req != CAST_REQ_BAD && !key_ok(line)) {
                     reply(fd, "403 Forbidden", "text/plain", "bad key: open the whole link, with ?k=\n");
                     close(fd);
@@ -422,6 +426,9 @@ static void *serve(void *arg)
                     close(fd);
                 } else if (req == CAST_REQ_API) {
                     handle_api(fd, line);
+                    close(fd);
+                } else if (head) {
+                    reply(fd, "200 OK", req == CAST_REQ_LIVE ? "audio/wav" : "text/html", "");
                     close(fd);
                 } else if (req == CAST_REQ_LIVE && cfd >= 0) {
                     reply(fd, "503 Busy", "text/plain", "one listener at a time\n");
@@ -550,9 +557,10 @@ int cast_set_enabled(int on)
     if (running)
         return 0;
     new_key();
-    lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);   /* no child keeps the port */
+    lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0)
         return -1;
+    fcntl(lfd, F_SETFD, FD_CLOEXEC);                        /* no child keeps the port */
     int one = 1;
     setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in sa;

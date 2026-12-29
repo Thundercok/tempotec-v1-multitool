@@ -20,6 +20,121 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-29 (4): the Deck in five groups, Snoop log, USB DAC starts clean
+
+On the V1 since 2026-12-30: the Deck, Computer, Scripts and Snoop log were opened there, and
+USB DAC was started, played to and stopped from its page.
+
+- **The Deck has five rows** instead of eighteen: Logins, Around you, Computer, Programs,
+  Signals. A row says what goes on inside (`Woken 2 times`, a script that runs). Where the
+  sections below say "Deck > Doom", it is Deck > Programs > Doom, and so on.
+- **Put together:** Scripts and Ducky Script are one list, the V1's own first, then those
+  that type on a computer; the V1 is a keyboard only once one of these is opened. This V1 is
+  in Settings now.
+- **Snoop log** (`snoop.c`, `snoop_ui.c`; Deck > Computer): was the sleeping Mac woken, when,
+  for how long? Told from the USB link alone (`suspended` or `configured`), nothing on the
+  Mac. Play starts it and the V1 goes dark; no pop-up and no automatic power off meanwhile.
+  Macs wake by themselves too (2 to 9 s, four times in `pmset -g log` of 2026-12-22): under
+  15 s is only counted, up to a minute is called short. It cannot tell who woke it, nor a
+  pulled cable from a Mac that cut its port's power. **Not tried with a Mac that really
+  sleeps**, so whether the V1 sees `suspended` then is still open.
+- **USB DAC** lost 0.45 s of music just after each start (`docs/hardware.md`). What waited
+  while the DAC opened is thrown away now, so the sound begins about half a second late but
+  whole. Counted on the V1: nothing missing in 30 minutes, nor after four fresh starts.
+- **Rows with a second line** in the Deck, its groups and Lists: what is inside a group, or
+  what the row is for. Snoop log says "Woken" before "Asleep".
+
+## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
+
+On the V1 since 2026-12-29; each page was opened there. Nobody has listened to the sound yet.
+
+- **Doom** (`../doom`, `guest.c`): Deck > Doom gives the screen, the keys and the jack to a
+  program of its own and takes them back when it ends or falls over. The song goes on where
+  it was.
+- **Live lab** (`lab_ui.c`, `../lab`): `sh lab/live.sh FILE.c` on the Mac builds a C program
+  each time it is saved; with Deck > Live lab open it runs on the V1 1.0 to 1.5 s later. Hold
+  Back ends it. A mistake is told on the Mac and the old one stays; a crash leaves the player
+  as it was.
+- **Wi-Fi sound** (`air.c`, `air_ui.c`): every packet on the Wi-Fi's channel is a short note:
+  routers low, phones and computers high, near is loud. Play hears only one of them. Only
+  kind, level and a hashed sender number are looked at. In one room: 3 routers, 5 devices,
+  40 packets a second; 4% CPU. 2.4 GHz and one channel only. How it sounds nobody has heard.
+- **Measured on the V1:** a screen is drawn in 1.29 ms instead of 2.15 (mean of 186), the
+  panel then takes 16.75 ms whatever is done. The spectrum costs 0.75 ms instead of 1.27 and
+  moves 20 times a second instead of 9.
+- **Looks:** the lists behind Home have headings; Home shows the time large, and the day; what
+  is on or off is a switch; a setting with several values shows how many there are and which
+  one it is at; the volume is a wedge of steps; the bars of the music are blocks. A list of 30
+  or more names has its letters at the right (1127 artists). Menus, messages and switches
+  move into place. With the bars moving the whole player takes 10% CPU on the V1.
+
+## 2026-12-29 (2): the Deck: logins, scripts, deleted files, Rewind
+
+Tools is now called **Deck**. On the V1 since 2026-12-29. Seen there: the network address, a
+script run to its end, Rewind (25 s of a tone, whole), hold Back with the sound on, the glide,
+and the Mac taking the V1 as a keyboard. **Not seen yet:** a code typed into a real login, the
+safe, deleted files from a real stick (nor whether the V1 gives a stick enough power), a TV.
+
+- **The V1 asks for a network address** (`netaddr.c`, busybox `udhcpc`). Until now it only
+  joined the Wi-Fi, so the listen link, Throw to TV and Wake a PC could not work on it.
+- **2FA Vault logs in over the cable** (`keysafe.c`, `usbkey.c`): `logins.txt` on the card,
+  each Play types the next step (user and password, then the code). A code that ends in 4 s
+  is not typed, the next one is. The V1 is a keyboard only while the page is open and 20 s
+  after. Hold Play: a QR, or keep the logins
+  on the V1 (`safe.c`), without a lock. More: `docs/deck/README.md`.
+- **Passkey** (`passkey.c`, `ctap.c`, `p256.c`): the V1 is a FIDO2 security key on the cable
+  while the page is open and 20 s after. A site asks, the V1 shows its whole name, Play says
+  yes. The passkeys (up to 32) are kept beside the logins, without a lock: who has the V1
+  can use them. ES256 only, no PIN, no old U2F. **Used on 2026-12-29
+  with Safari 26.5**: a passkey made and a login with it, on a test page of our own, the
+  signature checked there. No real site yet, and no other browser.
+- **Rewind** (`rewind.c`): in USB DAC mode the last two minutes or so stay in memory; Play
+  saves them to `Rewind` on the card as a WAV, with no gap. Back stops USB DAC now.
+- **Scripts** (`deck.c`): `.sh` files in `deck` on the card, their words on the screen. Four to
+  begin with in `docs/deck/`.
+- **Recover files** (`recover.c`): deleted photos, PDFs, documents and videos from a USB stick,
+  copied to the card. The stick is only read; it looks where FAT and exFAT say room is free,
+  and leaves out what is in pieces. Names do not come back.
+- The marked row or card glides to its new place (`glide_step`) on every page, at 50 frames a
+  second where the V1 can. The pictures of quiet pages are smooth.
+- Ducky Script switches the keyboard on by itself, and holds each key 25 ms: macOS drops a
+  shorter press.
+
+## 2026-12-29: USB DAC, Throw to TV, Wake a PC, and one set of rules for every screen
+
+Tested on a computer only, **not yet on the V1** (the USB DAC pump ran there as a
+program of its own, `docs/hardware.md`). Where the sections below say otherwise
+about rows, volume and messages, this one is right.
+
+- **USB DAC** (Connect, and the pop-up when a cable goes in): the computer plays, the
+  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "composite-adb" in
+  the computer's sound settings. The volume is the player's own and is set before the
+  DAC opens; the engine writes it only while it plays a song, so the pump does it here.
+  Back stops it, hold Back goes Home and leaves it on. While it is on, songs, tones,
+  Bluetooth and USB storage say "Stop USB DAC first". The simulated screen is gone.
+- **Throw to TV** (Connect): finds TVs and speakers on the Wi-Fi (UPnP/DLNA) and has one
+  play the listen link of `cast.h`; the V1 sounds too. On its page the volume keys are
+  the TV's. A song at another sample rate ends the stream, so it is thrown again, three
+  times at most. The search only takes addresses of the local network. No real TV has
+  been tried.
+- **Wake a PC** (Tools): sends the wake-up packet and says when the computer answers.
+  Computers that are on show by themselves, Play keeps one; or `wake.txt` on the card,
+  one a line: `Name | AA:BB:CC:DD:EE:FF | 192.168.1.10`. Wake-on-LAN has to be on in
+  that computer.
+- Both wait for the network on a thread of their own (`room_ui.c`, `roomctl.c`).
+- **The rules**, measured on every test picture by `tests/check_layout.py`:
+  - title block 36 high, then a line of grey capitals (what the page holds, or what the
+    marked row is for) and where the cursor is; names keep their own letters
+  - the clock and the battery on the same pixels everywhere, Home and Now Playing too
+  - one-line rows 28 high, two-line rows 39, facts 22, headings 16, the first card at
+    y 62 and rows 6 under it; nothing outside x 12 to 228
+  - › on every row that opens a page, on no other. The marked row no longer grows
+  - the volume and messages stand in the bottom bar, so the title and clock stay
+  - a page with nothing on it has its picture, what is missing and what to do, in the middle
+- Search and the Wi-Fi password use the same field and the same strip of letters.
+- A page slides in from its side in 110 ms, the title and the bottom bar stand still. If
+  three frames take over 50 ms the player stops doing it (`TRANS_SLOW_MS`).
+
 ## 2026-12-26: cards behind Home, values both ways, Home on Power
 
 On the V1 since 2026-12-26 (start-up seen, the rest checked on the
@@ -102,8 +217,8 @@ sections below are the old ones.
   CUE sheets and ReplayGain.
 - Lists by name put "Đen" at D and "Ánh" at A, not after Z; holding Next stops at
   those letters too.
-- USB DAC is no longer in Connect or in the USB pop-up: it is a simulation until
-  something reads `/dev/uac_sa`. The code is still there (`ui_dac_open`).
+- USB DAC left Connect and the USB pop-up, as it was a simulation (back since
+  2026-12-29, for real).
 - Start volume is in Sound, next to Max volume.
 - Music > Lists has the four that make themselves: New songs, Unplayed, History,
   Most played (`GRP_LISTS`, a page behind a page: Back is Music). Favourites, the
@@ -464,7 +579,7 @@ the Mac palette in `host/quickpick`. Host-tested only; not tried on the V1.
   (2) `seek S`, `art`.
 - The screen does not change except for `now`; `next`/`prev` skip tracks
   even in the browser. Playback commands are refused while the card is on
-  USB or in USB DAC mode (`vol +/-` then sets the DAC volume), and everything
+  USB or in USB DAC mode, and everything
   is refused while powering off. Settings changed this way are saved like the
   menu does.
 - State file: `req ok err state vol vol_max track eq_on eq_name xf rg screen

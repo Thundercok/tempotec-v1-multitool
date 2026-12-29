@@ -53,6 +53,8 @@ void usbplug_fmt_rate(unsigned kbs, char *out, size_t cap);
 /* One line for the screen: what is on the other end of the cable. */
 const char *usbplug_host_text(const usbplug_sample_t *s);
 
+/* The link alone: one small file, cheap enough to read every second. */
+up_host_t usbplug_host(const char *root);
 /* Reads everything above under root. Never fails: what cannot be read is
  * left at its "unknown" value. */
 void usbplug_sample(const char *root, usbplug_sample_t *s);

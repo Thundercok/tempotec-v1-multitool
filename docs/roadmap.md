@@ -164,6 +164,10 @@ and utilities over adding large dependencies.
   mount, interface, and recent-log information.
 - [ ] Export snapshots to the microSD card or over the existing ADB workflow.
 
+- [ ] Try on the V1 (added 2026-12-29, host-tested only): USB DAC from the player,
+  Throw to TV with a real TV, Wake a PC with a sleeping computer, and how long a
+  frame takes while a page slides in.
+
 ### Audio & 3.5 mm hardware-lab utilities
 
 - [x] Offline crypto, QR, IR, & signal primitives (`player/src/toolbox.c`, host-tested):

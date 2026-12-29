@@ -106,7 +106,8 @@ firmware restore.
 
 This section is the stock firmware. On our own OS only `adb_demo` exists
 (`v1-adb`); USB storage and Rescue ISO add `mass_storage.0` to it
-(`v1-usbdisk`), and nothing calls `uac_device_config.sh`.
+(`v1-usbdisk`), USB DAC adds `uac_sa.a` (`v1-usbdac`), and nothing calls
+`uac_device_config.sh`.
 
 There is one device controller (`/sys/class/udc/13500000.otg*`), and only one
 configfs gadget can be bound to it at a time.

@@ -161,21 +161,22 @@ unsigned vis_band_hz(int k)
     return (unsigned)(f + 0.5);
 }
 
-static unsigned bitrev(unsigned x)
+static unsigned bitrev(unsigned x, int bits)
 {
     unsigned r = 0;
-    for (int i = 0; i < VIS_LOG2N; i++) {
+    for (int i = 0; i < bits; i++) {
         r = (r << 1) | (x & 1);
         x >>= 1;
     }
     return r;
 }
 
-void vis_fft(int32_t *re, int32_t *im)
+static void fft(int32_t *re, int32_t *im, int bits)
 {
+    const unsigned n = 1u << bits;
     vis_init();
-    for (unsigned i = 0; i < VIS_N; i++) {
-        unsigned j = bitrev(i);
+    for (unsigned i = 0; i < n; i++) {
+        unsigned j = bitrev(i, bits);
         if (j > i) {
             int32_t t = re[i];
             re[i] = re[j];
@@ -185,9 +186,9 @@ void vis_fft(int32_t *re, int32_t *im)
             im[j] = t;
         }
     }
-    for (unsigned len = 2; len <= VIS_N; len <<= 1) {
+    for (unsigned len = 2; len <= n; len <<= 1) {
         unsigned half = len / 2, step = VIS_N / len;
-        for (unsigned i = 0; i < VIS_N; i += len) {
+        for (unsigned i = 0; i < n; i += len) {
             for (unsigned k = 0; k < half; k++) {
                 int64_t c = cos_q15[k * step], s = sin_q15[k * step];   /* e^(-j 2 pi k / len) */
                 unsigned a = i + k, b = a + half;
@@ -202,6 +203,8 @@ void vis_fft(int32_t *re, int32_t *im)
     }
 }
 
+void vis_fft(int32_t *re, int32_t *im) { fft(re, im, VIS_LOG2N); }
+
 int vis_db10(double p)
 {
     if (p <= 0)
@@ -214,13 +217,16 @@ int vis_db10(double p)
 
 void vis_spectrum(const int16_t *x, unsigned rate, int db10[VIS_BANDS])
 {
-    static int32_t re[VIS_N], im[VIS_N];
+    static int32_t re[VIS_N / 2], im[VIS_N / 2];
+    const int m = VIS_N / 2;
     vis_init();
-    for (int i = 0; i < VIS_N; i++) {
-        re[i] = (int32_t)(((int32_t)x[i] * hann_q15[i] + (1 << 14)) >> 15);
-        im[i] = 0;
+    /* Real sound: the even samples and the odd ones as one complex signal of half the
+     * length, which costs less than half. 4 more bits, so the halving below loses nothing. */
+    for (int i = 0; i < m; i++) {
+        re[i] = (int32_t)(((int32_t)x[2 * i] * hann_q15[2 * i] + (1 << 10)) >> 11);
+        im[i] = (int32_t)(((int32_t)x[2 * i + 1] * hann_q15[2 * i + 1] + (1 << 10)) >> 11);
     }
-    vis_fft(re, im);
+    fft(re, im, VIS_LOG2N - 1);
     /* A full-scale sine (amplitude 32768): its power over the positive bins
      * is A^2 / 4 x N x sum(w^2). */
     double ref = 32768.0 * 32768.0 / 4 * VIS_N * hann_pow;
@@ -241,8 +247,13 @@ void vis_spectrum(const int16_t *x, unsigned rate, int db10[VIS_BANDS])
                 b0 = b1 = 1;
         }
         int64_t p = 0;               /* Parseval: at most 32768^2 x N^2 / 4 */
-        for (int b = b0; b <= b1; b++)
-            p += (int64_t)re[b] * re[b] + (int64_t)im[b] * im[b];
+        for (int b = b0; b <= b1; b++) {     /* taken apart again: X = E + O e^(-j 2 pi b / N) */
+            int32_t er = (re[b] + re[m - b]) >> 1, ei = (im[b] - im[m - b]) >> 1;
+            int32_t or = (im[b] + im[m - b]) >> 1, oi = (re[m - b] - re[b]) >> 1;
+            int64_t c = cos_q15[b], s = sin_q15[b];
+            int64_t xr = (er + ((or * c + oi * s) >> 15)) >> 4, xi = (ei + ((oi * c - or * s) >> 15)) >> 4;
+            p += xr * xr + xi * xi;
+        }
         db10[k] = vis_db10((double)p / ref);
     }
 }

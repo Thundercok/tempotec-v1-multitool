@@ -29,6 +29,16 @@ typedef enum {
 #define POWER_HOLD_MS 1000
 action_t power_release(long held_ms);
 
+/* A key that means something else when held. Times are the key's own (the kernel
+ * stamps each event), in ms: the player may read them late. */
+typedef struct { long down; int fired; } hold_t;       /* down -1: not held */
+#define HOLD_NONE {-1, 0}
+enum { HOLD_NOTHING, HOLD_SHORT, HOLD_LONG };
+void hold_down(hold_t *h, long at);
+int hold_up(hold_t *h, long at, long limit);     /* HOLD_NOTHING: hold_due() said it already */
+int hold_due(hold_t *h, long now, long limit);   /* 1, once: held for `limit`, still down */
+long hold_stamp(long stamp, long now);           /* the event's time, or now if it cannot be */
+
 /* Opens the V1's key devices. Returns the number opened (0 is not fatal on the host). */
 int input_open(void);
 /* Copies the open fds to `out` for select(). Returns how many. */

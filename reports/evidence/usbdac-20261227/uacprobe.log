@@ -1,0 +1,82 @@
+[  0.00] ioctl1 kind=1 rate=44100 bits=32
+[  1.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  2.01] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  3.01] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  4.02] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  5.02] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  6.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=49(Operation not permitted) half_full=0 peak16=0
+[  7.01] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  8.01] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=0 err=50(Operation not permitted) half_full=0 peak16=0
+[  9.00] 139264 B/s (= 17408 Hz at 8 B/frame) ok=34 zero=193 err=28(Operation not permitted) half_full=0 peak16=2896
+[ 10.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=447 err=0(-) half_full=0 peak16=2896
+[ 11.00] 356352 B/s (= 44544 Hz at 8 B/frame) ok=87 zero=443 err=0(-) half_full=0 peak16=2896
+[ 12.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=451 err=0(-) half_full=0 peak16=2896
+[ 13.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=452 err=0(-) half_full=0 peak16=2896
+[ 14.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=451 err=0(-) half_full=0 peak16=2896
+[ 15.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=453 err=0(-) half_full=0 peak16=2896
+[ 16.00] 352256 B/s (= 44032 Hz at 8 B/frame) ok=86 zero=447 err=0(-) half_full=0 peak16=2896
+[ 16.74] ioctl1 kind=1 rate=48000 bits=32
+[ 17.00] 217088 B/s (= 27136 Hz at 8 B/frame) ok=53 zero=455 err=0(-) half_full=0 peak16=2896
+[ 18.00] 212992 B/s (= 26624 Hz at 8 B/frame) ok=52 zero=452 err=0(-) half_full=0 peak16=2896
+[ 19.00] 385024 B/s (= 48128 Hz at 8 B/frame) ok=94 zero=455 err=0(-) half_full=0 peak16=2896
+[ 20.00] 380928 B/s (= 47616 Hz at 8 B/frame) ok=93 zero=448 err=0(-) half_full=0 peak16=2896
+[ 21.00] 385024 B/s (= 48128 Hz at 8 B/frame) ok=94 zero=441 err=0(-) half_full=0 peak16=2896
+[ 22.00] 385024 B/s (= 48128 Hz at 8 B/frame) ok=94 zero=453 err=0(-) half_full=0 peak16=2896
+[ 23.00] 385024 B/s (= 48128 Hz at 8 B/frame) ok=94 zero=453 err=0(-) half_full=0 peak16=2896
+[ 24.00] 385024 B/s (= 48128 Hz at 8 B/frame) ok=94 zero=452 err=0(-) half_full=0 peak16=2896
+[ 25.00] 380928 B/s (= 47616 Hz at 8 B/frame) ok=93 zero=449 err=0(-) half_full=0 peak16=2896
+[ 25.53] ioctl1 kind=1 rate=96000 bits=32
+[ 26.00] 172032 B/s (= 21504 Hz at 8 B/frame) ok=42 zero=446 err=0(-) half_full=0 peak16=2896
+[ 27.00] 585728 B/s (= 73216 Hz at 8 B/frame) ok=143 zero=446 err=0(-) half_full=0 peak16=2896
+[ 28.00] 765952 B/s (= 95744 Hz at 8 B/frame) ok=187 zero=442 err=0(-) half_full=0 peak16=2896
+[ 29.00] 770048 B/s (= 96256 Hz at 8 B/frame) ok=188 zero=446 err=0(-) half_full=0 peak16=2896
+[ 30.00] 765952 B/s (= 95744 Hz at 8 B/frame) ok=187 zero=437 err=0(-) half_full=0 peak16=2896
+[ 31.00] 770048 B/s (= 96256 Hz at 8 B/frame) ok=188 zero=441 err=0(-) half_full=0 peak16=2896
+[ 32.00] 770048 B/s (= 96256 Hz at 8 B/frame) ok=188 zero=438 err=0(-) half_full=0 peak16=2896
+[ 33.00] 765952 B/s (= 95744 Hz at 8 B/frame) ok=187 zero=445 err=0(-) half_full=0 peak16=2896
+[ 34.00] 770048 B/s (= 96256 Hz at 8 B/frame) ok=188 zero=446 err=0(-) half_full=0 peak16=2896
+[ 34.42] ioctl1 kind=1 rate=192000 bits=32
+[ 35.00] 188416 B/s (= 23552 Hz at 8 B/frame) ok=46 zero=454 err=0(-) half_full=0 peak16=2896
+[ 36.00] 1343488 B/s (= 167936 Hz at 8 B/frame) ok=328 zero=435 err=0(-) half_full=0 peak16=2896
+[ 37.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=414 err=0(-) half_full=0 peak16=2896
+[ 38.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=425 err=0(-) half_full=0 peak16=2896
+[ 39.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=429 err=0(-) half_full=0 peak16=2896
+[ 40.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=430 err=0(-) half_full=0 peak16=2896
+[ 41.00] 1540096 B/s (= 192512 Hz at 8 B/frame) ok=376 zero=431 err=0(-) half_full=0 peak16=2896
+[ 42.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=422 err=0(-) half_full=0 peak16=2896
+[ 43.00] 1536000 B/s (= 192000 Hz at 8 B/frame) ok=375 zero=427 err=0(-) half_full=0 peak16=2896
+[ 43.29] ioctl1 kind=1 rate=44100 bits=32
+[ 44.00] 225280 B/s (= 28160 Hz at 8 B/frame) ok=55 zero=457 err=0(-) half_full=0 peak16=2896
+[ 45.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 46.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=467 err=0(-) half_full=0 peak16=0
+[ 47.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=451 err=0(-) half_full=0 peak16=0
+[ 48.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 49.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 50.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 51.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 52.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=456 err=0(-) half_full=0 peak16=0
+[ 53.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=464 err=0(-) half_full=0 peak16=0
+[ 54.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 55.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=459 err=0(-) half_full=0 peak16=0
+[ 56.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=467 err=0(-) half_full=0 peak16=0
+[ 57.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=455 err=0(-) half_full=0 peak16=0
+[ 58.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 59.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 60.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 61.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 62.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=464 err=0(-) half_full=0 peak16=0
+[ 63.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=455 err=0(-) half_full=0 peak16=0
+[ 64.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 65.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=464 err=0(-) half_full=0 peak16=0
+[ 66.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=462 err=0(-) half_full=0 peak16=0
+[ 67.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 68.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=451 err=0(-) half_full=0 peak16=0
+[ 69.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=465 err=0(-) half_full=0 peak16=0
+[ 70.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=459 err=0(-) half_full=0 peak16=0
+[ 71.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=465 err=0(-) half_full=0 peak16=0
+[ 72.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=460 err=0(-) half_full=0 peak16=0
+[ 73.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=455 err=0(-) half_full=0 peak16=0
+[ 74.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=466 err=0(-) half_full=0 peak16=0
+[ 75.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=464 err=0(-) half_full=0 peak16=0
+[ 76.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0
+[ 77.00] 0 B/s (= 0 Hz at 8 B/frame) ok=0 zero=463 err=0(-) half_full=0 peak16=0

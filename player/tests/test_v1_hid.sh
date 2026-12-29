@@ -58,6 +58,13 @@ check "on: boot keyboard set up" '[ "$(cat "$G/functions/hid.usb0/protocol")" = 
 check "on: ADB kept beside it" '[ -L "$G/configs/c.1/ffs.adb" ] && [ -L "$G/configs/c.1/hid.usb0" ]'
 run on
 check "on twice: already on" '[ $rc -eq 0 ] && echo "$out" | grep -q "already on"'
+run key
+check "key: takes the keyboard's place, 64-byte reports" '[ $rc -eq 0 ] && [ "$(cat "$G/functions/hid.usb0/report_length")" = 64 ] && [ "$(cat "$G/functions/hid.usb0/protocol")" = 0 ] && [ -n "$(cat "$G/UDC")" ]'
+check "key: says it is one (usage page F1D0)" '[ "$(od -An -tx1 -N3 "$G/functions/hid.usb0/report_desc" | tr -d " \n")" = 06d0f1 ] && [ "$(wc -c < "$G/functions/hid.usb0/report_desc" | tr -d " ")" = 34 ]'
+run key
+check "key twice: already on" '[ $rc -eq 0 ] && echo "$out" | grep -q "already on"'
+run on
+check "and back to a keyboard" '[ $rc -eq 0 ] && [ "$(cat "$G/functions/hid.usb0/report_length")" = 8 ]'
 run off
 check "off: function gone, bound" '[ $rc -eq 0 ] && [ ! -e "$G/configs/c.1/hid.usb0" ] && [ ! -d "$G/functions/hid.usb0" ] && [ -n "$(cat "$G/UDC")" ]'
 

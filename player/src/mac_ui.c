@@ -550,48 +550,43 @@ static void file_doors(void)
 {
     const maclink_t *m = maclink();
     char s[24];
-    int y = PART_TOP + 2;
+    int y = PART_TOP;
     if (!m->nnode)
         draw_none(PART_TOP, "No doors found yet", "It is still looking around");
-    for (int i = 0; i < m->nnode; i++, y += 19) {
+    for (int i = 0; i < m->nnode && y + FACT_H <= PART_END; i++, y += FACT_H) {
         if (m->node[i].port)
             snprintf(s, sizeof s, "port %d", m->node[i].port);
         else
             snprintf(s, sizeof s, "app");
-        text_mid_right(&font_g9, 228, y, 18, s, C_MUTED);
-        text_mid(&font_g9, 12, y, 18, m->node[i].name, C_FG, 150);
-        gfx_rect(12, y + 18, 216, 1, C_HAIR);
+        draw_fact(y, m->node[i].name, s, C_MUTED);
     }
 }
 
 /* Security posture & exposure: works identically for macOS, Linux, Windows. */
 static void posture_row(int y, const char *label, const char *val, int warn)
 {
-    const char *shown = (val && val[0]) ? val : "?";
-    text_mid_right(&font_g9, 228, y, 18, shown, warn ? C_GOLD : C_FG);
-    text_mid(&font_g9, 12, y, 18, label, C_MUTED, 140);
-    gfx_rect(12, y + 18, 216, 1, C_HAIR);
+    draw_fact(y, label, val && val[0] ? val : "Not given", warn ? C_GOLD : val && val[0] ? C_FG : C_DIM);
 }
 
 static void file_posture(void)
 {
     const maclink_t *m = maclink();
-    int y = PART_TOP + 2;
+    int y = PART_TOP;
     int exp_n = maclink_int(ML_EXPOSED, -1);
-    posture_row(y, "Firewall", m->fact[ML_FIREWALL], strcmp(m->fact[ML_FIREWALL], "off") == 0); y += 19;
-    posture_row(y, "Encryption", m->fact[ML_ENCRYPT], strcmp(m->fact[ML_ENCRYPT], "off") == 0); y += 19;
-    posture_row(y, "Integrity", m->fact[ML_INTEGRITY], strcmp(m->fact[ML_INTEGRITY], "off") == 0); y += 19;
-    posture_row(y, "Remote SSH", m->fact[ML_SSH], strcmp(m->fact[ML_SSH], "on") == 0); y += 19;
-    posture_row(y, "Screen share", m->fact[ML_SCREEN], strcmp(m->fact[ML_SCREEN], "on") == 0); y += 19;
+    posture_row(y, "Firewall", m->fact[ML_FIREWALL], strcmp(m->fact[ML_FIREWALL], "off") == 0); y += FACT_H;
+    posture_row(y, "Encryption", m->fact[ML_ENCRYPT], strcmp(m->fact[ML_ENCRYPT], "off") == 0); y += FACT_H;
+    posture_row(y, "Integrity", m->fact[ML_INTEGRITY], strcmp(m->fact[ML_INTEGRITY], "off") == 0); y += FACT_H;
+    posture_row(y, "Remote SSH", m->fact[ML_SSH], strcmp(m->fact[ML_SSH], "on") == 0); y += FACT_H;
+    posture_row(y, "Screen share", m->fact[ML_SCREEN], strcmp(m->fact[ML_SCREEN], "on") == 0); y += FACT_H;
     posture_row(y, "Mic / Cam",
                 (m->fact[ML_MIC][0] || m->fact[ML_CAM][0])
-                    ? (strcmp(m->fact[ML_MIC], "on") == 0 && strcmp(m->fact[ML_CAM], "on") == 0 ? "both on"
-                       : strcmp(m->fact[ML_CAM], "on") == 0 ? "cam on"
-                       : strcmp(m->fact[ML_MIC], "on") == 0 ? "mic on" : "off")
-                    : "?",
+                    ? (strcmp(m->fact[ML_MIC], "on") == 0 && strcmp(m->fact[ML_CAM], "on") == 0 ? "Both on"
+                       : strcmp(m->fact[ML_CAM], "on") == 0 ? "Camera on"
+                       : strcmp(m->fact[ML_MIC], "on") == 0 ? "Mic on" : "Off")
+                    : "",
                 strcmp(m->fact[ML_MIC], "on") == 0 || strcmp(m->fact[ML_CAM], "on") == 0);
-    y += 19;
-    posture_row(y, "Exposed ports", m->fact[ML_EXPOSED], exp_n > 0); y += 19;
+    y += FACT_H;
+    posture_row(y, "Exposed ports", m->fact[ML_EXPOSED], exp_n > 0); y += FACT_H;
     posture_row(y, "Local ports", m->fact[ML_LOCAL], 0);
 }
 
@@ -667,7 +662,10 @@ static void draw_control(void)
     char s[16];
     draw_header("CONTROL");
     snprintf(s, sizeof s, "%d / %d", row + 1, n_rows());
-    draw_info(note ? note : macui_name(), note ? C_GOLD : C_MUTED, s, C_DIM);
+    if (note)
+        draw_info(note, C_GOLD, s, C_DIM);
+    else
+        draw_info_name(macui_name(), s, C_DIM);
     for (int k = 0; k < ROWS && top + k < n_rows(); k++) {
         int i = top + k, y = PART_TOP + k * PART_ROW2, sel = i == row;
         if (!i) {

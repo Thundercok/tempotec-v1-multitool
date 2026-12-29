@@ -1,0 +1,25 @@
+1500 press play 80
+2200 shot menu
+2300 press play 80
+3000 press play 80
+3700 press play 80
+6500 state
+6500 shot level
+6600 loud
+6700 press prev 80
+6900 shot fire
+7300 loud
+7300 state
+7400 touch 120 160
+7500 touch 190 160
+8900 shot walk
+9000 lift
+9100 state
+9200 press volup 80
+10200 state
+10300 press volup 80
+11300 state
+11400 press next 80
+11900 state
+11900 shot pause
+12000 end

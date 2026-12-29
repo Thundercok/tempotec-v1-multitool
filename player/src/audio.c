@@ -97,6 +97,8 @@ int audio_is_bt(void)
 
 /* Step 0 mutes; steps 1..max go from -3*(max-1) dB up to 0 dB in 3 dB steps.
  * Balance turns the other side down: bal_hd > 0 lowers the left. */
+void audio_volume_unknown(void) { hw_vol = -1; }
+
 int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
 {
     if (!ctl || audio_is_bt())
@@ -511,6 +513,7 @@ int audio_host_peak_ch(int ch)
 
 void audio_init(void) {}
 
+void audio_volume_unknown(void) {}
 int audio_set_volume(int step, int max, int gain_hd, int bal_hd)
 {
     (void)step;

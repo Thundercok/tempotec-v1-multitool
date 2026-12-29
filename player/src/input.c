@@ -5,6 +5,32 @@ action_t power_release(long held_ms)
     return held_ms >= POWER_HOLD_MS ? ACT_HOME : ACT_POWER;
 }
 
+void hold_down(hold_t *h, long at)
+{
+    h->down = at;
+    h->fired = 0;
+}
+
+int hold_up(hold_t *h, long at, long limit)
+{
+    long held = at - h->down;
+    int was = h->down >= 0 && !h->fired;
+    h->down = -1;
+    return !was ? HOLD_NOTHING : held >= limit ? HOLD_LONG : HOLD_SHORT;
+}
+
+int hold_due(hold_t *h, long now, long limit)
+{
+    if (h->down < 0 || h->fired || now - h->down < limit)
+        return 0;
+    return h->fired = 1;
+}
+
+long hold_stamp(long stamp, long now)
+{
+    return stamp > now || now - stamp > 10000 ? now : stamp;
+}
+
 #ifdef PLAYER_DEVICE
 #include <errno.h>
 #include <fcntl.h>
@@ -22,10 +48,18 @@ static long now_ms(void)
     return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static long power_down = -1;         /* when POWER went down, -1 if not held */
-static int power_fired;              /* ACT_HOME already sent for this hold */
-static long play_down = -1;          /* when PLAY went down, -1 if not held */
-static int play_fired;               /* ACT_PLAY_HOLD already sent for this hold */
+static hold_t power = HOLD_NONE, play = HOLD_NONE;
+
+#ifndef EVIOCSCLOCKID
+#define EVIOCSCLOCKID _IOW('E', 0xa0, int)
+#endif
+
+/* When the key moved. Stamped by our clock (input_open asked for it); if the
+ * kernel would not, the stamp is far off and the time of reading has to do. */
+static long ev_ms(const struct input_event *ev)
+{
+    return hold_stamp((long)ev->time.tv_sec * 1000 + ev->time.tv_usec / 1000, now_ms());
+}
 
 /* Software repeat of the held key. */
 #define REPEAT_FIRST_MS 380
@@ -57,8 +91,11 @@ int input_open(void)
     nfd = 0;
     for (int i = 0; i < NDEV; i++) {
         int fd = open(devices[i], O_RDONLY | O_NONBLOCK);
-        if (fd >= 0)
+        int clk = CLOCK_MONOTONIC;
+        if (fd >= 0) {
+            (void)ioctl(fd, EVIOCSCLOCKID, &clk);
             fds[nfd++] = fd;
+        }
     }
     return nfd;
 }
@@ -150,13 +187,13 @@ int input_wait_ms(void)
         if (d < w)
             w = d;
     }
-    if (play_down >= 0 && !play_fired) {
-        long d = play_down + PLAY_HOLD_MS - now_ms();
+    if (play.down >= 0 && !play.fired) {
+        long d = play.down + PLAY_HOLD_MS - now_ms();
         if (d < w)
             w = d;
     }
-    if (power_down >= 0 && !power_fired) {
-        long d = power_down + POWER_HOLD_MS - now_ms();
+    if (power.down >= 0 && !power.fired) {
+        long d = power.down + POWER_HOLD_MS - now_ms();
         if (d < w)
             w = d;
     }
@@ -176,14 +213,12 @@ int input_read(action_t *act)
                 continue;
             if (ev.code == KEY_POWER) {
                 if (ev.value == 1) {
-                    power_down = now_ms();
-                    power_fired = 0;
-                } else if (ev.value == 0 && power_down >= 0) {
-                    long held = now_ms() - power_down;
-                    power_down = -1;
-                    if (!power_fired) {
+                    hold_down(&power, ev_ms(&ev));
+                } else if (ev.value == 0) {
+                    int k = hold_up(&power, ev_ms(&ev), POWER_HOLD_MS);
+                    if (k != HOLD_NOTHING) {
                         repeats = 0;
-                        *act = power_release(held);
+                        *act = k == HOLD_LONG ? ACT_HOME : ACT_POWER;
                         return 1;
                     }
                 }
@@ -192,13 +227,12 @@ int input_read(action_t *act)
             if (ev.code == KEY_PLAYPAUSE) {
                 /* Acts on release, so a hold can mean something else. */
                 if (ev.value == 1) {
-                    play_down = now_ms();
-                    play_fired = 0;
-                } else if (ev.value == 0 && play_down >= 0) {
-                    play_down = -1;
-                    if (!play_fired) {
+                    hold_down(&play, ev_ms(&ev));
+                } else if (ev.value == 0) {
+                    int k = hold_up(&play, ev_ms(&ev), PLAY_HOLD_MS);
+                    if (k != HOLD_NOTHING) {
                         repeats = 0;
-                        *act = ACT_PLAYPAUSE;
+                        *act = k == HOLD_LONG ? ACT_PLAY_HOLD : ACT_PLAYPAUSE;
                         return 1;
                     }
                 }
@@ -224,14 +258,12 @@ int input_read(action_t *act)
                 held_code = 0;
         }
     }
-    if (power_down >= 0 && !power_fired && now_ms() - power_down >= POWER_HOLD_MS) {
-        power_fired = 1;
+    if (hold_due(&power, now_ms(), POWER_HOLD_MS)) {
         repeats = 0;
         *act = ACT_HOME;
         return 1;
     }
-    if (play_down >= 0 && !play_fired && now_ms() - play_down >= PLAY_HOLD_MS) {
-        play_fired = 1;
+    if (hold_due(&play, now_ms(), PLAY_HOLD_MS)) {
         repeats = 0;
         *act = ACT_PLAY_HOLD;
         return 1;

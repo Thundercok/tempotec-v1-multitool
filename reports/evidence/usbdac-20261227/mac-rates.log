@@ -1,0 +1,21 @@
+composite-adb: nominal 44100.0
+rates: 32000 44100 48000 88200 96000 176400 192000 352800 384000
+format: 32-bit in 32-bit slots, 2 ch
+format: 24-bit in 24-bit slots, 2 ch
+format: 16-bit in 16-bit slots, 2 ch
+current: 16-bit @ 44100
+idx=2
+== 44100
+set 44100.0: status 0
+current: 16-bit @ 44100
+== 48000
+set 48000.0: status 0
+current: 16-bit @ 48000
+== 96000
+set 96000.0: status 0
+current: 16-bit @ 96000
+== 192000
+set 192000.0: status 0
+current: 16-bit @ 192000
+set 44100.0: status 0
+composite-adb: nominal 44100.0

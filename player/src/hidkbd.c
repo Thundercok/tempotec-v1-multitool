@@ -54,7 +54,7 @@ int hidkbd_press(hidkbd_t *k, const hid_report_t *rep)
     hidkbd_pack(rep, buf);
     if (hidkbd_write_raw(k, buf) != 0)
         return -1;
-    usleep(2000);   /* let the host see the press before the release */
+    usleep(25000);  /* macOS drops a shorter press (seen 2026-12-26) */
     uint8_t release[HIDKBD_REPORT_LEN] = {0};
     return hidkbd_write_raw(k, release);
 }

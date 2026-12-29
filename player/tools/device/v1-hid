@@ -6,6 +6,7 @@
 #
 #   v1-hid probe     say whether this kernel can do a HID gadget (usb_f_hid)
 #   v1-hid on        create the HID keyboard function, bind, make /dev/hidg0
+#   v1-hid key       the same as a FIDO2 security key (64-byte reports both ways)
 #   v1-hid off       remove the HID function, rebind
 #   v1-hid status
 #
@@ -31,6 +32,9 @@ SLEEP=${V1_SLEEP:-sleep 1}
 # Standard USB HID boot keyboard report descriptor (63 bytes, USB HID 1.11
 # App. E.6). Written as octal escapes so busybox printf emits the raw bytes.
 REPORT_DESC='\005\001\011\006\241\001\005\007\031\340\051\347\025\000\045\001\165\001\225\010\201\002\225\001\165\010\201\003\225\005\165\001\005\010\031\001\051\005\221\002\225\001\165\003\221\003\225\006\165\010\025\000\045\145\005\007\031\000\051\145\201\000\300'
+
+# A FIDO2 security key: usage page 0xF1D0, 64 bytes in and 64 out (CTAP 2, 11.2.8.1).
+KEY_DESC='\006\320\361\011\001\241\001\011\040\025\000\046\377\000\165\010\225\100\201\002\011\041\025\000\046\377\000\165\010\225\100\221\002\300'
 
 udc_name() { ls "$UDC_CLASS" 2>/dev/null | head -1; }
 
@@ -83,15 +87,21 @@ do_probe() {
 
 do_on() {
   [ -d $G ] || { echo "no adb_demo gadget"; exit 1; }
-  [ -c $HIDG ] && { echo "already on: $HIDG"; exit 0; }
+  len=8 boot=1 desc=$REPORT_DESC
+  [ "$1" = key ] && len=64 boot=0 desc=$KEY_DESC
+  if [ -c $HIDG ]; then
+    [ "$(cat $F/report_length 2>/dev/null)" = $len ] && { echo "already on: $HIDG"; exit 0; }
+    rm -f $G/configs/c.1/hid.usb0      # the other one: one switch of the port for both steps
+    rmdir $F 2>/dev/null || { echo "the USB port is still in use"; rebind; exit 1; }
+  fi
   if ! mkdir -p $F 2>/dev/null; then
     echo "could not create $F — usb_f_hid is missing (run 'v1-hid probe')"
     exit 2
   fi
-  echo 1 > $F/protocol        # 1 = keyboard
-  echo 1 > $F/subclass        # 1 = boot interface
-  echo 8 > $F/report_length   # 8-byte boot report
-  printf "$REPORT_DESC" > $F/report_desc || { echo "report_desc write failed"; rmdir $F; exit 1; }
+  echo $boot > $F/protocol        # 1 = keyboard
+  echo $boot > $F/subclass        # 1 = boot interface
+  echo $len > $F/report_length    # 8-byte boot report, or 64 for the key
+  printf "$desc" > $F/report_desc || { echo "report_desc write failed"; rmdir $F; exit 1; }
   [ -e $G/configs/c.1/hid.usb0 ] || ln -s $F $G/configs/c.1/ 2>/dev/null
   if ! rebind; then
     echo "undoing, so ADB comes back"
@@ -143,7 +153,7 @@ gadget_lock() {
 
 case "$1" in
   probe) do_probe ;;
-  on|off)
+  on|key|off)
     if [ "$2" != "--detached" ]; then
       setsid sh "$0" "$1" --detached </dev/null >$LOG 2>&1 &
       sleep 1
@@ -153,7 +163,7 @@ case "$1" in
     $SLEEP; $SLEEP
     date
     gadget_lock
-    if [ "$1" = on ]; then do_on; else do_off; fi
+    if [ "$1" = off ]; then do_off; else do_on "$1"; fi
     ;;
   status)
     if [ -c $HIDG ]; then echo "on: $HIDG present"
@@ -162,5 +172,5 @@ case "$1" in
     echo "UDC: $(cat $G/UDC 2>/dev/null)"
     ;;
   *)
-    echo "usage: $0 probe|on|off|status"; exit 1 ;;
+    echo "usage: $0 probe|on|key|off|status"; exit 1 ;;
 esac

@@ -1,8 +1,17 @@
 # Doom on the V1: design
 
-Status (2026-12-25): **design only.** Nothing is built, downloaded or
-installed. The owner approved touch + keys on 2026-12-25. Build steps:
-[doom-plan.md](doom-plan.md).
+Status (2026-12-29): **built and installed on the V1.** What differs
+from this design: it starts from Deck > Doom, the picture is drawn from Doom's 8-bit
+screen, and a thread of its own sends it to the panel. Build and install: `doom/README.md`.
+
+| Measured on the V1, 2026-12-29 | |
+|---|---|
+| Pictures | 58 a second, the panel's own limit; 35 steps of the game a second |
+| CPU, memory | 22%, 5.4 MB |
+| Sound | 0 breaks in 40 s; not listened to |
+| Keys, touch, screen off and on, leaving | work, pressed by a script |
+
+Open: which edge the keys are on (`-rot`), how it feels with a real thumb, 30 minutes of play.
 
 ## Goal
 

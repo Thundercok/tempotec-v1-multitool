@@ -1396,8 +1396,10 @@ static void draw_list(void)
     char v[96];
     draw_header("WI-FI");
     snprintf(v, sizeof v, "%d NETWORK%s", s_nap, s_nap == 1 ? "" : "S");
-    draw_info(s_link[0] ? s_link : "NOT JOINED", s_link[0] ? C_SOFT : C_DIM,
-              s_scanning ? "LOOKING" : v, s_scanning ? C_GOLD : C_MUTED);
+    if (s_link[0])
+        draw_info_name(s_link, s_scanning ? "LOOKING" : v, s_scanning ? C_GOLD : C_MUTED);
+    else
+        draw_info("NOT JOINED", C_DIM, s_scanning ? "LOOKING" : v, s_scanning ? C_GOLD : C_MUTED);
 
     int total = s_nap + 1;
     int page = (s_cur / WIFI_PAGE) * WIFI_PAGE;
@@ -1428,6 +1430,13 @@ static void draw_list(void)
     draw_scroll(PART_TOP, WIFI_PAGE * PART_ROW2, page, WIFI_PAGE, total);
 
     /* What came of the last thing asked, or what the chosen network is */
+    if (!s_nap && !s_msg[0]) {
+        draw_state(PART_TOP + PART_ROW2, PART_END, "wifi", C_BORDER,
+                   s_scanning ? "Looking for networks" : "No networks here",
+                   s_scanning ? "It takes a few seconds" : "Play looks again");
+        draw_help("PLAY: LOOK AGAIN");
+        return;
+    }
     draw_card(246, 40);
     if (s_msg[0]) {
         text_mid(&font_g9, 22, 246, 40, s_msg, C_GOLD, 196);
@@ -1447,41 +1456,21 @@ static void draw_pass(void)
     char v[96];
     draw_header("PASSWORD");
     snprintf(v, sizeof v, "%d / %d", s_pass_len, WIFI_PASS_MAX);
-    draw_info(s_target, C_SOFT, v, C_MUTED);
+    draw_info_name(s_target, v, C_MUTED);
 
     /* What is typed: only its last letter shows */
-    draw_card(70, 32);
     char shown[WIFI_PASS_MAX + 1];
     for (int i = 0; i < s_pass_len; i++)
         shown[i] = (i == s_pass_len - 1) ? s_pass[i] : '*';
     shown[s_pass_len] = '\0';
-    const char *tail = shown;                 /* a long one shows its end */
-    while (*tail && gfx_text_width(&font_g11, tail) > 184)
-        tail++;
-    int cx = 22;
-    if (s_pass_len)
-        cx = 22 + gfx_text_width(&font_g11, tail) + 2;
-    else
-        text_mid(&font_g9, 28, 70, 32, "8 characters or more", C_DIM, 180);
-    text_mid(&font_g11, 22, 70, 32, tail, C_FG, 0);
-    gfx_rect(cx, 78, 2, 16, C_ACCENT);
+    draw_typed(shown, "8 characters or more");
 
     /* The reel of characters, the one Play adds in the middle */
-    gfx_rect(0, 126, W, 44, C_WELL);
-    gfx_rect(0, 126, W, 1, C_HAIR);
-    gfx_rect(0, 169, W, 1, C_HAIR);
+    draw_reel(REEL_Y);
     for (int k = -3; k <= 3; k++) {
-        int idx = (s_tok + k + N_TOK) % N_TOK;
-        int x = 15 + (k + 3) * 30;
         char lab[8];
-        tok_label(idx, lab, sizeof lab);
-        if (k == 0) {
-            gfx_rect(x, 122, 30, 52, C_BLUE);
-            text_mid_center(lab[1] ? &font_g9 : &font_g11, x, 30, 122, 52, lab, C_ON_BLUE);
-        } else {
-            text_mid_center(lab[1] ? &font_g7 : &font_g11, x, 30, 126, 44, lab,
-                            k == -1 || k == 1 ? C_SOFT : C_DIM);
-        }
+        tok_label((s_tok + k + N_TOK) % N_TOK, lab, sizeof lab);
+        draw_reel_key(REEL_Y, k, lab);
     }
 
     if (s_tok == TOK_DEL)
@@ -1492,8 +1481,8 @@ static void draw_pass(void)
         snprintf(v, sizeof v, "Adds a space");
     else
         snprintf(v, sizeof v, "Adds \"%c\"", k_chars[s_tok]);
-    text_mid(&font_g9, 12, 188, 16, v, C_FG, 212);
-    text_mid(&font_g9, 12, 208, 16, s_msg[0] ? s_msg : "OK is one step before the letter a",
+    text_mid(&font_g9, 12, 154, 16, v, C_FG, 212);
+    text_mid(&font_g9, 12, 174, 16, s_msg[0] ? s_msg : "OK is one step before the letter a",
              s_msg[0] ? C_GOLD : C_MUTED, 216);
     draw_help(s_tok == TOK_OK ? "PLAY: JOIN" : s_tok == TOK_DEL ? "PLAY: DELETE" : "PREV / NEXT: LETTER · PLAY: ADD");
 }
@@ -1502,8 +1491,7 @@ static void draw_join(void)
 {
     draw_header("WI-FI");
     draw_info("JOINING", C_GOLD, "", 0);
-    draw_none(PART_TOP, s_target, "Waiting for the network to answer.");
-    text_mid(&font_g9, 12, PART_TOP + 48, 16, "Gives up after 20 seconds.", C_MUTED, 216);
+    draw_none(PART_TOP, s_target, "Gives up after 20 seconds");
     draw_help("");
 }
 
@@ -1518,7 +1506,7 @@ static void draw_detail(void)
     char v[96];
     draw_header("NETWORK");
     snprintf(v, sizeof v, "%d / %d", s_detail + 1, s_nap);
-    draw_info(ap->ssid[0] ? ap->ssid : "HIDDEN NAME", ap->ssid[0] ? C_FG : C_DIM, v, C_MUTED);
+    draw_info_name(ap->ssid[0] ? ap->ssid : "HIDDEN NAME", v, C_MUTED);
 
     int y = PART_TOP + 4;
     draw_fact(y, "Address", ap->bssid, C_FG);

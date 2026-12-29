@@ -3,9 +3,10 @@
 #ifndef PLAYER_UI_H
 #define PLAYER_UI_H
 
+#include <signal.h>
+
 #include "input.h"
 #include "remote.h"
-#include "v1_dac.h"
 
 void ui_splash(const char *status);  /* an empty Home; draws, does not present */
 void ui_boot_picture(void);          /* draws Home as the next start finds it; ends everything else */
@@ -21,14 +22,10 @@ const char *ui_device_name(void);    /* active device name (default: "V1 MULTITO
 int ui_set_device_name(const char *name); /* updates & persists device name */
 int ui_accent(void);                 /* 0=Paper, 1=Ice Blue, 2=Amber Pager, 3=Monochrome */
 int ui_set_accent(int accent);       /* updates & persists the style */
+void ui_set_motion(int on);          /* screens slide in; off in tests */
+int ui_glide(void);                  /* 1: the marked row is on its way */
+int ui_trans_shift(void);            /* how far the page still is from its place, in pixels */
 void ui_dac_open(void);              /* opens the USB DAC screen directly */
-int ui_dac_set_streaming(int on);    /* toggles UAC2 async streaming */
-int ui_dac_set_rate(uint32_t hz);    /* switches PCM rate (44.1kHz..384kHz) */
-int ui_dac_set_hw_vol(int steps);    /* sets dual CS43131 HW passthrough attenuation (0..192) */
-int ui_dac_set_filter(int filter);   /* sets CS43131 filter (0 Fast, 1 Slow, 2 NOS) */
-int ui_dac_set_gain(int high_gain);  /* sets CS43131 HP gain (0 Low 1.0V, 1 High 2.0V) */
-void ui_dac_get_state(v1_uac2_state_t *out); /* copies current UAC2 state */
-void ui_dac_get_probe(v1_dac_probe_t *out);  /* copies dual CS43131 I2C probe state */
 void ui_usb_open(void);              /* starts USB mass storage (v1-usbdisk on) */
 void ui_usb_eject(void);             /* cleanly detaches USB mass storage */
 int ui_usb_state(void);              /* 0=OFF, 1=STARTING, 2=ON, 3=ENDING */
@@ -50,6 +47,7 @@ int  ui_usb_inspect_tab(void);       /* active tab: 0=ID, 1=CAPS, 2=IFACE, 3=NOT
 int  ui_usb_inspect_has_device(void);/* 1 if a valid device profile is active */
 void ui_usb_inspect_close(void);     /* dismisses overlay (tests) */
 #include <stddef.h>
+#include <stdint.h>
 
 /* Audio FSK Modem TX (Tools > Modem, loads /card/modem.txt or built-in default) */
 void ui_modem_open(void);            /* opens the audio modem screen (tests) */
@@ -134,6 +132,8 @@ int ui_lyrics_active_line(void);
 int ui_lyrics_get_line(int idx, long long *ms_out, char *text_out, size_t cap);
 int ui_lyrics_jump(int idx);
 
+/* Where a request to end the player shows up (main.c): a program that has the screen ends too. */
+void ui_set_stop(const volatile sig_atomic_t *flag);
 int ui_sleep_set(int mode);          /* 0=Off, 15, 30, 60, -1=End of Track */
 void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out);
 

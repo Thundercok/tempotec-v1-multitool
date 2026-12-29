@@ -105,7 +105,7 @@ all render tests match.
    headphones not tried yet (`docs/bt-headphones.md`).
 2. **Bluetooth DAC.** The screen exists and is host-tested; get it working on
    the V1.
-3. **USB DAC.** Replace the simulation with `/dev/uac_sa`. ADB and USB DAC
+3. **USB DAC.** Built 2026-12-29, not on the V1 yet: `/dev/uac_sa` for the simulation. ADB and USB DAC
    share one controller, so leaving the screen must always bring ADB back.
 
 **Done when:** each one plays for 2 h with nothing in the fault log, and
