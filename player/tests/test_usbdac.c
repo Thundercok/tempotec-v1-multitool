@@ -33,6 +33,7 @@ static int pass, fail;
 #define OK(c, what) do { if (c) pass++; else { fail++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
 
 static volatile int streaming, host_rate = 44100, vol = 8, dac_refuses, dac_breaks, no_mixer;
+static volatile int backlog, wait_backlog, first_sample;       /* blocks that came while the DAC opened */
 static volatile int opened_rate, opens, closes, writes, vol_at_open = -1, hw_vol = -1, last_sample;
 
 int engine_volume(void) { return vol; }
@@ -51,6 +52,8 @@ int audio_open(unsigned r, unsigned ch)
     if (dac_refuses)
         return -1;
     vol_at_open = hw_vol;
+    backlog = wait_backlog;
+    first_sample = 0;
     opened_rate = (int)r;
     opens++;
     return 0;
@@ -61,6 +64,8 @@ int audio_write32(const int32_t *b, unsigned n)
     usleep(1000);
     if (dac_breaks || !opened_rate)
         return -1;
+    if (!first_sample)
+        first_sample = b[0];
     last_sample = b[0];
     writes += (int)n;
     return 0;
@@ -89,8 +94,13 @@ static ssize_t fake_read(int fd, void *buf, size_t n)
     }
     if (!streaming)
         return 0;
+    int old = backlog > 0;
+    if (old && --backlog == 0)
+        backlog = -1;
+    else if (backlog < 0)
+        return backlog = 0;                   /* all of it read: nothing waits for a moment */
     for (size_t i = 0; i < n / 4; i++)
-        ((int32_t *)buf)[i] = 1 << 28;
+        ((int32_t *)buf)[i] = old ? 1 << 20 : 1 << 28;
     return (ssize_t)n;
 }
 
@@ -137,8 +147,12 @@ int main(void)
     OK(usbdac_start() == 0 && usbdac_active(), "start");
     OK(until(USBDAC_WAITING, 2000), "waits for the computer");
     OK(opens == 0, "the DAC is left alone until sound comes");
+    wait_backlog = 14;
     streaming = 1;
     OK(until(USBDAC_PLAYING, 1000), "plays");
+    WAIT(first_sample, 500);
+    OK(first_sample == 1 << 28, "what came while the DAC opened is thrown away, not played late");
+    wait_backlog = 0;
     OK(vol_at_open == 8, "the volume is set before the DAC opens, never full level");
     OK(opened_rate == 44100 && now_is().rate == 44100 && now_is().bits == 24, "at the computer's rate");
     WAIT(now_is().peak_pct > 0, 500);

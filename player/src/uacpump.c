@@ -125,6 +125,10 @@ int main(int argc, char **argv)
                 audio_get_stats(&s);
                 printf("[%7.1f] playing %u Hz, %u-bit to the DAC\n", t - t0, rate, s.bits);
                 open_rate = rate;
+                /* What waited while the DAC opened is old (usbdac.c, drop_old). */
+                for (int i = 0; i < 400 && read(fd, buf, sizeof buf) > 0; i++)
+                    ;
+                continue;
             }
             audio_write32(buf, (unsigned)n / 8);
             frames += n / 8;

@@ -216,6 +216,16 @@ static unsigned query_rate(int fd)
     return ioctl(fd, 1, u) == 0 ? u[1] : 0;
 }
 
+/* The DAC takes about half a second to open, and the kernel keeps less than that: what
+ * waits by then is old, and more was lost behind it. Without this the song played its
+ * first 0.16 s, jumped 0.45 s, and the full ring kept losing frames (seen on the V1,
+ * docs/hardware.md). Bounded, should the computer send faster than we throw away. */
+static void drop_old(int fd, int32_t *buf, size_t n)
+{
+    for (int i = 0; i < 400 && read(fd, buf, n) > 0; i++)
+        ;
+}
+
 static void *pump_thread(void *arg)
 {
     (void)arg;
@@ -300,6 +310,8 @@ static void *pump_thread(void *arg)
                 info.underruns = s.underruns;
                 snprintf(info.msg, sizeof info.msg, "Playing");
                 pthread_mutex_unlock(&mu);
+                drop_old(fd, buf, sizeof buf);
+                continue;
             }
             if (open_rate) {
                 unsigned f = (unsigned)n / 8;

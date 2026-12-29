@@ -210,6 +210,21 @@ Third run, same day (`uacpump.c` + `firmware/tools/device/v1-usbdac`):
 | Volume | Controlled via `/tmp/uacpump.vol` (`audio_set_volume`, 8/20 = -36 dB -> 11/20 = -27 dB confirmed); macOS volume keys do not control `uac_sa` |
 | In the player | `player/src/usbdac.c` and `v1-usbdac gadget-on/off`; built and tested on a computer, not run on the V1 yet |
 
+Fourth run, 2026-12-29 (`reports/evidence/usbdac-20261229/`: the Mac plays a frame counter at
+-96 dB, `uaccheck` on the V1 looks at every sample; volume 0, 44.1 kHz, 24-bit, 40 s):
+
+| Item | Seen |
+|---|---|
+| Start | The DAC takes about 0.6 s to open. The first 7233 frames (0.16 s) came through, then **19913 frames (0.45 s) were missing**: the kernel's ring had run over |
+| 2 s later | 33 frames missing once more; the ring stayed at least half full from then on |
+| After that | 0 missing in the 1.49 million frames that followed, 0 underruns |
+| macOS | makes the V1 the default output by itself as soon as it appears |
+
+The averages of the third run could not show this. `usbdac.c` and `uacpump.c` now throw away
+what waited while the DAC opened. **Not run on the V1 yet**, nor for 30 minutes: when the
+fixed one was to run, the V1 was gone from the Mac's USB bus after `v1-usbdac off`. Why is
+not known.
+
 ## Unconfirmed
 
 | Claim | Source | How to confirm |

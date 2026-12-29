@@ -1,0 +1,12 @@
+# uaccheck on the V1, 2026-12-29 19:49, before the fix: v1-usbdac on --minutes 3 --vol 0
+# Mac: count composite-adb 40, 24-bit @ 44100, 0 overloads, 1764865 frames sent
+start: rate 44100, volume 0/20
+[   10.0] 0 frames/10s (0 Hz) ring>=half 0/10 s, empty reads 0, errors 994, underruns 0, counted 0, jumps 0 (0), blank 0
+[   13.5] playing 44100 Hz, 24-bit to the DAC
+[   14.2] JUMP 19913 frames after 7233
+[   16.2] JUMP 33 frames after 92934
+[   20.0] 263680 frames/10s (26368 Hz) ring>=half 7/10 s, empty reads 16, errors 341, underruns 0, counted 262212, jumps 2 (19946), blank 1468
+[   30.0] 441344 frames/10s (44134 Hz) ring>=half 10/10 s, empty reads 0, errors 0, underruns 0, counted 703556, jumps 2 (19946), blank 1468
+[   40.0] 440832 frames/10s (44083 Hz) ring>=half 10/10 s, empty reads 0, errors 0, underruns 0, counted 1144388, jumps 2 (19946), blank 1468
+[   50.0] 440832 frames/10s (44083 Hz) ring>=half 10/10 s, empty reads 0, errors 0, underruns 0, counted 1585220, jumps 2 (19946), blank 1468
+[   54.6] idle, DAC closed
