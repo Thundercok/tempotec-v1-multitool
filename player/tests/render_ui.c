@@ -5227,6 +5227,40 @@ int main(int argc, char **argv)
             ui_action(ACT_PLAYPAUSE);
             SOON(passkey_sim_answer(a, &an));
             check(an == 1 && a[0] == 0x2e, "and no login with it any more");
+            /* No lock: chosen with nothing knocked, asked once more, open from then on. */
+            settings_path(f, sizeof f, "safe");
+            unlink(f);
+            safeui_lock();
+            ui_action(ACT_BACK), ui_action(ACT_BACK);
+            set_open("Deck", "Passkey");
+            ui_action(ACT_PLAYPAUSE);
+            ui_action(ACT_PLAY_HOLD);
+            ui_say("");
+            ui_draw();
+            shot(out, "66zh2-no-lock");
+            ui_action(ACT_BACK);
+            check(safeui_busy() && !safeui_exists(), "no lock: Back returns to the knock");
+            ui_action(ACT_PLAY_HOLD);
+            ui_mark(t += 100);
+            ui_action(ACT_PLAYPAUSE);
+            SOON(safeui_open());
+            check(safeui_open() && safeui_exists() && safeui_bare(), "Play: a safe without a lock");
+            ui_mark(t);
+            ui_tick(t += SAFE_IDLE_MS + 1000);
+            check(safeui_open(), "it does not lock itself");
+            passkey_sim(mk, sizeof mk - 1);
+            SOON(passkey_asked());
+            ui_mark(t += 1000);
+            ui_action(ACT_PLAYPAUSE);
+            SOON(passkey_sim_answer(a, &an));
+            check(passkey_count() == 1, "a passkey goes in");
+            safeui_lock();                     /* as after a restart */
+            passkey_sim(lg, sizeof lg - 1);
+            SOON(passkey_asked() && safeui_open());
+            check(passkey_asked() && !safeui_busy(), "after a restart it opens by itself, and the site's question stands");
+            ui_action(ACT_BACK);
+            SOON(passkey_sim_answer(a, &an));
+            settings_save_int("safe_bare", 0);
 #undef SOON
             settings_path(f, sizeof f, "passkey_id");
             unlink(f);

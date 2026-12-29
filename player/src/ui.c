@@ -7598,7 +7598,8 @@ static int menu_open(void)
         if (vault_entries[vault_idx].qr_payload[0])
             menu_add(M_V_QR);
         if (safeui_open()) {
-            menu_add(M_V_LOCK);
+            if (!safeui_bare())
+                menu_add(M_V_LOCK);
             if (vault_card_has()) {
                 menu_add(M_V_ADD);
                 menu_add(M_V_ERASE);
@@ -7617,7 +7618,8 @@ static int menu_open(void)
         snprintf(menu_path, sizeof menu_path, "%s", passkey_count() ? passkey_cursor_name() : "Passkey");
         if (passkey_count())
             menu_add(M_PK_DEL);
-        menu_add(M_V_LOCK);
+        if (!safeui_bare())
+            menu_add(M_V_LOCK);
         menu_add(M_V_KNOCK);
         break;
     case MODE_ISO:
@@ -7648,10 +7650,10 @@ static const char *menu_label(mitem_t m)
     case M_NET_SAVE: return "Save to netdiag.txt";
     case M_ISO_LOOK: return "Look for images again";
     case M_V_QR: return "Show it as a QR";
-    case M_V_SAFE: return "Lock them with a knock";
+    case M_V_SAFE: return "Put them in the safe";
     case M_V_LOCK: return "Lock now";
     case M_V_ADD: return "Add the card's logins";
-    case M_V_KNOCK: return "Change the knock";
+    case M_V_KNOCK: return safeui_bare() ? "Lock it with a knock" : "Change the knock";
     case M_V_ERASE: return "Erase the card's files…";
     case M_V_ERASE_YES: return "Erase both files";
     case M_PK_DEL: return "Remove this passkey…";
@@ -13806,6 +13808,7 @@ static void draw_vault(void)
     snprintf(v, sizeof v, "%d / %d", vault_idx + 1, vault_n);
     draw_info(!vault_from_card ? "SAMPLES: SEE LOGINS.TXT IN THE GUIDE"
               : vault_qr       ? "SCAN IT WITH A PHONE"
+              : safeui_count() && safeui_bare() ? "NO LOCK ON IT"
               : safeui_count() ? "OPEN, LOCKS ITSELF AFTER 2 MIN"
                                : "ON THE CARD, NOT LOCKED", C_DIM, v, C_MUTED);
 

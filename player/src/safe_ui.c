@@ -14,7 +14,10 @@
 #include "ui_parts.h"
 #include "ui_theme.h"
 
-static enum { S_NONE, S_ASK, S_NEW, S_AGAIN } what;
+static enum { S_NONE, S_ASK, S_NEW, S_AGAIN, S_BARE } what;     /* S_BARE: "no lock at all?" */
+#define NO_KNOCK "0"                   /* sealed with this instead: no key gives it */
+static int bare = -1;                  /* 1: no lock; -1: not read yet */
+static int by_itself;                  /* the opening that runs was not asked for by a knock */
 static ks_entry_t login[KS_MAX], fresh[KS_MAX];
 static int n_login, n_fresh, is_open;
 static ks_pk_t pk[KS_PK_MAX], pk_was[KS_PK_MAX];     /* passkeys; as before a change that is being written */
@@ -47,6 +50,17 @@ int safeui_exists(void)
 }
 
 int safeui_open(void) { return is_open; }
+int safeui_bare(void)
+{
+    if (bare < 0)
+        bare = settings_load_int("safe_bare", 0) == 1;
+    return bare;
+}
+static void set_bare(int on)
+{
+    if (safeui_bare() != on)
+        settings_save_int("safe_bare", bare = on);
+}
 int safeui_count(void) { return is_open ? n_login : 0; }
 const ks_entry_t *safeui_get(int i) { return is_open && i >= 0 && i < n_login ? &login[i] : NULL; }
 
@@ -177,6 +191,11 @@ void safeui_ask(void)
     what = S_ASK;
     note[0] = '\0';
     forget_knock();
+    if (safeui_bare() && job_now() == 0) {
+        by_itself = 1;
+        snprintf(held, sizeof held, NO_KNOCK);
+        run(1, NO_KNOCK);
+    }
 }
 
 void safeui_set(const ks_entry_t *e, int n)
@@ -266,7 +285,10 @@ static void done(void)
             run(1, knock);
         }
     } else if (what == S_NEW) {
-        if (presses < KS_MIN_KNOCK) {
+        if (!presses) {
+            what = S_BARE;             /* asked once more, in words */
+            note[0] = '\0';
+        } else if (presses < KS_MIN_KNOCK) {
             snprintf(note, sizeof note, "At least %d presses", KS_MIN_KNOCK);
         } else {
             snprintf(first, sizeof first, "%s", knock);
@@ -292,6 +314,10 @@ int safeui_action(action_t a, long at, int repeats)
         {ACT_NEXT, '>'}, {ACT_PREV, '<'}, {ACT_VOL_UP, '+'}, {ACT_VOL_DOWN, '-'}, {ACT_PLAYPAUSE, 'P'}};
     if (job_now() != 0)
         return 0;
+    if (what == S_BARE && (a == ACT_BACK || a == ACT_POWER)) {
+        what = S_NEW;
+        return 0;
+    }
     if (a == ACT_BACK || a == ACT_POWER) {
         if (presses) {
             forget_knock();
@@ -306,6 +332,18 @@ int safeui_action(action_t a, long at, int repeats)
     }
     if (what == S_ASK && wait_left() > 0)
         return 0;
+    if (what == S_BARE) {
+        if (a == ACT_PLAYPAUSE && !repeats) {
+            memcpy(login, fresh, sizeof login);
+            n_login = n_fresh;
+            snprintf(held, sizeof held, NO_KNOCK);
+            what = S_AGAIN;            /* as after the second knock */
+            set_bare(1);               /* first: a safe without a lock must never ask for one */
+            if (to_text() == 0)
+                run(2, NO_KNOCK);
+        }
+        return 0;
+    }
     if (a == ACT_PLAY_HOLD) {
         done();
         return 0;
@@ -346,23 +384,30 @@ int safeui_tick(long now_ms, long last_key)
         } else if (kind == 2) {
             is_open |= what == S_AGAIN;      /* locked meanwhile: it stays so */
             what = S_NONE;
-            snprintf(say, sizeof say, rc == 0 ? "Locked away in the safe" : "The safe could not be written");
+            if (rc == 0 && strcmp(held, NO_KNOCK) != 0)
+                set_bare(0);
+            snprintf(say, sizeof say, rc != 0 ? "The safe could not be written" : safeui_bare() ? "Kept, without a lock" : "Locked away in the safe");
         } else if (rc >= 0 && what == S_ASK) {
-            count_wrong(1);
+            if (!by_itself)
+                count_wrong(1);
             n_login = ks_parse(text, 0, login, 0, KS_MAX);
             n_pk = ks_pk_parse(text, pk, KS_PK_MAX);
             is_open = 1;
             what = S_NONE;
+        } else if (rc < 0 && by_itself) {
+            bare = 0;                        /* it has a knock after all */
+            ks_wipe(held, sizeof held);
         } else if (rc < 0) {
             count_wrong(0);
             ks_wipe(held, sizeof held);
             snprintf(note, sizeof note, "That is not the knock");
         }
+        by_itself = 0;
         ks_wipe(text, sizeof text);
         ks_wipe(first, sizeof first);
         ks_wipe(fresh, sizeof fresh);
     }
-    if (is_open && job_now() == 0 && now - last_key >= SAFE_IDLE_MS) {
+    if (is_open && !safeui_bare() && job_now() == 0 && now - last_key >= SAFE_IDLE_MS) {
         safeui_lock();
         changed = 1;
     }
@@ -405,11 +450,16 @@ void safeui_draw(void)
     long left = what == S_ASK ? wait_left() : 0;
     gfx_clear(C_BG);
     draw_header(title);
-    draw_info(what == S_ASK ? "LOCKED" : what == S_NEW ? "YOUR KNOCK" : "ONCE MORE, THE SAME", C_DIM, "", 0);
+    draw_info(what == S_ASK ? "LOCKED" : what == S_NEW ? "YOUR KNOCK" : what == S_BARE ? "YOU CAN SET ONE LATER" : "ONCE MORE, THE SAME", C_DIM, "", 0);
     if (left > 0) {
         snprintf(v, sizeof v, left >= 60 ? "Try again in %ld min" : "Try again in %ld s", left >= 60 ? (left + 59) / 60 : left);
         draw_state(PART_TOP, PART_END, "lock", C_ACCENT, v, "Too many wrong knocks");
         draw_help("");
+        return;
+    }
+    if (what == S_BARE && !j) {
+        draw_state(PART_TOP, PART_END, "lock", C_ACCENT, "No lock at all?", "Who has the V1 can log in");
+        draw_help("PLAY: YES, NO LOCK");
         return;
     }
     const char *t = j ? (j == 1 ? "Opening…" : "Locking it away…") : note[0] ? note
@@ -419,5 +469,5 @@ void safeui_draw(void)
     draw_state(PART_TOP, PART_END - 56, "lock", j || note[0] ? C_ACCENT : C_FG, t, h);
     if (!j)
         draw_dots(PART_END - 44);
-    draw_help(j ? "" : presses ? "HOLD PLAY: DONE · BACK: CLEAR" : "HOLD PLAY WHEN DONE");
+    draw_help(j ? "" : presses ? "HOLD PLAY: DONE · BACK: CLEAR" : what == S_NEW ? "HOLD PLAY NOW: NO LOCK" : "HOLD PLAY WHEN DONE");
 }

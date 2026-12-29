@@ -1,5 +1,6 @@
 /* The safe of the 2FA Vault: locked by a knock on the V1's keys (which key, and the
- * pauses between), wrong knocks cost time, and it locks itself after two minutes. */
+ * pauses between), wrong knocks cost time, and it locks itself after two minutes. Or, when
+ * its owner wants that, no lock at all: it opens by itself for whoever has the V1. */
 #ifndef PLAYER_SAFE_UI_H
 #define PLAYER_SAFE_UI_H
 
@@ -11,6 +12,7 @@
 
 int safeui_exists(void);
 int safeui_open(void);                 /* 1: unlocked, the logins below are there */
+int safeui_bare(void);                 /* 1: it has no lock */
 const ks_entry_t *safeui_get(int i);   /* NULL past the end */
 int safeui_count(void);
 void safeui_lock(void);
