@@ -43,6 +43,8 @@ void audio_init(void);
  * half-dB steps; above 0 the left is turned down by that much, below 0 the
  * right (separate Left/Right Playback Volume controls). */
 int audio_set_volume(int step, int max, int gain_hd, int bal_hd);
+/* Another program had the DAC: the next audio_set_volume writes it again. */
+void audio_volume_unknown(void);
 
 #ifndef PLAYER_ALSA
 /* Host build only (tests): the largest |sample| written since the last call,

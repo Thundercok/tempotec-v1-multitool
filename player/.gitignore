@@ -57,6 +57,8 @@ tests/test_keysafe
 tests/test_p256
 tests/test_ctap
 tests/test_passkey
+tests/test_guest
+tests/test_air
 tests/test_usbkey
 tests/test_recover
 tests/test_deck

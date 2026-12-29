@@ -3,6 +3,8 @@
 #ifndef PLAYER_UI_H
 #define PLAYER_UI_H
 
+#include <signal.h>
+
 #include "input.h"
 #include "remote.h"
 
@@ -130,6 +132,8 @@ int ui_lyrics_active_line(void);
 int ui_lyrics_get_line(int idx, long long *ms_out, char *text_out, size_t cap);
 int ui_lyrics_jump(int idx);
 
+/* Where a request to end the player shows up (main.c): a program that has the screen ends too. */
+void ui_set_stop(const volatile sig_atomic_t *flag);
 int ui_sleep_set(int mode);          /* 0=Off, 15, 30, 60, -1=End of Track */
 void ui_sleep_status(int *mode_out, int *rem_sec_out, int *fading_out);
 

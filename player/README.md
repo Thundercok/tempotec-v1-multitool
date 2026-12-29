@@ -20,6 +20,26 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
+
+Tried on the V1 from memory, not installed yet.
+
+- **Doom** (`../doom`, `guest.c`): Deck > Doom gives the screen, the keys and the jack to a
+  program of its own and takes them back when it ends or falls over. The song goes on where
+  it was.
+- **Live lab** (`lab_ui.c`, `../lab`): `sh lab/live.sh FILE.c` on the Mac builds a C program
+  each time it is saved; with Deck > Live lab open it runs on the V1 1.0 to 1.5 s later. Hold
+  Back ends it. A mistake is told on the Mac and the old one stays; a crash leaves the player
+  as it was.
+- **Wi-Fi sound** (`air.c`, `air_ui.c`): every packet on the Wi-Fi's channel is a short note:
+  routers low, phones and computers high, near is loud. Play hears only one of them. Only
+  kind, level and a hashed sender number are looked at. In one room: 3 routers, 5 devices,
+  40 packets a second; 4% CPU. 2.4 GHz and one channel only. How it sounds nobody has heard.
+- **Measured on the V1:** a screen is drawn in 1.29 ms instead of 2.15 (mean of 186), the
+  panel then takes 16.75 ms whatever is done. The spectrum costs 0.75 ms instead of 1.27 and
+  moves 20 times a second instead of 9.
+- The lists behind Home have headings.
+
 ## 2026-12-29 (2): the Deck: logins, scripts, deleted files, Rewind
 
 Tools is now called **Deck**. On the V1 since 2026-12-29. Seen there: the network address, a

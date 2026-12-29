@@ -302,6 +302,7 @@ int main(int argc, char **argv)
     if (rcfd < 0)
         fprintf(stderr, "player: no remote control (%s)\n", ctl_fifo());
 
+    ui_set_stop(&stop_requested);
     while (!stop_requested) {
         int fds[8];
         int nfd = input_fds(fds, 7);

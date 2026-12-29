@@ -1,0 +1,14 @@
+1500 press play 80
+2300 press play 80
+3000 press play 80
+3700 press play 80
+6500 press next 80
+7000 press voldown 80
+7300 press voldown 80
+7600 press voldown 80
+7900 shot menu2
+8000 press play 80
+8500 press play 80
+9000 press play 80
+10500 state
+10600 end

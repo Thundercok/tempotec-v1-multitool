@@ -41,6 +41,8 @@
 #include "room_ui.h"
 #include "safe_ui.h"
 #include "passkey.h"
+#include "air_ui.h"
+#include "lab_ui.h"
 #include "usbdac.h"
 #include "usbkey.h"
 #include <stdint.h>
@@ -2284,8 +2286,8 @@ static void test_map(const char *out)
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Deck", "2FA Vault,Passkey,Profiler,Tag Watch,Net Diag,Wake a PC,Ducky Script,Rescue ISO,"
-                  "USB Serial,Recover files,Scripts,IR Blaster,Signal Gen,Modem,This V1"},
+        {"Deck", "2FA Vault,Passkey,Profiler,Wi-Fi sound,Tag Watch,Net Diag,Wake a PC,Ducky Script,Rescue ISO,"
+                  "USB Serial,Recover files,Doom,Live lab,Scripts,IR Blaster,Signal Gen,Modem,This V1"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
     };
@@ -2447,7 +2449,7 @@ static void test_screens(const char *out, const char *root)
             snprintf(name, sizeof name, "%s", ui_cursor_name());
             if (k && strcmp(name, first) == 0)
                 break;
-            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || is_setting(name))
+            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "Doom") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || is_setting(name))
                 continue;                     /* it plays; these two have tests of their own; Play changes it */
             ui_action(ACT_PLAYPAUSE);
             ui_say("");
@@ -5233,6 +5235,100 @@ int main(int argc, char **argv)
             ui_action(ACT_BACK);
             ui_vault_set_clock_override(0, 0);
             ui_vault_reload();
+            ui_home(0);
+        }
+
+        /* Doom, played by a shell script; the live lab; the Wi-Fi by ear. */
+        {
+            char d[1024], f[1100], w[1100];
+            snprintf(d, sizeof d, "%s/doom", root), mkdir(d, 0755);
+            snprintf(f, sizeof f, "%s/fake", d);
+            snprintf(w, sizeof w, "%s/doom1.wad", d);
+            put_line(f, "#!/bin/sh\necho \"$1|$3|$4\"\nexit 0\n");
+            chmod(f, 0755);
+            setenv("PLAYER_DOOM", f, 1);
+            set_open("Deck", "Doom");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "group") == 0 && strstr(ui_toast_text(), "doom1.wad in"), "Doom without its file: says where it goes");
+            ui_draw();
+            shot(out, "66zi-doom-nofile");
+            put_line(w, "IWAD and more\n");
+            ui_say("");
+            ui_action(ACT_PLAYPAUSE);
+            check(strcmp(ui_screen(), "group") == 0 && !ui_toast_text()[0], "Doom runs, ends, and the Deck is back");
+            ui_tick(t += 1000);
+            check(strcmp(ui_screen(), "group") == 0 && ui_wants_draw() >= 0, "and nothing switches off");
+            put_line(f, "#!/bin/sh\nkill -SEGV $$\n");
+            ui_action(ACT_PLAYPAUSE);
+            check(strstr(ui_toast_text(), "memory") != NULL, "Doom falls over: the player says so and goes on");
+            {
+                volatile sig_atomic_t stop = 1;
+                time_t was = time(NULL);
+                put_line(f, "#!/bin/sh\nsleep 30\n");
+                ui_set_stop(&stop);
+                ui_action(ACT_PLAYPAUSE);
+                check(time(NULL) - was < 4, "the player is told to end while Doom runs: both do");
+                ui_set_stop(NULL);
+            }
+            unsetenv("PLAYER_DOOM");
+            unlink(f), unlink(w), rmdir(d);
+
+            unlink(LAB_RUN);
+            set_open("Deck", "Live lab");
+            ui_action(ACT_PLAYPAUSE);
+            ui_say("");
+            ui_draw();
+            shot(out, "66zj-lab-wait");
+            check(strcmp(ui_screen(), "lab") == 0, "Live lab opens and waits");
+            mkdir(LAB_DIR, 0755);
+            put_line(LAB_NAME, "balls\n");
+            put_line(LAB_DIR "/n", "#!/bin/sh\necho 'balls: Play for ten more'; echo '20 balls'; echo 'Chữ có dấu: ổn'\n");
+            chmod(LAB_DIR "/n", 0755), rename(LAB_DIR "/n", LAB_RUN);
+            ui_tick(t += 500);
+            ui_draw();
+            shot(out, "66zk-lab-ran");
+            check(strcmp(ui_screen(), "lab") == 0 && !ui_toast_text()[0], "a program from the Mac runs by itself");
+            put_line(LAB_DIR "/n", "#!/bin/sh\necho 'about to fall'; kill -SEGV $$\n");
+            chmod(LAB_DIR "/n", 0755), rename(LAB_DIR "/n", LAB_RUN);
+            ui_tick(t += 500);
+            ui_draw();
+            shot(out, "66zl-lab-crash");
+            unlink(LAB_RUN), unlink(LAB_NAME), unlink(LAB_LOG), rmdir(LAB_DIR);
+            ui_action(ACT_BACK);
+
+            ui_tick(t += 100);
+            set_open("Deck", "Wi-Fi sound");
+            ui_action(ACT_PLAYPAUSE);
+            ui_say("");
+            ui_draw();
+            shot(out, "66zm-air-off");
+            check(strcmp(ui_screen(), "air") == 0, "Wi-Fi sound opens; no radio here: says so");
+            static const struct { int type, dir, rssi, who, every; const char *name; } tk[] = {
+                {0x80, 0, -42, 1, 1, "Quan Ca Phe"}, {0x80, 0, -71, 2, 1, "Nhà trọ tầng 2"}, {0x08, 1, -50, 3, 7, NULL},
+                {0x08, 1, -63, 4, 13, NULL}, {0x08, 2, -42, 1, 5, NULL}, {0x08, 1, -84, 5, 23, NULL}};
+            for (int i = 0; i < 160; i++) {
+                for (int k = 0; k < 6; k++) {
+                    unsigned char b[90] = {(unsigned char)tk[k].type, (unsigned char)tk[k].dir, (unsigned char)tk[k].rssi, 0xff};
+                    b[15] = (unsigned char)tk[k].who;
+                    if (tk[k].name)
+                        b[37] = (unsigned char)strlen(tk[k].name), memcpy(b + 38, tk[k].name, strlen(tk[k].name));
+                    if ((i * 7 + k * 3) % tk[k].every == 0 || (tk[k].every > 1 && i % 40 < 8 && k != 5))
+                        airui_sim(b, sizeof b, 300, t);
+                }
+                ui_tick(t += 50);
+            }
+            ui_draw();
+            shot(out, "66zn-air");
+            check(strcmp(ui_cursor_name(), "Quan Ca Phe") == 0, "the first one heard is first, by its name");
+            ui_action(ACT_NEXT);
+            ui_action(ACT_NEXT);
+            ui_action(ACT_PLAYPAUSE);
+            ui_draw();
+            shot(out, "66zo-air-only");
+            check(strncmp(ui_cursor_name(), "Device ", 7) == 0, "a device is called by its note");
+            ui_action(ACT_BACK);
+            ui_tick(t += 50);
+            check(!airui_on() && strcmp(ui_screen(), "group") == 0, "Back lets go of the radio and the jack");
             ui_home(0);
         }
 

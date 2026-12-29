@@ -46,6 +46,9 @@
 #include "room_ui.h"
 #include "safe_ui.h"
 #include "passkey.h"
+#include "guest.h"
+#include "lab_ui.h"
+#include "air_ui.h"
 #include "usbdac.h"
 #include "usbkey.h"
 #include "vis.h"
@@ -83,7 +86,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
                MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_TAGS,
-               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER, MODE_PASSKEY } mode_t_;
+               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER, MODE_PASSKEY, MODE_LAB, MODE_AIR } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
@@ -110,7 +113,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 48  /* numbers of the screens in the groups (open_tile): 1-47, some unused */
+#define N_TILES 51  /* numbers of the screens in the groups (open_tile): 1-50, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 
 #define N_KEYS 5    /* the keys whose job can be changed */
@@ -151,11 +154,11 @@ static const hgroup_t hgroups[N_GRP] = {
      {HD_SCREEN, SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40,                  /* 40: Buttons */
       HD_POWER, 39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), HD_LISTEN,  /* 39: Battery */
       SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"DECK", 19,
+    {"DECK", 22,
      {HD_LOGIN, 19, 47,                                    /* 2FA Vault, Passkey */
-      HD_AROUND, 41, 37, 21,                               /* Profiler, Tag Watch, Net Diag */
+      HD_AROUND, 41, 50, 37, 21,                           /* Profiler, Wi-Fi sound, Tag Watch, Net Diag */
       HD_COMPUTER, 44, 31, 22, 24, 46,                     /* Wake a PC, Ducky Script, Rescue ISO, USB Serial, Recover files */
-      HD_BENCH, 45, 17, 18, 16, 32}},                      /* Scripts, IR Blaster, Signal Gen, Modem, This V1 */
+      HD_BENCH, 48, 49, 45, 17, 18, 16, 32}},              /* Doom, Live lab, Scripts, IR Blaster, Signal Gen, Modem, This V1 */
     {"LISTS", 4,
      {25, 26, 5, 6}},                                      /* New songs, Unplayed, History, Most played */
 };
@@ -194,6 +197,9 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {45, "serial2", "Your own .sh files, one press each"},
     {46, "undo", "Deleted files back from a USB stick"},
     {47, "shield", "Your security key for websites"},
+    {48, "skull", "Shareware, episode 1"},
+    {49, "flask", "Save code on the Mac, it runs here"},
+    {50, "ear", "Hear who talks on the Wi-Fi"},
     {SET(R_TIMEOUT), "screen", "Goes dark without a key"},
     {SET(R_BRIGHT), "sun", "Light of the screen"},
     {SET(R_ACCENT), "style", "Colours of the screen"},
@@ -229,7 +235,7 @@ static const char *const tile_names[N_TILES + 1] = {
     [31] = "Ducky Script", [32] = "This V1", [34] = "Headphones",
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler", [42] = "Lists",
     [43] = "Throw to TV", [44] = "Wake a PC",
-    [45] = "Scripts", [46] = "Recover files", [47] = "Passkey",
+    [45] = "Scripts", [46] = "Recover files", [47] = "Passkey", [48] = "Doom", [49] = "Live lab", [50] = "Wi-Fi sound",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -6448,7 +6454,7 @@ static void battlog_write(void)
 static int wifi_in_use(void)
 {
     return mode == MODE_WIFI || mode == MODE_NETDIAG || mode == MODE_PROF || mode == MODE_THROW || mode == MODE_WAKE ||
-           cast_listening() || roomui_busy() || wifi_bg_active();
+           mode == MODE_AIR || cast_listening() || roomui_busy() || wifi_bg_active();
 }
 
 static void wifi_save_tick(long now_ms)
@@ -7017,6 +7023,106 @@ static void open_profiler(void)
     dirty = 1;
 }
 
+static long mono_ms(void);
+
+/* May another program, or the radio, have the jack? */
+static int jack_free(void)
+{
+    if (usbdac_active() || usb_state != USB_OFF)
+        show_toast(usbdac_active() ? "Stop USB DAC first" : "Stop USB storage first");
+    else if (bt_inited && bt_dac.state != BTD_OFF && bt_dac.state != BTD_FAILED)
+        show_toast("Stop Bluetooth DAC first");
+    else
+        return 1;
+    return 0;
+}
+
+/* Keys pressed in a program that left them to us: only a held Back counts, it ends it. */
+static const volatile sig_atomic_t *stop_flag;
+void ui_set_stop(const volatile sig_atomic_t *flag) { stop_flag = flag; }
+
+static int guest_tick(void)
+{
+    action_t a;
+    int end = stop_flag && *stop_flag;
+    while (input_read(&a))
+        end |= a == ACT_HOME;
+    return end;
+}
+
+/* Gives screen, keys and jack away until the program ends, then takes all back: the song
+ * goes on where it was. Never louder than the player is. */
+static int guest_show(char *const argv[], const char *log, const char *watch, int *sound)
+{
+    siggen_stop();
+    jack_take();
+    int quiet = !audio_set_volume(engine_volume(), VOL_MAX, 0, engine_balance());
+    if (sound)
+        *sound = !quiet;
+    int rc = guest_run(argv, log, watch, guest_tick);
+    audio_volume_unknown();
+    (void)guest_tick();
+    jack_give();
+    gfx_invalidate();
+    backlight_level(bright_values[opt_bright]);
+    backlight_set(1);
+    screen_on = 1;
+    last_key_ms = pressed_at = active_ms = now_cache = mono_ms();     /* it may have been hours */
+    dirty = 1;
+    return rc;
+}
+
+#define DOOM_BIN "/usr/data/player/bin/doom"
+static void open_doom(void)
+{
+    char wad[LIB_PATH + 20], save[320], why[80];
+    const char *bin = getenv("PLAYER_DOOM") ? getenv("PLAYER_DOOM") : DOOM_BIN;
+    if (!jack_free())
+        return;
+    snprintf(wad, sizeof wad, "%s/doom/doom1.wad", root);
+    if (doom_check(bin, wad, why, sizeof why) != 0) {
+        show_toast(why);
+        return;
+    }
+    settings_path(save, sizeof save, "doom");
+    /* The samples would be at full level without the DAC's own volume: then no sound. */
+    int hw = audio_set_volume(engine_volume(), VOL_MAX, 0, engine_balance());
+    char *argv[] = {(char *)bin, wad, save, "-rot", "90", hw ? NULL : "-nosound", NULL};
+    int rc = guest_show(argv, "/tmp/doom.log", NULL, NULL);
+    if (rc != 0) {
+        snprintf(why, sizeof why, "Doom: %s", guest_why(rc));
+        show_toast(why);
+    }
+}
+
+static void open_lab(void)
+{
+    if (!jack_free())
+        return;
+    labui_open();
+    mode = MODE_LAB;
+    dirty = 1;
+}
+
+static void lab_run(void)
+{
+    char *argv[] = {LAB_RUN, NULL};
+    if (jack_free())
+        labui_ran(guest_show(argv, LAB_LOG, LAB_RUN, NULL));
+}
+
+static void open_air(void)
+{
+    if (!jack_free())
+        return;
+    siggen_stop();
+    jack_take();
+    (void)audio_set_volume(engine_volume(), VOL_MAX, 0, engine_balance());
+    airui_open(now_cache);
+    mode = MODE_AIR;
+    dirty = 1;
+}
+
 static void open_tile(int t)
 {
     switch (t) {
@@ -7075,6 +7181,9 @@ static void open_tile(int t)
         mode = MODE_THROW;
         break;
     case 47: open_passkey(); return;
+    case 48: open_doom(); return;
+    case 49: open_lab(); return;
+    case 50: open_air(); return;
     case 45:
         scriptui_open();
         mode = MODE_SCRIPTS;
@@ -8874,7 +8983,7 @@ static const char *const plug_labels[N_PLUG_ROWS] = {
 static int plug_mode_busy(void)
 {
     return mode == MODE_USB || mode == MODE_DAC || mode == MODE_ISO || mode == MODE_SERIAL || mode == MODE_DUCKY ||
-           mode == MODE_PROF || mode == MODE_VAULT || mode == MODE_PASSKEY || usb_state != USB_OFF || usbdac_active();
+           mode == MODE_PROF || mode == MODE_VAULT || mode == MODE_PASSKEY || mode == MODE_LAB || usb_state != USB_OFF || usbdac_active();
 }
 
 static void plug_light(long now_ms)
@@ -9487,6 +9596,8 @@ const char *ui_cursor_name(void)
         return deckui_cursor_name(mode == MODE_RECOVER);
     case MODE_PASSKEY:
         return passkey_cursor_name();
+    case MODE_AIR:
+        return airui_cursor_name();
     case MODE_STORAGE:
         return stor_n ? stor_name(-1) : "";
     case MODE_SYSINFO:
@@ -9529,7 +9640,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover", "passkey"};
+                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover", "passkey", "lab", "air"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -10031,7 +10142,7 @@ static void ui_action_(action_t a)
         return;
     }
     if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && mode != MODE_STORAGE && mode != MODE_WAKE &&
-        mode != MODE_THROW && mode != MODE_SCRIPTS && mode != MODE_RECOVER && !(mode == MODE_SEARCH && !s_focus)) {
+        mode != MODE_THROW && mode != MODE_SCRIPTS && mode != MODE_RECOVER && mode != MODE_LAB && mode != MODE_AIR && !(mode == MODE_SEARCH && !s_focus)) {
         menu_open();
         return;
     }
@@ -10063,6 +10174,20 @@ static void ui_action_(action_t a)
     case MODE_SIGGEN: siggen_action(a); break;
     case MODE_VAULT: vault_action(a); break;
     case MODE_PASSKEY: passkey_key(a); break;
+    case MODE_LAB: {
+        int r = labui_action(a);
+        if (r == 2)
+            lab_run();
+        else if (r)
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    }
+    case MODE_AIR:
+        if (airui_action(a))
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
     case MODE_HEX: hex_action(a); break;
     case MODE_CUE: cue_action(a); break;
     case MODE_NETDIAG: netdiag_action(a); break;
@@ -10275,6 +10400,8 @@ int ui_wait_ms(long now_ms)
         w = 1000;
     if (hex_f && w > 2)
         w = 2;
+    if (airui_on() && w > AIRUI_WAIT_MS)
+        w = AIRUI_WAIT_MS;
     if (tagui_on() && w > tagui_wait_ms())
         w = tagui_wait_ms();
     if (screen_on && mode == MODE_SIGGEN && ui_siggen_running()) {
@@ -10371,6 +10498,18 @@ void ui_tick(long now_ms)
     if (deck_news)
         hp_toast(deck_news);
     netaddr_tick(now_ms);
+    if (mode == MODE_LAB && labui_tick(now_ms) == 2)
+        lab_run();
+    if (airui_on() && mode != MODE_AIR) {        /* the page was left, however */
+        airui_close();
+        jack_give();
+    } else if (airui_on()) {
+        static int vol_was;
+        if (vol_was != engine_volume())          /* no song plays that would do it */
+            (void)audio_set_volume(vol_was = engine_volume(), VOL_MAX, 0, engine_balance());
+        if (airui_tick(now_ms) && screen_on)
+            dirty = 1;
+    }
     if (screen_on && mode == MODE_VAULT && !vault_qr) {
         int64_t sec = vault_now_sec();
         if (sec != vault_drawn_sec) {
@@ -11242,7 +11381,7 @@ static const char *mode_icon(void)
         {MODE_GENRES, 14}, {MODE_PLAYLISTS, 15}, {MODE_PLTRACKS, 15}, {MODE_MODEM, 16}, {MODE_IR, 17},
         {MODE_SIGGEN, 18}, {MODE_VAULT, 19}, {MODE_NETDIAG, 21}, {MODE_ISO, 22}, {MODE_SERIAL, 24},
         {MODE_BTDAC, 30}, {MODE_DUCKY, 31}, {MODE_BTHP, 34}, {MODE_TAGS, 37}, {MODE_WIFI, 38},
-        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_PASSKEY, 47}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
+        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_PASSKEY, 47}, {MODE_LAB, 49}, {MODE_AIR, 50}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
     const char *about;
     for (unsigned i = 0; i < sizeof of / sizeof of[0]; i++)
         if (of[i].m == mode)
@@ -14760,6 +14899,8 @@ void ui_draw(void)
     case MODE_SIGGEN: draw_siggen(); break;
     case MODE_VAULT: draw_vault(); break;
     case MODE_PASSKEY: passkey_draw(); break;
+    case MODE_LAB: labui_draw(); break;
+    case MODE_AIR: airui_draw(); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     case MODE_NETDIAG: draw_netdiag(); break;
