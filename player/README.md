@@ -22,7 +22,8 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 
 ## 2026-12-29 (4): the Deck in five groups, Snoop log, USB DAC starts clean
 
-Tested on a computer only, **not on the V1 yet**.
+On the V1 since 2026-12-30: the Deck, Computer, Scripts and Snoop log were opened there, and
+USB DAC was started, played to and stopped from its page.
 
 - **The Deck has five rows** instead of eighteen: Logins, Around you, Computer, Programs,
   Signals. A row says what goes on inside (`Woken 2 times`, a script that runs). Where the
@@ -39,7 +40,9 @@ Tested on a computer only, **not on the V1 yet**.
   sleeps**, so whether the V1 sees `suspended` then is still open.
 - **USB DAC** lost 0.45 s of music just after each start (`docs/hardware.md`). What waited
   while the DAC opened is thrown away now, so the sound begins about half a second late but
-  whole. The fix has not run on the V1.
+  whole. Counted on the V1: nothing missing in 30 minutes, nor after four fresh starts.
+- **Rows with a second line** in the Deck, its groups and Lists: what is inside a group, or
+  what the row is for. Snoop log says "Woken" before "Asleep".
 
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 

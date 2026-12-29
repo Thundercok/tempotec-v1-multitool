@@ -221,9 +221,18 @@ Fourth run, 2026-12-29 (`reports/evidence/usbdac-20261229/`: the Mac plays a fra
 | macOS | makes the V1 the default output by itself as soon as it appears |
 
 The averages of the third run could not show this. `usbdac.c` and `uacpump.c` now throw away
-what waited while the DAC opened. **Not run on the V1 yet**, nor for 30 minutes: when the
-fixed one was to run, the V1 was gone from the Mac's USB bus after `v1-usbdac off`. Why is
-not known.
+what waited while the DAC opened. The same count with that, by `uaccheck` with `DRAIN=1`:
+
+| Item | Seen |
+|---|---|
+| 30 minutes | 0 missing in 80.6 million frames, 0 underruns, ring at least half full all the time. It began while the Mac still played its own sound there, so its start says nothing |
+| Four starts with the DAC closed | 0 missing, 0 underruns, each about 0.65 s after the first sound was sent |
+| 10 minutes after such a start | 0 missing, 0 underruns; the ring begins nearly empty and is half full after about 5 min |
+
+The V1 left the Mac's USB bus before the fixed one could run. It was not `v1-usbdac off`: the
+black box has "Computer gone" at 19:51:11, while the trial was still on and before its timer.
+Charging stopped with it, for the V1 then ran on its battery and "Auto off, after 10 min"
+switched it off at 20:01:11 (the time of `boot.raw`). So the cable lost its contact or its power.
 
 ## Unconfirmed
 
