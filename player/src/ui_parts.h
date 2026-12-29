@@ -18,6 +18,11 @@ void draw_info_name(const char *name, const char *right, uint32_t rc);
 void draw_row1(int y, int sel, const char *label, const char *val, int live);
 void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
                const char *right, uint32_t rc);
+/* On or off, its right edge at x1, in the middle of h. Slides over when it has just changed. */
+#define SWITCH_W 24
+void draw_switch(int x1, int y, int h, int on, int sel);
+/* draw_row1 with a switch for its value. */
+void draw_row_switch(int y, int sel, const char *label, int on);
 void draw_scroll(int y, int h, int top_row, int vis, int n);
 void draw_help(const char *hint);
 

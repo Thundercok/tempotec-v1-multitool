@@ -2580,7 +2580,7 @@ static void test_boot(const char *out, const char *card)
         int d = fgetc(a) != fgetc(b);
         d |= fgetc(a) != fgetc(b);
         int y = i / 240;
-        if (d && y >= 28 && y < 294) {
+        if (d && y >= 34 && y < 294) {
             other++;
             first = first < 0 ? y : first;
             last = y;
@@ -4949,6 +4949,7 @@ int main(int argc, char **argv)
         {
             static unsigned char m0[SCR_MAX], m1[SCR_MAX];
             ui_home(0);
+            ui_say("");
             ui_set_motion(1);
             ui_draw();
             ui_mark(t);
@@ -5235,6 +5236,39 @@ int main(int argc, char **argv)
             ui_action(ACT_BACK);
             ui_vault_set_clock_override(0, 0);
             ui_vault_reload();
+            ui_home(0);
+        }
+
+        /* A long folder: the letters stand at its right. */
+        {
+            char d[1024], f[1100];
+            static const char *const w[] = {"Alley", "Bến cảng", "Chiều", "Dust", "Đêm", "Elm", "Harbor", "Khói", "Lake", "Mưa", "Night",
+                                            "Rain", "Sông", "Tide", "Vale", "42 Streets", "Winter", "東京"};
+            snprintf(d, sizeof d, "%s/A long one", root), mkdir(d, 0755);
+            for (int i = 0; i < 54; i++) {
+                snprintf(f, sizeof f, "%s/%s %d", d, w[i % 18], i / 18 + 1);
+                mkdir(f, 0755);
+                snprintf(f, sizeof f, "%s/%s %d/x.mp3", d, w[i % 18], i / 18 + 1);
+                put_line(f, "");
+            }
+            ui_home(1);
+            ui_action(ACT_PLAYPAUSE);          /* into a folder and up: the card is read again */
+            ui_action(ACT_BACK);
+            for (int i = 0; i < 9 && strcmp(ui_cursor_name(), "A long one"); i++)
+                ui_action(ACT_NEXT);
+            check(strcmp(ui_cursor_name(), "A long one") == 0, "the long folder is there");
+            ui_action(ACT_PLAYPAUSE);
+            for (int i = 0; i < 30; i++)
+                ui_action(ACT_NEXT);
+            ui_say("");
+            ui_tick(t += 5000);
+            ui_draw();
+            shot(out, "5a-long-list");
+            for (int i = 0; i < 54; i++) {
+                snprintf(f, sizeof f, "%s/%s %d/x.mp3", d, w[i % 18], i / 18 + 1), unlink(f);
+                snprintf(f, sizeof f, "%s/%s %d", d, w[i % 18], i / 18 + 1), rmdir(f);
+            }
+            rmdir(d);
             ui_home(0);
         }
 

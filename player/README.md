@@ -38,7 +38,11 @@ Tried on the V1 from memory, not installed yet.
 - **Measured on the V1:** a screen is drawn in 1.29 ms instead of 2.15 (mean of 186), the
   panel then takes 16.75 ms whatever is done. The spectrum costs 0.75 ms instead of 1.27 and
   moves 20 times a second instead of 9.
-- The lists behind Home have headings.
+- **Looks:** the lists behind Home have headings; Home shows the time large, and the day; what
+  is on or off is a switch; a setting with several values shows how many there are and which
+  one it is at; the volume is a wedge of steps; the bars of the music are blocks. A list of 30
+  or more names has its letters at the right (1127 artists). Menus, messages and switches
+  move into place. With the bars moving the whole player takes 10% CPU on the V1.
 
 ## 2026-12-29 (2): the Deck: logins, scripts, deleted files, Rewind
 

@@ -363,6 +363,7 @@ static int slide_from;               /* pixels the rows start off by */
 static long slide_at;
 static char toast[64];
 static long toast_until;
+static long flip_at;                   /* a setting was just turned */
 static int quick_on;                 /* the quick panel is open over Now Playing */
 static int skip_pending;            /* +1 / -1: a skip waiting to see if the key is held */
 static long skip_at;
@@ -8427,9 +8428,27 @@ static int row_values(int r)
     }
 }
 
+/* Which of them it is at; -1 when it is not one of a short list. */
+static int row_value(int r)
+{
+    switch (r) {
+    case R_FADE: return opt_fade;
+    case R_PLAYIDLE: return opt_playidle;
+    case R_MAXVOL: return opt_maxvol;
+    case R_BOOTVOL: return opt_bootvol;
+    case R_RG: return opt_rg;
+    case R_XFEED: return opt_xfeed;
+    case R_TIMEOUT: return opt_timeout;
+    case R_ACCENT: return ui_theme_accent;
+    case R_AUTOOFF: return opt_autooff;
+    default: return -1;
+    }
+}
+
 static void row_turn(int *v, int d, int r, const char *key)
 {
     int n = row_values(r);
+    flip_at = now_cache;
     *v = (*v + d + n) % n;
     settings_save_int(key, *v);
 }
@@ -10354,6 +10373,18 @@ static int spec_active(void)
 }
 
 /* The panel's way still to go up, in pixels. */
+static int motion;
+static long menu_at, toast_at;         /* when the menu, the message came up */
+
+static int come_in(long at, int px)
+{
+    long t = now_cache - at;
+    if (!motion || !at || t < 0 || t >= SLIDE_MS)
+        return 0;
+    float k = 1.0f - (float)t / SLIDE_MS;
+    return (int)((float)px * k * k);
+}
+
 static int panel_offset(long at, int h)
 {
     long t = now_cache - at;
@@ -10367,7 +10398,7 @@ static int trans_dir, glide_on;
 static int frame_ms = 20;              /* while something moves; 33 when the V1 cannot */
 static int animating(void)
 {
-    return screen_on && (marq_moving || slide_from || trans_dir || glide_on || (quick_on && mode == MODE_NOW && panel_offset(quick_at, QUICK_H)) ||
+    return screen_on && (come_in(menu_at, 100) || come_in(toast_at, 100) || (flip_at && now_cache - flip_at < SLIDE_MS && now_cache >= flip_at) || marq_moving || slide_from || trans_dir || glide_on || (quick_on && mode == MODE_NOW && panel_offset(quick_at, QUICK_H)) ||
                          (plug_on && !usbi_on && panel_offset(plug_at, PLUG_H)));
 }
 
@@ -11163,6 +11194,31 @@ void draw_row1(int y, int sel, const char *label, const char *val, int live)
 
 /* A two-line row, ROW_H high, for the tools: draw_list has its own, with a
  * number or a folder mark in front. */
+void draw_switch(int x1, int y, int h, int on, int sel)
+{
+    const int w = SWITCH_W, sh = 13, x = x1 - w, sy = y + (h - sh) / 2, way = w - 13;
+    const uint32_t line = on ? C_GOLD : sel ? C_ON_DIM : C_BORDER;
+    long t = now_cache - flip_at;
+    int k = on ? way : 0;
+    if (motion && sel && flip_at && t >= 0 && t < SLIDE_MS)      /* the knob on its way over */
+        k = on ? (int)(way * t / SLIDE_MS) : way - (int)(way * t / SLIDE_MS);
+    if (on)
+        gfx_rect(x, sy, w, sh, C_GOLD);
+    else
+        ui_outline(x, sy, w, sh, line);
+    gfx_rect(x + 3 + k, sy + 3, 7, 7, on ? C_INK_DARK : line);
+}
+
+void draw_row_switch(int y, int sel, const char *label, int on)
+{
+    if (sel)
+        ui_focus_bar(0, y, SCREEN_W, ROW1_H - 1);
+    else
+        gfx_rect(12, y + ROW1_H - 1, SCREEN_W - 24, 1, C_HAIR);
+    text_mid(&font_g11, 12, y, ROW1_H - 1, label, sel ? C_ON : C_SOFT, 180);
+    draw_switch(228, y, ROW1_H - 1, on, sel);
+}
+
 void draw_row2(int y, int sel, const char *l1, const char *l2, uint32_t c2,
                       const char *right, uint32_t rc)
 {
@@ -11200,7 +11256,7 @@ static void info_line(const char *left, uint32_t lc, const char *right, uint32_t
     int rx = 228;
     if (right && right[0])
         rx = text_mid_right(&font_g7, 228, HDR_H, BAR_H - 1, right, rc == C_GOLD ? C_GOLD : C_MUTED);
-    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, left, lc == C_GOLD ? C_GOLD : C_DIM, rx - 22);
+    text_mid(&font_g7, 12, HDR_H, BAR_H - 1, left, lc == C_GOLD ? C_GOLD : C_MUTED, rx - 22);
 }
 
 void draw_info(const char *left, uint32_t lc, const char *right, uint32_t rc)
@@ -11242,16 +11298,20 @@ static void draw_help2(const char *left, uint32_t lc, const char *right, uint32_
     if (vol_shown) {
         volume_text(vol, sizeof vol);
         left = "";
-        right = vol;
-        rc = C_GOLD;
+        right = vol + 4;               /* without the word: the picture says it */
+        rc = C_FG;
     }
     gfx_rect(0, HELP_Y, SCREEN_W, HELP_H, C_WELL);
     gfx_rect(0, HELP_Y, SCREEN_W, 1, C_HAIR);
     int rx = text_mid_right(&font_g7, 228, HELP_Y + 1, HELP_H - 1, right, rc);
     text_mid(&font_g7, 12, HELP_Y + 1, HELP_H - 1, left, lc, rx - 22);
     if (vol_shown) {
-        gfx_rect(12, HELP_Y + 10, 140, 6, C_TRACK);
-        gfx_rect(12, HELP_Y + 10, 140 * engine_volume() / VOL_MAX, 6, C_ACCENT);
+        /* A wedge of steps, the one it is at in red; beyond the limit there are none. */
+        icon_draw("speaker", 12, HELP_Y + 8, 1, C_FG);
+        for (int i = 1; i <= vol_cap(); i++) {
+            int h = 3 + i * 13 / VOL_MAX, v = engine_volume();
+            gfx_rect(30 + i * 7, HELP_Y + 21 - h, 5, h, i == v ? C_ACCENT : i < v ? C_FG : C_TRACK);
+        }
     }
 }
 
@@ -11581,6 +11641,45 @@ static void draw_mini(void)
     }
 }
 
+/* At the right of a long list, in place of the scroll bar: the letters there are, and the
+ * one you are at. */
+#define RAIL_MIN 30                    /* a shorter list is seen at a glance */
+static int rail_on(int n)
+{
+    return n >= RAIL_MIN && key_at(0) && !(mode == MODE_ALBUMS && f_artist[0]);
+}
+
+static void draw_rail(int n, int cur)
+{
+    static mode_t_ at_mode;
+    static int at_n;
+    static uint32_t have;              /* bit 0: digits and signs, 1..26: A..Z, 27: other scripts */
+    if (at_mode != mode || at_n != n || !have) {
+        at_mode = mode, at_n = n, have = 0;
+        for (int i = 0; i < n; i++) {
+            int c = letter_of(key_at(i));
+            have |= 1u << (c == '#' ? 0 : c == 1 ? 27 : c - 64);
+        }
+    }
+    const int c = letter_of(key_at(cur)), here = c == '#' ? 0 : c == 1 ? 27 : c - 64;
+    const int y0 = LIST_Y + 4, h = list_bottom() - y0 - 4;
+    const int every = h >= 200 ? 2 : 4;        /* a letter, a dot, a letter; fewer with a song below */
+    gfx_rect(SCREEN_W - 9, LIST_Y, 9, list_bottom() - LIST_Y, C_BG);
+    for (int i = 0; i < 28; i++) {
+        char v[2] = {i == 0 ? '#' : i == 27 ? '+' : (char)(64 + i), 0};
+        const int m = y0 + (2 * i + 1) * h / 56, d = i > here ? i - here : here - i;       /* its middle */
+        const uint32_t ink = have >> i & 1 ? C_MUTED : C_HAIR;
+        if (d == 0) {
+            gfx_rect(SCREEN_W - 9, m - 6, 9, 13, C_ACCENT);
+            text_mid(&font_g7, SCREEN_W - 7, m - 6, 13, v, C_INK_DARK, 0);
+        } else if (i % every == 0 && d * h / 28 > 11) {
+            text_mid(&font_g7, SCREEN_W - 6, m - 6, 13, v, ink, 0);
+        } else if (d * h / 28 > 8) {
+            gfx_rect(SCREEN_W - 4, m, 2, 1, ink);
+        }
+    }
+}
+
 /* What an empty list says: "what is missing", or with "\n" and what to do. */
 static void draw_empty(const char *s)
 {
@@ -11603,7 +11702,8 @@ static void draw_list(const char *title, const char *info, const char *hint, int
     if (n == 0)
         draw_empty(empty);
     int scroll = n > nrows;
-    int right = SCREEN_W - (scroll ? 6 : 0);
+    const int by_letter = rail_on(n);
+    int right = SCREEN_W - (by_letter ? 11 : scroll ? 6 : 0);
     int off = slide_offset(now_cache);
     static row_t r;
     for (int k = off < 0 ? 0 : -1; k < nrows + (off < 0 ? 1 : 0); k++) {
@@ -11666,7 +11766,10 @@ static void draw_list(const char *title, const char *info, const char *hint, int
     if (n)
         snprintf(pos, sizeof pos, "%d / %d", cur + 1, n);
     draw_info(info, C_DIM, pos, C_MUTED);
-    draw_scroll(LIST_Y, nrows * ROW_H, *tp, nrows, n);
+    if (by_letter)
+        draw_rail(n, cur);
+    else
+        draw_scroll(LIST_Y, nrows * ROW_H, *tp, nrows, n);
     if (mini_on())
         draw_mini();
     draw_help(n ? hint : "");
@@ -11871,13 +11974,31 @@ static void blank_text(int x, int y, int w)
 }
 
 /* Home's top row: whose V1 it is, or what is on for a while. */
+/* Home's top: the time large, at the right the V1's name or what goes on, and the day. */
 static void draw_status_row(const char *what, uint32_t c)
 {
-    text_mid(&font_g9, 12, 0, HDR_H - 1, what, c, 150);
-    if (boot_shot)
-        blank_text(202 - 26, 14, 26);
-    else
-        draw_clock(C_MUTED, C_FG, C_MUTED, C_GOLD);
+    static const char *const day[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+    static const char *const month[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+    char v[24];
+    if (boot_shot) {
+        gfx_rect(12, 7, 66, 21, C_GRID);
+        blank_text(168, 20, 60);
+        text_mid_right(&font_g7, 228, 4, 13, what, c);
+        return;
+    }
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    clock_text(v, sizeof v);
+    gfx_text_scaled(&font_g11, 12, 29, v, C_FG, 2);
+    char n[40];
+    snprintf(n, sizeof n, "%s", what);
+    while (n[0] && gfx_text_width(&font_g7, n) > 130)
+        n[strlen(n) - 1] = '\0', gfx_utf8_trim_tail(n);
+    text_mid_right(&font_g7, 228, 4, 13, n, c);
+    snprintf(v, sizeof v, "%s %d %s", day[tm.tm_wday], tm.tm_mday, month[tm.tm_mon]);
+    text_mid_right(&font_g7, batt_pct < 0 ? 228 : batt_charging ? 194 : 202, 17, 13, v, C_MUTED);
+    battery_c(208, 19, C_FG, C_MUTED, C_GOLD);
 }
 
 static char subs[N_TILES][LIB_PATH];
@@ -12082,7 +12203,8 @@ static void draw_home(void)
                 bh = 2;
             if (bh > 28)
                 bh = 28;
-            gfx_rect(eq_x + b * 7, eq_base - bh, 5, bh, np_sel ? C_ON : C_FG);
+            for (int k = 0; k < bh; k += 4)
+                gfx_rect(eq_x + b * 7, eq_base - k - (bh < 3 ? 2 : 3), 5, bh < 3 ? 2 : 3, np_sel ? C_ON : C_FG);
         }
     }
 
@@ -12280,9 +12402,22 @@ static void draw_group_row(int it, int y, int right, int sel)
             text_mid_right(&font_g9, rx, y, h, "›", C_ON_ACC);
         }
     } else {
+        const int r = it - SET_BASE, two = it >= SET_BASE && row_values(r) == 2;
         if (item_opens(it))
             rx = text_mid_right(&font_g11, rx, y, h, "›", sel ? C_ON_SOFT : C_DIM) - 6;
-        x = text_mid_right(&font_g9, rx, y, h, val, vc);
+        if (two && (strcmp(val, "On") == 0 || strcmp(val, "Off") == 0)) {
+            draw_switch(rx, y, h, val[1] == 'n', sel);
+            x = rx - SWITCH_W;
+        } else if (sel && it >= SET_BASE && row_value(r) >= 0) {
+            /* how many values there are, and which one this is */
+            const int n = row_values(r), px = rx - n * 6 + 2;
+            x = text_mid_right(&font_g9, rx, y - 3, h, val, vc);
+            for (int i = 0; i < n; i++)
+                gfx_rect(px + i * 6, y + h - 6, 4, 2, i == row_value(r) ? C_ON_ACC : C_ON_DIM);
+            x = x < px ? x : px;
+        } else {
+            x = text_mid_right(&font_g9, rx, y, h, val, vc);
+        }
     }
     text_mid(&font_g11, 36, y, h, name, sel ? C_ON : C_FG, x - 42);
 }
@@ -12519,7 +12654,10 @@ static void draw_settings(void)
         int editable;
         set_row(i, &label, val, sizeof val, &editable);
         int y = y0 + (i - set_top) * ROW1_H;
-        draw_row1(y, i == set_cursor, label, val, editable);
+        if (page == PAGE_EQ && i == EQ_ROW_ON)
+            draw_row_switch(y, i == set_cursor, label, eq_cfg.on);
+        else
+            draw_row1(y, i == set_cursor, label, val, editable);
     }
     draw_scroll(y0, vis * ROW1_H, set_top, vis, n);
     if (mini_on())
@@ -12906,9 +13044,14 @@ static void draw_now(void)
         for (int b = 0; b < SPEC_BANDS; b++) {
             int bx = 12 + b * 11;
             int bh = 2 + spec_cur[b] * (plot_h - 6) / 100, ph = 2 + spec_peak[b] * (plot_h - 6) / 100;
-            gfx_rect(bx, base - bh, 7, bh, dark ? C_CYAN : C_ON);
-            if (spec_peak[b] > 2)
-                gfx_rect(bx, base - (ph < bh ? bh : ph) - 4, 7, 1, dark ? C_ON : C_ACCENT);
+            /* in blocks, as the volume and the line of the song */
+            int full = (bh + 1) / 4;
+            for (int k = 0; k < full; k++)
+                gfx_rect(bx, base - 3 - k * 4, 7, 3, dark ? C_CYAN : C_ON);
+            if (!full)
+                gfx_rect(bx, base - 1, 7, 1, C_ON_DIM);
+            if (spec_peak[b] > 4)
+                gfx_rect(bx, base - 3 - (ph / 4 > full ? ph / 4 : full) * 4, 7, 3, dark ? C_ON : C_ACCENT);
             top = spec_peak[b] > top ? spec_peak[b] : top;
         }
         if (st == ENG_PAUSED && top < 40)
@@ -12997,9 +13140,10 @@ static void draw_now(void)
      * bar there too. */
     const char *nl = nq && opt_repeat != REP_ONE ? "QUEUE" : "NEXT";
     char nt[LIB_PATH];
-    int nx = text_mid(&font_g7, 12, 266, 18, nl, C_GOLD, 0) + 8;
+    gfx_rect(12, 261, 216, 1, C_HAIR);
+    int nx = ui_tag(&font_g7, 12, 269, 14, nl, 0) + 8;
     next_title(nt, sizeof nt);
-    text_mid(&font_g9, nx, 266, 18, nt, C_FG, 228 - nx);
+    text_mid(&font_g9, nx, 267, 18, nt, C_FG, 228 - nx);
     volume_text(line, sizeof line);
     char hint[40] = "HOLD PLAY: CONTROLS";
     if (undo_ready()) {
@@ -13201,7 +13345,7 @@ static void draw_queue(void)
 static void draw_menu(void)
 {
     int w = 216, hdr = 28, h = hdr + menu_n * ROW1_H + 1;
-    int x = (SCREEN_W - w) / 2, y = (HELP_Y - h) / 2;
+    int x = (SCREEN_W - w) / 2, y = (HELP_Y - h) / 2 + come_in(menu_at, 28);
     gfx_dim(0, 0, SCREEN_W, HELP_Y);
     gfx_rect(x, y, w, h, C_SURF);
     gfx_rect(x, y, w, hdr, menu_confirm ? C_GOLD : C_FG);
@@ -13250,7 +13394,10 @@ static void draw_quick(void)
     for (int k = 0; k < QP_VIS; k++) {
         int i = quick_top + k, sel = i == quick_cur;
         const char *l = quick_text(i, val, sizeof val);
-        draw_row1(y + 29 + k * ROW1_H, sel, l, val, 1);
+        if (i == QP_SHUFFLE || i == QP_FAV)
+            draw_row_switch(y + 29 + k * ROW1_H, sel, l, i == QP_FAV ? val[0] == 'Y' : val[1] == 'n');
+        else
+            draw_row1(y + 29 + k * ROW1_H, sel, l, val, 1);
     }
     draw_scroll(y + 29, QP_VIS * ROW1_H, quick_top, QP_VIS, N_QP);
     if (y + QUICK_H <= SCREEN_H)
@@ -13360,7 +13507,7 @@ int ui_boot_save(const char *path)
  * too long for one. */
 static void draw_toast(void)
 {
-    int y = HELP_Y, h = HELP_H;
+    int y = HELP_Y + come_in(toast_at, HELP_H), h = HELP_H;
     gfx_rect(0, y, SCREEN_W, h, C_SURFHI);
     gfx_rect(0, y, 4, h, C_GOLD);
     if (gfx_text_width(&font_g9, toast) <= 212) {
@@ -14774,7 +14921,6 @@ static int depth_now(void)
 
 #define TRANS_PX 36
 #define TRANS_SLOW_MS 50               /* a frame that takes this long: no more of it */
-static int motion;
 static long trans_at;
 
 void ui_set_motion(int on) { motion = on; }
@@ -14870,6 +15016,16 @@ void ui_draw(void)
         return;
     trans_note();
     gfx_mark_clear();
+    static int menu_was;
+    static char said[sizeof toast];
+    if (menu_on && !menu_was)
+        menu_at = now_cache;
+    menu_was = menu_on;
+    if (strcmp(said, toast) != 0) {      /* a count-down only changes its words */
+        if (!said[0])
+            toast_at = now_cache;
+        snprintf(said, sizeof said, "%s", toast);
+    }
     const long t0 = trans_dir || glide_on ? mono_ms() : 0;
     marq_moving = 0;
     marq_wake = 0;

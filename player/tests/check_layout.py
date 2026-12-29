@@ -5,7 +5,8 @@ the screens cannot drift apart again:
   title block   the same height, its line at y 35, a red mark after it
   info line     a hair line at y 55 on every screen that has one
   help bar      from y 294 to the end, a line on top
-  margins       nothing but a row's bar or the scroll bar left of x 12 or right of x 228
+  margins       nothing but a row's bar, the scroll bar or a long list's letters left of x 12
+                or right of x 228
   cards         the first at y 62, rows 6 below them
   rows          one-line rows 28 high, two-line rows 39, facts 22, a heading 16
 
@@ -45,7 +46,7 @@ def problems(im):
             if not near(px[x, y], BG, 14):
                 left.add((x, y))
         for x in range(229, 234):
-            if not near(px[x, y], BG, 14):
+            if not near(px[x, y], BG, 14) and not near(px[238, y], RED):     # the letter you are at, in a long list
                 right.add((x, y))
     if left:
         x, y = min(left)
