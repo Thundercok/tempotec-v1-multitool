@@ -61,9 +61,9 @@ safe, deleted files from a real stick (nor whether the V1 gives a stick enough p
 - **Passkey** (`passkey.c`, `ctap.c`, `p256.c`): the V1 is a FIDO2 security key on the cable
   while the page is open and 20 s after. A site asks, the V1 shows its whole name, Play says
   yes. The passkeys (up to 32) are kept beside the logins, without a lock: who has the V1
-  can use them. ES256 only, no PIN, no old U2F. **Built and tested
-  on a computer; not yet used with a real browser or site**: macOS holds back a new USB
-  device until somebody at the Mac allows it. Until then ADB is away too.
+  can use them. ES256 only, no PIN, no old U2F. **Used on 2026-12-29
+  with Safari 26.5**: a passkey made and a login with it, on a test page of our own, the
+  signature checked there. No real site yet, and no other browser.
 - **Rewind** (`rewind.c`): in USB DAC mode the last two minutes or so stay in memory; Play
   saves them to `Rewind` on the card as a WAV, with no gap. Back stops USB DAC now.
 - **Scripts** (`deck.c`): `.sh` files in `deck` on the card, their words on the screen. Four to
