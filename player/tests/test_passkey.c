@@ -1,5 +1,6 @@
 /* The security key's threads (src/passkey.c), with a pty for /dev/hidg0 and this test as
  * the browser at the other end. The page's part is in tests/render_ui.c. */
+#define _GNU_SOURCE       /* posix_openpt and the rest of the pty, on Linux */
 #include <stdio.h>
 #include <stdlib.h>
 #include <termios.h>
