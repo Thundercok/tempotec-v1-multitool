@@ -112,6 +112,9 @@ about rows, volume and messages, this one is right.
   DAC opens; the engine writes it only while it plays a song, so the pump does it here.
   Back stops it, hold Back goes Home and leaves it on. While it is on, songs, tones,
   Bluetooth and USB storage say "Stop USB DAC first". The simulated screen is gone.
+  While it plays, the screen shows left and right on a 60 dB scale, the rate, the volume,
+  dropouts and what Rewind holds. A computer that sends only zeros for 2 s reads
+  "Silence", not "Playing": the cable works then, and the cause is on the computer.
 - **Throw to TV** (Connect): finds TVs and speakers on the Wi-Fi (UPnP/DLNA) and has one
   play the listen link of `cast.h`; the V1 sounds too. On its page the volume keys are
   the TV's. A song at another sample rate ends the stream, so it is thrown again, three

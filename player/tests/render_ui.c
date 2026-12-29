@@ -5015,11 +5015,29 @@ int main(int argc, char **argv)
             d.rate = 44100;
             d.bits = 24;
             d.ring_half = 1;
-            d.peak_pct = 62;
+            d.level[0] = 16000;
+            d.level[1] = 5200;
             usbdac_sim(&d);
             ui_tick(t += 200);
             ui_draw();
             shot(out, "66f-dac-playing");
+            {
+                static unsigned char loud[SCR_MAX], still[SCR_MAX];
+                d.level[0] = d.level[1] = 0;
+                usbdac_sim(&d);
+                ui_draw();
+                size_t n = screen_read(out, loud);
+                d.silent = 1;
+                usbdac_sim(&d);
+                ui_tick(t += 200);
+                check(ui_wants_draw(), "a computer that goes silent is drawn");
+                ui_draw();
+                shot(out, "66f2-dac-silent");
+                check(n && screen_read(out, still) == n && memcmp(loud, still, n) != 0,
+                      "and says so, not only with empty meters");
+                d.silent = 0;
+                usbdac_sim(&d);
+            }
             int v = engine_volume();
             ui_mark(t);
             ui_action(ACT_VOL_DOWN);

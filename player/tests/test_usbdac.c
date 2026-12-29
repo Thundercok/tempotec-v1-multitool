@@ -25,6 +25,7 @@ static ssize_t fake_read(int fd, void *buf, size_t n);
 #define IDLE_SEC 0.15
 #define ioctl(fd, req, arg) fake_ioctl(fd, req, arg)
 #define read(fd, buf, n) fake_read(fd, buf, n)
+#define HUSH_SEC 0.3
 #include "../src/usbdac.c"
 #undef ioctl
 #undef read
@@ -32,7 +33,7 @@ static ssize_t fake_read(int fd, void *buf, size_t n);
 static int pass, fail;
 #define OK(c, what) do { if (c) pass++; else { fail++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
 
-static volatile int streaming, host_rate = 44100, vol = 8, dac_refuses, dac_breaks, no_mixer;
+static volatile int streaming, hush, host_rate = 44100, vol = 8, dac_refuses, dac_breaks, no_mixer;
 static volatile int backlog, wait_backlog, first_sample;       /* blocks that came while the DAC opened */
 static volatile int opened_rate, opens, closes, writes, vol_at_open = -1, hw_vol = -1, last_sample;
 
@@ -100,7 +101,7 @@ static ssize_t fake_read(int fd, void *buf, size_t n)
     else if (backlog < 0)
         return backlog = 0;                   /* all of it read: nothing waits for a moment */
     for (size_t i = 0; i < n / 4; i++)
-        ((int32_t *)buf)[i] = old ? 1 << 20 : 1 << 28;
+        ((int32_t *)buf)[i] = hush ? 0 : old ? 1 << 20 : 1 << (i & 1 ? 26 : 28);   /* right: 12 dB less */
     return (ssize_t)n;
 }
 
@@ -155,8 +156,17 @@ int main(void)
     wait_backlog = 0;
     OK(vol_at_open == 8, "the volume is set before the DAC opens, never full level");
     OK(opened_rate == 44100 && now_is().rate == 44100 && now_is().bits == 24, "at the computer's rate");
-    WAIT(now_is().peak_pct > 0, 500);
-    OK(now_is().peak_pct > 0 && now_is().frames > 0, "level and frames count");
+    WAIT(now_is().level[0] > 0, 500);
+    OK(now_is().level[0] == 1 << 12 && now_is().level[1] == 1 << 10 && now_is().frames > 0,
+       "a level for each side, and frames count");
+    OK(!now_is().silent, "sound is not silence");
+    hush = 1;
+    WAIT(now_is().silent, 1500);
+    OK(now_is().silent && now_is().state == USBDAC_PLAYING && now_is().level[0] < 1 << 6,
+       "a stream of nothing is told apart from sound");
+    hush = 0;
+    WAIT(!now_is().silent, 500);
+    OK(!now_is().silent, "and the sound that comes back too");
     vol = 11;
     WAIT(hw_vol == 11, 500);
     OK(hw_vol == 11, "a volume key while it plays reaches the DAC");

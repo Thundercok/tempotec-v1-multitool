@@ -11425,13 +11425,23 @@ static void draw_share(int x, int y, int w, unsigned long long used, unsigned lo
 void draw_state(int y, int end, const char *icon, uint32_t ic, const char *what, const char *hint)
 {
     int k = 4, ih = icon && end - y >= 116 ? ICON_PX * k + 12 : 0;
-    int h = ih + 20 + (hint && hint[0] ? 18 : 0);
+    char l1[96] = "";
+    const char *l2 = "";
+    if (hint) {                          /* a long one goes on in a second line */
+        snprintf(l1, sizeof l1, "%.*s", gfx_text_fit(&font_g9, hint, 216), hint);
+        l2 = hint + strlen(l1);
+        while (*l2 == ' ')
+            l2++;
+    }
+    int h = ih + 20 + (l1[0] ? 18 : 0) + (l2[0] ? 16 : 0);
     y += (end - y - h) / 2;
     if (ih)
         icon_draw(icon, (SCREEN_W - ICON_PX * k) / 2, y, k, ic);
     text_mid_center(&font_g11, 12, 216, y + ih, 20, what, C_FG);
-    if (hint && hint[0])
-        text_mid_center(&font_g9, 12, 216, y + ih + 21, 16, hint, C_MUTED);
+    if (l1[0])
+        text_mid_center(&font_g9, 12, 216, y + ih + 21, 16, l1, C_MUTED);
+    if (l2[0])
+        text_mid_center(&font_g9, 12, 216, y + ih + 37, 16, l2, C_MUTED);
 }
 
 static const char *item_icon(int it, const char **about);
@@ -11585,6 +11595,13 @@ static void fav_row(int i, row_t *r)
     r->number = 0;
 }
 
+/* How many of n parts a level fills, over the 60 dB below full scale. */
+static int dac_lit(int level, int n)
+{
+    int db10 = vis_db10((double)level * level / (32768.0 * 32768.0));
+    return db10 <= -600 ? 0 : db10 >= 0 ? n : (600 + db10) * n / 600;
+}
+
 static void draw_mini(void)
 {
     int y = HELP_Y - MINI_H;
@@ -11593,10 +11610,7 @@ static void draw_mini(void)
         usbdac_info_t u;
         usbdac_get_info(&u);
         gfx_rect(0, y, SCREEN_W, 2, C_TRACK);
-        int fw = (u.peak_pct * SCREEN_W) / 100;
-        if (fw > SCREEN_W) fw = SCREEN_W;
-        if (fw > 0)
-            gfx_rect(0, y, fw, 2, C_GOLD);
+        gfx_rect(0, y, dac_lit(u.level[0] > u.level[1] ? u.level[0] : u.level[1], SCREEN_W), 2, C_GOLD);
         int cy = y + 2 + (MINI_H - 2) / 2;
         if (u.state == USBDAC_PLAYING)
             icon_play(14, cy, 4, C_GOLD);
@@ -12120,7 +12134,7 @@ static void draw_home(void)
     else
         rate[0] = '\0';
     if (dac_live) {
-        const char *badge = udi.state == USBDAC_PLAYING ? "USB DAC · PLAYING"
+        const char *badge = udi.state == USBDAC_PLAYING ? (udi.silent ? "USB DAC · SILENT" : "USB DAC · PLAYING")
                           : udi.state == USBDAC_NO_CABLE ? "USB DAC · NO CABLE"
                           : udi.state == USBDAC_STARTING ? "USB DAC · STARTING"
                           : udi.state == USBDAC_STOPPING ? "USB DAC · STOPPING"
@@ -12155,11 +12169,11 @@ static void draw_home(void)
     int bars = 0;
     if (dac_live) {
         tag = udi.state == USBDAC_PLAYING ? "USB DAC" : "USB DAC READY";
-        bars = udi.state == USBDAC_PLAYING;
+        bars = udi.state == USBDAC_PLAYING && !udi.silent;
         if (udi.state == USBDAC_PLAYING) {
             snprintf(np_title, sizeof np_title, "%s · %u-bit", rate[0] ? rate : "USB audio",
                      udi.bits ? udi.bits : 24u);
-            snprintf(np_sub, sizeof np_sub, "From the computer");
+            snprintf(np_sub, sizeof np_sub, udi.silent ? "The computer is silent" : "From the computer");
         } else if (udi.state == USBDAC_NO_CABLE) {
             snprintf(np_title, sizeof np_title, "No USB cable");
             snprintf(np_sub, sizeof np_sub, "Connect to a computer");
@@ -12237,7 +12251,7 @@ static void draw_home(void)
     snprintf(cs[0], sizeof cs[0], "%s", subs[1]);
     snprintf(cs[1], sizeof cs[1], eq_cfg.on ? "EQ %.40s" : "EQ off", sound_name());
     if (dac_live)
-        snprintf(cs[2], sizeof cs[2], udi.state == USBDAC_PLAYING ? "USB DAC playing"
+        snprintf(cs[2], sizeof cs[2], udi.state == USBDAC_PLAYING ? (udi.silent ? "USB DAC, silent" : "USB DAC playing")
                  : udi.state == USBDAC_NO_CABLE ? "USB DAC, no cable"
                  : udi.state == USBDAC_STARTING ? "USB DAC starting"
                  : udi.state == USBDAC_STOPPING ? "USB DAC stopping"
@@ -13610,6 +13624,49 @@ static void dac_kept(char *out, unsigned size)
         snprintf(out, size, "Listening");
 }
 
+/* One side of the music in blocks, 60 dB in all, red where it nears full scale. */
+#define DAC_BLOCKS 25
+static void dac_side(int y, const char *side, int level)
+{
+    const int lit = dac_lit(level, DAC_BLOCKS), dark = ui_theme_accent != UI_ACCENT_PAPER;
+    text_mid(&font_g7, 12, y, 14, side, C_ON_SOFT, 12);
+    for (int i = 0; i < DAC_BLOCKS; i++)
+        if (i < lit)
+            gfx_rect(29 + i * 8, y, 7, 14, i >= DAC_BLOCKS - 2 ? C_GOLD : dark ? C_CYAN : C_ON);
+        else
+            gfx_rect(29 + i * 8, y + 12, 7, 2, C_ON_DIM);
+}
+
+/* What comes over the cable, on Now Playing's dark panel, with its format under
+ * it in large letters. A computer that sends only zeros is told apart: the V1
+ * does its part then, and the fault is on the other side. */
+#define DAC_PANEL 92
+static void dac_stream(const usbdac_info_t *u, int end)
+{
+    char l[48], rate[20];
+    gfx_rect(0, LIST_Y, SCREEN_W, DAC_PANEL, C_SURFHI);
+    dac_side(LIST_Y + 16, "L", u->level[0]);
+    dac_side(LIST_Y + 40, "R", u->level[1]);
+    static const char *const db[] = {"-60", "-40", "-20", "0 dB"};
+    for (int i = 0; i < 4; i++) {
+        int w = gfx_text_width(&font_g7, db[i]), x = 29 + i * 200 / 3;
+        text_mid(&font_g7, i == 3 ? 228 - w : x, LIST_Y + 64, 14, db[i], C_ON_DIM, w);
+    }
+    int y = LIST_Y + DAC_PANEL + (end - LIST_Y - DAC_PANEL - 48) / 2;
+    if (u->silent) {
+        snprintf(l, sizeof l, "Silence");
+    } else {
+        dac_rate_text(u->rate, rate, sizeof rate);
+        snprintf(l, sizeof l, "%s", rate);
+    }
+    gfx_text_scaled(&font_g11, 12, y + 25, l, C_FG, 2);
+    if (u->silent)
+        snprintf(l, sizeof l, "Paused or muted on the computer?");
+    else
+        snprintf(l, sizeof l, "From the computer, %u bit to the DAC", u->bits ? u->bits : 24u);
+    text_mid(&font_g9, 12, y + 31, 16, l, C_MUTED, 216);
+}
+
 static void draw_dac(void)
 {
     usbdac_info_t u;
@@ -13620,37 +13677,46 @@ static void draw_dac(void)
         [USBDAC_OFF] = "OFF", [USBDAC_STARTING] = "STARTING", [USBDAC_NO_CABLE] = "NO CABLE",
         [USBDAC_WAITING] = "READY", [USBDAC_PLAYING] = "PLAYING", [USBDAC_STOPPING] = "STOPPING",
         [USBDAC_FAILED] = "FAILED"};
-    int bad = u.state == USBDAC_FAILED || strstr(u.msg, "refused");
-    draw_info("SOUND FROM A COMPUTER", C_DIM, name[u.state], u.state == USBDAC_PLAYING || bad ? C_GOLD : C_MUTED);
-    const char *help = rw_seconds() ? "PLAY: SAVE THE LAST MINUTES" : "HOLD BACK: HOME, IT PLAYS ON";
-    int end = HELP_Y;
-    char v[48], rate[20];
+    const int playing = u.state == USBDAC_PLAYING, bad = u.state == USBDAC_FAILED || strstr(u.msg, "refused");
+    const unsigned kept = rw_seconds();
+    draw_info("SOUND FROM A COMPUTER", C_DIM, playing && u.silent ? "SILENT" : name[u.state],
+              playing || bad ? C_GOLD : C_MUTED);
+    const char *help = kept ? "PLAY: SAVE THE LAST MINUTES" : "HOLD BACK: HOME, IT PLAYS ON";
+
+    /* The facts at the bottom: how loud it is always, for the keys work here. */
+    int rows = playing ? 3 : u.state == USBDAC_WAITING ? 1 + !!kept : u.state == USBDAC_OFF ? 1 : 0;
+    int end = rows ? FACTS_Y(rows) : HELP_Y, y = end;
+    char v[48];
+    if (rows) {
+        volume_text(v, sizeof v);
+        const int mute = engine_volume() <= 0;
+        draw_fact(y, "Volume", mute ? "Muted" : v + 4, mute ? C_GOLD : C_FG);
+        y += FACT_H;
+    }
+    if (playing) {
+        snprintf(v, sizeof v, "%u", u.underruns);
+        draw_fact(y, "Dropouts", u.underruns ? v : "None", u.underruns ? C_GOLD : C_FG);
+        y += FACT_H;
+    }
+    if (rows > 1) {                      /* it stopped, but what it played can still be saved */
+        dac_kept(v, sizeof v);
+        draw_fact(y, "Rewind", v, C_FG);
+    }
+
     switch (u.state) {
     case USBDAC_PLAYING:
-        end = FACTS_Y(3);
-        dac_rate_text(u.rate, rate, sizeof rate);
-        snprintf(v, sizeof v, "%s, %u bit", rate, u.bits ? u.bits : 24u);
-        draw_fact(end, "Sound", v, C_FG);
-        snprintf(v, sizeof v, "%u", u.underruns);
-        draw_fact(end + FACT_H, "Dropouts", u.underruns ? v : "None", u.underruns ? C_GOLD : C_FG);
-        dac_kept(v, sizeof v);
-        draw_fact(end + 2 * FACT_H, "Rewind", v, C_FG);
-        end -= 18;
-        gfx_rect(12, end + 2, 216, 6, C_TRACK);
-        gfx_rect(12, end + 2, 216 * (u.peak_pct > 100 ? 100 : u.peak_pct) / 100, 6, C_ACCENT);
-        draw_state(LIST_Y, end, "dac", C_ACCENT, "The computer plays here", "Out of the headphone jack");
+        dac_stream(&u, end);
         break;
     case USBDAC_WAITING:
-        if (rw_seconds()) {              /* it stopped, but what it played can still be saved */
-            end = FACTS_Y(1);
-            dac_kept(v, sizeof v);
-            draw_fact(end, "Rewind", v, C_FG);
-        }
-        draw_state(LIST_Y, end, "dac", C_FG, "Pick \"composite-adb\"",
-                   bad ? u.msg : "in the computer's sound settings");
+        if (bad)
+            draw_state(LIST_Y, end, "dac", C_ACCENT, "It cannot play this", u.msg);
+        else
+            draw_state(LIST_Y, end, "dac", C_FG, "Play something there",
+                       "No sound? Pick \"composite-adb\" in the computer's sound settings");
         break;
     case USBDAC_NO_CABLE:
         draw_state(LIST_Y, end, "plug", C_BORDER, "No cable", "Connect the V1 to a computer");
+        help = "HOLD BACK: HOME";
         break;
     case USBDAC_STARTING:
         draw_state(LIST_Y, end, "dac", C_BORDER, "Starting…", "The USB link drops for a moment");
@@ -13668,7 +13734,7 @@ static void draw_dac(void)
         draw_state(LIST_Y, end, "dac", C_BORDER, "The computer plays, V1 sounds", "Play stops your music and starts it");
         help = "PLAY: START";
     }
-    draw_help2(help, C_MUTED, u.state == USBDAC_WAITING || u.state == USBDAC_PLAYING ? "BACK: STOP" : "BACK", C_FG);
+    draw_help2(help, C_MUTED, u.state == USBDAC_WAITING || u.state == USBDAC_NO_CABLE || playing ? "BACK: STOP" : "BACK", C_FG);
 }
 
 static void draw_modem(void)
