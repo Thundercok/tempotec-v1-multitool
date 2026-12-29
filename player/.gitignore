@@ -62,3 +62,4 @@ tests/test_air
 tests/test_usbkey
 tests/test_recover
 tests/test_deck
+tests/test_snoop

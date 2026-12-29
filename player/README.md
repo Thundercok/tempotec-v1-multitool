@@ -20,6 +20,27 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
 
+## 2026-12-29 (4): the Deck in five groups, Snoop log, USB DAC starts clean
+
+Tested on a computer only, **not on the V1 yet**.
+
+- **The Deck has five rows** instead of eighteen: Logins, Around you, Computer, Programs,
+  Signals. A row says what goes on inside (`Woken 2 times`, a script that runs). Where the
+  sections below say "Deck > Doom", it is Deck > Programs > Doom, and so on.
+- **Put together:** Scripts and Ducky Script are one list, the V1's own first, then those
+  that type on a computer; the V1 is a keyboard only once one of these is opened. This V1 is
+  in Settings now.
+- **Snoop log** (`snoop.c`, `snoop_ui.c`; Deck > Computer): was the sleeping Mac woken, when,
+  for how long? Told from the USB link alone (`suspended` or `configured`), nothing on the
+  Mac. Play starts it and the V1 goes dark; no pop-up and no automatic power off meanwhile.
+  Macs wake by themselves too (2 to 9 s, four times in `pmset -g log` of 2026-12-22): under
+  15 s is only counted, up to a minute is called short. It cannot tell who woke it, nor a
+  pulled cable from a Mac that cut its port's power. **Not tried with a Mac that really
+  sleeps**, so whether the V1 sees `suspended` then is still open.
+- **USB DAC** lost 0.45 s of music just after each start (`docs/hardware.md`). What waited
+  while the DAC opened is thrown away now, so the sound begins about half a second late but
+  whole. The fix has not run on the V1.
+
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 
 On the V1 since 2026-12-29; each page was opened there. Nobody has listened to the sound yet.

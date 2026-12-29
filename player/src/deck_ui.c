@@ -16,7 +16,9 @@
 
 static char card[256], folder[300];
 static deck_script_t s[DECK_MAX];
-static int n, cur, out, back, ran = -1;          /* back: lines scrolled up; ran: the one that runs or ran */
+static const char (*typed)[48];
+static int n, n_typed, cur, out, back, ran = -1; /* n: the V1's own, then n_typed that type on a computer;
+                                                  * back: lines scrolled up; ran: the one that runs or ran */
 static char say[96];
 
 void deckui_set_card(const char *root)
@@ -37,13 +39,15 @@ const char *deckui_say(void)
 
 /* ---- Scripts ---- */
 
-void scriptui_open(void)
+void scriptui_open(const char (*names)[48], int count)
 {
     deck_state_t st = deck_state(NULL, NULL);
+    typed = names;
+    n_typed = count;
     if (st == DK_RUNNING)
         return;                        /* back to what it says */
     n = deck_list(folder, s, DECK_MAX);
-    if (cur >= n)
+    if (cur >= n + n_typed)
         cur = 0;
     out = 0;
     ran = -1;
@@ -70,10 +74,13 @@ int scriptui_action(action_t a)
     }
     if (a == ACT_BACK)
         return 1;
-    if (!n)
+    int all = n + n_typed;
+    if (!all)
         return 0;
     if (a == ACT_NEXT || a == ACT_PREV) {
-        cur = (cur + (a == ACT_NEXT ? 1 : n - 1)) % n;
+        cur = (cur + (a == ACT_NEXT ? 1 : all - 1)) % all;
+    } else if (a == ACT_PLAYPAUSE && cur >= n) {
+        return 2 + cur - n;
     } else if (a == ACT_PLAYPAUSE) {
         if (deck_run(folder, s[cur].file) == 0) {
             ran = cur;
@@ -153,19 +160,21 @@ void scriptui_draw(void)
         return;
     }
     draw_header("SCRIPTS");
-    if (n)
-        snprintf(v, sizeof v, "%d / %d", cur + 1, n);
+    int all = n + n_typed;
+    if (all)
+        snprintf(v, sizeof v, "%d / %d", cur + 1, all);
     draw_info("YOUR OWN, FROM THE CARD", C_DIM, v, C_MUTED);
-    if (!n) {
+    if (!all) {
         draw_none(PART_TOP, "No scripts yet", "Put .sh files in /deck on the card");
         draw_help("");
         return;
     }
     int top = cur >= VIS ? cur - VIS + 1 : 0;
-    for (int i = top; i < n && i < top + VIS; i++)
-        draw_row2(PART_TOP + (i - top) * PART_ROW2, i == cur, s[i].name, s[i].about[0] ? s[i].about : s[i].file, C_MUTED, "", 0);
-    draw_scroll(PART_TOP, VIS * PART_ROW2, top, VIS, n);
-    draw_help("PLAY: RUN IT");
+    for (int i = top; i < all && i < top + VIS; i++)
+        draw_row2(PART_TOP + (i - top) * PART_ROW2, i == cur, i < n ? s[i].name : typed[i - n],
+                  i >= n ? "Types on a computer" : s[i].about[0] ? s[i].about : s[i].file, C_MUTED, "", 0);
+    draw_scroll(PART_TOP, VIS * PART_ROW2, top, VIS, all);
+    draw_help(cur < n ? "PLAY: RUN IT" : "PLAY: OPEN");
 }
 
 const char *scriptui_state(void)
@@ -358,7 +367,7 @@ const char *deckui_cursor_name(int recover)
 {
     if (recover)
         return n_src ? src[at].name : "";
-    return n ? s[cur].name : "";
+    return cur < n ? s[cur].name : cur < n + n_typed ? typed[cur - n] : "";
 }
 
 void recui_show(const rv_source_t *f, int k, const rv_info_t *i)

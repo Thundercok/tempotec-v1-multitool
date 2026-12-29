@@ -19,7 +19,7 @@ OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
        src/audio.c src/fold.c src/plays.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
-       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/roomctl.c src/room_ui.c src/netaddr.c src/rewind.c src/keysafe.c src/usbkey.c src/p256.c src/ctap.c src/passkey.c src/guest.c src/lab_ui.c src/air.c src/air_ui.c src/safe.c src/recover.c src/deck.c src/deck_ui.c src/wifi_ui.c \
+       src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/roomctl.c src/room_ui.c src/netaddr.c src/rewind.c src/keysafe.c src/usbkey.c src/p256.c src/ctap.c src/passkey.c src/guest.c src/lab_ui.c src/air.c src/air_ui.c src/safe.c src/recover.c src/deck.c src/deck_ui.c src/snoop.c src/snoop_ui.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
        src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
 
@@ -163,6 +163,9 @@ tests/test_recover: tests/test_recover.c src/recover.c src/recover.h src/toolbox
 tests/test_deck: tests/test_deck.c src/deck.c src/deck.h src/proc.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_deck.c src/deck.c -lpthread
 
+tests/test_snoop: tests/test_snoop.c src/snoop.c src/snoop.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_snoop.c src/snoop.c
+
 tests/test_netaddr: tests/test_netaddr.c src/netaddr.c src/netaddr.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_netaddr.c src/netaddr.c
 
@@ -229,7 +232,7 @@ UNIT_TESTS = test_battlog test_blescan test_tagwatch test_eq test_feed test_resa
        test_serial test_smartpl test_vis test_lyrics test_jpeg test_playlist test_fold test_plays \
        test_drivers_tools test_modem test_cue test_toolbox test_netdiag \
        test_sysinfo test_remote test_usbplug test_musicsync test_usb_inspector test_btdac test_bthp test_ducky \
-       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc test_usbdac test_roomctl test_throw test_input test_netaddr test_rewind test_keysafe test_p256 test_ctap test_passkey test_guest test_air test_usbkey test_recover test_deck
+       test_hidkbd test_hidctl test_hidrelay test_cast test_breach test_maclink test_diag_engines test_diag test_mac_report test_proc test_usbdac test_roomctl test_throw test_input test_netaddr test_rewind test_keysafe test_p256 test_ctap test_passkey test_guest test_air test_usbkey test_recover test_deck test_snoop
 UNIT_BINS = $(addprefix tests/,$(UNIT_TESTS))
 # Built by the shell tests below (they need ffmpeg and lame), or by render.
 SCRIPT_BINS = tests/test_decode tests/render_ui tests/test_tags

@@ -83,7 +83,7 @@ static int row_to(const char *label)
             return 1;
         ui_action(ACT_NEXT);
     }
-    printf("FAIL no settings row \"%s\"\n", label);
+    printf("FAIL no settings row \"%s\", on %s at \"%s\"%s\n", label, ui_screen(), ui_cursor_name(), ui_plug_shown() ? ", the plug pop-up over it" : "");
     fails++;
     return 0;
 }
@@ -93,6 +93,16 @@ static int row_to(const char *label)
 static void set_open(const char *card, const char *label)
 {
     static const char *const cards[] = {"Music", "Sound", "Connect", "Settings", "Deck"};
+    static const struct { const char *name, *rows; } deck[] = {      /* behind the Deck; the card may be one of them */
+        {"Logins", "2FA Vault,Passkey"}, {"Around you", "Profiler,Wi-Fi sound,Tag Watch,Net Diag"},
+        {"Computer", "Snoop log,Wake a PC,Rescue ISO,Recover files,USB Serial"},
+        {"Programs", "Scripts,Live lab,Doom"}, {"Signals", "IR Blaster,Signal Gen,Modem"}};
+    const char *in_deck = NULL;
+    for (int i = 0; i < 5; i++)
+        if (strcmp(card, deck[i].name) == 0 || (label && strcmp(card, "Deck") == 0 && strstr(deck[i].rows, label)))
+            in_deck = deck[i].name;
+    if (in_deck)
+        card = "Deck";
     int buttons = strcmp(card, "Buttons") == 0, lists = strcmp(card, "Lists") == 0;
     static const char *const in_lists[] = {"New songs", "Unplayed", "History", "Most played"};
     for (int i = 0; i < 4 && label && strcmp(card, "Music") == 0; i++)
@@ -108,8 +118,8 @@ static void set_open(const char *card, const char *label)
         row_to("Buttons");
         ui_action(ACT_PLAYPAUSE);
     }
-    if (lists) {
-        row_to("Lists");
+    if (lists || in_deck) {
+        row_to(lists ? "Lists" : in_deck);
         ui_action(ACT_PLAYPAUSE);
     }
     if (label)
@@ -2277,6 +2287,90 @@ static void test_shortcuts(const char *out, const char *root)
     ui_home(0);
 }
 
+static int lit(void)
+{
+    static rc_state_t st;
+    memset(&st, 0, sizeof st);
+    ui_remote_state(&st);
+    return st.screen;
+}
+
+/* The Snoop log against a made-up cable: one look a second. */
+static void link_is(const char *root, const char *state, int secs, long *t)
+{
+    char p[1100];
+    snprintf(p, sizeof p, "%s/sys/class/udc/v1.otg/state", root);
+    FILE *f = fopen(p, "w");
+    if (f) {
+        fprintf(f, "%s\n", state);
+        fclose(f);
+    }
+    for (int i = 0; i < secs; i++)
+        ui_tick(*t += 1000);
+}
+
+static void snoop_page(const char *out, long *t)
+{
+    static const char *const dirs[] = {"", "/sys", "/sys/class", "/sys/class/udc", "/sys/class/udc/v1.otg"};
+    char r[1024], p[1100];
+    snprintf(r, sizeof r, "%s/snoop-sys", out);
+    for (int i = 0; i < 5; i++) {
+        snprintf(p, sizeof p, "%s%s", r, dirs[i]);
+        mkdir(p, 0755);
+    }
+    setenv("PLAYER_SYSROOT", r, 1);
+    link_is(r, "configured", 1, t);
+    set_open("Deck", "Snoop log");
+    ui_action(ACT_PLAYPAUSE);
+    check(strcmp(ui_screen(), "snoop") == 0, "Snoop log opens");
+    ui_say("");
+    ui_draw();
+    shot(out, "66x-snoop-new");
+    ui_action(ACT_PLAYPAUSE);
+    ui_tick(*t += 1000);
+    ui_draw();
+    shot(out, "66x-snoop-awake");
+    check(lit(), "it says that it began");
+    ui_tick(*t += 3000);
+    check(!lit(), "then the V1 is dark");
+    link_is(r, "suspended", 3600, t);
+    link_is(r, "configured", 6, t);
+    link_is(r, "suspended", 900, t);
+    ui_action(ACT_POWER);
+    ui_say("");
+    ui_draw();
+    shot(out, "66x-snoop-nobody");
+    link_is(r, "configured", 380, t);
+    link_is(r, "suspended", 4000, t);
+    link_is(r, "configured", 40, t);
+    link_is(r, "suspended", 2000, t);
+    link_is(r, "not attached", 25, t);
+    link_is(r, "configured", 90, t);
+    check(!ui_plug_shown() && !lit(), "the cable in again: no pop-up, still dark");
+    ui_action(ACT_POWER);
+    ui_say("");
+    ui_draw();
+    shot(out, "66x-snoop-woken");
+    ui_action(ACT_NEXT);
+    ui_draw();
+    shot(out, "66x-snoop-down");
+    ui_action(ACT_BACK);
+    check(strstr(ui_setting_row(), "Woken 3 times") != NULL, "its row says how often");
+    ui_action(ACT_HOME);
+    ui_say("");
+    ui_draw();
+    shot(out, "66x-snoop-home");
+    set_open("Deck", "Snoop log");
+    ui_action(ACT_PLAYPAUSE);
+    ui_action(ACT_PLAYPAUSE);
+    ui_say("");
+    ui_draw();
+    shot(out, "66x-snoop-stopped");
+    unsetenv("PLAYER_SYSROOT");
+    ui_action(ACT_BACK);
+    ui_home(0);
+}
+
 /* Home's five lists, whole: every screen and every setting has one place. */
 static void test_map(const char *out)
 {
@@ -2285,15 +2379,19 @@ static void test_map(const char *out)
         {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
-                     "After sleep,Resume,Next folder,Artists list,Device name"},
-        {"Deck", "2FA Vault,Passkey,Profiler,Wi-Fi sound,Tag Watch,Net Diag,Wake a PC,Ducky Script,Rescue ISO,"
-                  "USB Serial,Recover files,Doom,Live lab,Scripts,IR Blaster,Signal Gen,Modem,This V1"},
+                     "After sleep,Resume,Next folder,Artists list,Device name,This V1"},
+        {"Deck", "Logins,Around you,Computer,Programs,Signals"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
         {"Lists", "New songs,Unplayed,History,Most played"},
+        {"Logins", "2FA Vault,Passkey"},
+        {"Around you", "Profiler,Wi-Fi sound,Tag Watch,Net Diag"},
+        {"Computer", "Snoop log,Wake a PC,Rescue ISO,Recover files,USB Serial"},
+        {"Programs", "Scripts,Live lab,Doom"},
+        {"Signals", "IR Blaster,Signal Gen,Modem"},
     };
     static char seen[64][48];
     int n = 0, twice = 0, bare = 0;
-    for (int c = 0; c < 7; c++) {
+    for (int c = 0; c < 12; c++) {
         char got[512] = "", first[64], row[64], what[128], name[64];
         int start = n;
         set_open(want[c].card, NULL);
@@ -2359,7 +2457,7 @@ static void test_map(const char *out)
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
-    check(strcmp(ui_cursor_name(), "2FA Vault") == 0, "the Deck has a row of its own to remember");
+    check(strcmp(ui_cursor_name(), "Logins") == 0, "the Deck has a row of its own to remember");
     ui_home(8);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_screen(), "favs") == 0, "Favourites opens the favourites");
@@ -2435,9 +2533,10 @@ static void test_screens(const char *out, const char *root)
         put_file(root, files[i], "REM a test\nDELAY 100\nSTRING hello\n");
     ui_usb_inspect_set_root("/nonexistent");
 
-    for (int card = 1; card <= 6; card++) {       /* 6: Lists, behind Music */
+    static const int behind[] = {25, 19, 41, 56, 45, 17};       /* 6: Lists, behind Music; 7 to 11: the Deck's */
+    for (int card = 1; card <= 11; card++) {
         for (int k = 0; k < 20; k++) {
-            ui_home(card == 6 ? 25 : 0);
+            ui_home(card >= 6 ? behind[card - 6] : 0);
             for (int i = 0; i < card && card < 6; i++)
                 ui_action(ACT_NEXT);
             if (card < 6)
@@ -2449,8 +2548,8 @@ static void test_screens(const char *out, const char *root)
             snprintf(name, sizeof name, "%s", ui_cursor_name());
             if (k && strcmp(name, first) == 0)
                 break;
-            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "Doom") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || is_setting(name))
-                continue;                     /* it plays; these two have tests of their own; Play changes it */
+            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "Doom") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || card == 5 || is_setting(name))
+                continue;                     /* it plays; these have tests of their own; Play changes it */
             ui_action(ACT_PLAYPAUSE);
             ui_say("");
             ui_draw();
@@ -2607,7 +2706,7 @@ static void test_go_home(const char *song_dir)
 {
     static const struct { const char *card, *row; } deep[] = {
         {"Music", "Artists"}, {"Music", "Search"}, {"Connect", "Wi-Fi"}, {"Sound", "Equalizer"}, {"Settings", "Battery"},
-        {"Deck", "Profiler"}, {"Deck", "Signal Gen"}, {"Deck", "2FA Vault"}, {"Deck", "This V1"}};
+        {"Deck", "Profiler"}, {"Deck", "Signal Gen"}, {"Deck", "2FA Vault"}, {"Settings", "This V1"}};
     char what[128];
     for (unsigned i = 0; i < sizeof deep / sizeof deep[0]; i++) {
         set_open(deep[i].card, deep[i].row);
@@ -5032,6 +5131,30 @@ int main(int argc, char **argv)
             snprintf(f, sizeof f, "%s/x.sh", d), unlink(f);
             rmdir(d);
 
+            /* A script that types stands in the same list; its page is the one that makes the V1 a keyboard. */
+            snprintf(d, sizeof d, "%s/ducky-examples", root);
+            mkdir(d, 0755);
+            put_file(root, "ducky-examples/b-notes.txt", "STRING hello\n");
+            put_file(root, "ducky-examples/a-lock.txt", "GUI l\n");
+            set_open("Deck", "Scripts");
+            ui_action(ACT_PLAYPAUSE);
+            ui_say("");
+            ui_draw();
+            shot(out, "66w-scripts-typed");
+            check(strcmp(ui_cursor_name(), "a-lock.txt") == 0, "scripts that type are in the list, by name");
+            ui_action(ACT_NEXT);
+            ui_action(ACT_PLAYPAUSE);
+            ui_draw();
+            shot(out, "66w-typed-page");
+            check(strcmp(ui_screen(), "scripts") != 0 && strcmp(ui_screen(), "group") != 0, "Play opens it, nothing is typed yet");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "scripts") == 0 && strcmp(ui_cursor_name(), "b-notes.txt") == 0, "Back: the list, on that script");
+            ui_action(ACT_BACK);
+            check(strcmp(ui_screen(), "group") == 0 && row_is("Scripts"), "Back: Programs, on Scripts");
+            snprintf(f, sizeof f, "%s/b-notes.txt", d), unlink(f);
+            snprintf(f, sizeof f, "%s/a-lock.txt", d), unlink(f);
+            rmdir(d);
+
             set_open("Deck", "Recover files");
             ui_action(ACT_PLAYPAUSE);
             check(strcmp(ui_screen(), "recover") == 0, "Recover files opens");
@@ -5141,6 +5264,7 @@ int main(int argc, char **argv)
             ui_tick(t += 400000);
             ui_say("");
             check(ui_wants_draw(), "the screen stays lit while a site asks");
+            ui_mark(t);                        /* as every real key does: else the light may go before the next one */
             ui_action(ACT_BACK);
             SOON(passkey_sim_answer(a, &an));
             check(an == 1 && a[0] == 0x27 && strcmp(ui_screen(), "passkey") == 0, "Back is no");
@@ -5800,6 +5924,8 @@ int main(int argc, char **argv)
     test_tags(out, &t);
 
     check(usb_opens(out, "usb-idle") == 1, "with nothing playing it opens the USB screen");
+
+    snoop_page(out, &t);                      /* hours go by: after all that has a timer of its own */
 
     /* Auto power off: 10 min after the last key with nothing playing. */
     set_open("Settings", "Auto off");

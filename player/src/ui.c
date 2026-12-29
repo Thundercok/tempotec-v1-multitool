@@ -41,6 +41,7 @@
 #include "tag_ui.h"
 #include "ui_parts.h"
 #include "deck_ui.h"
+#include "snoop_ui.h"
 #include "netaddr.h"
 #include "rewind.h"
 #include "room_ui.h"
@@ -86,7 +87,7 @@ typedef enum { MODE_HOME, MODE_BROWSE, MODE_NOW, MODE_FAVS, MODE_SETTINGS, MODE_
                MODE_SIGGEN, MODE_VAULT, MODE_HEX, MODE_CUE,
                MODE_NETDIAG, MODE_ISO, MODE_SERIAL, MODE_SMART, MODE_BTDAC, MODE_DUCKY,
                MODE_SYSINFO, MODE_STORAGE, MODE_BTHP, MODE_BATTERY, MODE_TAGS,
-               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER, MODE_PASSKEY, MODE_LAB, MODE_AIR } mode_t_;
+               MODE_PROF, MODE_THROW, MODE_WAKE, MODE_SCRIPTS, MODE_RECOVER, MODE_PASSKEY, MODE_LAB, MODE_AIR, MODE_SNOOP } mode_t_;
 #define TOOL_Y 132   /* the rows of a tool with a panel above them */
 #define TOOL_ROWS 5
 
@@ -113,7 +114,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define SKIP_WAIT_MS 420    /* Next/Prev in Now Playing: a hold seeks instead */
 #define FAV_MAX 256
 #define Q_MAX 512
-#define N_TILES 51  /* numbers of the screens in the groups (open_tile): 1-50, some unused */
+#define N_TILES 56  /* numbers of the screens in the groups (open_tile): 1-56, some unused */
 #define N_HOME 5    /* Home: Now Playing (0), 2x2 cards (1-4), Tools card (5) */
 
 #define N_KEYS 5    /* the keys whose job can be changed */
@@ -134,13 +135,17 @@ typedef enum { R_CHAIN, R_RESUME, R_FADE, R_SLEEPEND, R_PLAYIDLE,
 #define SET(r) (SET_BASE + (r))
 #define GRP_ITEMS 28
 typedef struct { const char *name; int n; int items[GRP_ITEMS]; } hgroup_t;
-enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS, GRP_LISTS, N_GRP };   /* Lists is behind Music */
+enum { GRP_MUSIC, GRP_SOUND, GRP_CONNECT, GRP_SETTINGS, GRP_TOOLS,
+       GRP_LISTS, GRP_LOGINS, GRP_AROUND, GRP_COMPUTER, GRP_PROGRAMS, GRP_SIGNALS, N_GRP };
+/* The groups behind another one: which, and the row that opens them. */
+static const struct { int in, item; } grp_from[N_GRP] = {
+    [GRP_LISTS] = {GRP_MUSIC, 42}, [GRP_LOGINS] = {GRP_TOOLS, 51}, [GRP_AROUND] = {GRP_TOOLS, 52},
+    [GRP_COMPUTER] = {GRP_TOOLS, 53}, [GRP_PROGRAMS] = {GRP_TOOLS, 54}, [GRP_SIGNALS] = {GRP_TOOLS, 55}};
 /* In items, below 0: the heading over what follows. */
-enum { HD_BROWSE = -1, HD_PLAY = -2, HD_AIR = -3, HD_USB = -4, HD_SCREEN = -5, HD_POWER = -6, HD_LISTEN = -7,
-       HD_LOGIN = -8, HD_AROUND = -9, HD_COMPUTER = -10, HD_BENCH = -11 };
+enum { HD_BROWSE = -1, HD_PLAY = -2, HD_AIR = -3, HD_USB = -4, HD_SCREEN = -5, HD_POWER = -6, HD_LISTEN = -7 };
 static const char *const grp_heads[] = {
     "", "LOOK FOR IT", "PLAY IT", "WITHOUT A CABLE", "OVER THE CABLE", "SCREEN AND KEYS", "POWER",
-    "MUSIC AND NAMES", "LOG IN", "AROUND YOU", "FOR A COMPUTER", "WORKBENCH"};
+    "MUSIC AND NAMES"};
 static const hgroup_t hgroups[N_GRP] = {
     {"MUSIC", 11,
      {HD_BROWSE, 1, 2, 3, 14, 15, 4, HD_PLAY,             /* Folders, Artists, Albums, Genres, Playlists, Search */
@@ -150,17 +155,24 @@ static const hgroup_t hgroups[N_GRP] = {
     {"CONNECT", 9,
      {HD_AIR, 38, 34, 43, 30,                              /* Wi-Fi, Headphones, Throw to TV, BT DAC */
       HD_USB, 11, 12, SET(R_USBRO)}},                      /* USB DAC, USB storage */
-    {"SETTINGS", 16,
+    {"SETTINGS", 17,
      {HD_SCREEN, SET(R_TIMEOUT), SET(R_BRIGHT), SET(R_ACCENT), 40,                  /* 40: Buttons */
       HD_POWER, 39, SET(R_WIFISAVE), SET(R_AUTOOFF), SET(R_PLAYIDLE), SET(R_SLEEPEND), HD_LISTEN,  /* 39: Battery */
-      SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME)}},
-    {"DECK", 22,
-     {HD_LOGIN, 19, 47,                                    /* 2FA Vault, Passkey */
-      HD_AROUND, 41, 50, 37, 21,                           /* Profiler, Wi-Fi sound, Tag Watch, Net Diag */
-      HD_COMPUTER, 44, 31, 22, 24, 46,                     /* Wake a PC, Ducky Script, Rescue ISO, USB Serial, Recover files */
-      HD_BENCH, 48, 49, 45, 17, 18, 16, 32}},              /* Doom, Live lab, Scripts, IR Blaster, Signal Gen, Modem, This V1 */
+      SET(R_RESUME), SET(R_CHAIN), SET(R_AALIST), SET(R_DEVNAME), 32}},                 /* 32: This V1 */
+    {"DECK", 5,
+     {51, 52, 53, 54, 55}},                                /* the five groups at the end */
     {"LISTS", 4,
      {25, 26, 5, 6}},                                      /* New songs, Unplayed, History, Most played */
+    {"LOGINS", 2,
+     {19, 47}},                                            /* 2FA Vault, Passkey */
+    {"AROUND YOU", 4,
+     {41, 50, 37, 21}},                                    /* Profiler, Wi-Fi sound, Tag Watch, Net Diag */
+    {"COMPUTER", 5,
+     {56, 44, 22, 46, 24}},                                /* Snoop log, Wake a PC, Rescue ISO, Recover files, USB Serial */
+    {"PROGRAMS", 3,
+     {45, 49, 48}},                                        /* Scripts, Live lab, Doom */
+    {"SIGNALS", 3,
+     {17, 18, 16}},                                        /* IR Blaster, Signal Gen, Modem */
 };
 /* Each item's picture (icons.c); what it is or does, under its name when it is
  * marked. */
@@ -194,7 +206,7 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {11, "dac", "Sound card for a computer"},
     {43, "tv", "A TV or speaker on the Wi-Fi plays"},
     {44, "wake", "Turns on a sleeping computer"},
-    {45, "serial2", "Your own .sh files, one press each"},
+    {45, "serial2", "Run on the V1, or type on a computer"},
     {46, "undo", "Deleted files back from a USB stick"},
     {47, "shield", "Your security key for websites"},
     {48, "skull", "Shareware, episode 1"},
@@ -219,10 +231,16 @@ static const struct { int item; const char *icon, *about; } item_about[] = {
     {16, "modem", "Sends text as sound"},
     {18, "wave", "Tones to test with"},
     {24, "serial", "Console of a board, by cable"},
-    {31, "keyboard", "Types a script on a computer"},
+    {31, "keyboard", "Types a script on a computer"},      /* behind Scripts */
     {22, "cdrom", "Starts a computer from an ISO"},
     {19, "key", "Logs you in, over the cable"},
     {32, "info", "What happened, the card, programs"},
+    {51, "lock", "Codes and keys to log in with"},
+    {52, "bars", "Who and what is near, on the air"},
+    {53, "screen", "Watch, wake or rescue one, by cable"},
+    {54, "deck", "Scripts, your own code, Doom"},
+    {55, "speaker", "Infrared, tones, text as sound"},
+    {56, "eye", "Was the sleeping Mac woken?"},
 };
 /* The names of the screens, by number (hgroups[], open_tile). */
 static const char *const tile_names[N_TILES + 1] = {
@@ -236,6 +254,8 @@ static const char *const tile_names[N_TILES + 1] = {
     [36] = "Equalizer", [37] = "Tag Watch", [38] = "Wi-Fi", [39] = "Battery", [40] = "Buttons", [41] = "Profiler", [42] = "Lists",
     [43] = "Throw to TV", [44] = "Wake a PC",
     [45] = "Scripts", [46] = "Recover files", [47] = "Passkey", [48] = "Doom", [49] = "Live lab", [50] = "Wi-Fi sound",
+    [51] = "Logins", [52] = "Around you", [53] = "Computer", [54] = "Programs", [55] = "Signals",
+    [56] = "Snoop log",
 };
 static int home_group = -1;           /* the group open (or left for a screen), -1 none */
 static int grp_cursor;
@@ -6745,21 +6765,47 @@ static void duck_validate_current(void)
         duck_sum_ok = 1;
 }
 
+/* By name, as the other scripts are. */
+static void duck_sort(void)
+{
+    char p[LIB_PATH], l[48];
+    for (int i = 1; i < duck_n; i++)
+        for (int k = i; k > 0 && strcasecmp(duck_labels[k - 1], duck_labels[k]) > 0; k--) {
+            memcpy(p, duck_paths[k], sizeof p), memcpy(l, duck_labels[k], sizeof l);
+            memcpy(duck_paths[k], duck_paths[k - 1], sizeof p), memcpy(duck_labels[k], duck_labels[k - 1], sizeof l);
+            memcpy(duck_paths[k - 1], p, sizeof p), memcpy(duck_labels[k - 1], l, sizeof l);
+        }
+}
+
 static void duck_scan_card(void)
 {
     duck_n = 0;
     duck_add_dir("ducky-examples");
+    duck_sort();
     if (duck_idx >= duck_n)
         duck_idx = 0;
     duck_run_ok = -2;
     duck_validate_current();
 }
 
-static void open_ducky(void)
+static void open_scripts(void)
 {
+    duck_scan_card();
+    scriptui_open(duck_labels, duck_n);
+    mode = MODE_SCRIPTS;
+    dirty = 1;
+}
+
+/* One script of the list that types: only now is the V1 a keyboard. */
+static void open_ducky(int i)
+{
+    if (i < 0 || i >= duck_n)
+        return;
     if (!usbdac_active() && usb_state == USB_OFF)
         uk_want(UK_KEYBOARD);
-    duck_scan_card();
+    duck_idx = i;
+    duck_run_ok = -2;
+    duck_validate_current();
     mode = MODE_DUCKY;
     dirty = 1;
 }
@@ -6898,22 +6944,6 @@ static void ducky_ui_action(action_t a)
     running_now = duck_running;
     pthread_mutex_unlock(&duck_mu);
     switch (a) {
-    case ACT_NEXT:
-        if (duck_n > 0 && !running_now) {
-            duck_idx = (duck_idx + 1) % duck_n;
-            duck_run_ok = -2;
-            duck_validate_current();
-            dirty = 1;
-        }
-        break;
-    case ACT_PREV:
-        if (duck_n > 0 && !running_now) {
-            duck_idx = (duck_idx + duck_n - 1) % duck_n;
-            duck_run_ok = -2;
-            duck_validate_current();
-            dirty = 1;
-        }
-        break;
     case ACT_PLAYPAUSE:
         if (running_now) {
             pthread_mutex_lock(&duck_mu);
@@ -6934,7 +6964,7 @@ static void ducky_ui_action(action_t a)
             dirty = 1;
         } else {
             uk_want(0);
-            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+            mode = MODE_SCRIPTS;
             dirty = 1;
         }
         break;
@@ -7090,8 +7120,25 @@ static void open_air(void)
     dirty = 1;
 }
 
+static void grp_open(int g)
+{
+    home_group = g;
+    grp_cursor = grp_was[g];
+    grp_top = 0;
+    grp_show(&hgroups[g]);
+    row_edit = 0;
+    slide_from = 0;
+    mode = MODE_GROUP;
+    dirty = 1;
+}
+
 static void open_tile(int t)
 {
+    for (int g = 0; g < N_GRP; g++)
+        if (grp_from[g].item == t) {
+            grp_open(g);
+            return;
+        }
     switch (t) {
     case 1: mode = MODE_BROWSE; break;
     case 2: mode = MODE_ARTISTS; break;
@@ -7118,17 +7165,9 @@ static void open_tile(int t)
         shuffle_play();
         return;
     case 30: open_btdac(); return;
-    case 31: open_ducky(); return;
     case 32: open_sysinfo(); return;
     case 34: open_bthp(); return;
     case 41: open_profiler(); return;
-    case 42:
-        home_group = GRP_LISTS;
-        grp_cursor = grp_was[GRP_LISTS];
-        grp_top = 0;
-        grp_show(&hgroups[GRP_LISTS]);
-        mode = MODE_GROUP;
-        break;
     case 36:
         mode = MODE_SETTINGS;
         eq_edit = 0;
@@ -7151,9 +7190,14 @@ static void open_tile(int t)
     case 48: open_doom(); return;
     case 49: open_lab(); return;
     case 50: open_air(); return;
-    case 45:
-        scriptui_open();
-        mode = MODE_SCRIPTS;
+    case 45: open_scripts(); return;
+    case 56:
+        if (usb_state != USB_OFF) {
+            show_toast("Stop USB storage first");
+            return;
+        }
+        snoopui_open();
+        mode = MODE_SNOOP;
         break;
     case 46:
         recui_open();
@@ -7258,13 +7302,7 @@ static void home_action(action_t a)
             else
                 mode = MODE_BROWSE;
         } else {
-            home_group = home_cursor - 1;
-            grp_cursor = grp_was[home_group];
-            grp_top = 0;
-            grp_show(&hgroups[home_group]);
-            row_edit = 0;
-            slide_from = 0;
-            mode = MODE_GROUP;
+            grp_open(home_cursor - 1);
         }
         dirty = 1;
         break;
@@ -7321,12 +7359,8 @@ static void group_action(action_t a)
         break;
     case ACT_BACK:
         grp_was[home_group] = grp_cursor;
-        if (home_group == GRP_LISTS) {
-            home_group = GRP_MUSIC;
-            grp_cursor = grp_was[GRP_MUSIC];
-            grp_top = 0;
-            grp_show(&hgroups[GRP_MUSIC]);
-            dirty = 1;
+        if (grp_from[home_group].item) {
+            grp_open(grp_from[home_group].in);
             break;
         }
         home_group = -1;
@@ -8952,7 +8986,7 @@ static const char *const plug_labels[N_PLUG_ROWS] = {
 static int plug_mode_busy(void)
 {
     return mode == MODE_USB || mode == MODE_DAC || mode == MODE_ISO || mode == MODE_SERIAL || mode == MODE_DUCKY ||
-           mode == MODE_PROF || mode == MODE_VAULT || mode == MODE_PASSKEY || mode == MODE_LAB || usb_state != USB_OFF || usbdac_active();
+           mode == MODE_PROF || mode == MODE_VAULT || mode == MODE_PASSKEY || mode == MODE_LAB || snoopui_on() || usb_state != USB_OFF || usbdac_active();
 }
 
 static void plug_light(long now_ms)
@@ -9268,7 +9302,7 @@ static void poweroff_now(long now_ms);
 static void autooff_tick(long now_ms)
 {
     if (engine_state() == ENG_PLAYING || batt_charging || usb_state != USB_OFF ||
-        !opt_autooff || usbdac_active() || deckui_busy()[0] || (bt_inited && bt_dac.state != BTD_OFF)) {
+        !opt_autooff || usbdac_active() || snoopui_on() || deckui_busy()[0] || (bt_inited && bt_dac.state != BTD_OFF)) {
         active_ms = now_ms;
         return;
     }
@@ -9609,7 +9643,7 @@ const char *ui_screen(void)
                                         "playlists", "playlist", "modem", "ir",
                                         "siggen", "vault", "hex", "cue",
                                         "netdiag", "iso", "serial", "smart", "btdac", "ducky", "sysinfo",
-                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover", "passkey", "lab", "air"};
+                                        "storage", "bthp", "battery", "tags", "profiler", "throw", "wake", "scripts", "recover", "passkey", "lab", "air", "snoop"};
     return (int)mode < (int)(sizeof names / sizeof names[0]) ? names[mode] : "?";
 }
 
@@ -9905,11 +9939,11 @@ void ui_home(int tile)
                 grp_cursor = i;
                 grp_top = 0;
                 grp_show(&hgroups[g]);
-                home_cursor = 1 + (g == GRP_LISTS ? GRP_MUSIC : g);
-                if (g == GRP_LISTS)
-                    for (int k = 0; k < hgroups[GRP_MUSIC].n; k++)
-                        if (hgroups[GRP_MUSIC].items[k] == 42)
-                            grp_was[GRP_MUSIC] = k;
+                int up = grp_from[g].item ? grp_from[g].in : g;
+                home_cursor = 1 + up;
+                for (int k = 0; up != g && k < hgroups[up].n; k++)
+                    if (hgroups[up].items[k] == grp_from[g].item)
+                        grp_was[up] = k;
                 dirty = 1;
                 return;
             }
@@ -10104,7 +10138,7 @@ static void ui_action_(action_t a)
         return;
     }
     if (a == ACT_PLAY_HOLD && mode != MODE_BTHP && mode != MODE_STORAGE && mode != MODE_WAKE &&
-        mode != MODE_THROW && mode != MODE_SCRIPTS && mode != MODE_RECOVER && mode != MODE_LAB && mode != MODE_AIR && !(mode == MODE_SEARCH && !s_focus)) {
+        mode != MODE_THROW && mode != MODE_SCRIPTS && mode != MODE_RECOVER && mode != MODE_LAB && mode != MODE_AIR && mode != MODE_SNOOP && !(mode == MODE_SEARCH && !s_focus)) {
         menu_open();
         return;
     }
@@ -10166,9 +10200,22 @@ static void ui_action_(action_t a)
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
-    case MODE_SCRIPTS:
+    case MODE_SCRIPTS: {
+        int r = scriptui_action(a);
+        if (r > 1)
+            open_ducky(r - 2);
+        else if (r)
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
+    }
+    case MODE_SNOOP:
+        if (snoopui_action(a, now_cache))
+            mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
+        dirty = 1;
+        break;
     case MODE_RECOVER:
-        if (mode == MODE_SCRIPTS ? scriptui_action(a) : recui_action(a))
+        if (recui_action(a))
             mode = home_group >= 0 ? MODE_GROUP : MODE_HOME;
         dirty = 1;
         break;
@@ -10466,6 +10513,12 @@ void ui_tick(long now_ms)
     const char *pk_news = passkey_say();
     if (pk_news)
         hp_toast(pk_news);
+    if (snoopui_tick(sys_root(), now_ms, screen_on && mode == MODE_SNOOP) && screen_on)
+        dirty = 1;
+    if (snoopui_dark(now_ms) && screen_on && mode == MODE_SNOOP) {
+        screen_on = 0;                       /* whoever comes to the computer sees a dark V1 */
+        backlight_set(0);
+    }
     if (deckui_tick(now_ms, mode == MODE_SCRIPTS || mode == MODE_RECOVER))
         dirty = 1;
     const char *deck_news = deckui_say();
@@ -11387,7 +11440,7 @@ static const char *mode_icon(void)
         {MODE_GENRES, 14}, {MODE_PLAYLISTS, 15}, {MODE_PLTRACKS, 15}, {MODE_MODEM, 16}, {MODE_IR, 17},
         {MODE_SIGGEN, 18}, {MODE_VAULT, 19}, {MODE_NETDIAG, 21}, {MODE_ISO, 22}, {MODE_SERIAL, 24},
         {MODE_BTDAC, 30}, {MODE_DUCKY, 31}, {MODE_BTHP, 34}, {MODE_TAGS, 37}, {MODE_WIFI, 38},
-        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_PASSKEY, 47}, {MODE_LAB, 49}, {MODE_AIR, 50}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
+        {MODE_PROF, 41}, {MODE_THROW, 43}, {MODE_WAKE, 44}, {MODE_SCRIPTS, 45}, {MODE_RECOVER, 46}, {MODE_PASSKEY, 47}, {MODE_LAB, 49}, {MODE_AIR, 50}, {MODE_SNOOP, 56}, {MODE_SETTINGS, 36}, {MODE_STORAGE, 1}};
     const char *about;
     for (unsigned i = 0; i < sizeof of / sizeof of[0]; i++)
         if (of[i].m == mode)
@@ -12018,10 +12071,7 @@ static void home_subs(void)
     subs[27][0] = '\0';
     snprintf(subs[35], sizeof subs[35], "%s", sound_name());
     snprintf(subs[29], sizeof subs[29], "%s", bt_inited ? btdac_state_text(&bt_dac) : "Off");
-    if (duck_n == 0)
-        subs[30][0] = '\0';
-    else
-        snprintf(subs[30], sizeof subs[30], "%d script%s", duck_n, duck_n == 1 ? "" : "s");
+    subs[30][0] = '\0';
     subs[31][0] = '\0';
     subs[32][0] = '\0';
     subs[34][0] = '\0';
@@ -12031,6 +12081,12 @@ static void home_subs(void)
     subs[43][0] = '\0';
     snprintf(subs[44], sizeof subs[44], "%s", scriptui_state());
     snprintf(subs[45], sizeof subs[45], "%s", recui_state());
+    /* The Deck's groups: what goes on inside, else nothing. */
+    subs[50][0] = subs[54][0] = '\0';
+    snprintf(subs[51], sizeof subs[51], "%s", tagui_on() ? tagui_state() : "");
+    snprintf(subs[55], sizeof subs[55], "%s", snoopui_state());
+    snprintf(subs[52], sizeof subs[52], "%s", recui_state()[0] ? recui_state() : snoopui_state());
+    snprintf(subs[53], sizeof subs[53], "%s", scriptui_state());
     if (wifi_asleep)
         snprintf(subs[37], sizeof subs[37], "Asleep");
     else
@@ -12200,12 +12256,13 @@ static void draw_home(void)
 
     /* Cursor 5: the Tools card. */
     int tools_sel = home_cursor == 1 + GRP_TOOLS;
+    const char *busy = boot_shot ? "" : deckui_busy()[0] ? deckui_busy() : snoopui_on() ? "Snoop log is on" : "";
     int dx = 12, dy = 237, dw = 216, dh = 48;
     ui_tile_card(dx, dy, dw, dh, tools_sel);
     icon_draw("deck", dx + 10, dy + (dh - ICON_PX * ICON_K) / 2, ICON_K, tools_sel ? C_ON_ACC : C_FG);
     text_mid(&font_g11, dx + 21 + ICON_PX * ICON_K, dy + 8, 16, "Deck", tools_sel ? C_ON : C_FG, 160);
-    text_mid(&font_g7, dx + 21 + ICON_PX * ICON_K, dy + 27, 13, deckui_busy()[0] && !boot_shot ? deckui_busy() : "Logins, radio, scripts, rescue",
-             tools_sel ? C_ON_SOFT : deckui_busy()[0] && !boot_shot ? C_GOLD : C_MUTED, 160);
+    text_mid(&font_g7, dx + 21 + ICON_PX * ICON_K, dy + 27, 13, busy[0] ? busy : "Logins, radio, scripts, rescue",
+             tools_sel ? C_ON_SOFT : busy[0] ? C_GOLD : C_MUTED, 160);
 
     if (boot_shot) {
         draw_help2("STARTING", C_MUTED, "", C_MUTED);
@@ -14546,18 +14603,11 @@ static void draw_duck(void)
     pthread_mutex_unlock(&duck_mu);
 
     gfx_clear(C_BG);
-    draw_header("DUCKY SCRIPT");
-    char v[64] = "";
-    if (duck_n)
-        snprintf(v, sizeof v, "%d / %d", duck_idx + 1, duck_n);
-    draw_info("TYPES INTO THE OPEN WINDOW", C_DIM, v, C_MUTED);
-    if (duck_n == 0) {
-        draw_none(LIST_Y, "No scripts on the card", "Put .txt files in /ducky-examples");
-        draw_help("");
-        return;
-    }
+    draw_header("SCRIPTS");
+    char v[64];
+    draw_info_name(duck_labels[duck_idx], "", C_MUTED);
 
-    /* The chosen script: can it run, how long it takes, how it went */
+    /* The script: can it run, how long it takes, how it went */
     draw_card(62, 64);
     const char *state = running_now ? "Typing…" : rc == 0 ? "Done" : rc == -1 ? "It failed"
                       : rc > 0 ? "You stopped it" : duck_sum_ok ? "Ready" : "It has a mistake";
@@ -14575,16 +14625,9 @@ static void draw_duck(void)
         text_mid(&font_g9, 22, 105, 14, duck_sum.status.msg, C_MUTED, 196);
     }
 
-    int vis = TOOL_ROWS, top = duck_idx - vis / 2;
-    if (top > duck_n - vis)
-        top = duck_n - vis;
-    if (top < 0)
-        top = 0;
-    for (int k = 0; k < vis && top + k < duck_n; k++)
-        draw_row1(TOOL_Y + k * ROW1_H, top + k == duck_idx, duck_labels[top + k], "", 1);
-    draw_scroll(TOOL_Y, vis * ROW1_H, top, vis, duck_n);
-
-    draw_help2(running_now ? "PLAY: STOP" : "PLAY: RUN", C_MUTED, running_now ? "BACK: STOP" : "BACK", C_FG);
+    draw_state(TOOL_Y, HELP_Y, "keyboard", running_now ? C_ACCENT : C_BORDER, "Types into the open window",
+               "Click there on the computer first");
+    draw_help2(running_now ? "PLAY: STOP" : "PLAY: TYPE IT", C_MUTED, running_now ? "BACK: STOP" : "BACK", C_FG);
 }
 
 static void smart_row(int i, row_t *r)
@@ -14857,7 +14900,7 @@ static void draw_poweroff(void)
  * back from the left. */
 static int depth_now(void)
 {
-    return usbi_on ? 4 : mode == MODE_HOME ? 0 : mode == MODE_GROUP ? 1 + (home_group == GRP_LISTS)
+    return usbi_on ? 4 : mode == MODE_HOME ? 0 : mode == MODE_GROUP ? 1 + (home_group >= 0 && grp_from[home_group].item > 0)
          : mode == MODE_NOW ? 5 : mode == MODE_TRACKS || mode == MODE_PLTRACKS || mode == MODE_HEX ? 4 : 3;
 }
 
@@ -14999,6 +15042,7 @@ void ui_draw(void)
     case MODE_PASSKEY: passkey_draw(); break;
     case MODE_LAB: labui_draw(); break;
     case MODE_AIR: airui_draw(); break;
+    case MODE_SNOOP: snoopui_draw(now_cache); break;
     case MODE_HEX: draw_hex(); break;
     case MODE_CUE: draw_cue(); break;
     case MODE_NETDIAG: draw_netdiag(); break;

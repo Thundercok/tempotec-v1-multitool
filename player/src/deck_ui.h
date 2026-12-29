@@ -7,8 +7,9 @@
 
 void deckui_set_card(const char *root);
 
-void scriptui_open(void);
-int scriptui_action(action_t a);       /* 1: leave the page; a script goes on */
+/* typed: the names of the scripts that type on a computer (ducky.h), after the V1's own. */
+void scriptui_open(const char (*typed)[48], int n_typed);
+int scriptui_action(action_t a);       /* 1: leave the page, a script goes on; 2 + i: open typed[i] */
 void scriptui_draw(void);
 const char *scriptui_state(void);      /* for the list: "3 scripts", "Running" */
 
