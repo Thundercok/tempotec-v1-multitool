@@ -7,7 +7,8 @@
 # resulting /dev/hidg0 — see src/ducky.h). Nothing here ships a payload.
 #
 #   v1-badusb on [--ro|--rw]   bring up disk + HID together, one rebind
-#   v1-badusb off              remove both, one rebind
+#   v1-badusb off [--force]    remove both, one rebind (refused while the
+#                              computer holds the disk, unless --force)
 #   v1-badusb status
 #
 # Each piece is exactly what v1-usbdisk / v1-hid already do; this just runs
@@ -132,12 +133,20 @@ do_on() {
 }
 
 do_off() {
+  # EBUSY: the computer has not ejected (prevent-medium-removal is set).
+  # Taking the card now can corrupt what it is writing; as v1-usbdisk off.
+  if [ -d $DF ] && ! echo "" > $DF/lun.0/file 2>/dev/null; then
+    if [ "$FORCE" != 1 ]; then
+      echo "the computer still holds the disk: eject it there first"
+      exit 3
+    fi
+    echo "forced: the computer did not eject"
+  fi
   if [ -d $HF ]; then
     rm -f $G/configs/c.1/hid.usb0
     rmdir $HF 2>/dev/null
   fi
   if [ -d $DF ]; then
-    echo "" > $DF/lun.0/file
     rm -f $G/configs/c.1/mass_storage.0
     rmdir $DF
   fi
@@ -164,13 +173,15 @@ do_status() {
 CMD="${1:-}"
 [ $# -gt 0 ] && shift
 DETACHED=0
+FORCE=0
 RO="${V1_USB_RO:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --detached) DETACHED=1 ;;
+    --force) FORCE=1 ;;
     --ro) RO=1 ;;
     --rw) RO=0 ;;
-    *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+    *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--force] [--detached] | status"; exit 1 ;;
   esac
   shift
 done
@@ -198,7 +209,7 @@ gadget_lock() {
 case "$CMD" in
   on|off)
     if [ "$DETACHED" -ne 1 ]; then
-      setsid sh "$0" "$CMD" --detached $( [ "$RO" = 1 ] && echo --ro ) </dev/null >$LOG 2>&1 &
+      setsid sh "$0" "$CMD" --detached $( [ "$RO" = 1 ] && echo --ro ) $( [ "$FORCE" = 1 ] && echo --force ) </dev/null >$LOG 2>&1 &
       sleep 1
       echo "started, log in $LOG"
       exit 0
@@ -209,5 +220,5 @@ case "$CMD" in
     if [ "$CMD" = on ]; then do_on; else do_off; fi
     ;;
   status) do_status ;;
-  *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--detached] | status"; exit 1 ;;
+  *) echo "usage: $0 on [--ro|--rw] [--detached] | off [--force] [--detached] | status"; exit 1 ;;
 esac
