@@ -10517,7 +10517,10 @@ void ui_tick(long now_ms)
         dirty = 1;
     }
     int tmo = timeout_ms[opt_timeout];
-    if (screen_on && tmo && now_ms - last_key_ms >= tmo && !(mode == MODE_PROF && profui_keeps_light())) {
+    /* A question from a site is not to be answered in the dark; and it takes a while on the computer. */
+    if (mode == MODE_PASSKEY && tmo && tmo < 120000)
+        tmo = 120000;
+    if (screen_on && tmo && now_ms - last_key_ms >= tmo && !(mode == MODE_PROF && profui_keeps_light()) && !passkey_asked()) {
         screen_on = 0;
         quick_on = 0;
         backlight_set(0);

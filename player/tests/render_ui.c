@@ -5138,9 +5138,19 @@ int main(int argc, char **argv)
             check(an > 100 && a[0] == 0, "and logs in with it");
             passkey_sim(lg, sizeof lg - 1);
             SOON(passkey_asked());
+            ui_tick(t += 400000);
+            ui_say("");
+            check(ui_wants_draw(), "the screen stays lit while a site asks");
             ui_action(ACT_BACK);
             SOON(passkey_sim_answer(a, &an));
             check(an == 1 && a[0] == 0x27 && strcmp(ui_screen(), "passkey") == 0, "Back is no");
+            ui_say("");
+            ui_mark(t);
+            ui_action(ACT_PLAYPAUSE);
+            {
+                const char *hint = passkey_say();
+                check(hint && strstr(hint, "on the site"), "Play on a passkey says where a login begins");
+            }
             ui_say("");
             ui_draw();
             shot(out, "66zf-passkeys");

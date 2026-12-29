@@ -383,6 +383,8 @@ int passkey_action(action_t a, long at, int repeats)
         cur = (cur + (a == ACT_NEXT ? 1 : n - 1)) % n;
     else if (a == ACT_PLAYPAUSE && uk_state() == UK_FAILED)
         uk_want(UK_KEY);
+    else if (a == ACT_PLAYPAUSE && n)
+        snprintf(say, sizeof say, "Log in on the site, it asks here");
     return 0;
 }
 
@@ -521,5 +523,5 @@ void passkey_draw(void)
         draw_row2(PART_TOP + (i - top) * PART_ROW2, i == cur, p->site, p->user[0] ? p->user : p->shown, C_MUTED, "", 0);
     }
     draw_scroll(PART_TOP, vis * PART_ROW2, top, vis, n);
-    draw_help("HOLD PLAY: MORE");
+    draw_help("A SITE ASKS, THEN PLAY · HOLD: MORE");
 }
