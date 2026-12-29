@@ -300,4 +300,4 @@ Needs the owner's yes, their answer on which edge the keys are, and no other ses
 - [ ] **Step 4: If pictures are under 25 a second,** draw every second frame in `DG_DrawFrame` and measure again. Write down both numbers.
 - [ ] **Step 5: Write it down.** Measured numbers in `docs/doom-design.md`; the touch facts in `docs/hardware.md`, where the touch line is thin today; the new row in `player/README.md`; the install steps in `doom/README.md`.
 
-**Done 2026-12-29:** Tasks 1 to 7, and the measuring of Task 8. Left: the install, and the checks that need a person.
+**Done 2026-12-29:** Tasks 1 to 7, and the measuring of Task 8. Installed the same day. Left: the checks that need a person.

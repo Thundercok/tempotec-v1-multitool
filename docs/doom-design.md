@@ -1,6 +1,6 @@
 # Doom on the V1: design
 
-Status (2026-12-29): **built and tried on the V1 from memory, not installed.** What differs
+Status (2026-12-29): **built and installed on the V1.** What differs
 from this design: it starts from Deck > Doom, the picture is drawn from Doom's 8-bit
 screen, and a thread of its own sends it to the panel. Build and install: `doom/README.md`.
 

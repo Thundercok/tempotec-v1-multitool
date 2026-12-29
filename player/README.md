@@ -22,7 +22,7 @@ write `netdiag.txt` and `wifi_bssids.csv` there.
 
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 
-Tried on the V1 from memory, not installed yet.
+On the V1 since 2026-12-29; each page was opened there. Nobody has listened to the sound yet.
 
 - **Doom** (`../doom`, `guest.c`): Deck > Doom gives the screen, the keys and the jack to a
   program of its own and takes them back when it ends or falls over. The song goes on where
