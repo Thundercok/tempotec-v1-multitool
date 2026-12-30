@@ -11204,7 +11204,7 @@ void draw_row1(int y, int sel, const char *label, const char *val, int live)
 void draw_switch(int x1, int y, int h, int on, int sel)
 {
     const int w = SWITCH_W, sh = 13, x = x1 - w, sy = y + (h - sh) / 2, way = w - 13;
-    const uint32_t line = on ? C_GOLD : sel ? C_ON_DIM : C_BORDER;
+    const uint32_t line = on ? C_GOLD : sel ? C_ON_DIM : C_DIM;      /* C_BORDER drowns in the dark styles */
     long t = now_cache - flip_at;
     int k = on ? way : 0;
     if (motion && sel && flip_at && t >= 0 && t < SLIDE_MS)      /* the knob on its way over */
@@ -13645,7 +13645,7 @@ static void dac_side(int y, const char *side, int level)
     text_mid(&font_g7, 12, y, 14, side, C_ON_SOFT, 12);
     for (int i = 0; i < DAC_BLOCKS; i++)
         if (i < lit)
-            gfx_rect(29 + i * 8, y, 7, 14, i >= DAC_BLOCKS - 2 ? C_GOLD : dark ? C_CYAN : C_ON);
+            gfx_rect(29 + i * 8, y, 7, 14, i >= DAC_BLOCKS - 2 ? C_WARN : dark ? C_CYAN : C_ON);
         else
             gfx_rect(29 + i * 8, y + 12, 7, 2, C_ON_DIM);
 }
@@ -14584,12 +14584,14 @@ static void draw_btdac(void)
             dac_rate_text(b->rate, rate, sizeof rate);
             draw_fact(y + FACT_H, "Sound", rate, C_FG);
         }
+        help = "PLAY: STOP";
     } else if (on) {
         draw_state(LIST_Y, end, "btdac", C_FG, "Play something there",
                    "New phone? Pick \"TempoTec V1\" in its Bluetooth list");
         snprintf(v, sizeof v, "%d", b->paired);
         draw_fact(y, "Phones it knows", b->paired ? v : "None yet", C_FG);
         draw_fact(y + FACT_H, "New phones", "Any may join now", C_FG);
+        help = "PLAY: STOP";
     } else if (b->state == BTD_FAILED) {
         draw_state(LIST_Y, end, "btdac", C_ACCENT, "It did not start", b->msg);
         help = "PLAY: TRY AGAIN";

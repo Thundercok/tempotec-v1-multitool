@@ -47,6 +47,7 @@ void vis_init(void)
 
 static int16_t sring[2][VIS_N];                   /* L and R, same positions as ring */
 static int32_t dec_c[2];
+static volatile int looked = 1;                   /* vis_look */
 
 static void clear_ring(void)                     /* the sound held, not the meters */
 {
@@ -76,6 +77,10 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
 {
     if (!rate || pthread_mutex_trylock(&mu) != 0)
         return;                                   /* never wait in the audio path */
+    if (!looked) {                                /* it just went dark: the ring stays empty */
+        pthread_mutex_unlock(&mu);
+        return;
+    }
     if (rate != in_rate) {
         clear_locked();
         in_rate = rate;
@@ -116,8 +121,6 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
     met.frames += frames;
     pthread_mutex_unlock(&mu);
 }
-
-static volatile int looked = 1;
 
 void vis_look(int on)
 {

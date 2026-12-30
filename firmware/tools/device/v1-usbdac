@@ -83,7 +83,8 @@ do_gadget_on() {
   # offers 32..384 kHz, 16/24/32-bit), whatever c_srate says.
   echo 0xEF > $G/bDeviceClass; echo 0x02 > $G/bDeviceSubClass; echo 0x01 > $G/bDeviceProtocol
   if [ -f $PRODUCT ]; then
-    cat $PRODUCT > $STATE.name
+    # after a run that was cut off it is ours already, and the old one is still kept
+    [ "$(cat $PRODUCT)" = "$NAME" ] || cat $PRODUCT > $STATE.name
     echo "$NAME" > $PRODUCT
   fi
   ln -s $F $L || {

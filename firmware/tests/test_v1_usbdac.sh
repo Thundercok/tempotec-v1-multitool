@@ -59,6 +59,10 @@ fresh half
 mkdir "$F"
 run gadget-on
 check "half-made before: made again, not \"already on\"" '[ $rc -eq 0 ] && [ -L "$L" ]'
+rm -f "$L"                              # cut off after the name was written, and on again
+run gadget-on
+run gadget-off
+check "cut off half way, on, off: the old name is back" 'name_is composite-adb'
 
 fresh storage
 mkdir "$G/functions/mass_storage.0"

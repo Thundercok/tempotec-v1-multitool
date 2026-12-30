@@ -192,6 +192,7 @@ int main(void)
         snprintf(what, sizeof what, "nobody looks: loudness from %u of %u frames, %.2f dB off", light.frames, full.frames,
                  10 * log10(c / a));
         check(light.frames == 512 && fabs(10 * log10(c / a)) < 0.3 && fabs(10 * log10(cr / ar)) < 0.3, what);
+        vis_feed(b16, 4096, 44100);               /* the engine was in the middle of a block */
         check(vis_snapshot(snap, &rate) == 0, "and still nothing for a spectrum");
         vis_look(1);
         vis_feed(b16, 4096, 44100);
