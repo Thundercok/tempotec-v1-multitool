@@ -178,7 +178,7 @@ void bleui_draw_list(const char *lost, long now_ms)
             snprintf(l2, sizeof l2, "%s, %s, for %s", ble_near_text(dbm), ble_kind_text(d->kind), t);
         else
             snprintf(l2, sizeof l2, "%s, heard for %s", ble_near_text(dbm), t);
-        snprintf(right, sizeof right, "%d", dbm);
+        snprintf(right, sizeof right, "%d dBm", dbm);
         draw_row2(PART_TOP + k * PART_ROW2, top + k == cursor, name, l2,
                   d->away ? C_GOLD : C_MUTED, right, heat(ble_percent(dbm)));
     }

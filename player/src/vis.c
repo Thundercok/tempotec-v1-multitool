@@ -14,6 +14,7 @@ static unsigned wpos, fill;            /* next write; samples held (<= VIS_N) */
 static unsigned ring_rate;             /* rate of the ring, after decimation */
 static unsigned in_rate;               /* rate fed */
 static int dec, dec_n;                 /* decimation factor, samples summed */
+static int dec_shift;                  /* dec is 1 << this */
 static int32_t dec_acc;
 static vis_meter_t met;
 static int rail_run[2];
@@ -47,7 +48,7 @@ void vis_init(void)
 static int16_t sring[2][VIS_N];                   /* L and R, same positions as ring */
 static int32_t dec_c[2];
 
-static void clear_locked(void)
+static void clear_ring(void)                     /* the sound held, not the meters */
 {
     memset(ring, 0, sizeof ring);
     memset(sring, 0, sizeof sring);
@@ -55,6 +56,11 @@ static void clear_locked(void)
     wpos = fill = 0;
     dec_n = 0;
     dec_acc = 0;
+}
+
+static void clear_locked(void)
+{
+    clear_ring();
     memset(&met, 0, sizeof met);
     rail_run[0] = rail_run[1] = 0;
 }
@@ -73,7 +79,8 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
     if (rate != in_rate) {
         clear_locked();
         in_rate = rate;
-        dec = rate > 96000 ? 4 : rate > 48000 ? 2 : 1;
+        dec_shift = rate > 96000 ? 2 : rate > 48000 ? 1 : 0;
+        dec = 1 << dec_shift;
         ring_rate = rate / (unsigned)dec;
     }
     for (unsigned i = 0; i < frames; i++) {
@@ -94,11 +101,10 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
         dec_acc += l + r;
         dec_c[0] += l;
         dec_c[1] += r;
-        if (++dec_n == dec) {
-            int32_t m = dec_acc / (2 * dec);
-            ring[wpos] = (int16_t)m;
-            sring[0][wpos] = (int16_t)(dec_c[0] / dec);
-            sring[1][wpos] = (int16_t)(dec_c[1] / dec);
+        if (++dec_n == dec) {                     /* shifts: a division takes the V1 longer than the rest */
+            ring[wpos] = (int16_t)(dec_acc >> (1 + dec_shift));
+            sring[0][wpos] = (int16_t)(dec_c[0] >> dec_shift);
+            sring[1][wpos] = (int16_t)(dec_c[1] >> dec_shift);
             dec_c[0] = dec_c[1] = 0;
             wpos = (wpos + 1) & (VIS_N - 1);
             if (fill < VIS_N)
@@ -108,6 +114,38 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
         }
     }
     met.frames += frames;
+    pthread_mutex_unlock(&mu);
+}
+
+static volatile int looked = 1;
+
+void vis_look(int on)
+{
+    if (on == looked)
+        return;
+    pthread_mutex_lock(&mu);
+    if (!on)
+        clear_ring();                             /* it would be old when somebody looks again */
+    looked = on;
+    pthread_mutex_unlock(&mu);
+}
+
+int vis_looked(void) { return looked; }
+
+void vis_loud(const int32_t *buf, unsigned frames, unsigned rate)
+{
+    if (!rate || pthread_mutex_trylock(&mu) != 0)
+        return;
+    int64_t l = 0, r = 0;
+    unsigned n = 0;
+    for (unsigned i = 0; i < frames; i += 8, n++) {
+        int32_t x = buf[i * 2] >> 16, y = buf[i * 2 + 1] >> 16;
+        l += x * x;
+        r += y * y;
+    }
+    met.sumsq[0] += l;
+    met.sumsq[1] += r;
+    met.frames += n;
     pthread_mutex_unlock(&mu);
 }
 

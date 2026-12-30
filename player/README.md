@@ -59,7 +59,16 @@ Tested on a computer only, **not yet on the V1**.
   (`rw_feed`), and 16 and 24 bits are rounded without 64-bit sums, for all music. About 40
   MIPS instructions a frame instead of 90, counted from the compiler's output; what it saves
   on the V1 is not measured. An even sound no longer makes the meters flicker.
-- `tests/run_ui.sh`: the pretended sound runs three times faster, about 50 s instead of 110.
+- **With the screen off, or a list on it, the engine no longer works for the spectrum**
+  (`vis_look`, `vis_loud`): only how loud the song is, from every eighth frame, for the shape
+  of the progress line. No 16-bit copy either, unless a browser listens. The spectrum itself
+  lost its three divisions a frame.
+- **On or off is a switch everywhere**: Tag Watch, Signal Gen, the Profiler's sound and Mac
+  Control too. Home shows the computer's two levels while USB DAC plays (the bars there stood
+  still). Cable says "Connected" and "A USB device", not the kernel's words.
+- `tests/run_ui.sh`: the pretended sound runs three times faster, about half the time in all; and it
+  waits for things to happen, not for so many seconds (six runs, three at once, on a Mac at
+  a load of 137).
 
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 

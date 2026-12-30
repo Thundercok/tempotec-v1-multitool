@@ -139,11 +139,19 @@ static int emit(int32_t *b, unsigned n, unsigned r, int fstep)
     eq_process(&eq, b, n);
     xf_process(&xf, b, n);
     fade_ramp(b, n, &fade_gain, fade_target, fstep);
-    for (unsigned i = 0; i < n * 2; i++)
-        s16_out[i] = pcm_s16(b[i]);
     let_go = 0;
-    vis_feed(s16_out, n, r);          /* the spectrum and meters; never waits */
-    cast_feed(s16_out, n, r);
+    const int looked = vis_looked(), heard = cast_listening();
+    if (looked || heard)
+        for (unsigned i = 0; i < n * 2; i++)
+            s16_out[i] = pcm_s16(b[i]);
+    if (looked)
+        vis_feed(s16_out, n, r);      /* the spectrum and meters; never waits */
+    else
+        vis_loud(b, n, r);
+    if (heard)
+        cast_feed(s16_out, n, r);
+    else
+        cast_rate(r);
     return audio_open_music(r, 2) != 0 || audio_write32(b, n) != 0 ? -1 : 0;
 }
 

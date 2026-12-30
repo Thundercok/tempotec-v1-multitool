@@ -195,9 +195,10 @@ static void turn(int n)
 void ui_btdac_sim(const btdac_t *b);         /* ui.c, not on the V1 */
 
 /* As long as the music takes for ms. It runs SPEED times faster here: nine tenths
- * of this test were waiting for it. Short steps poll for something else, in real time. */
+ * of this test were waiting for it. Short steps poll for something else, in real time.
+ * Set audio_host_speed to 1 where a song has to last while other programs start. */
 #define SPEED 3
-extern int audio_host_speed;
+extern volatile int audio_host_speed;
 static void real_ms(long ms)                 /* by the clock, as the engine's own wait after a pause */
 {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
@@ -205,7 +206,12 @@ static void real_ms(long ms)                 /* by the clock, as the engine's ow
 }
 static void sleep_ms(long ms)
 {
-    real_ms(ms >= 50 ? (ms + SPEED - 1) / SPEED : ms);
+    real_ms(ms >= 50 ? (ms + audio_host_speed - 1) / audio_host_speed : ms);
+}
+static void play_to(unsigned long long ms)   /* until the song is there, however busy the computer is */
+{
+    for (int i = 0; i < 1000 && engine_elapsed_ms() < ms && engine_state() == ENG_PLAYING; i++)
+        real_ms(5);
 }
 
 /* A number for what is drawn under the header (its clock goes on). */
@@ -353,6 +359,13 @@ static int hp_said(const char *what)
     return strstr(text, what) != NULL;
 }
 
+/* The songs last 5 s, and a busy computer may take longer to start the stand-ins. */
+static void hp_song_lasts(void)
+{
+    if (engine_state() == ENG_PLAYING && engine_elapsed_ms() > 2500)
+        engine_seek(0);
+}
+
 /* Ticks until the toast has `want` in it, for up to `ticks` * 10 ms. */
 static int hp_until(long *t, long step, int ticks, const char *want)
 {
@@ -361,6 +374,7 @@ static int hp_until(long *t, long step, int ticks, const char *want)
         ui_tick(*t);
         if (strstr(ui_toast_text(), want))
             return 1;
+        hp_song_lasts();
         sleep_ms(10);
     }
     return 0;
@@ -1457,6 +1471,7 @@ static void test_battery(const char *out, long *t)
 static void test_headphones(const char *out, long *t)
 {
     char p[800], mac[32] = "";
+    audio_host_speed = 1;
     snprintf(hpd, sizeof hpd, "%s/hp", out);
     mkdir(hpd, 0755);
     setenv("BTHP_TMP", hpd, 1);
@@ -1481,15 +1496,17 @@ static void test_headphones(const char *out, long *t)
     check(strcmp(ui_screen(), "bthp") == 0, "headphones: the screen opens");
     ui_draw();
     shot(out, "40-bthp-start");
-    for (int i = 0; i < 150; i++) {           /* radio on, search, found */
+    /* radio on, search, found: as long as the stand-ins take to start */
+    for (int i = 0; i < 1200 && (i < 150 || !strstr(ui_cursor_name(), "HOCO")); i++) {
         ui_mark(*t += 10);
         ui_tick(*t);
+        hp_song_lasts();
         sleep_ms(10);
     }
     ui_draw();
     shot(out, "41-bthp-found");
     ui_action(ACT_PLAYPAUSE);                 /* the first row: pair */
-    check(hp_until(t, 20, 400, "Music to HOCO BS61"), "headphones: paired, the music goes there");
+    check(hp_until(t, 10, 1100, "Music to HOCO BS61"), "headphones: paired, the music goes there");
     sleep_ms(200);
     check(audio_is_bt() && engine_state() == ENG_PLAYING, "headphones: it plays on, there");
     check(settings_load_int("bthp_on", 0) == 1, "headphones: remembered");
@@ -1598,6 +1615,7 @@ static void test_headphones(const char *out, long *t)
     ui_draw();
     gfx_dump_raw(p);
     check(same_file(seen, p), "headphones: the list is redrawn once they are off");
+    audio_host_speed = SPEED;
 }
 
 static void run_ms(long *t, int ms);
@@ -2063,7 +2081,10 @@ static void test_trail(const char *root)
     check(later > heard && holes == 0, "progress: goes on behind other screens, with no holes");
     ui_browse(dir);
     ui_action(ACT_NEXT);
+    audio_host_speed = 1;                     /* Prev is the song before only in its first 3 s */
     ui_action(ACT_PLAYPAUSE);                 /* another song */
+    for (int i = 0; i < 400 && engine_elapsed_ms() > 1000; i++)
+        real_ms(5);                           /* the engine has yet to take it */
     ui_tick(t += 1000);
     ui_draw();
     heard = 0;
@@ -2078,6 +2099,7 @@ static void test_trail(const char *root)
     ui_tick(t += 500);                        /* the skip */
     ui_draw();
     check(ui_now_shift() < 0, "Prev: the name comes in from the left");
+    audio_host_speed = SPEED;
     ui_tick(t += 200);
     ui_draw();
     check(ui_now_shift() == 0, "and stands in its place soon after");
@@ -3514,7 +3536,7 @@ int main(int argc, char **argv)
     char played[1024];
     snprintf(played, sizeof played, "%s", ui_now_path());
     int before_plays = ui_plays_of(played);
-    sleep_ms(1300);
+    play_to(1200);
     ui_tick(950000);
     check(ui_plays_of(played) == before_plays + 1, "played past half: counted once");
     ui_tick(950100);
@@ -5048,6 +5070,8 @@ int main(int argc, char **argv)
                 check(n && screen_read(out, still) == n && memcmp(loud, still, n) != 0,
                       "and says so, not only with empty meters");
                 d.silent = 0;
+                d.level[0] = 16000;
+                d.level[1] = 1200;
                 usbdac_sim(&d);
             }
             int v = engine_volume();
@@ -5060,6 +5084,16 @@ int main(int argc, char **argv)
             ui_tick(t += 3000);
             ui_draw();
             shot(out, "66g-dac-home");
+            {
+                static unsigned char a[SCR_MAX], b[SCR_MAX];
+                size_t n = screen_read(out, a);
+                usbdac_info_t low = d;
+                low.level[0] = 1200;
+                usbdac_sim(&low);
+                ui_draw();
+                check(n && screen_read(out, b) == n && memcmp(a, b, n) != 0, "Home shows how loud the computer is");
+                usbdac_sim(&d);
+            }
             usbdac_get_info(&d);
             check(d.state == USBDAC_PLAYING, "hold Back leaves it playing");
             ui_mark(t);

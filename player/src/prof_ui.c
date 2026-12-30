@@ -999,7 +999,7 @@ static void draw_place(void)
         snprintf(v, sizeof v, "Quietest: %d ›", w.best_ch);
     draw_row1(y, place_row == PLACE_CHANNELS, "Wi-Fi channels", ap_seen && w.n_24g ? v : "›", 1);
     y += PLACE_ROW_H;
-    draw_row1(y, place_row == PLACE_SOUND, "Hear them all", sing ? "On" : "Off", 1);
+    draw_row_switch(y, place_row == PLACE_SOUND, "Hear them all", sing);
     y += PLACE_ROW_H;
     draw_head(y, "WHAT CHANGED");
     y += HEAD_H;

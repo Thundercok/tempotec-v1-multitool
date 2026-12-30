@@ -681,10 +681,10 @@ static void draw_control(void)
         s[0] = '\0';
         if (a->kind == ML_LEVEL && a->val >= 0)
             snprintf(s, sizeof s, "%d%%", a->val);
-        else if (a->kind == ML_FLIP && a->val >= 0)
-            snprintf(s, sizeof s, a->val ? "ON" : "OFF");
         /* The bar of a level is its second line. */
-        draw_row2(y, sel, a->title, a->kind == ML_LEVEL && !l2[0] ? " " : l2, c, s, a->kind == ML_FLIP && a->val == 1 ? C_GOLD : C_FG);
+        draw_row2(y, sel, a->title, a->kind == ML_LEVEL && !l2[0] ? " " : l2, c, s, C_FG);
+        if (a->kind == ML_FLIP && a->val >= 0)
+            draw_switch(228, y, PART_ROW2 - 1, a->val, sel);
         if (a->kind == ML_LEVEL && !l2[0])
             for (int b = 0; b < 36; b++)
                 gfx_rect(12 + b * 6, y + 24, 4, 7, b * 100 < a->val * 36 ? (sel ? adjusting ? C_ON_ACC : C_ON : C_FG) :

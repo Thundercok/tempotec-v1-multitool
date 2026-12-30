@@ -10660,6 +10660,7 @@ void ui_tick(long now_ms)
         engine_seek((unsigned long long)ab_a);
     if (cue_playing)
         cue_sync_live();
+    vis_look(screen_on && (mode == MODE_HOME || (mode == MODE_NOW && (opt_view == VIEW_SPECTRUM || opt_view == VIEW_WAVE))));
     /* Heard elsewhere than in Now Playing, or with the screen off. */
     if (cur_path[0] && engine_state() == ENG_PLAYING && now_ms - spec_at >= 1000) {
         vis_meter_t m;
@@ -12222,7 +12223,12 @@ static void draw_home(void)
         snprintf(np_sub, sizeof np_sub, "Play opens the card");
     }
 
-    if (bars) {
+    if (bars && dac_live) {                  /* the spectrum is the player's own songs': two levels here */
+        for (int c = 0; c < 2; c++)
+            for (int k = 0, lit = dac_lit(udi.level[c], 5); k < 5; k++)
+                gfx_rect(hx + hw - 43 + k * 7, hy + hh - 23 + c * 8 + (k < lit ? 0 : 4), 5, k < lit ? 5 : 1,
+                         np_sel ? C_ON : C_FG);
+    } else if (bars) {
         static const int mini_idx[5] = {2, 6, 10, 14, 17};
         int eq_x = hx + hw - 43, eq_base = hy + hh - 11;
         for (int b = 0; b < 5; b++) {
@@ -13608,7 +13614,7 @@ static void usbdac_tick_ui(long now_ms)
         hp_toast(msg);
     }
     int moving = u.state == USBDAC_PLAYING && screen_on &&
-                 now_ms - drawn_ms >= (mode == MODE_DAC ? 150 : 1000);
+                 now_ms - drawn_ms >= (mode == MODE_DAC ? 150 : mode == MODE_HOME ? 400 : 1000);
     if (u.state == was && !moving)
         return;
     if (u.state == USBDAC_FAILED && was != u.state && mode != MODE_DAC)
@@ -13889,7 +13895,7 @@ static void draw_siggen(void)
 
     static const char *const sides[4] = {"Both the same", "Right flipped", "Left only", "Right only"};
     static const char *const labels[5] = {"Wave", "Frequency", "Sides", "Level", "Tone"};
-    char vals[5][24];
+    char vals[4][24];
     snprintf(vals[0], sizeof vals[0], "%s", sig_wave_names[w]);
     if (w == V1_SIG_SWEEP)
         snprintf(vals[1], sizeof vals[1], "20 Hz to 20 kHz");
@@ -13899,9 +13905,9 @@ static void draw_siggen(void)
         snprintf(vals[1], sizeof vals[1], "%u Hz", sig_freqs[f_idx]);
     snprintf(vals[2], sizeof vals[2], "%s", sides[inv & 3]);
     snprintf(vals[3], sizeof vals[3], "%s", sig_level_names[lv_idx]);
-    snprintf(vals[4], sizeof vals[4], running ? "On" : "Off");
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 4; i++)
         draw_row1(TOOL_Y + i * ROW1_H, i == sig_cursor, labels[i], vals[i], 1);
+    draw_row_switch(TOOL_Y + 4 * ROW1_H, sig_cursor == 4, labels[4], running);
 
     draw_help2(sig_cursor == 4 ? (running ? "PLAY: STOP" : "PLAY: START") : "PLAY: CHANGE", C_MUTED,
                running ? "BACK: STOP" : "BACK", C_FG);
@@ -14334,7 +14340,11 @@ static void draw_sys_past(void)
         else if (e->unix_ts > 0 && ago >= 0)
             span_text(ago, v, sizeof v);
         text_mid_right(&font_g9, 226, y, FACT_H - 1, v, C_MUTED);
-        text_mid(&font_g9, 12, y, FACT_H - 1, e->text, e->kind == BB_EV_CRASH || e->kind == BB_EV_AUDIO ? C_GOLD : C_FG,
+        char what[sizeof e->text];                   /* "crash: ..." comes from a signal handler */
+        snprintf(what, sizeof what, "%s", e->text);
+        if (what[0] >= 'a' && what[0] <= 'z')
+            what[0] = (char)(what[0] - 32);
+        text_mid(&font_g9, 12, y, FACT_H - 1, what, e->kind == BB_EV_CRASH || e->kind == BB_EV_AUDIO ? C_GOLD : C_FG,
                  206 - gfx_text_width(&font_g9, v));
         gfx_rect(12, y + FACT_H - 1, 214, 1, C_HAIR);
     }
@@ -14922,6 +14932,12 @@ static void draw_usb_inspect(void)
             snprintf(f[5], sizeof f[5], "%s%s", p->speed, p->speed[0] ? " Mbit/s" : "");
             snprintf(f[6], sizeof f[6], "%s", p->max_power);
             snprintf(f[7], sizeof f[7], "%04X", (unsigned)p->bcd_device);
+        }
+        if (is_gadget) {                  /* the kernel's words, in ours */
+            snprintf(f[1], sizeof f[1], "%s", !strcmp(p->product, "configured") ? "Connected"
+                     : !strcmp(p->product, "suspended") ? "The computer sleeps" : p->product);
+            if (strstr(p->serial, "gadget"))
+                snprintf(f[2], sizeof f[2], "A USB device");
         }
         int shown = 0;                    /* only what is known */
         for (int i = 0; i < nf; i++)
