@@ -63,6 +63,10 @@ Tested on a computer only, **not yet on the V1**.
   (`vis_look`, `vis_loud`): only how loud the song is, from every eighth frame, for the shape
   of the progress line. No 16-bit copy either, unless a browser listens. The spectrum itself
   lost its three divisions a frame.
+- **Text is cut only when its ink does not fit** (`gfx_text_ink`): one pixel of empty room
+  after the last letter used to cost three letters. A run of every screen that logs each cut
+  found no words of our own cut, only long song and file names.
+- With the screen off, USB is looked at every 2 s instead of every second.
 - **On or off is a switch everywhere**: Tag Watch, Signal Gen, the Profiler's sound and Mac
   Control too. Home shows the computer's two levels while USB DAC plays (the bars there stood
   still). Cable says "Connected" and "A USB device", not the kernel's words.

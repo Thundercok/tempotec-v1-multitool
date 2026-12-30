@@ -10714,7 +10714,7 @@ void ui_tick(long now_ms)
     power_tick(now_ms);
     plug_tick(now_ms);
     if (usbi_inited && now_ms >= usbi_poll_ms) {
-        usbi_poll_ms = now_ms + USBI_POLL_MS;
+        usbi_poll_ms = now_ms + (screen_on ? USBI_POLL_MS : 2 * USBI_POLL_MS);
         (void)ui_usb_inspect_poll();
     }
 }
@@ -10804,7 +10804,7 @@ static void marquee_mid(int slot, const font_t *f, int x, int box_y, int box_h, 
 {
     int by = ui_center_base(f, box_y, box_h);
     int tw = gfx_text_width(f, s);
-    if (tw <= w || w <= 0) {
+    if (gfx_text_ink(f, s) <= w || w <= 0) {
         gfx_text(f, x, by, s, c, 0);
         return;
     }

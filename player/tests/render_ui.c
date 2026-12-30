@@ -3029,6 +3029,18 @@ int main(int argc, char **argv)
               "a label cut to N bytes ends on a whole letter");
     }
     audio_host_speed = SPEED;
+    {   /* one pixel of room after the last letter is no reason to cut three letters */
+        const char *w = "Test Band & Guest feat. Third";
+        int ink = gfx_text_ink(&font_g9, w), adv = gfx_text_width(&font_g9, w), whole = 1, cut = 1;
+        for (int k = 0; k < 2; k++) {
+            int end = gfx_text(&font_g9, 0, 20, w, 0, ink - k);
+            whole &= k || end == adv;
+            cut &= !k || end < adv;
+        }
+        check(ink == adv - 1 && whole && cut && gfx_text_fit(&font_g9, w, ink) == (int)strlen(w) &&
+                  gfx_text_fit(&font_g9, w, ink - 1) < (int)strlen(w),
+              "text is cut only when its ink does not fit");
+    }
     settings_set_dir(out);
     /* Pin the old defaults (Max volume Off, Volume at start Last used) that
      * these checks were written against; the new defaults are -12 / -24 dB. */
