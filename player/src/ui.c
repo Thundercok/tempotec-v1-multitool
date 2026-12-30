@@ -14730,7 +14730,9 @@ static void draw_bthp(void)
     draw_state(LIST_Y + (total < vis ? total : vis) * ROW1_H, HELP_Y, "phones", hp.state == HP_ON ? C_ACCENT : C_BORDER,
                l1, l2);
 
-    const char *hint = "PLAY: CHOOSE";
+    /* What Play does on this row now: while it looks, or plays to one, it does not search. */
+    const char *hint = hp_cursor > n ? "PLAY: TURN OFF"
+                     : hp.state == HP_OFF || (hp.state == HP_READY && !hp.searching) ? "PLAY: SEARCH" : "";
     if (hp_cursor < n)
         hint = strcmp(hp.dev[idx[hp_cursor]].mac, hp.mac) == 0 ? "PLAY: DISCONNECT · HOLD: FORGET"
              : hp.dev[idx[hp_cursor]].paired ? "PLAY: CONNECT · HOLD: FORGET" : "PLAY: PAIR";

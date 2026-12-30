@@ -67,6 +67,10 @@ Tested on a computer only, **not yet on the V1**.
   after the last letter used to cost three letters. A run of every screen that logs each cut
   found no words of our own cut, only long song and file names.
 - With the screen off, USB is looked at every 2 s instead of every second.
+- **The bottom line says what Play does**: every page was opened and Play pressed by a
+  program, and the picture compared with the line. Headphones and Throw to TV were wrong.
+- Where the time goes with the screen off, on a Mac: nearly all of it is FLAC decoding; the
+  loudness for the progress line is 0.4 %.
 - **On or off is a switch everywhere**: Tag Watch, Signal Gen, the Profiler's sound and Mac
   Control too. Home shows the computer's two levels while USB DAC plays (the bars there stood
   still). Cable says "Connected" and "A USB device", not the kernel's words.

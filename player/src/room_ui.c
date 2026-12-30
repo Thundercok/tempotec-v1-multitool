@@ -414,7 +414,7 @@ void throwui_draw(void)
     draw_info(l, why[0] ? C_GOLD : C_DIM, r, finding ? C_GOLD : C_MUTED);
     if (offline) {
         draw_none(PART_TOP, "No Wi-Fi", "Join a network first, in Connect");
-        draw_help("");
+        draw_help(finding ? "" : "PLAY: LOOK AGAIN");
         return;
     }
     int top = cur >= VIS ? cur - VIS + 1 : 0;

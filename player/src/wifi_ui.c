@@ -1435,7 +1435,7 @@ static void draw_list(void)
         draw_state(PART_TOP, PART_END, "wifi", C_BORDER,
                    s_scanning ? "Looking for networks" : "No networks here",
                    s_scanning ? "It takes a few seconds" : "Play looks again");
-        draw_help("PLAY: LOOK AGAIN");
+        draw_help(s_scanning ? "" : "PLAY: LOOK AGAIN");
         return;
     }
     draw_card(246, 40);
