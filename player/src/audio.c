@@ -416,6 +416,7 @@ void audio_close_music(void)
 #include <stdlib.h>
 #include <time.h>
 
+int audio_host_speed = 1;
 static unsigned cur_rate;
 static int peak, peak_ch[2];
 
@@ -462,9 +463,10 @@ static int host_write(const int32_t *b, const int16_t *b16, unsigned frames)
         peak_ch[c] = pc[c] > peak_ch[c] ? pc[c] : peak_ch[c];
     pthread_mutex_unlock(&mu);
     /* Pace to real time so host tests behave like the device (cap single-call
-     * burst sleep so valid tv_nsec is always passed and long one-shots stay responsive). */
+     * burst sleep so valid tv_nsec is always passed and long one-shots stay responsive).
+     * audio_host_speed: so many times faster, for a test that waits by the same measure. */
     if (cur_rate) {
-        unsigned long long ns = (unsigned long long)frames * 1000000000ull / cur_rate;
+        unsigned long long ns = (unsigned long long)frames * 1000000000ull / cur_rate / (unsigned)audio_host_speed;
         if (ns > 250000000ull)
             ns = 250000000ull;
         struct timespec ts;

@@ -44,6 +44,23 @@ USB DAC was started, played to and stopped from its page.
 - **Rows with a second line** in the Deck, its groups and Lists: what is inside a group, or
   what the row is for. Snoop log says "Woken" before "Asleep".
 
+## 2026-12-30 (2): USB DAC and BT DAC alike, one pass over the sound
+
+Tested on a computer only, **not yet on the V1**.
+
+- **A computer sees "TempoTec V1"** as its sound output while USB DAC is on, no longer
+  "composite-adb" (`v1-usbdac`; the old name comes back with it off). Needs the new script
+  on the V1 too, not only the player.
+- **BT DAC** is the same page as USB DAC, for a phone, and says that Back stops it.
+- **Only what is known:** Cable and Laptop Diag leave out what the other side did not tell.
+  Passkey says once what Back does; the choices of Mac Control are a line each; Sound has
+  headings, and Fade is among how it sounds; Wi-Fi says once that it is looking.
+- **USB DAC does less for each frame**: Rewind and the level meters come from one pass
+  (`rw_feed`), and 16 and 24 bits are rounded without 64-bit sums, for all music. About 40
+  MIPS instructions a frame instead of 90, counted from the compiler's output; what it saves
+  on the V1 is not measured. An even sound no longer makes the meters flicker.
+- `tests/run_ui.sh`: the pretended sound runs three times faster, about 50 s instead of 110.
+
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 
 On the V1 since 2026-12-29; each page was opened there. Nobody has listened to the sound yet.
@@ -107,7 +124,7 @@ program of its own, `docs/hardware.md`). Where the sections below say otherwise
 about rows, volume and messages, this one is right.
 
 - **USB DAC** (Connect, and the pop-up when a cable goes in): the computer plays, the
-  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "composite-adb" in
+  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "TempoTec V1" in
   the computer's sound settings. The volume is the player's own and is set before the
   DAC opens; the engine writes it only while it plays a song, so the pump does it here.
   Back stops it, hold Back goes Home and leaves it on. While it is on, songs, tones,

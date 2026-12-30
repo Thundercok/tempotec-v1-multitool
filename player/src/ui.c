@@ -102,7 +102,7 @@ typedef enum { PAGE_BUTTONS, PAGE_EQ, PAGE_AUTOEQ } page_t;
 #define ROW_1 PART_LINE1  /* where its name begins, 17 high */
 #define ROW_2 PART_LINE2  /* and its second line, 14 high */
 #define MINI_H 36    /* mini Now Playing bar at the bottom of lists */
-#define ROW1_H 28    /* one-line rows, the same on every screen */
+#define ROW1_H PART_ROW1    /* one-line rows, the same on every screen */
 #define HELP_H 26    /* the help bar at the bottom of every screen */
 #define HELP_Y (SCREEN_H - HELP_H)
 #define QUICK_H 224  /* the quick panel */
@@ -142,16 +142,18 @@ static const struct { int in, item; } grp_from[N_GRP] = {
     [GRP_LISTS] = {GRP_MUSIC, 42}, [GRP_LOGINS] = {GRP_TOOLS, 51}, [GRP_AROUND] = {GRP_TOOLS, 52},
     [GRP_COMPUTER] = {GRP_TOOLS, 53}, [GRP_PROGRAMS] = {GRP_TOOLS, 54}, [GRP_SIGNALS] = {GRP_TOOLS, 55}};
 /* In items, below 0: the heading over what follows. */
-enum { HD_BROWSE = -1, HD_PLAY = -2, HD_AIR = -3, HD_USB = -4, HD_SCREEN = -5, HD_POWER = -6, HD_LISTEN = -7 };
+enum { HD_BROWSE = -1, HD_PLAY = -2, HD_AIR = -3, HD_USB = -4, HD_SCREEN = -5, HD_POWER = -6, HD_LISTEN = -7,
+       HD_TONE = -8, HD_LOUD = -9 };
 static const char *const grp_heads[] = {
     "", "LOOK FOR IT", "PLAY IT", "WITHOUT A CABLE", "OVER THE CABLE", "SCREEN AND KEYS", "POWER",
-    "MUSIC AND NAMES"};
+    "MUSIC AND NAMES", "HOW IT SOUNDS", "HOW LOUD"};
 static const hgroup_t hgroups[N_GRP] = {
     {"MUSIC", 11,
      {HD_BROWSE, 1, 2, 3, 14, 15, 4, HD_PLAY,             /* Folders, Artists, Albums, Genres, Playlists, Search */
       28, 8, 42}},                                         /* Shuffle all, Favourites, Lists */
-    {"SOUND", 7,
-     {36, SET(R_XFEED), SET(R_BALANCE), SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL), SET(R_FADE)}},     /* 36: Equalizer */
+    {"SOUND", 9,
+     {HD_TONE, 36, SET(R_XFEED), SET(R_BALANCE), SET(R_FADE),                      /* 36: Equalizer */
+      HD_LOUD, SET(R_RG), SET(R_MAXVOL), SET(R_BOOTVOL)}},
     {"CONNECT", 9,
      {HD_AIR, 38, 34, 43, 30,                              /* Wi-Fi, Headphones, Throw to TV, BT DAC */
       HD_USB, 11, 12, SET(R_USBRO)}},                      /* USB DAC, USB storage */
@@ -11324,6 +11326,11 @@ void draw_help(const char *hint)
     draw_help2(hint, C_MUTED, "BACK", C_FG);
 }
 
+void draw_help_back(const char *hint, const char *back)
+{
+    draw_help2(hint, C_MUTED, back, C_FG);
+}
+
 /* ---- the parts of the tool screens: a card, facts, tabs, a small heading,
  * a bar, and what an empty screen says ---- */
 
@@ -12184,7 +12191,7 @@ static void draw_home(void)
             snprintf(np_title, sizeof np_title, "Stopping...");
             snprintf(np_sub, sizeof np_sub, "Restoring USB");
         } else {
-            snprintf(np_title, sizeof np_title, "Pick \"composite-adb\"");
+            snprintf(np_title, sizeof np_title, "Pick \"TempoTec V1\"");
             snprintf(np_sub, sizeof np_sub, "%s", udi.msg[0] ? udi.msg : "Computer sound output");
         }
     } else
@@ -13637,10 +13644,21 @@ static void dac_side(int y, const char *side, int level)
             gfx_rect(29 + i * 8, y + 12, 7, 2, C_ON_DIM);
 }
 
+/* Between the panel and the facts from end on: large letters, unless it is long. */
+#define DAC_PANEL 92
+static void dac_title(int end, const char *big, const char *small)
+{
+    int y = LIST_Y + DAC_PANEL + (end - LIST_Y - DAC_PANEL - 48) / 2;
+    if (gfx_text_width(&font_g11, big) <= 108)
+        gfx_text_scaled(&font_g11, 12, y + 25, big, C_FG, 2);
+    else
+        text_mid(&font_g11, 12, y + 9, 20, big, C_FG, 216);
+    text_mid(&font_g9, 12, y + 31, 16, small, C_MUTED, 216);
+}
+
 /* What comes over the cable, on Now Playing's dark panel, with its format under
  * it in large letters. A computer that sends only zeros is told apart: the V1
  * does its part then, and the fault is on the other side. */
-#define DAC_PANEL 92
 static void dac_stream(const usbdac_info_t *u, int end)
 {
     char l[48], rate[20];
@@ -13652,19 +13670,9 @@ static void dac_stream(const usbdac_info_t *u, int end)
         int w = gfx_text_width(&font_g7, db[i]), x = 29 + i * 200 / 3;
         text_mid(&font_g7, i == 3 ? 228 - w : x, LIST_Y + 64, 14, db[i], C_ON_DIM, w);
     }
-    int y = LIST_Y + DAC_PANEL + (end - LIST_Y - DAC_PANEL - 48) / 2;
-    if (u->silent) {
-        snprintf(l, sizeof l, "Silence");
-    } else {
-        dac_rate_text(u->rate, rate, sizeof rate);
-        snprintf(l, sizeof l, "%s", rate);
-    }
-    gfx_text_scaled(&font_g11, 12, y + 25, l, C_FG, 2);
-    if (u->silent)
-        snprintf(l, sizeof l, "Paused or muted on the computer?");
-    else
-        snprintf(l, sizeof l, "From the computer, %u bit to the DAC", u->bits ? u->bits : 24u);
-    text_mid(&font_g9, 12, y + 31, 16, l, C_MUTED, 216);
+    dac_rate_text(u->rate, rate, sizeof rate);
+    snprintf(l, sizeof l, "From the computer, %u bit to the DAC", u->bits ? u->bits : 24u);
+    dac_title(end, u->silent ? "Silence" : rate, u->silent ? "Paused or muted on the computer?" : l);
 }
 
 static void draw_dac(void)
@@ -13712,7 +13720,7 @@ static void draw_dac(void)
             draw_state(LIST_Y, end, "dac", C_ACCENT, "It cannot play this", u.msg);
         else
             draw_state(LIST_Y, end, "dac", C_FG, "Play something there",
-                       "No sound? Pick \"composite-adb\" in the computer's sound settings");
+                       "No sound? Pick \"TempoTec V1\" in the computer's sound settings");
         break;
     case USBDAC_NO_CABLE:
         draw_state(LIST_Y, end, "plug", C_BORDER, "No cable", "Connect the V1 to a computer");
@@ -14541,42 +14549,58 @@ static void draw_serial(void)
     draw_help("PLAY: SEND A TEST · HOLD: SPEED");
 }
 
+/* USB DAC's page, for a phone. */
 static void draw_btdac(void)
 {
     bt_ensure_init();
     const btdac_t *b = &bt_dac;
+    const int on = b->state == BTD_READY, phone = on && b->connected;
+    char v[64], rate[20];
     gfx_clear(C_BG);
     draw_header("BT DAC");
-    char v[64];
-    draw_info("SOUND FROM A PHONE", C_DIM, caps(btdac_state_text(b)), b->connected ? C_GOLD : C_MUTED);
+    draw_info("SOUND FROM A PHONE", C_DIM, phone ? "CONNECTED" : on ? "READY" : caps(btdac_state_text(b)),
+              phone || b->state == BTD_FAILED ? C_GOLD : C_MUTED);
 
-    int y = FACTS_Y(b->connected ? 1 + !!b->codec[0] + !!b->rate : 2);
-    if (b->connected) {
-        draw_state(LIST_Y, y, "btdac", C_ACCENT, b->name[0] ? b->name : "A phone", "The phone plays here");
-        if (b->codec[0]) {
-            draw_fact(y, "Codec", b->codec, C_FG);
-            y += FACT_H;
-        }
-        if (b->rate) {
-            snprintf(v, sizeof v, "%u.%u kHz", b->rate / 1000, (b->rate % 1000) / 100);
-            draw_fact(y, "Sample rate", v, C_FG);
-            y += FACT_H;
-        }
+    int end = phone ? FACTS_Y(1 + !!b->codec[0] + !!b->rate) : on ? FACTS_Y(2) : HELP_Y, y = end;
+    const char *help = "";
+    if (phone) {
+        gfx_rect(0, LIST_Y, SCREEN_W, DAC_PANEL, C_SURFHI);
+        icon_draw("btdac", (SCREEN_W - ICON_PX * 4) / 2, LIST_Y + (DAC_PANEL - ICON_PX * 4) / 2, 4, C_ON_ACC);
+        dac_title(end, b->name[0] ? b->name : "A phone", "The phone plays here");
         draw_fact(y, "Volume", "On the phone", C_FG);
-    } else if (b->state == BTD_READY) {
-        draw_state(LIST_Y, y, "btdac", C_FG, "Pick \"TempoTec V1\"", "in the phone's Bluetooth list");
+        if (b->codec[0])
+            draw_fact(y += FACT_H, "Codec", b->codec, C_FG);
+        if (b->rate) {
+            dac_rate_text(b->rate, rate, sizeof rate);
+            draw_fact(y + FACT_H, "Sound", rate, C_FG);
+        }
+    } else if (on) {
+        draw_state(LIST_Y, end, "btdac", C_FG, "Play something there",
+                   "New phone? Pick \"TempoTec V1\" in its Bluetooth list");
         snprintf(v, sizeof v, "%d", b->paired);
         draw_fact(y, "Phones it knows", b->paired ? v : "None yet", C_FG);
         draw_fact(y + FACT_H, "New phones", "Any may join now", C_FG);
     } else if (b->state == BTD_FAILED) {
-        draw_state(LIST_Y, HELP_Y, "btdac", C_ACCENT, "It did not start", b->msg);
+        draw_state(LIST_Y, end, "btdac", C_ACCENT, "It did not start", b->msg);
+        help = "PLAY: TRY AGAIN";
     } else if (b->state == BTD_OFF) {
-        draw_none(LIST_Y, "The phone plays, the V1 sounds", "Play stops your music and lets it join");
+        draw_state(LIST_Y, end, "btdac", C_BORDER, "The phone plays, V1 sounds", "Play stops your music and starts it");
+        help = "PLAY: START";
     } else {
-        draw_none(LIST_Y, btdac_state_text(b), NULL);
+        draw_state(LIST_Y, end, "btdac", C_BORDER, btdac_state_text(b), "It takes a few seconds");
     }
-    draw_help(b->state == BTD_OFF || b->state == BTD_FAILED ? "PLAY: START" : "PLAY: STOP");
+    draw_help2(help, C_MUTED, on ? "BACK: STOP" : "BACK", C_FG);
 }
+
+#ifndef PLAYER_DEVICE
+void ui_btdac_sim(const btdac_t *b)          /* tests: its page in this state */
+{
+    bt_ensure_init();
+    bt_dac = *b;
+    mode = MODE_BTDAC;
+    dirty = 1;
+}
+#endif
 
 static void draw_battery(void)
 {
@@ -14899,10 +14923,12 @@ static void draw_usb_inspect(void)
             snprintf(f[6], sizeof f[6], "%s", p->max_power);
             snprintf(f[7], sizeof f[7], "%04X", (unsigned)p->bcd_device);
         }
-        for (int i = 0; i < nf; i++) {
-            int known = f[i][0] && strcmp(f[i], "?") != 0;
-            draw_fact(y + i * FACT_H, k[i], known ? f[i] : "Not given", known ? C_FG : C_DIM);
-        }
+        int shown = 0;                    /* only what is known */
+        for (int i = 0; i < nf; i++)
+            if (f[i][0] && strcmp(f[i], "?") != 0)
+                draw_fact(y + shown++ * FACT_H, k[i], f[i], C_FG);
+        if (!shown)
+            draw_none(LIST_Y, "It says nothing about itself", "");
     } else if (usbi_tab == USBI_TAB_CAPS) {
         draw_card(y + 6, 40);
         text_mid(&font_g11, 22, y + 6, 40, p->caps_text[0] ? p->caps_text : "Unknown", C_FG, 196);

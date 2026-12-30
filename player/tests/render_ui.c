@@ -44,6 +44,7 @@
 #include "air_ui.h"
 #include "lab_ui.h"
 #include "usbdac.h"
+#include "btdac.h"
 #include "usbkey.h"
 #include <stdint.h>
 
@@ -191,10 +192,20 @@ static void turn(int n)
     ui_action(ACT_PLAYPAUSE);
 }
 
-static void sleep_ms(long ms)
+void ui_btdac_sim(const btdac_t *b);         /* ui.c, not on the V1 */
+
+/* As long as the music takes for ms. It runs SPEED times faster here: nine tenths
+ * of this test were waiting for it. Short steps poll for something else, in real time. */
+#define SPEED 3
+extern int audio_host_speed;
+static void real_ms(long ms)                 /* by the clock, as the engine's own wait after a pause */
 {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
+}
+static void sleep_ms(long ms)
+{
+    real_ms(ms >= 50 ? (ms + SPEED - 1) / SPEED : ms);
 }
 
 /* A number for what is drawn under the header (its clock goes on). */
@@ -1711,10 +1722,10 @@ static void test_let_go(const char *root)
     audio_get_stats(&s);
     int open = s.rate != 0;
     engine_toggle_pause();
-    sleep_ms(500);
+    real_ms(500);
     audio_get_stats(&s);
     check(open && s.rate != 0, "pause: the sound device stays open for a while");
-    sleep_ms(900);
+    real_ms(900);
     audio_get_stats(&s);
     check(s.rate == 0 && engine_state() == ENG_PAUSED, "pause: then it is let go");
     unsigned long long at = engine_elapsed_ms();
@@ -1726,7 +1737,7 @@ static void test_let_go(const char *root)
     engine_halt();
     sleep_ms(100);
     audio_open(48000, 2);                     /* a tool */
-    sleep_ms(1400);
+    real_ms(1400);
     audio_get_stats(&s);
     check(s.rate == 48000, "pause: what a tool has open is not closed under it");
     audio_close();
@@ -2376,7 +2387,7 @@ static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
-        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
+        {"Sound", "Equalizer,Crossfeed,Balance,Fade,ReplayGain,Max volume,Start volume"},
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name,This V1"},
@@ -2995,6 +3006,7 @@ int main(int argc, char **argv)
                   !strcmp(gfx_utf8_prefix(p, sizeof p, "ab", 99), "ab"),
               "a label cut to N bytes ends on a whole letter");
     }
+    audio_host_speed = SPEED;
     settings_set_dir(out);
     /* Pin the old defaults (Max volume Off, Volume at start Last used) that
      * these checks were written against; the new defaults are -12 / -24 dB. */
@@ -5061,6 +5073,34 @@ int main(int argc, char **argv)
             usbdac_sim(NULL);
         }
         check(strcmp(ui_screen(), "home") == 0, "Back leaves USB DAC to Home");
+
+        /* BT DAC is the same page for a phone; its engine is tests/test_btdac.c. */
+        {
+            btdac_t b;
+            btdac_init(&b);
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g1-btdac-off");
+            b.state = BTD_READY;
+            b.paired = 2;
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g2-btdac-ready");
+            b.connected = 1;
+            snprintf(b.name, sizeof b.name, "iPhone");
+            snprintf(b.codec, sizeof b.codec, "AAC");
+            b.rate = 44100;
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g3-btdac-on");
+            snprintf(b.name, sizeof b.name, "Galaxy S24 Ultra của Huy");
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g4-btdac-long");
+            btdac_init(&b);
+            ui_btdac_sim(&b);
+            ui_home(0);
+        }
 
         /* A page comes in from its side, and is where it belongs 110 ms later. */
         {

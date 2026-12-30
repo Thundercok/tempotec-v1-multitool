@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "gfx.h"
+#include "icons.h"
 #include "safe.h"
 #include "settings.h"
 #include "ui_parts.h"
@@ -485,12 +486,15 @@ void passkey_draw(void)
         if (kind == PK_TOUCH) {
             draw_state(PART_TOP, PART_END, "key", C_ACCENT, "Use this key?", "");
         } else {
-            draw_state(PART_TOP, PART_TOP + 124, "key", C_ACCENT, "", "");
-            int y = draw_name(PART_TOP + 108, site);
-            text_mid(&font_g9, (240 - (gfx_text_width(&font_g9, user) < 208 ? gfx_text_width(&font_g9, user) : 208)) / 2, y + 4, 16,
+            /* as draw_state has it, over as many lines as the name takes */
+            int lines = (gfx_text_width(&font_g11, site) + 207) / 208, h = ICON_PX * 4 + 12 + lines * 20 + 20;
+            int y = PART_TOP + (PART_END - PART_TOP - (h < 230 ? h : 230)) / 2;
+            icon_draw("key", (240 - ICON_PX * 4) / 2, y, 4, C_ACCENT);
+            y = draw_name(y + ICON_PX * 4 + 12, site);
+            text_mid(&font_g9, (240 - (gfx_text_width(&font_g9, user) < 208 ? gfx_text_width(&font_g9, user) : 208)) / 2, y + 1, 16,
                      user, C_MUTED, 208);
         }
-        draw_help("PLAY: YES · BACK: NO");
+        draw_help_back("PLAY: YES", "BACK: NO");
         return;
     }
     if (asked == W_PICK) {
@@ -501,7 +505,7 @@ void passkey_draw(void)
             draw_row2(PART_TOP + (i - top) * PART_ROW2, i == pick, choice[i].user[0] ? choice[i].user : "No name",
                       choice[i].shown, C_MUTED, "", 0);
         draw_scroll(PART_TOP, vis * PART_ROW2, top, vis, pick_n);
-        draw_help("PLAY: THIS ONE · BACK: NO");
+        draw_help_back("PLAY: THIS ONE", "BACK: NO");
         return;
     }
     int n = safe_pk_count();
