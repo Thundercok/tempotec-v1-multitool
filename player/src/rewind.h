@@ -18,8 +18,10 @@ size_t rw_budget(unsigned long long avail);
 /* 0, or -1 without memory. bytes 0: what rw_budget() says of /proc/meminfo. */
 int rw_open(size_t bytes);
 void rw_close(void);                   /* waits for a save that runs */
-/* The pump's: stereo, 32-bit. A new rate starts it afresh. Never waits long. */
-void rw_feed(const int32_t *b, unsigned frames, unsigned rate);
+/* The pump's: stereo, 32-bit. A new rate starts it afresh. Never waits long.
+ * peak, if given: the largest sample of each side, 0 (only zeros) to 32768;
+ * told without memory for the Rewind too. */
+void rw_feed(const int32_t *b, unsigned frames, unsigned rate, int peak[2]);
 unsigned rw_seconds(void);             /* how much there is to save */
 /* Writes it all to a new file in `folder` (made if missing), on a thread of its
  * own; the sound goes on. 0 when it began, -1 when there is nothing or one runs. */

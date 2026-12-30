@@ -13,15 +13,15 @@ static inline int32_t pcm_clip32(int64_t v)
 /* Nearest 16-bit value, no dither (meters, casting, time-stretch input). */
 static inline int16_t pcm_s16(int32_t v)
 {
-    int64_t r = ((int64_t)v + 32768) >> 16;
+    int32_t r = (v >> 16) + ((v >> 15) & 1);       /* no 64-bit sum: the V1 has 32-bit registers */
     return (int16_t)(r > 32767 ? 32767 : r);
 }
 
 /* Nearest 24-bit value, sign-extended (ALSA S24_LE). */
 static inline int32_t pcm_s24(int32_t v)
 {
-    int64_t r = ((int64_t)v + 128) >> 8;
-    return (int32_t)(r > 8388607 ? 8388607 : r);
+    int32_t r = (v >> 8) + ((v >> 7) & 1);
+    return r > 8388607 ? 8388607 : r;
 }
 
 /* n samples to 16-bit for the DAC. A block that already is 16-bit goes out

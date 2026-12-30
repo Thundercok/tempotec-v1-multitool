@@ -113,19 +113,6 @@ static const char *script_path(void)
     return "/usr/bin/v1-usbdac";
 }
 
-/* The largest sample of each side, 0..32768. */
-static void peaks(const int32_t *b, unsigned frames, int pk[2])
-{
-    uint32_t top[2] = {0, 0};
-    for (unsigned i = 0; i < frames * 2; i++) {
-        uint32_t v = b[i] < 0 ? 0u - (uint32_t)b[i] : (uint32_t)b[i];
-        if (v > top[i & 1])
-            top[i & 1] = v;
-    }
-    pk[0] = (int)(top[0] >> 16);
-    pk[1] = (int)(top[1] >> 16);
-}
-
 /* What the script says goes to USBDAC_LOG, from its start each time. */
 static int run_script(const char *cmd)
 {
@@ -316,10 +303,9 @@ static void *pump_thread(void *arg)
             if (open_rate) {
                 unsigned f = (unsigned)n / 8;
                 int pk[2];
-                peaks(buf, f, pk);
+                rw_feed(buf, f, rate, pk);      /* as the computer sent it */
                 if (pk[0] || pk[1])
                     last_sound = t;
-                rw_feed(buf, f, rate);          /* as the computer sent it */
                 if (!hw)
                     soft_volume(buf, f * 2, vol);
                 if (audio_write32(buf, f) != 0) {
@@ -331,13 +317,13 @@ static void *pump_thread(void *arg)
                 pthread_mutex_lock(&mu);
                 info.frames += f;
                 for (int i = 0; i < 2; i++)
-                    info.level[i] = pk[i] > info.level[i] ? pk[i] : info.level[i] * 7 / 8;
+                    info.level[i] = pk[i] >= info.level[i] ? pk[i] : info.level[i] * 7 / 8;
                 info.silent = t - last_sound > HUSH_SEC;
                 pthread_mutex_unlock(&mu);
             }
         } else {
             if (n == 0) {
-                usleep(2000);
+                usleep(open_rate ? 2000 : 10000);       /* nothing plays: no hurry */
             } else {
                 unsigned r = query_rate(fd);
                 if (r && r != rate) {

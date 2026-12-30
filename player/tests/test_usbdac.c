@@ -159,6 +159,10 @@ int main(void)
     WAIT(now_is().level[0] > 0, 500);
     OK(now_is().level[0] == 1 << 12 && now_is().level[1] == 1 << 10 && now_is().frames > 0,
        "a level for each side, and frames count");
+    int steady = 1;
+    for (int i = 0; i < 40; i++, usleep(1000))
+        steady &= now_is().level[0] == 1 << 12;
+    OK(steady, "an even sound has an even level");
     OK(!now_is().silent, "sound is not silence");
     hush = 1;
     WAIT(now_is().silent, 1500);
