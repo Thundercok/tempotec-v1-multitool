@@ -5152,7 +5152,8 @@ static void sysinfo_action(action_t a)
 static char stor_root[LIB_PATH];   /* where the explorer opened; BACK stops here */
 static char stor_path[LIB_PATH];   /* folder being listed */
 #define STOR_MAX 4096
-static v1_sys_entry_t stor_ents[STOR_MAX];
+static v1_sys_entry_t *stor_ents;
+static int stor_capacity;
 static int stor_n;
 static int stor_sel;
 static int stor_top;
@@ -5173,7 +5174,14 @@ static void stor_fix_top(void)
 
 static void stor_reload(void)
 {
-    int n = v1_sys_list_dir(stor_path, stor_ents, STOR_MAX);
+    int n = v1_sys_list_dir_grow(stor_path, &stor_ents, &stor_capacity, STOR_MAX);
+    /* Do not pin a large folder allocation after navigating away. */
+    if (n >= 0 && stor_capacity > 128 && n < stor_capacity / 4) {
+        int cap = 64;
+        while (cap < n) cap *= 2;
+        v1_sys_entry_t *p = realloc(stor_ents, (size_t)cap * sizeof *p);
+        if (p) { stor_ents = p; stor_capacity = cap; }
+    }
     stor_err = n < 0;
     stor_n = n < 0 ? 0 : n;
     if (stor_sel >= stor_n)
@@ -10477,6 +10485,21 @@ static void trail_add(const vis_meter_t *m);
 void ui_tick(long now_ms)
 {
     now_cache = now_ms;
+    /* Keep capture work proportional to the visible view. Meters still run. */
+    static int last_capture = -1;
+    int capture = !screen_on || !cur_path[0] ? VIS_CAPTURE_NONE :
+                  mode == MODE_HOME ? VIS_CAPTURE_MONO :
+                  mode == MODE_NOW && opt_view == VIEW_WAVE ? VIS_CAPTURE_STEREO :
+                  mode == MODE_NOW && opt_view == VIEW_SPECTRUM ? VIS_CAPTURE_MONO : VIS_CAPTURE_NONE;
+    if (capture != last_capture) {
+        vis_set_view(capture);
+        last_capture = capture;
+    }
+    if (mode != MODE_STORAGE && stor_ents) {
+        free(stor_ents);
+        stor_ents = NULL;
+        stor_capacity = stor_n = 0;
+    }
     static int undo_shown;
     if (undo_ready() != undo_shown) {         /* the hint goes in time, also when paused */
         undo_shown = !undo_shown;

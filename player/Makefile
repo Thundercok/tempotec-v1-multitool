@@ -12,6 +12,8 @@
 
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
+DEVICE_SECTION_FLAGS ?= -ffunction-sections -fdata-sections
+DEVICE_LDFLAGS ?= -Wl,--gc-sections
 # 64-bit file offsets: stat and fopen fail on files over 2 GiB otherwise
 # (32-bit V1; a 2.5 GB FLAC was missing from the library).
 CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
@@ -327,8 +329,8 @@ boot:
 
 device:
 	mkdir -p $(dir $(OUT))
-	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
-	    src/main.c $(CORE) -lasound -lpthread -lm
+	$(CC) $(CFLAGS) $(DEVICE_SECTION_FLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
+	    src/main.c $(CORE) $(DEVICE_LDFLAGS) -lasound -lpthread -lm
 
 # V1: the Wi-Fi HID keyboard server (standalone daemon, not part of the player).
 # Build it with the same MIPS toolchain:

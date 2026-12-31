@@ -462,7 +462,7 @@ static int entry_cmp(const void *pa, const void *pb)
     return c ? c : strcmp(a->name, b->name);
 }
 
-int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
+static int list_dir(const char *path, v1_sys_entry_t **out, int *capacity, int max_out, int grow)
 {
     DIR *d = opendir(path);
     if (!d)
@@ -472,7 +472,16 @@ int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
     while (n < max_out && (de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.')
             continue;
-        v1_sys_entry_t *e = &out[n];
+        if (n == *capacity) {
+            if (!grow) break;
+            int cap = *capacity ? (*capacity > max_out / 2 ? max_out : *capacity * 2) : 64;
+            if (cap > max_out) cap = max_out;
+            v1_sys_entry_t *p = realloc(*out, (size_t)cap * sizeof **out);
+            if (!p) { closedir(d); return -1; }
+            *out = p;
+            *capacity = cap;
+        }
+        v1_sys_entry_t *e = &(*out)[n];
         snprintf(e->name, sizeof e->name, "%s", de->d_name);
         e->is_dir = de->d_type == DT_DIR;
         if (de->d_type == DT_UNKNOWN || de->d_type == DT_LNK) {
@@ -487,8 +496,19 @@ int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
         n++;
     }
     closedir(d);
-    qsort(out, (size_t)n, sizeof *out, entry_cmp);
+    if (n > 1) qsort(*out, (size_t)n, sizeof **out, entry_cmp);
     return n;
+}
+
+int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out)
+{
+    int cap = max_out;
+    return list_dir(path, &out, &cap, max_out, 0);
+}
+
+int v1_sys_list_dir_grow(const char *path, v1_sys_entry_t **out, int *capacity, int max_out)
+{
+    return list_dir(path, out, capacity, max_out, 1);
 }
 
 unsigned long long v1_sys_entry_size(const char *path, v1_sys_entry_t *e)

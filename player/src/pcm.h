@@ -13,14 +13,16 @@ static inline int32_t pcm_clip32(int64_t v)
 /* Nearest 16-bit value, no dither (meters, casting, time-stretch input). */
 static inline int16_t pcm_s16(int32_t v)
 {
-    int64_t r = ((int64_t)v + 32768) >> 16;
+    /* Round using the discarded bits. Avoid a 64-bit add/shift per sample
+     * on the V1's 32-bit CPU, including at INT32_MAX. */
+    int32_t r = (v >> 16) + (((uint32_t)v & 0xffffu) >= 0x8000u);
     return (int16_t)(r > 32767 ? 32767 : r);
 }
 
 /* Nearest 24-bit value, sign-extended (ALSA S24_LE). */
 static inline int32_t pcm_s24(int32_t v)
 {
-    int64_t r = ((int64_t)v + 128) >> 8;
+    int32_t r = (v >> 8) + (((uint32_t)v & 0xffu) >= 0x80u);
     return (int32_t)(r > 8388607 ? 8388607 : r);
 }
 
