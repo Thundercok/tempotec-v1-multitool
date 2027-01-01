@@ -59,9 +59,12 @@
   USB serial console, read-only rescue ISO for a computer, 2FA codes, hex viewer.
 
 Each feature's state is in the [player log](player/README.md): seen on the V1, or tested
-on a computer only. **Tested on a computer only, so far:** CUE sheets, AIFF, playlists,
-ReplayGain by ear, Bluetooth headphones with real headphones, the USB DAC screen, sending
-music to a TV, waking a computer, most of the tools.
+on a computer only. USB DAC was started, played to and stopped on the V1
+(2026-12-30). **Still computer-only, so far:** CUE sheets, AIFF, playlists,
+ReplayGain by ear, Bluetooth headphones with real headphones, sending music to a
+TV, waking a computer, ratings and the other 2027-01-02 listening screens, most
+of the tools. The checklist for the next device pass is
+[docs/device-proof.md](docs/device-proof.md).
 
 ## What it does not do
 

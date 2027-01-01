@@ -29,13 +29,13 @@ got=$(python3 -I -c 'import hashlib,sys; print(hashlib.md5(open(sys.argv[1],"rb"
 # In a release the programs stand beside the folder firmware/; in a clone they are built.
 root=$here/..
 for d in "$root" "$root/player/build"; do
-  if [ -f "$d/player.v1" ] && [ -f "$d/v1-boot.v1" ]; then bin=$d; break; fi
+  if [ -f "$d/player.v1" ] && [ -f "$d/v1-boot.v1" ] && [ -f "$d/v1-find.v1" ]; then bin=$d; break; fi
 done
-[ -n "${bin:-}" ] || die "player.v1 and v1-boot.v1 are missing: use a release, or build them (docs/build.md)"
+[ -n "${bin:-}" ] || die "player.v1, v1-boot.v1 and v1-find.v1 are missing: use a release, or build them (docs/build.md)"
 
 [ ! -e "$out/v1.upt" ] || die "$out/v1.upt exists already; move it away first"
 mkdir -p "$out"
-sh "$here/os/build.sh" "$stock" "$bin/player.v1" "$bin/v1-boot.v1" "$out/v1.upt"
+sh "$here/os/build.sh" "$stock" "$bin/player.v1" "$bin/v1-boot.v1" "$out/v1.upt" "$bin/v1-find.v1"
 if ! python3 -I "$here/os/check.py" "$stock" "$bin/player.v1" "$bin/v1-boot.v1" "$out/v1.upt"; then
   mv "$out/v1.upt" "$out/BAD-do-not-flash.upt"
   rm -f "$out/v1_md5.txt"

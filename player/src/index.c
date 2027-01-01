@@ -411,6 +411,14 @@ static int scanning(void)
     return b;
 }
 
+void index_reread(const char *root)
+{
+    char p[LIB_PATH + 32];
+    settings_path(p, sizeof p, "index");
+    unlink(p);
+    index_start(root);
+}
+
 void index_start(const char *root)
 {
     if (started && scanning()) {

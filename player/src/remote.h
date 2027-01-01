@@ -18,6 +18,7 @@
  *   seek S                         jump to S seconds into the loaded file
  *   rescan                         read the card again (new songs show up);
  *                                  answers at once, the reading goes on
+ *   reread                         drop the tag cache and read every file again
  *   art                            write the track's cover to RC_ART_PATH
  *   status                         change nothing, just answer
  *   place NAME                     the notebook (diag.h): a new session here
@@ -76,6 +77,7 @@ typedef enum {
     RC_SEEK,         /* arg: seconds into the file */
     RC_ART,
     RC_RESCAN,
+    RC_REREAD,
     RC_CAST_ON,      /* Wi-Fi listen link */
     RC_CAST_OFF,
     RC_CAST_TOGGLE,

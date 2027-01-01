@@ -50,6 +50,10 @@ setup() {
     "$T/sys/class/backlight/backlight_pwm0" "$T/sys/kernel/config" "$T/sys/class/udc/x.otg"
   : > "$T/calls"
   for f in etc/init.d usr/bin usr/libexec/v1os; do ln -s "$OS/$f"/* "$T/$f/"; done
+  # The image carries v1-sync; the OS tests only need to see that rcS starts it.
+  rm -f "$T/usr/bin/v1-sync"
+  printf '%s\n' '#!/bin/sh' 'echo "v1-sync${*:+ $*}" >> "$T/calls"' > "$T/usr/bin/v1-sync"
+  chmod +x "$T/usr/bin/v1-sync"
   echo 'export TEST_PROFILE=1' > "$T/etc/profile"
   echo "9.99 1.0" > "$T/proc/uptime"
   printf '%s\n' 'mtd2: 02d00000 00020000 "rootfs"' 'mtd5: 00080000 00020000 "ota"' \
@@ -212,6 +216,8 @@ check rcs_returns '[ $((e - s)) -le 5 ]'
 check rcs_order 'order "^start-stop-daemon.*mdev" "insmod utils" && order "insmod x1600_tempotec_v1_sound_card" "^ui " && order "^ubiattach" "^ui "'
 check rcs_adb_up 'grep -q "^adbserver.sh 440" $T/calls'
 check rcs_no_radio_before_player 'order "^ui " "insmod cywdhd" || ! grep -q cywdhd $T/calls'
+seen "^v1-sync loop"
+check rcs_sync_after_radio 'order "insmod cywdhd" "^v1-sync loop"'
 check rcs_no_bluetooth '! grep -qE "bt_init|S30dbus" $T/calls'
 check rcs_backlight '[ "$(cat $T/sys/class/backlight/backlight_pwm0/brightness)" = 60 ]'
 check rcs_log_has_times 'grep -q "^9.99 player" $T/run/v1-boot.log'

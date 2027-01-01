@@ -140,6 +140,7 @@ int rc_parse(const char *line, rc_cmd_t *out, char *err, size_t ecap)
         {"toggle", RC_TOGGLE}, {"play", RC_PLAY}, {"pause", RC_PAUSE},
         {"next", RC_NEXT},     {"prev", RC_PREV}, {"now", RC_SHOW_NOW},
         {"status", RC_STATUS}, {"art", RC_ART}, {"rescan", RC_RESCAN},
+        {"reread", RC_REREAD},
         {"snap", RC_SNAP}, {"export", RC_EXPORT}, {"diag", RC_DIAG},
     };
     for (size_t i = 0; i < sizeof bare / sizeof bare[0]; i++) {
@@ -499,6 +500,7 @@ static const char rc_help[] =
     "  cast on|off|toggle      Wi-Fi listen link\n"
     "  seek S                  S seconds into the track\n"
     "  rescan                  read the card again\n"
+    "  reread                  read every tag again\n"
     "  now | art | status\n"
     "  place NAME              notebook: a new session at this place\n"
     "  note TEXT               a note in it\n"

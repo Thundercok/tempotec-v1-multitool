@@ -68,5 +68,7 @@ v1-ui < /dev/null > "$R/tmp/v1-ui.log" 2>&1 &
 v1-guard confirm < /dev/null >> "$R/tmp/v1-guard.log" 2>&1 &
 
 # Load the Wi-Fi driver while memory is still in one piece; the radio stays off.
-( sleep 3; exec v1-radio load ) < /dev/null > "$R/tmp/v1-radio.log" 2>&1 &
+# After that, the music sync loop: it waits until the V1 is charging and paired.
+( sleep 3; v1-radio load; [ -x "$R/usr/bin/v1-sync" ] && exec "$R/usr/bin/v1-sync" loop ) \
+  < /dev/null > "$R/tmp/v1-radio.log" 2>&1 &
 exit 0

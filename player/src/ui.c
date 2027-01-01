@@ -16862,6 +16862,12 @@ int ui_remote(const rc_cmd_t *c, char *err, size_t ecap)
             RC_FAIL("card is on USB");
         card_reread();
         break;
+    case RC_REREAD:
+        if (usb_state != USB_OFF)
+            RC_FAIL("card is on USB");
+        card_reread();
+        index_reread(root);
+        break;
     case RC_CAST_ON:
     case RC_CAST_OFF:
     case RC_CAST_TOGGLE: {

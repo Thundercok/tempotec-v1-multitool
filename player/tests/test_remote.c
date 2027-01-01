@@ -169,6 +169,8 @@ int main(void)
     parse_ok("art", RC_ART, 0, "");
     parse_ok("rescan", RC_RESCAN, 0, "");
     parse_ok("rescan #7", RC_RESCAN, 0, "7");
+    parse_ok("reread", RC_REREAD, 0, "");
+    parse_ok("reread #3", RC_REREAD, 0, "3");
     parse_ok("cast on", RC_CAST_ON, 0, "");
     parse_ok("cast off", RC_CAST_OFF, 0, "");
     parse_ok("cast toggle", RC_CAST_TOGGLE, 0, "");
@@ -180,6 +182,7 @@ int main(void)
     parse_bad("seek 1:30 #8", "8");
     parse_bad("art now", "");
     parse_bad("rescan now", "");
+    parse_bad("reread now", "");
     parse_bad("", "");
     parse_bad("   ", "");
     parse_bad("jump", "");

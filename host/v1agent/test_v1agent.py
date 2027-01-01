@@ -122,7 +122,8 @@ class Lines(unittest.TestCase):
     def talk(self, watch, lines, marked, wait):
         r, w = os.pipe()
         out = io.BytesIO()
-        th = threading.Thread(target=a.talk, args=(os.fdopen(r, "rb"), a.writer(out), watch, marked))
+        incoming = os.fdopen(r, "rb")
+        th = threading.Thread(target=a.talk, args=(incoming, a.writer(out), watch, marked))
         th.start()
         for line in lines:
             os.write(w, line)
@@ -130,6 +131,7 @@ class Lines(unittest.TestCase):
         said = out.getvalue().decode().splitlines()
         os.close(w)
         th.join(5)
+        incoming.close()
         self.assertFalse(th.is_alive())
         return said
 
@@ -174,6 +176,7 @@ class Script(unittest.TestCase):
                 p.stdin.close()
                 p.stdout.close()
                 os.close(fi)
+                os.close(fo)
 
 
 if __name__ == "__main__":

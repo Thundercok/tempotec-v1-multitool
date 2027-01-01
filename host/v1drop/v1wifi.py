@@ -258,10 +258,11 @@ def run_pair(args):
     except Stop:
         key = secrets.token_hex(32)
     where = "%s:%d" % (args.bind or home_address(), args.port)
+    host = socket.gethostname().split(".")[0] + ".local"
     fd, tmp = tempfile.mkstemp(dir=v1drop.SUPPORT)      # mkstemp: owner only
     try:
         with os.fdopen(fd, "w") as f:
-            f.write("%s\n%s\n" % (key, where))
+            f.write("%s\n%s\n%s\n" % (key, where, host))
         code, _ = v1.call(["push", tmp, V1_KEY + ".new"], v1drop.SHORT)
         if code:
             raise Problem("cannot write the key to the V1")

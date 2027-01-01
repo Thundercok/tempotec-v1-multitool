@@ -148,6 +148,9 @@ def main() -> int:
     ours["usr/bin/v1-hid"] = hid.read_bytes()
     ours["usr/bin/v1-player"] = player.read_bytes()
     ours["usr/bin/v1-boot"] = boot.read_bytes()
+    find = player.parent / "v1-find.v1"
+    ours["usr/bin/v1-find"] = find.read_bytes()
+    ours["usr/bin/v1-sync"] = (HERE.parent / "sync/v1-sync").read_bytes()
     removed = [line.strip("/") for line in (HERE / "remove.txt").read_text().split("\n")
                if line and not line.startswith("#")]
 

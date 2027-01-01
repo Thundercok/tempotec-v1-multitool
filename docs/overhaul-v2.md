@@ -1,10 +1,11 @@
 # Overhaul plan v2: "Trust first"
 
-Status (2026-12-27): **steps 0 and 2 are committed** (`d268b73`, "new audio
-path") and run on the V1. Step 3 (the `ui.c` split) and step 4.3 (USB DAC) are
-not on `main`. The owner does not run tests: they report from daily use, and the
-player keeps its own fault log (`/usr/data/player/faults.log`). Code facts were read from
-`origin/main` at `d177c41`; device facts from `reports/evidence/`.
+Status (2027-01-01): **steps 0 and 2 are committed** and run on the V1.
+USB DAC (step 4.3) is on `main` and was started, played to and stopped on
+the V1 on 2026-12-30 (`player/README.md`). Step 3 (the `ui.c` split) is
+still open. The owner does not run tests: they report from daily use, and the
+player keeps its own fault log (`/usr/data/player/faults.log`). Device proof
+for this cut is [device-proof.md](device-proof.md).
 
 ## Goal in one line
 
@@ -105,8 +106,11 @@ all render tests match.
    headphones not tried yet (`docs/bt-headphones.md`).
 2. **Bluetooth DAC.** The screen exists and is host-tested; get it working on
    the V1.
-3. **USB DAC.** Built 2026-12-29, not on the V1 yet: `/dev/uac_sa` for the simulation. ADB and USB DAC
-   share one controller, so leaving the screen must always bring ADB back.
+3. **USB DAC.** Built 2026-12-29 and run on the V1 from its page on
+   2026-12-30: 30 minutes with nothing missing. ADB and USB DAC share one
+   controller, so leaving the screen must always bring ADB back. The
+   computer-visible name **TempoTec V1** needs the new `v1-usbdac` script
+   on the device, not only the player.
 
 **Done when:** each one plays for 2 h with nothing in the fault log, and
 ADB is back after leaving USB DAC.

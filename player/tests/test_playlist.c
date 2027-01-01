@@ -84,6 +84,20 @@ int main(void)
     snprintf(abs, sizeof abs, "%s/Music/Artist/01 Song.flac", root);
     CHECK(m3u_resolve(abs, "/elsewhere", root, out, sizeof out) == 0 && strcmp(out, exp) == 0,
           "absolute card path kept");
+    CHECK(m3u_resolve("/etc/passwd.flac", root, root, out, sizeof out) == -1,
+          "absolute path outside the card refused");
+    CHECK(m3u_resolve("../../outside.flac", root, root, out, sizeof out) == -1,
+          "relative path that leaves the card refused");
+    {
+        char outside[LIB_PATH];
+        snprintf(outside, sizeof outside, "%s/../outside-m3u.flac", root);
+        FILE *of = fopen(outside, "w");
+        if (of)
+            fclose(of);
+        CHECK(m3u_resolve(outside, root, root, out, sizeof out) == -1,
+              "existing file beside the card refused");
+        remove(outside);
+    }
 
     write_file("Lists/Mix.m3u8",
                "\xEF\xBB\xBF#EXTM3U\r\n"

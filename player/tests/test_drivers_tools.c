@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "gfx.h"
 #include "wifi_ui.h"
@@ -238,6 +240,11 @@ int main(void)
     assert(strstr(buf, "# saved networks\n") != NULL);
     assert(strstr(buf, "Home=from_user\n") != NULL);
     assert(strstr(buf, "OtherNet=aaaaaaaa\n") != NULL);
+    {
+        struct stat st;
+        assert(stat(user_creds, &st) == 0);
+        assert((st.st_mode & 0777) == 0600);
+    }
 
     /* Verify SD-card fallback still works when SSID is only in sd_creds */
     wifi_test_set_join_ok(0);

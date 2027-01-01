@@ -585,7 +585,8 @@ static int flac_cover(FILE *f, unsigned char **out_data, unsigned *out_size)
                         desc_len <= len - 8 - mime_len - 24 &&
                         fseek(f, (long)desc_len + 16, SEEK_CUR) == 0 &&
                         read_be32(f, &data_len) && data_len > 0 &&
-                        8 + mime_len + 24 + desc_len + data_len <= len) {
+                        data_len <= MAX_COVER &&
+                        data_len <= len - 8 - mime_len - 24 - desc_len) {
                         unsigned char *buf = malloc(data_len);
                         if (buf && fread(buf, 1, data_len, f) == data_len) {
                             if (pic_type == 3) {
