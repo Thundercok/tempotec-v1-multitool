@@ -12,18 +12,27 @@
 
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
+# The V1 uses an ELF toolchain. Let its linker drop unused functions/data.
+DEVICE_SECTION_FLAGS ?= -ffunction-sections -fdata-sections
+DEVICE_LDFLAGS ?= -Wl,--gc-sections
 # 64-bit file offsets: stat and fopen fail on files over 2 GiB otherwise
 # (32-bit V1; a 2.5 GB FLAC was missing from the library).
 CPPFLAGS += -Isrc -Ithird_party -D_FILE_OFFSET_BITS=64
 OUT     ?= build/player
 
 CORE = src/decode.c src/vendor_impl.c src/font_data.c src/gfx.c src/input.c \
-       src/audio.c src/fold.c src/plays.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
+       src/audio.c src/fold.c src/plays.c src/ratings.c src/library.c src/engine.c src/feed.c src/pcm.c src/resample.c src/battlog.c src/faults.c src/eq.c src/autoeq.c src/crossfeed.c src/tempo.c src/bookmark.c src/vis.c src/settings.c src/tags.c src/lyrics.c src/playlist.c src/cue.c src/backlight.c \
        src/index.c src/cover.c src/jpeg.c src/png.c src/v1_display.c src/v1_dac.c src/usbdac.c src/roomctl.c src/room_ui.c src/netaddr.c src/rewind.c src/keysafe.c src/usbkey.c src/p256.c src/ctap.c src/passkey.c src/guest.c src/lab_ui.c src/air.c src/air_ui.c src/safe.c src/recover.c src/deck.c src/deck_ui.c src/wifi_ui.c \
        src/modem.c src/toolbox.c src/netdiag.c src/sysinfo.c src/serial_ui.c src/smartpl.c src/remote.c src/usbplug.c src/musicsync.c src/usb_inspector.c src/btdac.c src/bthp.c src/ducky.c src/hidkbd.c src/hidctl.c src/cast.c src/blescan.c src/ble_ui.c src/chime.c src/prof_ui.c src/breach.c src/breach_ui.c src/maclink.c src/mac_ui.c src/tagwatch.c src/tag_ui.c src/icons.c \
-       src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c
+       src/wifiradar.c src/usbfp.c src/blackbox.c src/fieldlog.c src/diag.c src/ui.c src/dyneq.c src/loudness.c src/fileops.c
 
 .PHONY: boot test test-drivers check check-san check-32 check-lists check-deps check-elf device hidserver uacpump elf-report clean render check-bt-dac
+
+# Render music screens on the host without opening a device.
+PREVIEW_BIN ?= /tmp/v1-listening-preview
+.PHONY: preview-listening
+preview-listening: tools/listening_preview.c $(CORE)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $(PREVIEW_BIN) tools/listening_preview.c $(CORE) -lm -lpthread
 
 # Host: the same code with the device parts stubbed out.
 tests/test_decode: tests/test_decode.c src/decode.c src/vendor_impl.c
@@ -324,8 +333,8 @@ boot:
 
 device:
 	mkdir -p $(dir $(OUT))
-	$(CC) $(CFLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
-	    src/main.c $(CORE) -lasound -lpthread -lm
+	$(CC) $(CFLAGS) $(DEVICE_SECTION_FLAGS) -DPLAYER_DEVICE -DPLAYER_ALSA $(CPPFLAGS) -o $(OUT) \
+	    src/main.c $(CORE) $(DEVICE_LDFLAGS) -lasound -lpthread -lm
 
 # V1: the Wi-Fi HID keyboard server (standalone daemon, not part of the player).
 # Build it with the same MIPS toolchain:

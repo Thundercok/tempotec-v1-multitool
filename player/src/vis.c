@@ -17,11 +17,16 @@ static int dec, dec_n;                 /* decimation factor, samples summed */
 static int32_t dec_acc;
 static vis_meter_t met;
 static int rail_run[2];
+/* Default to full capture for callers that do not select a view. */
+static int capture = VIS_CAPTURE_STEREO;
 
 static int16_t cos_q15[VIS_N / 2], sin_q15[VIS_N / 2];
 static int16_t hann_q15[VIS_N];
 static double hann_pow;                /* sum of w^2, w in 0..1 */
 static int ready;
+/* Bin bounds depend only on the capture rate, not on the audio frame. */
+static unsigned band_rate;
+static int band_first[VIS_BANDS], band_last[VIS_BANDS];
 
 void vis_init(void)
 {
@@ -29,7 +34,8 @@ void vis_init(void)
         return;
     for (int k = 0; k < VIS_N / 2; k++) {
         double a = 2 * PI * k / VIS_N;           /* 0 .. pi */
-        cos_q15[k] = (int16_t)(eq_cos(a) * 32767 + (eq_cos(a) < 0 ? -0.5 : 0.5));
+        double c = eq_cos(a);
+        cos_q15[k] = (int16_t)(c * 32767 + (c < 0 ? -0.5 : 0.5));
         sin_q15[k] = (int16_t)(eq_sin(a) * 32767 + 0.5);
     }
     hann_pow = 0;
@@ -47,7 +53,7 @@ void vis_init(void)
 static int16_t sring[2][VIS_N];                   /* L and R, same positions as ring */
 static int32_t dec_c[2];
 
-static void clear_locked(void)
+static void clear_capture(void)
 {
     memset(ring, 0, sizeof ring);
     memset(sring, 0, sizeof sring);
@@ -55,8 +61,24 @@ static void clear_locked(void)
     wpos = fill = 0;
     dec_n = 0;
     dec_acc = 0;
+}
+
+static void clear_locked(void)
+{
+    clear_capture();
     memset(&met, 0, sizeof met);
     rail_run[0] = rail_run[1] = 0;
+}
+
+void vis_set_view(int view)
+{
+    if (view < VIS_CAPTURE_NONE || view > VIS_CAPTURE_STEREO) return;
+    pthread_mutex_lock(&mu);
+    if (capture != view) {
+        capture = view;
+        clear_capture();
+    }
+    pthread_mutex_unlock(&mu);
 }
 
 void vis_clear(void)
@@ -91,14 +113,20 @@ void vis_feed(const int16_t *buf, unsigned frames, unsigned rate)
                 rail_run[c] = 0;
             }
         }
+        if (capture == VIS_CAPTURE_NONE)
+            continue;
         dec_acc += l + r;
-        dec_c[0] += l;
-        dec_c[1] += r;
+        if (capture == VIS_CAPTURE_STEREO) {
+            dec_c[0] += l;
+            dec_c[1] += r;
+        }
         if (++dec_n == dec) {
             int32_t m = dec_acc / (2 * dec);
             ring[wpos] = (int16_t)m;
-            sring[0][wpos] = (int16_t)(dec_c[0] / dec);
-            sring[1][wpos] = (int16_t)(dec_c[1] / dec);
+            if (capture == VIS_CAPTURE_STEREO) {
+                sring[0][wpos] = (int16_t)(dec_c[0] / dec);
+                sring[1][wpos] = (int16_t)(dec_c[1] / dec);
+            }
             dec_c[0] = dec_c[1] = 0;
             wpos = (wpos + 1) & (VIS_N - 1);
             if (fill < VIS_N)
@@ -219,6 +247,10 @@ void vis_spectrum(const int16_t *x, unsigned rate, int db10[VIS_BANDS])
 {
     static int32_t re[VIS_N / 2], im[VIS_N / 2];
     const int m = VIS_N / 2;
+    if (!rate) {
+        for (int k = 0; k < VIS_BANDS; k++) db10[k] = VIS_DB_NONE;
+        return;
+    }
     vis_init();
     /* Real sound: the even samples and the odd ones as one complex signal of half the
      * length, which costs less than half. 4 more bits, so the halving below loses nothing. */
@@ -230,21 +262,29 @@ void vis_spectrum(const int16_t *x, unsigned rate, int db10[VIS_BANDS])
     /* A full-scale sine (amplitude 32768): its power over the positive bins
      * is A^2 / 4 x N x sum(w^2). */
     double ref = 32768.0 * 32768.0 / 4 * VIS_N * hann_pow;
-    double df = rate ? (double)rate / VIS_N : 1;
+    if (band_rate != rate) {
+        double df = (double)rate / VIS_N;
+        for (int k = 0; k < VIS_BANDS; k++) {
+            double fc = vis_band_hz(k);
+            double lo = fc / 1.18920711500272106672, hi = fc * 1.18920711500272106672;
+            int b0 = (int)(lo / df) + 1, b1 = (int)(hi / df);
+            if (lo >= rate / 2.0) { band_first[k] = 1; band_last[k] = 0; continue; }
+            if (b1 >= m) b1 = m - 1;
+            if (b0 > b1) {
+                b0 = b1 = (int)(fc / df + 0.5);
+                if (b0 < 1) b0 = b1 = 1;
+                if (b0 >= m) b0 = b1 = m - 1;
+            }
+            band_first[k] = b0;
+            band_last[k] = b1;
+        }
+        band_rate = rate;
+    }
     for (int k = 0; k < VIS_BANDS; k++) {
-        double fc = vis_band_hz(k);
-        double lo = fc / 1.18920711500272106672, hi = fc * 1.18920711500272106672;   /* 2^(1/4) */
-        if (!rate || lo >= rate / 2.0) {
+        int b0 = band_first[k], b1 = band_last[k];
+        if (b0 > b1) {
             db10[k] = VIS_DB_NONE;
             continue;
-        }
-        int b0 = (int)(lo / df) + 1, b1 = (int)(hi / df);
-        if (b1 >= VIS_N / 2)
-            b1 = VIS_N / 2 - 1;
-        if (b0 > b1) {                       /* narrower than a bin: the nearest */
-            b0 = b1 = (int)(fc / df + 0.5);
-            if (b0 < 1)
-                b0 = b1 = 1;
         }
         int64_t p = 0;               /* Parseval: at most 32768^2 x N^2 / 4 */
         for (int b = b0; b <= b1; b++) {     /* taken apart again: X = E + O e^(-j 2 pi b / N) */

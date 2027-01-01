@@ -9,6 +9,8 @@
 
 #include "audio.h"
 #include "crossfeed.h"
+#include "dyneq.h"
+#include "loudness.h"
 #include "feed.h"
 #include "library.h"
 #include "pcm.h"
@@ -53,6 +55,8 @@ static int eq_pub;                 /* eq_active() as of the last chunk (tests) *
 static int xf_level;               /* crossfeed level asked for by the UI */
 static int xf_pub;                 /* xf_active() as of the last chunk (tests) */
 static int speed_pct = 100;        /* pitch-preserving speed: 75, 100, 125 */
+static int dyneq_mode;            /* requested dynamic EQ strength */
+static int loudness_mode;         /* requested volume compensation */
 static int tempo_pub;              /* tempo_active() as of the last chunk */
 
 static int rg_mode;                /* 0 off, 1 track, 2 album */
@@ -70,6 +74,8 @@ static eq_params_t eq_cur;         /* the parameters eq was designed from */
 static unsigned eq_seen;           /* eq_gen eq_cur came from */
 static xf_t xf;                    /* crossfeed state */
 static tempo_t tempo_st;           /* WSOLA pitch-locked time scaler */
+static dyneq_t dyneq;              /* owned by the playback thread */
+static loudness_t loudness;
 
 /* The gain to play the track at, hundredths of a dB. Call with mu held. */
 static int gain_now(void)
@@ -136,7 +142,24 @@ static int fade_step(int ms, unsigned r)
 /* Everything after volume and time-stretch, then out to the DAC. */
 static int emit(int32_t *b, unsigned n, unsigned r, int fstep)
 {
-    eq_process(&eq, b, n);
+    if (dyneq_active(&dyneq) || loudness_active(&loudness)) {
+        /* Keep EQ boosts above full scale until the dynamic filters have run.
+         * Fixed-size scratch also covers the time stretcher's larger chunks. */
+        float wide[256 * 2];
+        for (unsigned at = 0; at < n;) {
+            unsigned count = n - at < 256 ? n - at : 256;
+            eq_process_wide(&eq, b + at * 2, wide, count);
+            if (loudness_active(&loudness))
+                loudness_process(&loudness, wide, count);
+            if (dyneq_active(&dyneq))
+                dyneq_process(&dyneq, wide, count);
+            for (unsigned i = 0; i < count * 2; i++)
+                b[at * 2 + i] = pcm_clip32((int64_t)(wide[i] * 2147483648.0f));
+            at += count;
+        }
+    } else {
+        eq_process(&eq, b, n);
+    }
     xf_process(&xf, b, n);
     fade_ramp(b, n, &fade_gain, fade_target, fstep);
     for (unsigned i = 0; i < n * 2; i++)
@@ -256,6 +279,8 @@ static void *run(void *arg)
             long long at = cur.rate && r ? feed_seek(ms * r / 1000) : -1;
             eq_reset(&eq);                /* the old track's tail, not this */
             xf_reset(&xf);
+            dyneq_reset(&dyneq);
+            loudness_reset(&loudness);
             tempo_reset(&tempo_st);
             vis_clear();
             pthread_mutex_lock(&mu);
@@ -275,6 +300,8 @@ static void *run(void *arg)
             audio_expect_gap();
             eq_reset(&eq);
             xf_reset(&xf);
+            dyneq_reset(&dyneq);
+            loudness_reset(&loudness);
             tempo_reset(&tempo_st);
             vis_clear();
             feed_track_t t;
@@ -324,6 +351,8 @@ static void *run(void *arg)
             eq_seen = eq_gen;
         }
         int xf_want = xf_level;
+        int dyn_want = dyneq_mode;
+        int loud_want = loudness_mode;
         int speed_want = speed_pct;
         pthread_mutex_unlock(&mu);
         /* EQ: designed again on a change, or for a track at another rate. */
@@ -333,6 +362,7 @@ static void *run(void *arg)
         /* Crossfeed: a new level or rate; it fades over XF_RAMP_MS. */
         if (eq_rate)
             xf_set(&xf, xf_want, eq_rate);
+        dyneq_set(&dyneq, dyn_want, eq_rate);
         /* Pitch-preserving WSOLA time-scaler (100% is a bit-exact bypass). */
         if (eq_rate)
             tempo_setup(&tempo_st, speed_want, eq_rate);
@@ -340,7 +370,10 @@ static void *run(void *arg)
          * ReplayGain goes there too, in 0.5 dB steps. */
         int gain_hd = (gain >= 0 ? gain + 25 : gain - 25) / 50;
         int64_t kl = 1 << 24, kr = 1 << 24;     /* levels on the samples, Q24 */
-        if (!audio_set_volume(vol, VOL_MAX, gain_hd, bal)) {
+        int hardware_volume = audio_set_volume(vol, VOL_MAX, gain_hd, bal);
+        loudness_set(&loudness, loud_want, eq_rate, vol, VOL_MAX,
+                     hardware_volume || audio_is_bt());
+        if (!hardware_volume) {
             /* 0.5 dB steps by hand: powf needs a newer glibc than the V1's. */
             double soft = (double)vol / VOL_MAX, side = 1;
             if (audio_is_bt()) {        /* the DAC's steps: 3 dB, 0 is silence */
@@ -445,6 +478,8 @@ int engine_start(int v)
     audio_init();
     eq_init(&eq);
     xf_init(&xf);
+    dyneq_init(&dyneq);
+    loudness_init(&loudness);
     tempo_init(&tempo_st);
     vis_init();
     pthread_mutex_lock(&mu);
@@ -716,6 +751,20 @@ void engine_set_crossfeed(int level)
 {
     pthread_mutex_lock(&mu);
     xf_level = level < 0 ? 0 : level >= XF_LEVELS ? XF_LEVELS - 1 : level;
+    pthread_mutex_unlock(&mu);
+}
+
+void engine_set_dyneq(int mode)
+{
+    pthread_mutex_lock(&mu);
+    dyneq_mode = mode >= 0 && mode < DYNEQ_MODES ? mode : 0;
+    pthread_mutex_unlock(&mu);
+}
+
+void engine_set_loudness(int mode)
+{
+    pthread_mutex_lock(&mu);
+    loudness_mode = mode >= 0 && mode < LOUDNESS_MODES ? mode : 0;
     pthread_mutex_unlock(&mu);
 }
 

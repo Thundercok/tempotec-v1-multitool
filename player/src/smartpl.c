@@ -19,6 +19,7 @@ const char *smart_pl_name(smart_pl_kind_t kind)
     case SMART_RECENT_ADDED: return "Recently Added";
     case SMART_UNPLAYED:     return "Unplayed";
     case SMART_TOP_25:       return "Top 25";
+    case SMART_RATED:        return "Rated songs";
     default:                 return "Smart Playlist";
     }
 }
@@ -56,7 +57,8 @@ int smart_pl_build(const idx_t *idx, smart_pl_kind_t kind,
                    smart_playcount_fn get_plays, void *ctx,
                    int *out_idx, int max_out)
 {
-    if (!idx || !idx->t || idx->n <= 0 || !out_idx || max_out <= 0)
+    /* Rated songs use the player's rating store and are built by the UI. */
+    if (kind == SMART_RATED || !idx || !idx->t || idx->n <= 0 || !out_idx || max_out <= 0)
         return 0;
 
     int cap = idx->n;

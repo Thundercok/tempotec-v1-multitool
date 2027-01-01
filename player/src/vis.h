@@ -38,9 +38,13 @@ typedef struct {
     int over[2];              /* reached full scale (3 in a row) */
 } vis_meter_t;
 
+enum { VIS_CAPTURE_NONE, VIS_CAPTURE_MONO, VIS_CAPTURE_STEREO };
+
 void vis_init(void);
 /* Engine thread: interleaved stereo S16 as written to the DAC. */
 void vis_feed(const int16_t *buf, unsigned frames, unsigned rate);
+/* UI: capture only the view currently needed. Meters continue in all modes. */
+void vis_set_view(int view);
 /* Clears the ring and the meters (a new track, a seek). */
 void vis_clear(void);
 
