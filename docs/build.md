@@ -60,6 +60,9 @@ cd player
 make device CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc OUT=build/player.v1
 make elf-report OUT=build/player.v1
 make boot CC=$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc   # build/v1-boot.v1, needed by firmware/make-image.sh
+$HOME/x-tools/v1/bin/mipsel-linux-gnu-gcc -Os -Wall -Wextra -std=gnu99 -s \
+    -o build/v1-find.v1 ../firmware/sync/v1-find.c
+# copy build/v1-find.v1 beside player.v1; make-image looks for it there
 ```
 
 The device target compiles the sources listed in `player/Makefile` with
@@ -69,7 +72,8 @@ The build defines `_FILE_OFFSET_BITS=64`, required for files larger than
 
 The Makefile's default compiler is the host `cc`. Always pass the cross
 compiler explicitly for a V1 binary. GitHub Actions host checks are not a
-device build.
+device build: CI does not produce `player.v1` and does not run
+`elf-report` on it.
 
 ## Cross-toolchain notes
 

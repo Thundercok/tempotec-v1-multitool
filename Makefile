@@ -34,6 +34,7 @@ test-firmware:
 	sh firmware/tests/test_wifi_scripts.sh
 	sh firmware/tests/test_os_scripts.sh
 	sh firmware/tests/test_v1_usbdac.sh
+	sh firmware/tests/test_v1_find.sh
 	python3 firmware/tests/test_upt_pack.py
 
 # Player unit tests again under ASan + UBSan (copy in player/build/san).

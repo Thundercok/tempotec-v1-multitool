@@ -43,8 +43,8 @@ int cast_parse_api(const char *line, char *key, size_t kcap, char *cmd, size_t c
  * stays a shell-only command. */
 int cast_cmd_allowed(const char *cmd);
 
-/* Control key, new at every enable; cast_url carries it as ?k=KEY. Without
- * it a browser can listen but not control. */
+/* Control key, new at every enable; cast_url carries it as ?k=KEY. The page,
+ * /live and /api all refuse a request that does not carry this key. */
 const char *cast_key(void);
 
 /* Tests: where /api sends commands and reads the answer (default RC_FIFO_PATH

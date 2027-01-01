@@ -8,8 +8,10 @@
 - It is for the **TempoTec *Variations* V1 with firmware 1.3**: 240×320 screen, two
   CS43131. The older TempoTec V1 and V1-A have nearly the same name and are other
   machines. Do not flash those, nor firmware 1.4, which was not tried.
-- You lose what the stock system has and this does not: streaming, DLNA, AirPlay,
-  DSD, AAC, Ogg, Opus, APE, use as a USB DAC. See [the list](https://github.com/Thundercok/tempotec-v1-multitool#what-it-does-not-do).
+- You lose what the stock system has and this does not: streaming, AirPlay,
+  DSD, AAC, Ogg, Opus, APE. USB DAC is in this player (Connect > USB DAC);
+  it was started and played to on the author's V1. See
+  [the list](https://github.com/Thundercok/tempotec-v1-multitool#what-it-does-not-do).
 - **Anyone who plugs a cable into the V1 has full access to it** (root over adb,
   always on). That is also how you rescue it.
 - Your music is not touched. Keep a copy anyway.

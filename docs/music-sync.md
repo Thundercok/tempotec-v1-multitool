@@ -1,7 +1,9 @@
 # Auto music sync over Wi-Fi
 
-Written 2026-12-25. **Status: the hand-started trial works. Nothing
-is installed, and nothing runs by itself yet.**
+Written 2026-12-25, brought up to date 2027-01-01. **Status: the
+hand-started trial works. `v1-find`, the image install and the charging
+loop are in the tree and host-tested. They still need a flash and an
+on-device soak before anyone calls the sync automatic.**
 
 Goal: drop an album into a folder on the Mac. The V1 fetches it by itself over
 Wi-Fi while it charges at home.
@@ -126,9 +128,11 @@ accepts a file somebody offers.** That is most of the security.
    without extra software: 38 ms in a test run on the Mac itself, not yet from
    the V1.
 
-The trial does step 1 only, with the address saved at pairing. BusyBox cannot
-send the mDNS question, so step 2 needs a C helper of about 100 lines
-(`v1-find`). Until then, **pair again if the Mac's address changes.**
+The trial did step 1 only, with the address saved at pairing. `v1-find`
+now asks for the `.local` name written as line 3 of `sync.key` when the
+saved address does not answer. Pair again after this cut so the V1 gets
+that name. Host tests cover the reply parser; the live mDNS ask still
+needs the V1 and the Mac on the same Wi-Fi.
 
 ### Address
 
@@ -193,8 +197,16 @@ send the mDNS question, so step 2 needs a C helper of about 100 lines
 | `etc/init.d/rcK` | stops `v1-sync` before it unmounts the card |
 | `firmware/tests/test_os_scripts.sh` | cases for a cut, a bad key, a bad file, a full card |
 
-None of that is done yet: `firmware/sync/v1-sync` stays outside `rootfs`, so it
-is in no image.
+`firmware/os/build.sh` now puts `v1-sync` and `v1-find` into the image,
+and `rcS` starts `v1-sync loop` after `v1-radio load`. That image has
+**not** been flashed. Until it is, push the two files by hand:
+
+```sh
+adb push firmware/sync/v1-sync /usr/bin/v1-sync
+# v1-find must be the MIPS build, not a host binary
+adb push v1-find.v1 /usr/bin/v1-find
+adb shell 'chmod 755 /usr/bin/v1-sync /usr/bin/v1-find'
+```
 
 **On the Mac:** `host/v1drop/v1wifi.py`. It uses `v1drop`'s folder scan, name
 rules and list of finished files, and listens on the home network only. It still
@@ -220,5 +232,7 @@ tried on the V1, points 2 and 3 were not.
 1. ~~Mac server, pairing, `v1-sync` run by hand: one album.~~ Done 2026-12-25.
 2. ~~Player: points 1 to 3.~~ Installed 2026-12-25; points 2 and 3 not tried on
    the V1.
-3. `v1-find`, start with the system, tests, one flash.
-4. A 10 GB run on a wall charger, with a cut in the middle.
+3. ~~`v1-find`, start with the system, tests.~~ In the tree 2027-01-01;
+   host tests pass. **One flash is still needed.**
+4. A 10 GB run on a wall charger, with a cut in the middle. **Not done.**
+   Needs the flashed image, the Mac serving, and the V1 charging.

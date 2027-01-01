@@ -6,19 +6,24 @@ Written in C for the V1, no Rockbox code. Plays FLAC, MP3, WAV and AIFF
 a file to `.trash` on the card, and the Net Diag and Wi-Fi Radar exports
 write `netdiag.txt` and `wifi_bssids.csv` there.
 
-## Status (2026-12-26)
+## Status (2027-01-01)
 
-- **0.1.0-alpha.1 runs on the V1** from `/usr/data/player/bin/player`, started by our
+- **0.1.0-alpha.2 and later run on the V1** from `/usr/data/player/bin/player`, started by our
   own system (`docs/own-os.md`), which carries a spare copy.
 - **Confirmed:** playback of FLAC and MP3 from the 256 GB exFAT card;
+  USB DAC started, played to and stopped from its page (2026-12-30);
   the dated sections below say what was seen and how. The owner says the
   physical keys work (2026-12-10).
 - **Not yet confirmed:** sound over a long session heard by the owner,
-  card hot swap, CPU and RAM against HiBy.
+  card hot swap, CPU and RAM against HiBy, ratings and the other
+  2027-01-02 listening screens.
 - **Bluetooth headphones** (2026-12-25): Connect > Headphones, see
   `docs/bt-headphones.md`. Not tried with real headphones yet.
 - **Not in this version:** headphone-unplug pause (see
   `docs/hardware.md`). (EQ filters came on 2026-12-13, below.)
+- Device checklist for this cut: [docs/device-proof.md](../docs/device-proof.md).
+- `player --ctl reread` drops the tag cache and reads every file again.
+  A normal `rescan` still skips `stat` on a path already in the cache.
 
 ## 2026-12-29 (4): the Deck in five groups, Snoop log, USB DAC starts clean
 

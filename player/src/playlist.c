@@ -105,6 +105,20 @@ static int exists(const char *p)
     return stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+/* 1 when `path` is `root` or a file under it. A prefix of another folder
+ * ("/card" vs "/card2") does not count. */
+static int under_root(const char *path, const char *root)
+{
+    size_t n;
+
+    if (!path || !root || !root[0])
+        return 0;
+    n = strlen(root);
+    if (strncmp(path, root, n) != 0)
+        return 0;
+    return path[n] == '\0' || path[n] == '/' || root[n - 1] == '/';
+}
+
 int m3u_resolve(const char *line, const char *dir, const char *root, char *out, unsigned size)
 {
     char l[LIB_PATH];
@@ -127,10 +141,10 @@ int m3u_resolve(const char *line, const char *dir, const char *root, char *out, 
     if (drive)
         rest = l + 2;   /* "C:/Music/x.flac": the card is not the C: drive */
     if (rest[0] == '/') {
-        if (!drive && strncmp(rest, root, strlen(root)) == 0 && exists(rest)) {
+        if (!drive && under_root(rest, root) && exists(rest)) {
             snprintf(out, size, "%s", rest);
             normalize(out);
-            return 0;
+            return under_root(out, root) ? 0 : -1;
         }
         /* An absolute path from a PC or another player: try it under the root,
          * then with leading folders dropped one at a time ("/mnt/sd/Music/..."). */
@@ -138,21 +152,20 @@ int m3u_resolve(const char *line, const char *dir, const char *root, char *out, 
         while (p && *p) {
             if (snprintf(cand, sizeof cand, "%s%s", root, p) < (int)sizeof cand) {
                 normalize(cand);
-                if (exists(cand)) {
+                if (under_root(cand, root) && exists(cand)) {
                     snprintf(out, size, "%s", cand);
                     return 0;
                 }
             }
             p = strchr(p + 1, '/');
         }
-        if (snprintf(out, size, "%s", rest) >= (int)size)
-            return -1;
-        normalize(out);
-        return 0;
+        return -1;
     }
     if (snprintf(cand, sizeof cand, "%s/%s", dir, rest) >= (int)sizeof cand)
         return -1;
     normalize(cand);
+    if (!under_root(cand, root))
+        return -1;
     snprintf(out, size, "%s", cand);
     return 0;
 }

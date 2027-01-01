@@ -11,6 +11,7 @@
 #include "proc.h"
 
 #include <ctype.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -915,9 +916,15 @@ static int wifi_creds_save(const char *ssid, const char *pass)
 
     char tmp[144];
     snprintf(tmp, sizeof tmp, "%s.tmp", s_user_creds_path);
-    FILE *out = fopen(tmp, "w");
-    if (!out)
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    FILE *out = fd >= 0 ? fdopen(fd, "w") : NULL;
+    if (!out) {
+        if (fd >= 0)
+            close(fd);
         return -1;
+    }
+    /* An older save may still be world-readable: tighten it before rewrite. */
+    chmod(s_user_creds_path, 0600);
 
     int ok = 1;
     FILE *in = fopen(s_user_creds_path, "r");
@@ -961,6 +968,7 @@ static int wifi_creds_save(const char *ssid, const char *pass)
         remove(tmp);
         return -1;
     }
+    chmod(s_user_creds_path, 0600);
     return 0;
 }
 

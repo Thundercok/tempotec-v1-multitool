@@ -2,6 +2,7 @@
 # Fetches new music from the paired Mac over Wi-Fi (docs/music-sync.md).
 #
 #   v1-sync            one round, started by hand; the V1 must be charging
+#   v1-sync loop       the same, every minute, while the system is up
 #
 # The V1 asks and the Mac (host/v1drop/v1wifi.py) answers. Only adds files:
 # nothing on the card is replaced or deleted except our own unfinished copies
@@ -21,7 +22,17 @@ if [ -n "$interface" ] && [ -n "$1" ]; then
 fi
 
 R=${V1_ROOT:-}                     # a fake root for the tests; empty on the V1
-KEY=$R/usr/data/player/sync.key    # line 1: the key, line 2: the Mac's address
+if [ "${1:-}" = loop ]; then
+  mkdir -p "$R/run" "$R/tmp"
+  exec 8> "$R/run/v1-sync.loop"
+  flock -n 8 || exit 0
+  while :; do
+    "$0" > "$R/tmp/v1-sync.log" 2>&1 || true
+    sleep "${V1_SYNC_EVERY:-60}"
+  done
+fi
+
+KEY=$R/usr/data/player/sync.key    # line 1: key, line 2: Mac address, line 3: .local name
 CARD=$R/usr/data/mnt/sd_0
 DEST="$CARD/From Mac"
 PARTS=$CARD/.v1-sync
@@ -166,7 +177,7 @@ get() { # $1: id, $2: sha, $3: size, $4: path under From Mac
 exec 9> "$R/run/v1-sync.lock"
 flock -n 9 || stop 5 "already running"
 may_run || exit 2
-{ read -r key; read -r MAC_AT; } 2>/dev/null < "$KEY" || stop 3 "not paired"
+{ read -r key; read -r MAC_AT; read -r MAC_NAME; } 2>/dev/null < "$KEY" || stop 3 "not paired"
 case "$key" in *[!0-9a-f]*|'') stop 3 "the key is damaged" ;; esac
 [ ${#key} -eq 64 ] || stop 3 "the key is damaged"
 IPAD=$(pad "$key" 0x36) OPAD=$(pad "$key" 0x5c)
@@ -178,8 +189,30 @@ if ! ifconfig wlan0 | grep -q 'inet addr'; then
   ifconfig wlan0 | grep -q 'inet addr' || stop 2 "no address on this Wi-Fi"
 fi
 
+# Last address first; if the Mac moved, ask for its .local name.
+find_mac() {
+  [ -n "$MAC_NAME" ] || return 1
+  FIND=${V1_FIND:-$R/usr/bin/v1-find}
+  if [ ! -x "$FIND" ]; then
+    FIND=$(command -v v1-find 2>/dev/null) || return 1
+  fi
+  ip=$("$FIND" "$MAC_NAME") || return 1
+  [ -n "$ip" ] || return 1
+  case "$MAC_AT" in
+    *:*) MAC_AT=$ip:${MAC_AT##*:} ;;
+    *) MAC_AT=$ip ;;
+  esac
+  { printf '%s\n%s\n' "$key" "$MAC_AT"; printf '%s\n' "$MAC_NAME"; } > "$KEY.new"
+  chmod 600 "$KEY.new" 2>/dev/null
+  mv "$KEY.new" "$KEY"
+  log "the Mac is now at $MAC_AT"
+}
+
 try=1
 until url /list; wget -q -T 120 -O "$W/reply" "$URL"; do      # the first request on a new address can fail
+  if [ $try -eq 1 ]; then
+    find_mac || true
+  fi
   [ $try -lt $TRIES ] || stop 3 "the Mac does not answer at $MAC_AT, or not to this key"
   try=$((try + 1)); sleep 2
 done

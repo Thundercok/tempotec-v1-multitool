@@ -1,8 +1,8 @@
 /* Card index for Artists and Albums: every FLAC and MP3 under the root with
  * its artist, album and title. A background thread builds it. It is cached
  * in the settings folder (file "index"), so a start only reads the tags of
- * new files, and the cached list shows at once. Delete "index" to re-read
- * every file. */
+ * new files, and the cached list shows at once. `index_reread` or deleting
+ * "index" reads every file again. */
 #ifndef PLAYER_INDEX_H
 #define PLAYER_INDEX_H
 
@@ -24,6 +24,10 @@ typedef struct {
 
 /* Starts the scan of `root` once; later calls do nothing. */
 void index_start(const char *root);
+/* Drops the cache file and reads every tag again. A scan already running
+ * finishes first, then this one starts. FAT stats stay skipped on a normal
+ * rescan; this is the way to pick up tags changed in place. */
+void index_reread(const char *root);
 /* Main thread: takes a newer index if the thread has one. Returns 1 then. */
 int index_poll(void);
 /* The index the main thread holds (n = 0 before the first one). */

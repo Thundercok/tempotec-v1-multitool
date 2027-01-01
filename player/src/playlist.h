@@ -22,14 +22,16 @@ typedef struct {
 int m3u_find(const char *root, char out[][LIB_PATH], int max);
 /* Reads the playlist `path` into `m`: comment lines and URLs are skipped,
  * "\" becomes "/", a path relative to the playlist's folder is joined to it,
- * "C:\..." and an absolute path not found are tried under `root`. Text that
+ * "C:\..." and an absolute path not found are tried under `root`. A path that
+ * still leaves `root` after that is skipped, as a CUE FILE is. Text that
  * is not UTF-8 is read as Latin-1. Returns the count, -1 if it cannot be read. */
 int m3u_load(const char *path, const char *root, m3u_t *m);
 const char *m3u_path(const m3u_t *m, int i);
 void m3u_free(m3u_t *m);
 
 /* Pure: one playlist line to a card path. `dir` is the playlist's folder.
- * Returns 0 with the path in `out`, -1 for a line that names no file. */
+ * Returns 0 with the path in `out`, -1 for a line that names no file or
+ * that would leave `root`. */
 int m3u_resolve(const char *line, const char *dir, const char *root, char *out, unsigned size);
 
 #endif

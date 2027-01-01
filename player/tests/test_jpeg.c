@@ -659,6 +659,40 @@ int main(void)
         rmdir(dir);
     }
 
+    /* A PICTURE whose data_len is near 4 GB must not wrap the 32-bit sum
+     * and look as if it fits in a 32-byte block. */
+    {
+        char wrap[] = "/tmp/flac-cover-wrapXXXXXX";
+        int fd = mkstemp(wrap);
+        unsigned char *data = NULL, pic[32];
+        unsigned size = 0;
+        FILE *f;
+        CHECK(fd >= 0, "wrap fixture created");
+        if (fd >= 0) {
+            memset(pic, 0, sizeof pic);
+            pic[3] = 3;                 /* front cover */
+            pic[28] = 0xff;             /* data_len = 0xfffffff0 */
+            pic[29] = 0xff;
+            pic[30] = 0xff;
+            pic[31] = 0xf0;
+            f = fdopen(fd, "wb");
+            CHECK(f != NULL, "wrap fixture opened");
+            if (f) {
+                fwrite("fLaC", 1, 4, f);
+                fputc(0x80 | 6, f);     /* last block, PICTURE */
+                fputc(0, f);
+                fputc(0, f);
+                fputc(32, f);
+                fwrite(pic, 1, 32, f);
+                fclose(f);
+                CHECK(tags_cover(wrap, &data, &size) == 0 && data == NULL,
+                      "FLAC cover with a wrapping data_len is refused");
+                free(data);
+            }
+            unlink(wrap);
+        }
+    }
+
     printf("%s: %d failed\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;
 }

@@ -20,8 +20,9 @@ jobs:
       - name: Host tests (canonical suite, no V1 needed)
         # Host compile and host tests only (player, link, fetch, firmware tools,
         # v1agent, v1drop).
-        # Cross-compile, glibc 2.22 ELF check of the device binary and the
-        # physical V1 are NOT covered here.
+        # The device ELF is unchecked here: CI does not cross-compile
+        # player.v1, does not run `make elf-report`, and does not talk to a
+        # V1. A green run is not a glibc 2.22 or hardware proof.
         run: make test
       - name: Player unit tests under ASan and UBSan
         run: make -C player check-san
