@@ -105,8 +105,8 @@ static void set_open(const char *card, const char *label)
     if (in_deck)
         card = "Deck";
     int buttons = strcmp(card, "Buttons") == 0, lists = strcmp(card, "Lists") == 0;
-    static const char *const in_lists[] = {"New songs", "Unplayed", "History", "Most played"};
-    for (int i = 0; i < 4 && label && strcmp(card, "Music") == 0; i++)
+    static const char *const in_lists[] = {"New songs", "Unplayed", "History", "Most played", "Rated songs"};
+    for (int i = 0; i < 5 && label && strcmp(card, "Music") == 0; i++)
         lists |= strcmp(label, in_lists[i]) == 0;
     ui_home(0);
     for (int i = 0; i < 5; i++) {
@@ -135,9 +135,9 @@ static void quick_to(const char *want)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 12 && strncmp(ui_quick_row(), want, n) != 0; i++)
+    for (int i = 0; i < 16 && strncmp(ui_quick_row(), want, n) != 0; i++)
         ui_action(ACT_NEXT);
-    for (int i = 0; i < 12 && strcmp(ui_quick_row(), want) != 0; i++)
+    for (int i = 0; i < 16 && strcmp(ui_quick_row(), want) != 0; i++)
         ui_action(ACT_PLAYPAUSE);
     if (strcmp(ui_quick_row(), want) != 0) {
         printf("FAIL quick panel: wanted \"%s\", got \"%s\"\n", want, ui_quick_row());
@@ -157,7 +157,7 @@ static void quick_row_to(const char *label)
 {
     size_t n = strlen(label);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 12 && strncmp(ui_quick_row(), label, n) != 0; i++)
+    for (int i = 0; i < 16 && strncmp(ui_quick_row(), label, n) != 0; i++)
         ui_action(ACT_NEXT);
     if (strncmp(ui_quick_row(), label, n) != 0) {
         printf("FAIL quick panel: no row \"%s\"\n", label);
@@ -1686,8 +1686,15 @@ static void test_up_next(const char *out, const char *root)
     ui_action(ACT_PLAY_HOLD);
     ui_draw();
     shot(out, "80-queue-menu");
-    ui_action(ACT_NEXT);
+    ui_action(ACT_NEXT);                      /* Play next, or Reorder then Play next */
+    if (ui_queue_len() == 0)
+        ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);                 /* Play next */
+    if (ui_queue_len() == 0) {
+        ui_action(ACT_PLAY_HOLD);
+        ui_action(ACT_NEXT);
+        ui_action(ACT_PLAYPAUSE);
+    }
     ui_up_next_path(0, p, sizeof p);
     ui_up_next_path(1, q, sizeof q);
     check(strcmp(p, b) == 0 && strcmp(q, a) == 0 && ui_up_next() == 3 && ui_queue_len() == 1,
@@ -1697,7 +1704,7 @@ static void test_up_next(const char *out, const char *root)
     shot(out, "80-queue-added");
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAY_HOLD);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < (ui_queue_len() > 1 ? 5 : 4); i++)
         ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);                 /* Remove from queue: a */
     int gone = ui_up_next() == 2;
@@ -1827,7 +1834,14 @@ static void test_kept_list(const char *out, const char *root)
     ui_action(ACT_NEXT);
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_NEXT);
+    if (ui_queue_len() == 0)
+        ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);                 /* Play next */
+    if (ui_queue_len() == 0) {
+        ui_action(ACT_PLAY_HOLD);
+        ui_action(ACT_NEXT);
+        ui_action(ACT_PLAYPAUSE);
+    }
     ui_action(ACT_BACK);
     ui_action(ACT_NEXT);
     run_ms(&t, 600);
@@ -1883,6 +1897,8 @@ static void test_quick(const char *out, const char *song_dir)
     shot(out, "70-quick-before");
     ui_tick(955000);
     ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 16 && strcmp(ui_quick_row(), "Shuffle: Off") != 0; i++)
+        ui_action(ACT_NEXT);
     check(strcmp(ui_quick_row(), "Shuffle: Off") == 0 && !ui_menu_open() && engine_state() == ENG_PLAYING,
           "quick: hold Play opens it on Shuffle, the song goes on");
     ui_draw();                                /* the first frame: still below the screen */
@@ -1936,6 +1952,8 @@ static void test_quick(const char *out, const char *song_dir)
 
     ui_action(ACT_PLAY_HOLD);
     ui_action(ACT_PLAY_HOLD);
+    for (int i = 0; i < 16 && strncmp(ui_quick_row(), "Shuffle:", 8) != 0; i++)
+        ui_action(ACT_NEXT);
     ui_action(ACT_PLAYPAUSE);
     check(strcmp(ui_quick_row(), "Shuffle: On") == 0 && settings_load_int("shuffle", -1) == 1,
           "quick: hold Play, then Play: shuffle is on, saved");
@@ -1989,8 +2007,8 @@ static void test_quick(const char *out, const char *song_dir)
     ui_action(ACT_PLAYPAUSE);
     sleep_ms(200);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_NEXT);
-    ui_action(ACT_NEXT);
+    for (int i = 0; i < 16 && strncmp(ui_quick_row(), "Queue: ", 7) != 0; i++)
+        ui_action(ACT_NEXT);
     check(strncmp(ui_quick_row(), "Queue: ", 7) == 0 && atoi(ui_quick_row() + 7) == ui_up_next() && ui_up_next() >= 1,
           "quick: Queue says how many follow");
     ui_action(ACT_PLAYPAUSE);
@@ -2002,7 +2020,8 @@ static void test_quick(const char *out, const char *song_dir)
     ui_home(0);
     ui_action(ACT_PLAYPAUSE);
     ui_action(ACT_PLAY_HOLD);
-    ui_action(ACT_PREV);
+    for (int i = 0; i < 16 && strncmp(ui_quick_row(), "Back to list", 12) != 0; i++)
+        ui_action(ACT_PREV);
     check(strncmp(ui_quick_row(), "Back to list", 12) == 0, "quick: Back to list is one Prev away");
     ui_action(ACT_PREV);
     check(strncmp(ui_quick_row(), "Delete song", 11) == 0, "quick: Delete is there");
@@ -2021,7 +2040,7 @@ static void test_quick(const char *out, const char *song_dir)
     do
         ui_action(ACT_PLAYPAUSE);
     while (++nv < 8 && strcmp(ui_quick_row(), "View: Spectrum") != 0);
-    check(nv == 4 && settings_load_int("np_view", 9) == 0, "quick: View, Play goes through all four");
+    check(nv == 5 && settings_load_int("np_view", 9) == 0, "quick: View, Play goes through all five");
     ui_action(ACT_PLAY_HOLD);
 
     /* The keys keep their printed jobs in the panel, whatever Buttons says. */
@@ -2313,7 +2332,8 @@ static void test_shortcuts(const char *out, const char *root)
     check(strcmp(ui_screen(), "now") == 0, "then the song");
     ui_action(ACT_BACK);
     check(strcmp(ui_screen(), "albums") == 0 && strcmp(ui_cursor_name(), want) == 0, "then the artist's albums, where they were");
-    ui_action(ACT_PREV);
+    for (int i = 0; i < 8 && strcmp(ui_cursor_name(), "All songs") != 0; i++)
+        ui_action(ACT_PREV);
     check(strcmp(ui_cursor_name(), "All songs") == 0, "still the artist's, with All tracks first");
     engine_halt();
     sleep_ms(100);
@@ -2409,13 +2429,13 @@ static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
-        {"Sound", "Equalizer,Crossfeed,Balance,Fade,ReplayGain,Max volume,Start volume"},
+        {"Sound", "Equalizer,Dynamic EQ,Adaptive Loudness,Crossfeed,Balance,Fade,Crossfade,ReplayGain,Max volume,Start volume"},
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
-        {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
-                     "After sleep,Resume,Next folder,Artists list,Device name,This V1"},
+        {"Settings", "Pinned settings,Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
+                     "After sleep,Resume,Next folder,Artists list,Device name,This V1,Readability,Compact lists"},
         {"Deck", "Logins,Around you,Computer,Programs,Signals"},
         {"Buttons", "Key lock,Play key,Prev key,Next key,Vol + key,Vol - key,Reset keys"},
-        {"Lists", "New songs,Unplayed,History,Most played"},
+        {"Lists", "New songs,Unplayed,History,Most played,Rated songs"},
         {"Logins", "2FA Vault,Passkey"},
         {"Around you", "Profiler,Wi-Fi sound,Tag Watch,Net Diag"},
         {"Computer", "Snoop log,Wake a PC,Rescue ISO,Recover files,USB Serial"},
@@ -2544,7 +2564,8 @@ static int is_setting(const char *name)
         "Crossfeed", "Balance", "ReplayGain", "Max volume", "Start volume", "Fade", "Card access",
         "Screen off", "Brightness", "Next folder", "Resume", "After sleep", "Auto off, music", "Auto off",
         "Wi-Fi sleep",
-        "Device name", "Style", "Artists list"};
+        "Device name", "Style", "Artists list",
+        "Dynamic EQ", "Adaptive Loudness", "Crossfade", "Readability", "Compact lists"};
     for (unsigned i = 0; i < sizeof l / sizeof l[0]; i++)
         if (strcmp(l[i], name) == 0)
             return 1;
@@ -2581,7 +2602,7 @@ static void test_screens(const char *out, const char *root)
             snprintf(name, sizeof name, "%s", ui_cursor_name());
             if (k && strcmp(name, first) == 0)
                 break;
-            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "Doom") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || card == 5 || is_setting(name))
+            if (strcmp(name, "Shuffle all") == 0 || strcmp(name, "Doom") == 0 || strcmp(name, "USB storage") == 0 || strcmp(name, "Lists") == 0 || strcmp(name, "Pinned settings") == 0 || card == 5 || is_setting(name))
                 continue;                     /* it plays; these have tests of their own; Play changes it */
             ui_action(ACT_PLAYPAUSE);
             ui_say("");
@@ -2698,13 +2719,15 @@ static void test_boot(const char *out, const char *card)
     stat(p, &was);
     check(ui_boot_save(p) == 0 && stat(p, &now) == 0 && was.st_ino == now.st_ino, "boot: the same picture is not written again");
 
-    /* The next start: the real Home has everything in the same place. */
+    /* The next start restores the last music screen; Home still matches. */
     ui_init(card);
     ui_index_wait();
     ui_tick(1);
+    check(strcmp(ui_screen(), "home") != 0 && song[0], "boot: the player restores the last music screen");
+    ui_home(0);
     ui_draw();
     shot(out, "99-boot-home");
-    check(strcmp(ui_screen(), "home") == 0 && song[0], "boot: the player starts on Home");
+    check(strcmp(ui_screen(), "home") == 0, "boot: Home is still there");
     snprintf(q, sizeof q, "%s/99-boot-home.raw", out);
     FILE *a = fopen(p, "rb"), *b = fopen(q, "rb");
     int other = 0, first = -1, last = -1;
@@ -3168,9 +3191,10 @@ int main(int argc, char **argv)
     sleep_ms(100);
     check(engine_state() == ENG_STOPPED, "halt stops playback");
 
-    /* A fresh start reopens the folder of the last track, cursor on it. */
+    /* A fresh start reopens the last music screen, cursor on the last track. */
     char last[1024];
     check(settings_load_last(last, sizeof last) == 0, "last track saved");
+    ui_shutdown();
     ui_init(root);
     const char *slash = strrchr(last, '/');
     check(slash && strncmp(ui_dir(), last, (size_t)(slash - last)) == 0 &&
@@ -3181,6 +3205,7 @@ int main(int argc, char **argv)
 
     /* A saved path outside the card root is ignored. */
     settings_save_last("/elsewhere/x.flac");
+    settings_save_int("last_screen", 0);      /* MODE_HOME: no restored music screen */
     ui_init(root);
     check(strcmp(ui_dir(), root) == 0, "a path outside the root opens the root");
     ui_action(ACT_PLAYPAUSE);                 /* Home: Library (nothing to resume) */
@@ -3209,7 +3234,9 @@ int main(int argc, char **argv)
     engine_halt();
 
     /* Holding Next in a long folder speeds up and shows the big letter. */
-    ui_action(ACT_BACK);        /* to the root, cursor on the folder left (the last) */
+    ui_action(ACT_BACK);        /* to the root; the cursor is where the root was left */
+    for (int i = 0; i < 8 && strcmp(ui_cursor_name(), "Sơn Tùng M-TP") != 0; i++)
+        ui_action(ACT_NEXT);
     ui_action(ACT_NEXT);        /* a press at the end wraps to the start */
     check(strcmp(ui_cursor_name(), "Album One") == 0, "Next at the end wraps to the first entry");
     ui_action(ACT_PREV);        /* and Prev at the top wraps to the end */
@@ -3293,7 +3320,8 @@ int main(int argc, char **argv)
     check(settings_load_int("repeat", 0) == 1, "repeat All saved");
     order_to(1, "Repeat: Off");               /* repeat off, so the queue test ends */
     set_open("Settings", NULL);
-    check(row_is("Screen off"), "Settings opens on Screen off");
+    check(row_is("Pinned settings"), "Settings opens on Pinned settings");
+    row_to("Screen off");
     turn(1);                                  /* 30 s -> 1 min */
     check(settings_load_int("timeout", 1) == 2, "screen timeout saved");
     ui_mark(400000);
@@ -3343,7 +3371,7 @@ int main(int argc, char **argv)
     ui_action(ACT_PREV);                      /* 01 */
     menu_pick(0);
     check(ui_queue_len() == 2, "Play next");
-    menu_pick(4);                             /* Show queue */
+    menu_pick(5);                             /* Show queue */
     ui_mark(500000);
     ui_tick(500000 + 2000);
     ui_draw();
@@ -3372,6 +3400,7 @@ int main(int argc, char **argv)
     engine_halt();
     sleep_ms(100);
     ui_init(root);
+    ui_home(0);
     ui_draw();
     shot(out, "17-home-resume");
     ui_action(ACT_PLAYPAUSE);                 /* Home opens on Now Playing: resume */
@@ -4073,7 +4102,9 @@ int main(int argc, char **argv)
     if (ui_queue_len() > 0) {                 /* the queue would play first */
         quick_play("Queue");
         ui_action(ACT_PLAY_HOLD);
-        ui_action(ACT_PREV);                  /* Clear queue, the last */
+        ui_action(ACT_PREV);                  /* Clear added songs, the last */
+        ui_action(ACT_PLAYPAUSE);
+        ui_action(ACT_PREV);                  /* confirm is the first row; Cancel was marked */
         ui_action(ACT_PLAYPAUSE);
         ui_action(ACT_BACK);
         check(strcmp(ui_screen(), "now") == 0, "Queue: its own menu clears it, Back is the song");
@@ -4911,6 +4942,7 @@ int main(int argc, char **argv)
                   !ui_meter_over(0) && !ui_meter_over(1),
               what);
         shot(out, "62-waves");
+        quick_next("View");                       /* Focus */
         quick_next("View");                       /* Show spectrum */
         check(settings_load_int("np_view", 1) == 0, "Show spectrum saved");
         for (int i = 0; i < 4; i++) {
@@ -5761,6 +5793,8 @@ int main(int argc, char **argv)
             ui_draw();
             shot(out, "37-v1-card-in");
             ui_action(ACT_PLAY_HOLD);
+            check(strcmp(ui_screen(), "storage") == 0, "Card: hold Play opens Card Actions");
+            ui_action(ACT_PLAYPAUSE);         /* Open / inspect */
             check(strcmp(ui_screen(), "hex") == 0, "Card: hold Play on a song has its bytes");
             ui_action(ACT_BACK);
             ui_action(ACT_PLAYPAUSE);
@@ -5822,8 +5856,13 @@ int main(int argc, char **argv)
             check(rounds > 20 && strcmp(ui_file_sha(), exp_big) == 0 && strcmp(ui_file_sha(), exp_4m) != 0,
                   "File: added up piece by piece, all 5 MiB of it");
             ui_action(ACT_BACK);
-            ui_action(ACT_PLAYPAUSE);
-            ui_action(ACT_PLAYPAUSE);
+            ui_tick(ft++);
+            if (strcmp(ui_screen(), "storage") == 0 && strcmp(ui_cursor_name(), "big_5mib.bin") != 0)
+                for (int i = 0; i < 40 && strcmp(ui_cursor_name(), "big_5mib.bin") != 0; i++)
+                    ui_action(ACT_NEXT);
+            ui_action(ACT_PLAYPAUSE);         /* open the file again */
+            check(strcmp(ui_screen(), "hex") == 0, "File: Play opens it again");
+            ui_action(ACT_PLAYPAUSE);         /* start the checksum */
             ui_tick(ft++);
             check(ui_file_busy(), "File: and again");
             ui_action(ACT_HOME);

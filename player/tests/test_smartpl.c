@@ -30,7 +30,7 @@ int main(void)
         { "/card/track_c.flac", "C", "Alb", "Gamma", "", "", 100, 2000, 3, 1 },
         { "/card/track_d.flac", "D", "Alb", "Delta", "", "", 100, 4000, 4, 1 },
     };
-    idx_t idx = { tracks, 4 };
+    idx_t idx = { tracks, 4, NULL };
     int out[SMART_PL_MAX];
 
     int n_rec = smart_pl_build(&idx, SMART_RECENT_ADDED, mock_plays, NULL, out, SMART_PL_MAX);

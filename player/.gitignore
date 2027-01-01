@@ -63,3 +63,7 @@ tests/test_usbkey
 tests/test_recover
 tests/test_deck
 tests/test_snoop
+tests/test_ratings
+tests/test_loudness
+tests/test_dyneq
+tests/test_fileops

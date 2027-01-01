@@ -33,19 +33,20 @@
 **Music**
 
 - FLAC, MP3, WAV and AIFF, gapless; CUE sheets and `.m3u` playlists from the card.
-- Folders, artists, albums, genres, New songs, Unplayed, History, Most played, favourites.
+- Folders, artists, albums, genres, New songs, Unplayed, History, Most played, Rated songs, favourites.
 - Search that needs no accents: `NGOT` finds "Ngọt". Only letters that still lead
   somewhere stay on the strip, so a song is about 24 key presses away in a library of 2,500.
 - Switch it off in the middle of a shuffle of everything, and it goes on there, in the
   same order.
 - A queue you can see and change, sleep timer, A-B repeat, speed, lyrics (`.lrc` or
   embedded), ReplayGain.
-- Five-band equalizer, AutoEQ / Equalizer APO files from the card, crossfeed, balance, fades.
+- Five-band equalizer, AutoEQ / Equalizer APO files from the card, crossfeed, balance, fades,
+  Dynamic EQ, Adaptive Loudness, and optional crossfade between folders.
 - The sound card of a computer: it plays, the V1 sounds, with the V1's own volume keys. One
   press saves the last two minutes of it to the card.
 - Send the music to a TV or speaker on the Wi-Fi (DLNA).
 - Hand the card to a computer over USB and get it back when you eject it. Delete moves a
-  song to `.trash` on the card; nothing is erased.
+  song to `.trash` on the card; nothing is erased. Card Actions can copy, move and rename.
 - Letters for Vietnamese, Japanese, Korean and Chinese titles, in one pixel font.
 
 **Deck**, because it is a small Linux computer after all

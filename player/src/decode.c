@@ -312,6 +312,28 @@ static int open_aiff(dec_t *d, const char *path)
 static void raw_convert(const dec_t *d, const unsigned char *src, int32_t *dst, size_t samples)
 {
     unsigned bps = d->raw_bps;
+    /* Common integer formats: keep format decisions outside the sample loop.
+     * Assemble unsigned values before shifting into the signed PCM range. */
+    if (!d->raw_float && bps == 2) {
+        if (d->raw_be) {
+            for (size_t i = 0; i < samples; i++, src += 2)
+                dst[i] = (int32_t)((uint32_t)src[0] << 24 | (uint32_t)src[1] << 16);
+        } else {
+            for (size_t i = 0; i < samples; i++, src += 2)
+                dst[i] = (int32_t)((uint32_t)src[1] << 24 | (uint32_t)src[0] << 16);
+        }
+        return;
+    }
+    if (!d->raw_float && bps == 3) {
+        if (d->raw_be) {
+            for (size_t i = 0; i < samples; i++, src += 3)
+                dst[i] = (int32_t)((uint32_t)src[0] << 24 | (uint32_t)src[1] << 16 | (uint32_t)src[2] << 8);
+        } else {
+            for (size_t i = 0; i < samples; i++, src += 3)
+                dst[i] = (int32_t)((uint32_t)src[2] << 24 | (uint32_t)src[1] << 16 | (uint32_t)src[0] << 8);
+        }
+        return;
+    }
     for (size_t i = 0; i < samples; i++, src += bps) {
         uint32_t v = 0;
         if (d->raw_float) {
@@ -468,8 +490,9 @@ long dec_read(dec_t *d, int32_t *buf, unsigned frames)
         }
         size_t avail_frames = (d->pcm_len - d->pcm_pos) / ch;
         size_t take = avail_frames < (frames - done) ? avail_frames : (frames - done);
+        int32_t *out = buf + (size_t)done * ch;
         for (size_t i = 0; i < take * ch; i++)
-            buf[(size_t)done * ch + i] = (int32_t)d->pcm[d->pcm_pos + i] * 65536;
+            out[i] = (int32_t)d->pcm[d->pcm_pos + i] * 65536;
         d->pcm_pos += take * ch;
         done += (unsigned)take;
     }

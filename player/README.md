@@ -44,6 +44,56 @@ USB DAC was started, played to and stopped from its page.
 - **Rows with a second line** in the Deck, its groups and Lists: what is inside a group, or
   what the row is for. Snoop log says "Woken" before "Asleep".
 
+## 2027-01-02: ratings, listening controls, card file actions
+
+Tested on a computer only, **not yet on the V1**.
+
+- Music lists show a breadcrumb above the rows. Returning to a folder, artist,
+  album or other music list restores its cursor and scroll position. The last
+  music screen is restored on startup; a last song waits for Play to resume.
+- **Settings → Compact lists** switches music lists to one line per row.
+  **Settings → Pinned settings** opens the quick list. Hold Play on a setting
+  to pin or unpin it; press Play to change its value.
+- The library shares repeated tags in memory. Scanning yields between batches
+  during playback, and battery status is checked less often with the screen off.
+- To render the actual 240×320 music screens on a host, run
+  `python3 tools/render_listening_preview.py /path/to/output` from `player/`.
+  This needs a C compiler, make, ffmpeg and Pillow. It creates temporary silent
+  tracks and writes PNG previews without requiring a V1.
+- **Sound → Adaptive Loudness** offers Off, Gentle and Standard. It adds
+  bass and a little treble relative to the midrange as the volume falls.
+  Changes ramp over 180 ms. It stacks with the EQ preset and Dynamic EQ.
+  Headroom is reserved by reducing overall digital gain, so enabling it can
+  sound quieter. Volume is a relative estimate, not a measurement of ear SPL.
+  Off is the default.
+- **Sound → Dynamic EQ** offers Off, Gentle and Medium. It reduces strong
+  bass, presence and treble bands using linked stereo detection. Changes fade
+  over 40 ms; Off is the default. The fixed bands are centered at 85 Hz,
+  3.2 kHz and 8 kHz. This is not a peak limiter; EQ boosts can still clip.
+- In Now Playing, hold Play to open Controls, then change **View** to
+  **Focus** for a large title, elapsed and remaining time, and the next songs.
+  Controls reopen at the last selected row during the session.
+- On an added queue song, hold Play and choose **Reorder added songs**.
+  Use Prev/Next to move it and Play or Back to keep the new order.
+  Clearing added songs asks for confirmation and leaves the playing list intact.
+- **Sound → Crossfade** blends songs across folders for 1, 2 or 3 seconds.
+  It is off by default. Songs in the same folder or with the same album tag
+  stay gapless. Different sample rates, or a failed buffer allocation, fall
+  back to the normal transition.
+- **Rate song** is in the hold-Play menu on a song and in Now Playing's
+  Controls. Ratings from 1 to 5 are saved on the V1. **Music → Lists →
+  Rated songs** shows the highest ratings first.
+- Shuffle now spreads artists across the next few songs where the library
+  allows it.
+- **Settings → Readability** enables larger list text, higher contrast, or
+  both. Now Playing and list footers show the available key actions.
+- On battery, the visualizer slows after five seconds without a key press.
+  Audio buffering grows at high sample rates and when crossfade needs it.
+- **This V1 → Card**: hold Play for Card Actions (copy, move, rename, trash).
+  See [docs/card-file-actions.md](../docs/card-file-actions.md).
+- **Deck → Signals → IR Blaster → AV scenes** sends a short built-in sequence.
+  See [docs/ir-scenes.md](../docs/ir-scenes.md).
+
 ## 2026-12-30 (2): USB DAC and BT DAC alike, one pass over the sound
 
 Tested on a computer only, **not yet on the V1**.

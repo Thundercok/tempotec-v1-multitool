@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
@@ -23,13 +24,41 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
 static int started, busy, seen;
 static idx_t *pending;           /* made by the thread, not yet taken */
+static unsigned generation;
 static idx_t held;               /* the main thread's */
 /* 1 while held is the cached list that the scan thread still looks up in:
  * the main thread must not free or move its entries until the next publish. */
 static int pending_shared, held_shared;
 static char scan_root[LIB_PATH];
+static pthread_cond_t scan_wake = PTHREAD_COND_INITIALIZER;
+static int playing;
 
-/* ---- one track: the six strings in one block ---- */
+/* Share repeated tags across tracks. Paths and titles remain in one allocation
+ * per track so removing a track does not invalidate another track's path. */
+#define WORD_BUCKETS 1024
+struct idx_word { struct idx_word *next; unsigned hash; char text[]; };
+struct idx_strings { struct idx_word *bucket[WORD_BUCKETS]; };
+
+static char *intern(idx_t *x, const char *s)
+{
+    if (!x->strings && !(x->strings = calloc(1, sizeof *x->strings)))
+        return NULL;
+    unsigned h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        h = (h ^ *p) * 16777619u;
+    unsigned b = h % WORD_BUCKETS;
+    for (struct idx_word *w = x->strings->bucket[b]; w; w = w->next)
+        if (w->hash == h && strcmp(w->text, s) == 0)
+            return w->text;
+    struct idx_word *w = malloc(sizeof *w + strlen(s) + 1);
+    if (!w)
+        return NULL;
+    w->hash = h;
+    strcpy(w->text, s);
+    w->next = x->strings->bucket[b];
+    x->strings->bucket[b] = w;
+    return w->text;
+}
 
 static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
                      const char *album, const char *title, const char *albumartist,
@@ -45,18 +74,21 @@ static int add_track(idx_t *x, int *cap, const char *path, const char *artist,
         x->t = t;
         *cap = nc;
     }
-    size_t lp = strlen(path) + 1, la = strlen(artist) + 1, lb = strlen(album) + 1, lt = strlen(title) + 1;
-    size_t lr = strlen(albumartist) + 1, lg = strlen(genre) + 1;
-    char *m = malloc(lp + la + lb + lt + lr + lg);
+    size_t lp = strlen(path) + 1, lt = strlen(title) + 1;
+    char *a = intern(x, artist), *b = intern(x, album);
+    char *aa = intern(x, albumartist), *g = intern(x, genre);
+    if (!a || !b || !aa || !g)
+        return -1;
+    char *m = malloc(lp + lt);
     if (!m)
         return -1;
     idx_track_t *t = &x->t[x->n++];
     t->path = memcpy(m, path, lp);
-    t->artist = memcpy(m + lp, artist, la);
-    t->album = memcpy(m + lp + la, album, lb);
-    t->title = memcpy(m + lp + la + lb, title, lt);
-    t->albumartist = memcpy(m + lp + la + lb + lt, albumartist, lr);
-    t->genre = memcpy(m + lp + la + lb + lt + lr, genre, lg);
+    t->artist = a;
+    t->album = b;
+    t->title = memcpy(m + lp, title, lt);
+    t->albumartist = aa;
+    t->genre = g;
     t->size = size;
     t->mtime = mtime;
     t->track = track;
@@ -69,6 +101,18 @@ static void free_index(idx_t *x)
     for (int i = 0; i < x->n; i++)
         free(x->t[i].path);
     free(x->t);
+    if (x->strings) {
+        for (int i = 0; i < WORD_BUCKETS; i++) {
+            struct idx_word *w = x->strings->bucket[i];
+            while (w) {
+                struct idx_word *next = w->next;
+                free(w);
+                w = next;
+            }
+        }
+        free(x->strings);
+    }
+    x->strings = NULL;
     x->t = NULL;
     x->n = 0;
 }
@@ -205,9 +249,39 @@ static void resolve(const char *path, tags_t *t)
 
 typedef struct {
     idx_t out;
-    int cap, changed;
+    int cap, changed, batch;
     const idx_t *cache;
 } scan_t;
+
+/* Short, interruptible pauses keep card reads and tag parsing behind audio. */
+static void scan_yield(scan_t *s, int fresh)
+{
+    if (++s->batch < (fresh ? 2 : 24))
+        return;
+    s->batch = 0;
+    pthread_mutex_lock(&mu);
+    if (playing) {
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += 12000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_sec++;
+            until.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&scan_wake, &mu, &until);
+    }
+    pthread_mutex_unlock(&mu);
+}
+
+void index_set_playing(int value)
+{
+    pthread_mutex_lock(&mu);
+    if (playing != !!value) {
+        playing = !!value;
+        pthread_cond_broadcast(&scan_wake);
+    }
+    pthread_mutex_unlock(&mu);
+}
 
 static void walk(scan_t *s, const char *dir, int depth)
 {
@@ -247,8 +321,10 @@ static void walk(scan_t *s, const char *dir, int depth)
         if (c) {
             add_track(&s->out, &s->cap, path, c->artist, c->album, c->title, c->albumartist,
                       c->genre, c->size, c->mtime, c->track, c->disc);
+            scan_yield(s, 0);
             continue;
         }
+        scan_yield(s, 1);
         struct stat st;
         if (stat(path, &st) != 0)
             continue;
@@ -263,12 +339,13 @@ static void walk(scan_t *s, const char *dir, int depth)
     closedir(d);
 }
 
-static void publish(idx_t *x, int shared)
+static int publish(idx_t *x, int shared)
 {
     idx_t *p = malloc(sizeof *p);
     if (!p) {
-        free_index(x);
-        return;
+        if (!shared)
+            free_index(x);
+        return -1;
     }
     *p = *x;
     pthread_mutex_lock(&mu);
@@ -279,6 +356,7 @@ static void publish(idx_t *x, int shared)
     pending = p;
     pending_shared = shared;
     pthread_mutex_unlock(&mu);
+    return 0;
 }
 
 static void *run(void *arg)
@@ -296,13 +374,14 @@ static void *run(void *arg)
         /* The main thread may take it; it frees it only when it takes the
          * next one, which is published after the last lookup below. */
         idx_t copy = *cache;
-        publish(&copy, 1);
+        if (publish(&copy, 1) != 0)
+            from_cache = 0;  /* the scan still owns the cache */
     }
 
     /* 2. Walk the card; reuse cached tags of unchanged files. */
     scan_t s;
     memset(&s, 0, sizeof s);
-    idx_t empty = {NULL, 0};
+    idx_t empty = {0};
     s.cache = cache ? cache : &empty;
     walk(&s, scan_root, 0);
     qsort(s.out.t, (size_t)s.out.n, sizeof s.out.t[0], by_path);
@@ -371,10 +450,13 @@ int index_poll(void)
         return 0;
     free_index(&held);
     held = *p;
+    generation++;
     held_shared = sh;
     free(p);
     return 1;
 }
+
+unsigned index_generation(void) { return generation; }
 
 const idx_t *index_get(void)
 {
@@ -395,6 +477,7 @@ int index_forget(const char *path)
             free(held.t[i].path);
             memmove(&held.t[i], &held.t[i + 1], (size_t)(held.n - i - 1) * sizeof held.t[0]);
             held.n--;
+            generation++;
             return 1;
         }
     }

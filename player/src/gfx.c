@@ -18,6 +18,7 @@ static uint32_t *buf;
 static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 static int W, H;
 int ui_theme_accent = 0;
+int ui_high_contrast = 0;
 
 /* Panel (device only). */
 static uint8_t *fb;
@@ -26,6 +27,7 @@ static int fb_fd = -1;
 static size_t fb_len;
 static int fb_stride;
 static unsigned rl, ro, gl, go, bl, bo;
+static struct fb_var_screeninfo panel_var;
 #endif
 
 int gfx_open_memory(int w, int h)
@@ -59,6 +61,8 @@ int gfx_open_device(const char *path)
     rl = var.red.length;   ro = var.red.offset;
     gl = var.green.length; go = var.green.offset;
     bl = var.blue.length;  bo = var.blue.offset;
+    panel_var = var;
+    panel_var.yoffset = 0;
     W = (int)var.xres;
     H = (int)var.yres;
     buf = calloc((size_t)W * H, sizeof *buf);
@@ -141,11 +145,10 @@ void gfx_present(void)
     }
     if (!changed)
         return;
-    struct fb_var_screeninfo var;
-    if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &var) != 0)
-        return;
-    var.yoffset = 0;
-    ioctl(fb_fd, FBIOPAN_DISPLAY, &var);
+    /* The mode is fixed while the player owns the panel. If the pan fails,
+     * repaint everything on the next present. */
+    if (ioctl(fb_fd, FBIOPAN_DISPLAY, &panel_var) != 0)
+        gfx_invalidate();
 }
 #else
 int gfx_open_device(const char *path)

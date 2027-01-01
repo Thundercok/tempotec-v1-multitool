@@ -34,6 +34,9 @@ void feed_close(void);
 /* The track to go on with, NULL for none; never waits. Used up when the
  * engine reaches it. A change drops what was already decoded of the old one. */
 void feed_set_next(const char *path);
+/* Blend between different folders at the same sample rate, 0..3000 ms.
+ * Zero preserves gapless playback. */
+void feed_set_crossfade(int ms);
 
 /* Up to `frames` frames. Waits a short time for data. With go_on 0 the start
  * of the next track counts as the end. */
