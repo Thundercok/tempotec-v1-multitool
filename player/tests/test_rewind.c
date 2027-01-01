@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../src/pcm.h"
 #include "../src/rewind.h"
 
 static int pass, fail;
@@ -22,7 +23,7 @@ static void feed(unsigned frames, unsigned rate)
             b[i * 2] = (int32_t)((count % 30000u) << 16);
             b[i * 2 + 1] = -(int32_t)((count % 30000u) << 16);
         }
-        rw_feed(b, n, rate);
+        rw_feed(b, n, rate, NULL);
         frames -= n;
     }
 }
@@ -52,6 +53,30 @@ int main(void)
     OK(rw_budget(30u << 20) == (16u << 20), "14 MB are left alone");
     OK(rw_budget(500u << 20) == RW_MAX_BYTES, "never more than its share");
 
+    {   /* the short sums against the plain ones, at every edge and all over */
+        static const int32_t edge[] = {0, 1, -1, 127, 128, 129, -127, -128, -129, 32767, 32768, 32769, -32767, -32768,
+                                       -32769, 65535, 65536, -65536, 0x7fffff7f, 0x7fffff80, 0x7fff7fff, 0x7fff8000,
+                                       INT32_MAX, INT32_MIN, INT32_MIN + 1};
+        int same = 1;
+        uint32_t x = 1;
+        for (unsigned i = 0; i < 4000000; i++) {
+            int32_t v = i < sizeof edge / sizeof edge[0] ? edge[i] : (int32_t)(x = x * 1664525u + 1013904223u);
+            int64_t a = ((int64_t)v + 32768) >> 16, b = ((int64_t)v + 128) >> 8;
+            same &= pcm_s16(v) == (a > 32767 ? 32767 : a) && pcm_s24(v) == (b > 8388607 ? 8388607 : b);
+        }
+        OK(same, "16 and 24 bits are rounded as with 64-bit sums");
+        int pk[2];
+        int32_t b[6] = {1 << 28, -(1 << 26), 5, INT32_MIN, -7, 9};
+        rw_feed(b, 1, 44100, pk);
+        OK(pk[0] == 1 << 12 && pk[1] == 1 << 10, "each side's peak, with no memory for the sound");
+        rw_feed(b, 3, 44100, pk);
+        OK(pk[0] == 1 << 12 && pk[1] == 32768, "full scale is 32768, on the minus side too");
+        rw_feed(b + 4, 1, 44100, pk);
+        OK(pk[0] <= 1 && pk[1] == 1, "the faintest sound is not silence");
+        memset(b, 0, sizeof b);
+        rw_feed(b, 3, 44100, pk);
+        OK(!pk[0] && !pk[1], "zeros are");
+    }
     OK(rw_seconds() == 0 && rw_save(dir) != 0, "closed: nothing to save");
     OK(rw_open(8000 * 4 * 10) == 0, "10 s at 8 kHz");
     OK(rw_save(dir) != 0, "empty: nothing to save");

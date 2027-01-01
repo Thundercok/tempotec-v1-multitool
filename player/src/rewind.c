@@ -86,8 +86,30 @@ void rw_close(void)
     pthread_mutex_unlock(&mu);
 }
 
-void rw_feed(const int32_t *b, unsigned frames, unsigned r)
+/* One pass over the samples does both: the pump runs on a CPU that USB sound
+ * keeps busy. The largest of a side is kept as max(v, ~v), which is |v| but for
+ * the last bit and never overflows. */
+static void take(int16_t *to, const int32_t *b, unsigned frames, int32_t top[2])
 {
+    int32_t l = top[0], r = top[1];
+    for (unsigned i = 0; i < frames; i++, b += 2) {
+        int32_t x = b[0], y = b[1];
+        if (to) {
+            *to++ = pcm_s16(x);
+            *to++ = pcm_s16(y);
+        }
+        x ^= x >> 31;
+        y ^= y >> 31;
+        l = x > l ? x : l;
+        r = y > r ? y : r;
+    }
+    top[0] = l;
+    top[1] = r;
+}
+
+void rw_feed(const int32_t *b, unsigned frames, unsigned r, int peak[2])
+{
+    int32_t top[2] = {0, 0};
     pthread_mutex_lock(&mu);
     if (ring && r) {
         if (r != rate) {
@@ -96,15 +118,22 @@ void rw_feed(const int32_t *b, unsigned frames, unsigned r)
             era++;
         }
         size_t at = (size_t)(total % cap);
-        for (unsigned i = 0; i < frames; i++) {
-            ring[at * 2] = pcm_s16(b[i * 2]);
-            ring[at * 2 + 1] = pcm_s16(b[i * 2 + 1]);
-            if (++at == cap)
-                at = 0;
-        }
         total += frames;
+        while (frames) {                       /* in two parts where the ring ends */
+            unsigned n = frames < cap - at ? frames : (unsigned)(cap - at);
+            take(ring + at * 2, b, n, top);
+            b += n * 2;
+            frames -= n;
+            at = 0;
+        }
+    } else {
+        take(NULL, b, frames, top);
     }
     pthread_mutex_unlock(&mu);
+    if (peak) {
+        peak[0] = (int)(((uint32_t)top[0] + 0xffffu) >> 16);
+        peak[1] = (int)(((uint32_t)top[1] + 0xffffu) >> 16);
+    }
 }
 
 unsigned rw_seconds(void)

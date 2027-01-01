@@ -26,6 +26,8 @@ PUMP=${UACPUMP:-$BIN/uacpump}
 LOG=/tmp/v1-usbdac.log
 PUMPLOG=/tmp/uacpump.log
 STATE=${V1_USBDAC_STATE:-/tmp/v1-usbdac.class}       # the gadget's class before `on`
+PRODUCT=$G/strings/0x409/product                      # what a computer calls the sound output
+NAME="TempoTec V1"                                    # as over Bluetooth; ADB goes by its numbers
 PUMPPID=/tmp/uacpump.pid
 TIMERPID=/tmp/v1-usbdac.timer
 
@@ -41,7 +43,12 @@ rebind() {
   [ -n "$(cat $G/UDC 2>/dev/null)" ] || { echo "the USB controller did not bind"; return 1; }
 }
 
+restore_name() {
+  [ ! -f $STATE.name ] || { cat $STATE.name > $PRODUCT; rm -f $STATE.name; }
+}
+
 restore_class() {
+  restore_name
   if [ -f $STATE ]; then
     set -- $(cat $STATE)
     echo "$1" > $G/bDeviceClass
@@ -75,6 +82,11 @@ do_gadget_on() {
   # uac_device_config.sh does. Rate and size are the host's choice (the driver
   # offers 32..384 kHz, 16/24/32-bit), whatever c_srate says.
   echo 0xEF > $G/bDeviceClass; echo 0x02 > $G/bDeviceSubClass; echo 0x01 > $G/bDeviceProtocol
+  if [ -f $PRODUCT ]; then
+    # after a run that was cut off it is ours already, and the old one is still kept
+    [ "$(cat $PRODUCT)" = "$NAME" ] || cat $PRODUCT > $STATE.name
+    echo "$NAME" > $PRODUCT
+  fi
   ln -s $F $L || {
     restore_class; rmdir $F 2>/dev/null; echo "could not link uac_sa.a"; exit 1;
   }

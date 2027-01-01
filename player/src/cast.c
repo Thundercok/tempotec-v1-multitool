@@ -246,6 +246,8 @@ int cast_url(char *out, size_t cap)
 
 /* ---- engine side ---- */
 
+void cast_rate(unsigned rate) { last_rate = rate; }
+
 void cast_feed(const int16_t *buf, unsigned frames, unsigned rate)
 {
     last_rate = rate;

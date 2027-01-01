@@ -41,6 +41,12 @@ typedef struct {
 void vis_init(void);
 /* Engine thread: interleaved stereo S16 as written to the DAC. */
 void vis_feed(const int16_t *buf, unsigned frames, unsigned rate);
+/* UI: is a spectrum or a scope on the screen? With 0 the engine calls vis_loud
+ * instead, which keeps only how loud it is (sumsq, frames), from every eighth
+ * frame: most listening is with the screen off. Starts at 1. */
+void vis_look(int on);
+int vis_looked(void);
+void vis_loud(const int32_t *buf, unsigned frames, unsigned rate);
 /* Clears the ring and the meters (a new track, a seek). */
 void vis_clear(void);
 

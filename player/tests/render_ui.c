@@ -44,6 +44,7 @@
 #include "air_ui.h"
 #include "lab_ui.h"
 #include "usbdac.h"
+#include "btdac.h"
 #include "usbkey.h"
 #include <stdint.h>
 
@@ -191,10 +192,26 @@ static void turn(int n)
     ui_action(ACT_PLAYPAUSE);
 }
 
-static void sleep_ms(long ms)
+void ui_btdac_sim(const btdac_t *b);         /* ui.c, not on the V1 */
+
+/* As long as the music takes for ms. It runs SPEED times faster here: nine tenths
+ * of this test were waiting for it. Short steps poll for something else, in real time.
+ * Set audio_host_speed to 1 where a song has to last while other programs start. */
+#define SPEED 3
+extern volatile int audio_host_speed;
+static void real_ms(long ms)                 /* by the clock, as the engine's own wait after a pause */
 {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
+}
+static void sleep_ms(long ms)
+{
+    real_ms(ms >= 50 ? (ms + audio_host_speed - 1) / audio_host_speed : ms);
+}
+static void play_to(unsigned long long ms)   /* until the song is there, however busy the computer is */
+{
+    for (int i = 0; i < 1000 && engine_elapsed_ms() < ms && engine_state() == ENG_PLAYING; i++)
+        real_ms(5);
 }
 
 /* A number for what is drawn under the header (its clock goes on). */
@@ -342,6 +359,13 @@ static int hp_said(const char *what)
     return strstr(text, what) != NULL;
 }
 
+/* The songs last 5 s, and a busy computer may take longer to start the stand-ins. */
+static void hp_song_lasts(void)
+{
+    if (engine_state() == ENG_PLAYING && engine_elapsed_ms() > 2500)
+        engine_seek(0);
+}
+
 /* Ticks until the toast has `want` in it, for up to `ticks` * 10 ms. */
 static int hp_until(long *t, long step, int ticks, const char *want)
 {
@@ -350,6 +374,7 @@ static int hp_until(long *t, long step, int ticks, const char *want)
         ui_tick(*t);
         if (strstr(ui_toast_text(), want))
             return 1;
+        hp_song_lasts();
         sleep_ms(10);
     }
     return 0;
@@ -1446,6 +1471,7 @@ static void test_battery(const char *out, long *t)
 static void test_headphones(const char *out, long *t)
 {
     char p[800], mac[32] = "";
+    audio_host_speed = 1;
     snprintf(hpd, sizeof hpd, "%s/hp", out);
     mkdir(hpd, 0755);
     setenv("BTHP_TMP", hpd, 1);
@@ -1470,15 +1496,17 @@ static void test_headphones(const char *out, long *t)
     check(strcmp(ui_screen(), "bthp") == 0, "headphones: the screen opens");
     ui_draw();
     shot(out, "40-bthp-start");
-    for (int i = 0; i < 150; i++) {           /* radio on, search, found */
+    /* radio on, search, found: as long as the stand-ins take to start */
+    for (int i = 0; i < 1200 && (i < 150 || !strstr(ui_cursor_name(), "HOCO")); i++) {
         ui_mark(*t += 10);
         ui_tick(*t);
+        hp_song_lasts();
         sleep_ms(10);
     }
     ui_draw();
     shot(out, "41-bthp-found");
     ui_action(ACT_PLAYPAUSE);                 /* the first row: pair */
-    check(hp_until(t, 20, 400, "Music to HOCO BS61"), "headphones: paired, the music goes there");
+    check(hp_until(t, 10, 1100, "Music to HOCO BS61"), "headphones: paired, the music goes there");
     sleep_ms(200);
     check(audio_is_bt() && engine_state() == ENG_PLAYING, "headphones: it plays on, there");
     check(settings_load_int("bthp_on", 0) == 1, "headphones: remembered");
@@ -1587,6 +1615,7 @@ static void test_headphones(const char *out, long *t)
     ui_draw();
     gfx_dump_raw(p);
     check(same_file(seen, p), "headphones: the list is redrawn once they are off");
+    audio_host_speed = SPEED;
 }
 
 static void run_ms(long *t, int ms);
@@ -1711,10 +1740,10 @@ static void test_let_go(const char *root)
     audio_get_stats(&s);
     int open = s.rate != 0;
     engine_toggle_pause();
-    sleep_ms(500);
+    real_ms(500);
     audio_get_stats(&s);
     check(open && s.rate != 0, "pause: the sound device stays open for a while");
-    sleep_ms(900);
+    real_ms(900);
     audio_get_stats(&s);
     check(s.rate == 0 && engine_state() == ENG_PAUSED, "pause: then it is let go");
     unsigned long long at = engine_elapsed_ms();
@@ -1726,7 +1755,7 @@ static void test_let_go(const char *root)
     engine_halt();
     sleep_ms(100);
     audio_open(48000, 2);                     /* a tool */
-    sleep_ms(1400);
+    real_ms(1400);
     audio_get_stats(&s);
     check(s.rate == 48000, "pause: what a tool has open is not closed under it");
     audio_close();
@@ -2052,7 +2081,10 @@ static void test_trail(const char *root)
     check(later > heard && holes == 0, "progress: goes on behind other screens, with no holes");
     ui_browse(dir);
     ui_action(ACT_NEXT);
+    audio_host_speed = 1;                     /* Prev is the song before only in its first 3 s */
     ui_action(ACT_PLAYPAUSE);                 /* another song */
+    for (int i = 0; i < 400 && engine_elapsed_ms() > 1000; i++)
+        real_ms(5);                           /* the engine has yet to take it */
     ui_tick(t += 1000);
     ui_draw();
     heard = 0;
@@ -2067,6 +2099,7 @@ static void test_trail(const char *root)
     ui_tick(t += 500);                        /* the skip */
     ui_draw();
     check(ui_now_shift() < 0, "Prev: the name comes in from the left");
+    audio_host_speed = SPEED;
     ui_tick(t += 200);
     ui_draw();
     check(ui_now_shift() == 0, "and stands in its place soon after");
@@ -2376,7 +2409,7 @@ static void test_map(const char *out)
 {
     static const struct { const char *card, *rows; } want[] = {
         {"Music", "Folders,Artists,Albums,Genres,Playlists,Search,Shuffle all,Favourites,Lists"},
-        {"Sound", "Equalizer,Crossfeed,Balance,ReplayGain,Max volume,Start volume,Fade"},
+        {"Sound", "Equalizer,Crossfeed,Balance,Fade,ReplayGain,Max volume,Start volume"},
         {"Connect", "Wi-Fi,Headphones,Throw to TV,BT DAC,USB DAC,USB storage,Card access"},
         {"Settings", "Screen off,Brightness,Style,Buttons,Battery,Wi-Fi sleep,Auto off,Auto off, music,"
                      "After sleep,Resume,Next folder,Artists list,Device name,This V1"},
@@ -2995,6 +3028,19 @@ int main(int argc, char **argv)
                   !strcmp(gfx_utf8_prefix(p, sizeof p, "ab", 99), "ab"),
               "a label cut to N bytes ends on a whole letter");
     }
+    audio_host_speed = SPEED;
+    {   /* one pixel of room after the last letter is no reason to cut three letters */
+        const char *w = "Test Band & Guest feat. Third";
+        int ink = gfx_text_ink(&font_g9, w), adv = gfx_text_width(&font_g9, w), whole = 1, cut = 1;
+        for (int k = 0; k < 2; k++) {
+            int end = gfx_text(&font_g9, 0, 20, w, 0, ink - k);
+            whole &= k || end == adv;
+            cut &= !k || end < adv;
+        }
+        check(ink == adv - 1 && whole && cut && gfx_text_fit(&font_g9, w, ink) == (int)strlen(w) &&
+                  gfx_text_fit(&font_g9, w, ink - 1) < (int)strlen(w),
+              "text is cut only when its ink does not fit");
+    }
     settings_set_dir(out);
     /* Pin the old defaults (Max volume Off, Volume at start Last used) that
      * these checks were written against; the new defaults are -12 / -24 dB. */
@@ -3502,7 +3548,7 @@ int main(int argc, char **argv)
     char played[1024];
     snprintf(played, sizeof played, "%s", ui_now_path());
     int before_plays = ui_plays_of(played);
-    sleep_ms(1300);
+    play_to(1200);
     ui_tick(950000);
     check(ui_plays_of(played) == before_plays + 1, "played past half: counted once");
     ui_tick(950100);
@@ -5015,11 +5061,31 @@ int main(int argc, char **argv)
             d.rate = 44100;
             d.bits = 24;
             d.ring_half = 1;
-            d.peak_pct = 62;
+            d.level[0] = 16000;
+            d.level[1] = 5200;
             usbdac_sim(&d);
             ui_tick(t += 200);
             ui_draw();
             shot(out, "66f-dac-playing");
+            {
+                static unsigned char loud[SCR_MAX], still[SCR_MAX];
+                d.level[0] = d.level[1] = 0;
+                usbdac_sim(&d);
+                ui_draw();
+                size_t n = screen_read(out, loud);
+                d.silent = 1;
+                usbdac_sim(&d);
+                ui_tick(t += 200);
+                check(ui_wants_draw(), "a computer that goes silent is drawn");
+                ui_draw();
+                shot(out, "66f2-dac-silent");
+                check(n && screen_read(out, still) == n && memcmp(loud, still, n) != 0,
+                      "and says so, not only with empty meters");
+                d.silent = 0;
+                d.level[0] = 16000;
+                d.level[1] = 1200;
+                usbdac_sim(&d);
+            }
             int v = engine_volume();
             ui_mark(t);
             ui_action(ACT_VOL_DOWN);
@@ -5030,6 +5096,16 @@ int main(int argc, char **argv)
             ui_tick(t += 3000);
             ui_draw();
             shot(out, "66g-dac-home");
+            {
+                static unsigned char a[SCR_MAX], b[SCR_MAX];
+                size_t n = screen_read(out, a);
+                usbdac_info_t low = d;
+                low.level[0] = 1200;
+                usbdac_sim(&low);
+                ui_draw();
+                check(n && screen_read(out, b) == n && memcmp(a, b, n) != 0, "Home shows how loud the computer is");
+                usbdac_sim(&d);
+            }
             usbdac_get_info(&d);
             check(d.state == USBDAC_PLAYING, "hold Back leaves it playing");
             ui_mark(t);
@@ -5043,6 +5119,34 @@ int main(int argc, char **argv)
             usbdac_sim(NULL);
         }
         check(strcmp(ui_screen(), "home") == 0, "Back leaves USB DAC to Home");
+
+        /* BT DAC is the same page for a phone; its engine is tests/test_btdac.c. */
+        {
+            btdac_t b;
+            btdac_init(&b);
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g1-btdac-off");
+            b.state = BTD_READY;
+            b.paired = 2;
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g2-btdac-ready");
+            b.connected = 1;
+            snprintf(b.name, sizeof b.name, "iPhone");
+            snprintf(b.codec, sizeof b.codec, "AAC");
+            b.rate = 44100;
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g3-btdac-on");
+            snprintf(b.name, sizeof b.name, "Galaxy S24 Ultra của Huy");
+            ui_btdac_sim(&b);
+            ui_draw();
+            shot(out, "66g4-btdac-long");
+            btdac_init(&b);
+            ui_btdac_sim(&b);
+            ui_home(0);
+        }
 
         /* A page comes in from its side, and is where it belongs 110 ms later. */
         {

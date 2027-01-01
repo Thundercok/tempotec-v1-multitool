@@ -34,7 +34,8 @@ typedef struct {
     unsigned rate;          /* Hz reported by ioctl(fd, 1, ...) */
     unsigned bits;          /* 16 or 24 actually opened on the DAC */
     int ring_half;          /* last ioctl(fd, 0, ...) result (0 or 1) */
-    int peak_pct;           /* decaying 0..100 level meter of incoming audio */
+    int level[2];           /* left, right: the peak of what comes in, 0..32768, falling */
+    int silent;             /* 1 while playing: the computer has sent only zeros for HUSH_SEC */
     uint64_t frames;        /* total stereo frames written to DAC */
     unsigned underruns;     /* DAC underruns seen in this session */
     char msg[64];           /* human-readable status / error */

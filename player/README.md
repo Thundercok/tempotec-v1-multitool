@@ -44,6 +44,40 @@ USB DAC was started, played to and stopped from its page.
 - **Rows with a second line** in the Deck, its groups and Lists: what is inside a group, or
   what the row is for. Snoop log says "Woken" before "Asleep".
 
+## 2026-12-30 (2): USB DAC and BT DAC alike, one pass over the sound
+
+Tested on a computer only, **not yet on the V1**.
+
+- **A computer sees "TempoTec V1"** as its sound output while USB DAC is on, no longer
+  "composite-adb" (`v1-usbdac`; the old name comes back with it off). Needs the new script
+  on the V1 too, not only the player.
+- **BT DAC** is the same page as USB DAC, for a phone, and says that Back stops it.
+- **Only what is known:** Cable and Laptop Diag leave out what the other side did not tell.
+  Passkey says once what Back does; the choices of Mac Control are a line each; Sound has
+  headings, and Fade is among how it sounds; Wi-Fi says once that it is looking.
+- **USB DAC does less for each frame**: Rewind and the level meters come from one pass
+  (`rw_feed`), and 16 and 24 bits are rounded without 64-bit sums, for all music. About 40
+  MIPS instructions a frame instead of 90, counted from the compiler's output; what it saves
+  on the V1 is not measured. An even sound no longer makes the meters flicker.
+- **With the screen off, or a list on it, the engine no longer works for the spectrum**
+  (`vis_look`, `vis_loud`): only how loud the song is, from every eighth frame, for the shape
+  of the progress line. No 16-bit copy either, unless a browser listens. The spectrum itself
+  lost its three divisions a frame.
+- **Text is cut only when its ink does not fit** (`gfx_text_ink`): one pixel of empty room
+  after the last letter used to cost three letters. A run of every screen that logs each cut
+  found no words of our own cut, only long song and file names.
+- With the screen off, USB is looked at every 2 s instead of every second.
+- **The bottom line says what Play does**: every page was opened and Play pressed by a
+  program, and the picture compared with the line. Headphones and Throw to TV were wrong.
+- Where the time goes with the screen off, on a Mac: nearly all of it is FLAC decoding; the
+  loudness for the progress line is 0.4 %.
+- **On or off is a switch everywhere**: Tag Watch, Signal Gen, the Profiler's sound and Mac
+  Control too. Home shows the computer's two levels while USB DAC plays (the bars there stood
+  still). Cable says "Connected" and "A USB device", not the kernel's words.
+- `tests/run_ui.sh`: the pretended sound runs three times faster, about half the time in all; and it
+  waits for things to happen, not for so many seconds (six runs, three at once, on a Mac at
+  a load of 137).
+
 ## 2026-12-29 (3): Doom, Live lab, Wi-Fi sound; faster drawing, lists with headings
 
 On the V1 since 2026-12-29; each page was opened there. Nobody has listened to the sound yet.
@@ -107,11 +141,14 @@ program of its own, `docs/hardware.md`). Where the sections below say otherwise
 about rows, volume and messages, this one is right.
 
 - **USB DAC** (Connect, and the pop-up when a cable goes in): the computer plays, the
-  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "composite-adb" in
+  V1 sounds (`usbdac.c`, `firmware/tools/device/v1-usbdac`). Pick "TempoTec V1" in
   the computer's sound settings. The volume is the player's own and is set before the
   DAC opens; the engine writes it only while it plays a song, so the pump does it here.
   Back stops it, hold Back goes Home and leaves it on. While it is on, songs, tones,
   Bluetooth and USB storage say "Stop USB DAC first". The simulated screen is gone.
+  While it plays, the screen shows left and right on a 60 dB scale, the rate, the volume,
+  dropouts and what Rewind holds. A computer that sends only zeros for 2 s reads
+  "Silence", not "Playing": the cable works then, and the cause is on the computer.
 - **Throw to TV** (Connect): finds TVs and speakers on the Wi-Fi (UPnP/DLNA) and has one
   play the listen link of `cast.h`; the V1 sounds too. On its page the volume keys are
   the TV's. A song at another sample rate ends the stream, so it is thrown again, three

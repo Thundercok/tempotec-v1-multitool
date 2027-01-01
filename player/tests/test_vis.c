@@ -168,6 +168,37 @@ int main(void)
         check(vis_snapshot(snap, &rate) == 10 && rate == 44100, "44.1 kHz: kept as is");
     }
 
+    /* Nobody looks: only how loud it is, close to what every sample says. */
+    {
+        static int16_t b16[4096 * 2], snap[VIS_N];
+        static int32_t b32[4096 * 2];
+        unsigned rate;
+        vis_meter_t full, light;
+        for (int i = 0; i < 4096; i++) {
+            b16[i * 2] = (int16_t)(9000 * sin(i * 0.0627) + 3000 * sin(i * 0.9));
+            b16[i * 2 + 1] = (int16_t)(b16[i * 2] / 4);
+            b32[i * 2] = b16[i * 2] * 65536;
+            b32[i * 2 + 1] = b16[i * 2 + 1] * 65536;
+        }
+        vis_clear();
+        vis_feed(b16, 4096, 44100);
+        vis_meters(&full);
+        vis_look(0);
+        check(!vis_looked() && vis_snapshot(snap, &rate) == 0 && snap[VIS_N - 1] == 0, "nobody looks: nothing old is kept");
+        vis_loud(b32, 4096, 44100);
+        vis_meters(&light);
+        double a = (double)full.sumsq[0] / full.frames, c = (double)light.sumsq[0] / light.frames;
+        double ar = (double)full.sumsq[1] / full.frames, cr = (double)light.sumsq[1] / light.frames;
+        snprintf(what, sizeof what, "nobody looks: loudness from %u of %u frames, %.2f dB off", light.frames, full.frames,
+                 10 * log10(c / a));
+        check(light.frames == 512 && fabs(10 * log10(c / a)) < 0.3 && fabs(10 * log10(cr / ar)) < 0.3, what);
+        vis_feed(b16, 4096, 44100);               /* the engine was in the middle of a block */
+        check(vis_snapshot(snap, &rate) == 0, "and still nothing for a spectrum");
+        vis_look(1);
+        vis_feed(b16, 4096, 44100);
+        check(vis_snapshot(snap, &rate) == VIS_N, "somebody looks again: full in 46 ms of music");
+    }
+
     /* Meters. */
     {
         static int16_t buf[1000 * 2];

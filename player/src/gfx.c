@@ -630,6 +630,21 @@ int gfx_text_width(const font_t *f, const char *s)
     return w;
 }
 
+int gfx_text_ink(const font_t *f, const char *s)
+{
+    int w = 0, ink = 0;
+    while (*s) {
+        const font_t *gf;
+        const font_glyph_t *g = find(f, next_char(&s), &gf);
+        if (!g)
+            continue;
+        if (g->w)
+            ink = w + g->xoff + g->w;
+        w += g->adv;
+    }
+    return ink;
+}
+
 int gfx_text_fit(const font_t *f, const char *s, int max_w)
 {
     const char *start = s, *last_space = NULL;
@@ -640,7 +655,7 @@ int gfx_text_fit(const font_t *f, const char *s, int max_w)
         const font_t *gf;
         const font_glyph_t *g = find(f, cp, &gf);
         int adv = g ? g->adv : 0;
-        if (w + adv > max_w) {
+        if (g && w + g->xoff + g->w > max_w) {
             if (last_space && last_space > start)
                 return (int)(last_space - start);
             return (int)(before - start);
@@ -659,7 +674,7 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
     if (ell && ef == f && glyph(f, 0x2026) == NULL)
         ell = NULL;   /* find() gave '?': no ellipsis in any face */
     int cut_w = -1;   /* stop drawing past this width and add the ellipsis */
-    if (max_w > 0 && gfx_text_width(f, s) > max_w)
+    if (max_w > 0 && gfx_text_ink(f, s) > max_w)
         cut_w = max_w - (ell ? ell->adv : 0);
     int x0 = x;
     while (*s) {

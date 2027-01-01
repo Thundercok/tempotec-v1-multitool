@@ -416,6 +416,7 @@ void audio_close_music(void)
 #include <stdlib.h>
 #include <time.h>
 
+volatile int audio_host_speed = 1;
 static unsigned cur_rate;
 static int peak, peak_ch[2];
 
@@ -462,15 +463,26 @@ static int host_write(const int32_t *b, const int16_t *b16, unsigned frames)
         peak_ch[c] = pc[c] > peak_ch[c] ? pc[c] : peak_ch[c];
     pthread_mutex_unlock(&mu);
     /* Pace to real time so host tests behave like the device (cap single-call
-     * burst sleep so valid tv_nsec is always passed and long one-shots stay responsive). */
+     * burst sleep so valid tv_nsec is always passed and long one-shots stay responsive).
+     * audio_host_speed: so many times faster, for a test that waits by the same measure. */
     if (cur_rate) {
-        unsigned long long ns = (unsigned long long)frames * 1000000000ull / cur_rate;
+        unsigned long long ns = (unsigned long long)frames * 1000000000ull / cur_rate / (unsigned)audio_host_speed;
         if (ns > 250000000ull)
             ns = 250000000ull;
+        /* Until when, not how long: a sleep that runs over is made up for by the next,
+         * or a busy computer plays slower than the test counts on. */
+        static _Thread_local unsigned long long due;
         struct timespec ts;
-        ts.tv_sec = 0;
-        ts.tv_nsec = (long)ns;
-        nanosleep(&ts, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        unsigned long long now = (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+        if (due + 200000000ull < now || due > now + 300000000ull)
+            due = now;                      /* it was quiet in between */
+        due += ns;
+        if (due > now) {
+            ts.tv_sec = (time_t)((due - now) / 1000000000ull);
+            ts.tv_nsec = (long)((due - now) % 1000000000ull);
+            nanosleep(&ts, NULL);
+        }
     }
     return 0;
 }

@@ -406,14 +406,15 @@ void throwui_draw(void)
     gfx_clear(C_BG);
     draw_header("THROW TO TV");
     snprintf(l, sizeof l, "%s", why[0] ? why : state == T_ON ? "THE TV PLAYS WITH THE V1" : "MUSIC OVER WI-FI");
+    const int offline = cast_url_iface(iface(), u, sizeof u) != 0 && !n;
     if (finding)
         snprintf(r, sizeof r, "LOOKING");
-    else if (done)
+    else if (done && !offline)
         snprintf(r, sizeof r, "%d FOUND", n);
     draw_info(l, why[0] ? C_GOLD : C_DIM, r, finding ? C_GOLD : C_MUTED);
-    if (cast_url_iface(iface(), u, sizeof u) != 0 && !n) {
+    if (offline) {
         draw_none(PART_TOP, "No Wi-Fi", "Join a network first, in Connect");
-        draw_help("");
+        draw_help(finding ? "" : "PLAY: LOOK AGAIN");
         return;
     }
     int top = cur >= VIS ? cur - VIS + 1 : 0;

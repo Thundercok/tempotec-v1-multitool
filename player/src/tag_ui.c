@@ -242,7 +242,8 @@ void tagui_draw(void)
     draw_row2(PART_TOP, cursor == 0, "Watch for tags",
               !on ? "Warns when a tag follows you" :
               listening ? "Listening now" : "Listens 10 s every 2 min", C_MUTED,
-              on ? "On" : "Off", on ? C_CYAN : C_DIM);
+              "", C_DIM);
+    draw_switch(228, PART_TOP, PART_ROW2 - 1, on, cursor == 0);
     int y = PART_TOP + PART_ROW2;
     if (!w.n)
         draw_none(y, !on ? "Leave it on when you go out" :
