@@ -108,6 +108,9 @@ typedef struct {
 } v1_sys_entry_t;
 
 int v1_sys_list_dir(const char *path, v1_sys_entry_t *out, int max_out);
+/* Grow a reusable listing as needed, up to max_out. The caller owns *out
+ * and *capacity (initially NULL and 0) and must free *out. */
+int v1_sys_list_dir_grow(const char *path, v1_sys_entry_t **out, int *capacity, int max_out);
 /* The size of an entry of the folder `path`, kept in it. */
 unsigned long long v1_sys_entry_size(const char *path, v1_sys_entry_t *e);
 

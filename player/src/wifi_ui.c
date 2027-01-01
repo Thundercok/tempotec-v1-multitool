@@ -1401,7 +1401,8 @@ static void draw_list(void)
     else
         draw_info("NOT JOINED", C_DIM, s_scanning ? "LOOKING" : v, s_scanning ? C_GOLD : C_MUTED);
 
-    int total = s_nap + 1;
+    const int none = !s_nap && !s_msg[0];     /* the page says so, a row need not */
+    int total = none ? 0 : s_nap + 1;
     int page = (s_cur / WIFI_PAGE) * WIFI_PAGE;
     for (int row = 0; row < WIFI_PAGE && page + row < total; row++) {
         int i = page + row, y = PART_TOP + row * PART_ROW2, sel = i == s_cur;
@@ -1430,11 +1431,11 @@ static void draw_list(void)
     draw_scroll(PART_TOP, WIFI_PAGE * PART_ROW2, page, WIFI_PAGE, total);
 
     /* What came of the last thing asked, or what the chosen network is */
-    if (!s_nap && !s_msg[0]) {
-        draw_state(PART_TOP + PART_ROW2, PART_END, "wifi", C_BORDER,
+    if (none) {
+        draw_state(PART_TOP, PART_END, "wifi", C_BORDER,
                    s_scanning ? "Looking for networks" : "No networks here",
                    s_scanning ? "It takes a few seconds" : "Play looks again");
-        draw_help("PLAY: LOOK AGAIN");
+        draw_help(s_scanning ? "" : "PLAY: LOOK AGAIN");
         return;
     }
     draw_card(246, 40);

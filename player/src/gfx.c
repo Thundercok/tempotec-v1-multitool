@@ -18,6 +18,7 @@ static uint32_t *buf;
 static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 static int W, H;
 int ui_theme_accent = 0;
+int ui_high_contrast = 0;
 
 /* Panel (device only). */
 static uint8_t *fb;
@@ -26,6 +27,7 @@ static int fb_fd = -1;
 static size_t fb_len;
 static int fb_stride;
 static unsigned rl, ro, gl, go, bl, bo;
+static struct fb_var_screeninfo panel_var;
 #endif
 
 int gfx_open_memory(int w, int h)
@@ -59,6 +61,8 @@ int gfx_open_device(const char *path)
     rl = var.red.length;   ro = var.red.offset;
     gl = var.green.length; go = var.green.offset;
     bl = var.blue.length;  bo = var.blue.offset;
+    panel_var = var;
+    panel_var.yoffset = 0;
     W = (int)var.xres;
     H = (int)var.yres;
     buf = calloc((size_t)W * H, sizeof *buf);
@@ -141,11 +145,10 @@ void gfx_present(void)
     }
     if (!changed)
         return;
-    struct fb_var_screeninfo var;
-    if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &var) != 0)
-        return;
-    var.yoffset = 0;
-    ioctl(fb_fd, FBIOPAN_DISPLAY, &var);
+    /* The mode is fixed while the player owns the panel. If the pan fails,
+     * repaint everything on the next present. */
+    if (ioctl(fb_fd, FBIOPAN_DISPLAY, &panel_var) != 0)
+        gfx_invalidate();
 }
 #else
 int gfx_open_device(const char *path)
@@ -630,6 +633,21 @@ int gfx_text_width(const font_t *f, const char *s)
     return w;
 }
 
+int gfx_text_ink(const font_t *f, const char *s)
+{
+    int w = 0, ink = 0;
+    while (*s) {
+        const font_t *gf;
+        const font_glyph_t *g = find(f, next_char(&s), &gf);
+        if (!g)
+            continue;
+        if (g->w)
+            ink = w + g->xoff + g->w;
+        w += g->adv;
+    }
+    return ink;
+}
+
 int gfx_text_fit(const font_t *f, const char *s, int max_w)
 {
     const char *start = s, *last_space = NULL;
@@ -640,7 +658,7 @@ int gfx_text_fit(const font_t *f, const char *s, int max_w)
         const font_t *gf;
         const font_glyph_t *g = find(f, cp, &gf);
         int adv = g ? g->adv : 0;
-        if (w + adv > max_w) {
+        if (g && w + g->xoff + g->w > max_w) {
             if (last_space && last_space > start)
                 return (int)(last_space - start);
             return (int)(before - start);
@@ -659,7 +677,7 @@ int gfx_text(const font_t *f, int x, int y, const char *s, uint32_t c, int max_w
     if (ell && ef == f && glyph(f, 0x2026) == NULL)
         ell = NULL;   /* find() gave '?': no ellipsis in any face */
     int cut_w = -1;   /* stop drawing past this width and add the ellipsis */
-    if (max_w > 0 && gfx_text_width(f, s) > max_w)
+    if (max_w > 0 && gfx_text_ink(f, s) > max_w)
         cut_w = max_w - (ell ? ell->adv : 0);
     int x0 = x;
     while (*s) {

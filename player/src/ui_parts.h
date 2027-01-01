@@ -25,6 +25,7 @@ void draw_switch(int x1, int y, int h, int on, int sel);
 void draw_row_switch(int y, int sel, const char *label, int on);
 void draw_scroll(int y, int h, int top_row, int vis, int n);
 void draw_help(const char *hint);
+void draw_help_back(const char *hint, const char *back);     /* Back does something else here */
 
 #define FACT_H 22                  /* a fact, with the line under it */
 #define HEAD_H 16                  /* a small heading */
@@ -42,6 +43,7 @@ void draw_state(int y, int end, const char *icon, uint32_t ic, const char *what,
 void draw_none(int y, const char *what, const char *hint);
 
 #define PART_TOP 56                /* first row, under the info bar */
+#define PART_ROW1 28               /* a one-line row */
 #define PART_ROW2 39               /* a two-line row */
 #define PART_LINE1 3               /* its name, 17 high */
 #define PART_LINE2 21              /* its second line, 14 high */

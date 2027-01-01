@@ -15,7 +15,8 @@ typedef enum {
     SMART_RECENT_ADDED = 0,
     SMART_UNPLAYED     = 1,
     SMART_TOP_25       = 2,
-    SMART_KIND_COUNT   = 3
+    SMART_RATED        = 3,
+    SMART_KIND_COUNT   = 4
 } smart_pl_kind_t;
 
 typedef int (*smart_playcount_fn)(const char *path, void *ctx);

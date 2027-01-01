@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     idx_track_t *t;
     int n;
+    struct idx_strings *strings;  /* shared tags, owned by the index */
 } idx_t;
 
 /* Starts the scan of `root` once; later calls do nothing. */
@@ -27,6 +28,8 @@ void index_start(const char *root);
 int index_poll(void);
 /* The index the main thread holds (n = 0 before the first one). */
 const idx_t *index_get(void);
+/* Changes whenever the main thread takes or removes index entries. */
+unsigned index_generation(void);
 /* Main thread: the track at `path` in the held index, or NULL. */
 const idx_track_t *index_find(const char *path);
 /* Main thread: drops a track from the held index (it was deleted).
@@ -34,6 +37,7 @@ const idx_track_t *index_find(const char *path);
 int index_forget(const char *path);
 int index_busy(void);       /* 1 while the thread scans */
 int index_seen(void);       /* files looked at so far in this scan */
+void index_set_playing(int playing); /* give playback time between scan batches */
 void index_wait(void);      /* waits for the thread (tests, exit) */
 
 /* Splits an artist tag into the artists it names: "A & B", "A, B",

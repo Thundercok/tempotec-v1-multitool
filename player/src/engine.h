@@ -77,6 +77,10 @@ int engine_eq_active(void);
 /* Crossfeed level 0..XF_LEVELS-1 (0 off, the default); applied after the EQ
  * from the next chunk, with a short fade. */
 void engine_set_crossfeed(int level);
+/* Dynamic EQ: 0 off, 1 gentle, 2 medium. Changes fade in the playback thread. */
+void engine_set_dyneq(int mode);
+/* Adaptive loudness: 0 off, 1 gentle, 2 standard. */
+void engine_set_loudness(int mode);
 /* Tests: 1 while crossfeed changes the samples. */
 int engine_xf_active(void);
 /* Pitch-preserving practice speed in percent: 75 (0.75x), 100 (1.00x bypass),

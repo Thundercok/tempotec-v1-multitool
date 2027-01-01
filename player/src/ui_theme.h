@@ -16,6 +16,7 @@
  *   3 = Monochrome   white and graphite on black
  * All four draw the same shapes; only these colours differ. Defined in gfx.c. */
 extern int ui_theme_accent;
+extern int ui_high_contrast;
 
 enum {
     UI_ACCENT_PAPER = 0,
@@ -69,9 +70,9 @@ static inline uint32_t ui_col_pick(uint32_t paper, uint32_t blue, uint32_t amber
 #define C_FG        ui_col_pick(RGB(24, 20, 16), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF))
 #define C_SOFT      ui_col_pick(RGB(24, 20, 16), RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
 /* second lines */
-#define C_MUTED     ui_col_pick(RGB(72, 68, 56), RGB(0x9C, 0xAF, 0xCC), RGB(0xC7, 0xA6, 0x76), RGB(0xA3, 0xA3, 0xA3))
+#define C_MUTED     (ui_high_contrast ? C_FG : ui_col_pick(RGB(72, 68, 56), RGB(0x9C, 0xAF, 0xCC), RGB(0xC7, 0xA6, 0x76), RGB(0xA3, 0xA3, 0xA3)))
 /* quiet labels */
-#define C_DIM       ui_col_pick(RGB(104, 96, 80), RGB(0x64, 0x77, 0x96), RGB(0x8A, 0x6C, 0x43), RGB(0x6E, 0x6E, 0x6E))
+#define C_DIM       (ui_high_contrast ? C_MUTED : ui_col_pick(RGB(104, 96, 80), RGB(0x64, 0x77, 0x96), RGB(0x8A, 0x6C, 0x43), RGB(0x6E, 0x6E, 0x6E)))
 /* text on C_FG and C_GOLD */
 #define C_INK_DARK  ui_col_pick(RGB(240, 240, 232), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00), RGB(0x00, 0x00, 0x00))
 /* text on C_SURFHI */
@@ -79,7 +80,7 @@ static inline uint32_t ui_col_pick(uint32_t paper, uint32_t blue, uint32_t amber
 /* its second line */
 #define C_ON_SOFT   ui_col_pick(RGB(208, 204, 192), RGB(0xE6, 0xEE, 0xFA), RGB(0xFA, 0xEC, 0xD6), RGB(0xEB, 0xEB, 0xEB))
 /* quiet text on it */
-#define C_ON_DIM    ui_col_pick(RGB(152, 144, 128), RGB(0x7F, 0x93, 0xB5), RGB(0xA8, 0x87, 0x5A), RGB(0x8E, 0x8E, 0x8E))
+#define C_ON_DIM    (ui_high_contrast ? C_ON_SOFT : ui_col_pick(RGB(152, 144, 128), RGB(0x7F, 0x93, 0xB5), RGB(0xA8, 0x87, 0x5A), RGB(0x8E, 0x8E, 0x8E)))
 /* its mark */
 #define C_ON_ACC    ui_col_pick(RGB(248, 160, 128), RGB(0xFF, 0xD4, 0x00), RGB(0xFF, 0xB8, 0x00), RGB(0xFF, 0xFF, 0xFF))
 /* text on C_BLUE */

@@ -67,6 +67,9 @@ int usbdac_active(void)
 #ifndef IDLE_SEC
 #define IDLE_SEC 1.0                /* close DAC after 1 s without data */
 #endif
+#ifndef HUSH_SEC
+#define HUSH_SEC 2.0                /* zeros for this long: the computer is silent */
+#endif
 
 static pthread_mutex_t wmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t worker;
@@ -108,23 +111,6 @@ static const char *script_path(void)
     if (access("/usr/data/bin/v1-usbdac", X_OK) == 0)
         return "/usr/data/bin/v1-usbdac";
     return "/usr/bin/v1-usbdac";
-}
-
-/* Integer sqrt for a perceptual-ish peak meter without float/libm overhead. */
-static int peak_meter_pct(int32_t pk)
-{
-    if (pk <= 0)
-        return 0;
-    uint64_t norm = (uint64_t)pk * 10000u / (uint64_t)INT32_MAX; /* 0..10000 */
-    uint64_t lo = 0, hi = 100, mid;
-    while (lo < hi) {
-        mid = (lo + hi + 1) / 2;
-        if (mid * mid <= norm)
-            lo = mid;
-        else
-            hi = mid - 1;
-    }
-    return (int)lo;
 }
 
 /* What the script says goes to USBDAC_LOG, from its start each time. */
@@ -260,7 +246,7 @@ static void *pump_thread(void *arg)
 
     static int32_t buf[CHUNK_FRAMES * 2];
     unsigned rate = query_rate(fd), open_rate = 0;
-    double last_data = 0, next_poll = now_sec() + 1.0;
+    double last_data = 0, last_sound = 0, next_poll = now_sec() + 1.0;
 
     int cable = usbdac_cable();
     pthread_mutex_lock(&mu);
@@ -268,7 +254,7 @@ static void *pump_thread(void *arg)
     info.rate = rate;
     info.bits = 0;
     info.ring_half = 0;
-    info.peak_pct = 0;
+    info.level[0] = info.level[1] = info.silent = 0;
     info.frames = 0;
     info.underruns = 0;
     info.state = cable ? USBDAC_WAITING : USBDAC_NO_CABLE;
@@ -302,6 +288,7 @@ static void *pump_thread(void *arg)
                 audio_stats_t s;
                 audio_get_stats(&s);
                 open_rate = rate;
+                last_sound = now_sec();         /* it has HUSH_SEC to make itself heard */
                 pthread_mutex_lock(&mu);
                 info.cable_ok = 1;
                 info.state = USBDAC_PLAYING;
@@ -315,18 +302,10 @@ static void *pump_thread(void *arg)
             }
             if (open_rate) {
                 unsigned f = (unsigned)n / 8;
-                int32_t pk = 0;
-                for (unsigned i = 0; i < f * 2; i++) {
-                    int32_t v = buf[i];
-                    if (v == INT32_MIN)
-                        v = INT32_MAX;
-                    else if (v < 0)
-                        v = -v;
-                    if (v > pk)
-                        pk = v;
-                }
-                int pct = peak_meter_pct(pk);
-                rw_feed(buf, f, rate);          /* as the computer sent it */
+                int pk[2];
+                rw_feed(buf, f, rate, pk);      /* as the computer sent it */
+                if (pk[0] || pk[1])
+                    last_sound = t;
                 if (!hw)
                     soft_volume(buf, f * 2, vol);
                 if (audio_write32(buf, f) != 0) {
@@ -337,15 +316,14 @@ static void *pump_thread(void *arg)
                 }
                 pthread_mutex_lock(&mu);
                 info.frames += f;
-                if (pct > info.peak_pct)
-                    info.peak_pct = pct;
-                else
-                    info.peak_pct = (info.peak_pct * 7) / 8;
+                for (int i = 0; i < 2; i++)
+                    info.level[i] = pk[i] >= info.level[i] ? pk[i] : info.level[i] * 7 / 8;
+                info.silent = t - last_sound > HUSH_SEC;
                 pthread_mutex_unlock(&mu);
             }
         } else {
             if (n == 0) {
-                usleep(2000);
+                usleep(open_rate ? 2000 : 10000);       /* nothing plays: no hurry */
             } else {
                 unsigned r = query_rate(fd);
                 if (r && r != rate) {
@@ -363,7 +341,7 @@ static void *pump_thread(void *arg)
                 int c = usbdac_cable();
                 pthread_mutex_lock(&mu);
                 info.cable_ok = c;
-                info.peak_pct = 0;
+                info.level[0] = info.level[1] = info.silent = 0;
                 info.state = c ? USBDAC_WAITING : USBDAC_NO_CABLE;
                 snprintf(info.msg, sizeof info.msg, "%s",
                          c ? "Waiting for computer" : "No USB cable");
@@ -393,7 +371,7 @@ static void *pump_thread(void *arg)
                 open_err = 0;
             }
             if (!open_rate && !stop_req) {
-                info.peak_pct = 0;
+                info.level[0] = info.level[1] = info.silent = 0;
                 info.state = c ? USBDAC_WAITING : USBDAC_NO_CABLE;
                 if (!open_err)
                     snprintf(info.msg, sizeof info.msg, "%s",

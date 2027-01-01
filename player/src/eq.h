@@ -122,6 +122,9 @@ void eq_reset(eq_t *e);
 int eq_active(const eq_t *e);
 /* In place, interleaved stereo. Does nothing when bypassed. */
 void eq_process(eq_t *e, int32_t *buf, unsigned frames);
+/* Same filter state and coefficients, with headroom preserved at the output.
+ * `out` holds interleaved floats, where 1.0 is full scale. */
+void eq_process_wide(eq_t *e, const int32_t *buf, float *out, unsigned frames);
 
 /* The series eq_design uses, exposed for the tests. */
 double eq_exp(double x);

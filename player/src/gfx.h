@@ -61,6 +61,8 @@ void gfx_mask2x(const uint8_t *px, int w, int h, int x, int y, uint32_t rgb);
 int gfx_text_scaled(const font_t *f, int x, int y, const char *s, uint32_t rgb, int scale);
 /* Width in pixels that gfx_text would use (without max_w). */
 int gfx_text_width(const font_t *f, const char *s);
+/* The same without the gap after the last letter: what has to fit. */
+int gfx_text_ink(const font_t *f, const char *s);
 /* Byte length of the longest prefix of s (ending on a word boundary when
  * possible) that fits in max_w. For wrapping text over lines. */
 int gfx_text_fit(const font_t *f, const char *s, int max_w);

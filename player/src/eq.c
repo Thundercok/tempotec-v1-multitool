@@ -484,3 +484,32 @@ void eq_process(eq_t *e, int32_t *buf, unsigned frames)
         frames -= n;
     }
 }
+
+void eq_process_wide(eq_t *e, const int32_t *buf, float *out, unsigned frames)
+{
+    if (!e->active) {
+        for (unsigned i = 0; i < frames * 2; i++)
+            out[i] = buf[i] * (1.0f / 2147483648.0f);
+        return;
+    }
+    int32_t w[2][EQ_BLOCK];
+    const int64_t pre = e->pre_q16;
+    while (frames) {
+        unsigned n = frames < EQ_BLOCK ? frames : EQ_BLOCK;
+        for (unsigned i = 0; i < n; i++) {
+            w[0][i] = (int32_t)((buf[i * 2] >> 8) * pre >> 16);
+            w[1][i] = (int32_t)((buf[i * 2 + 1] >> 8) * pre >> 16);
+        }
+        for (int b = 0; b < e->nact; b++) {
+            biquad(w[0], n, e->c[b], e->s[b][0]);
+            biquad(w[1], n, e->c[b], e->s[b][1]);
+        }
+        for (unsigned i = 0; i < n; i++) {
+            out[i * 2] = w[0][i] * (1.0f / 8388608.0f);
+            out[i * 2 + 1] = w[1][i] * (1.0f / 8388608.0f);
+        }
+        buf += n * 2;
+        out += n * 2;
+        frames -= n;
+    }
+}

@@ -15,6 +15,7 @@
 #define CPU_MS 2000
 #define N_APPS 8
 #define ROWS ((PART_END - PART_TOP) / PART_ROW2)
+#define PICKS ((PART_END - PART_TOP) / PART_ROW1)     /* its choices, a line each */
 #define SEND_MS 150                /* a level goes out no oftener */
 #define ANSWER_MS 3000
 #define SHOW_S 90
@@ -154,14 +155,14 @@ static const char *export_posture(void)
 
 static int n_rows(void) { return 1 + maclink()->nact; }        /* export posture first */
 
-static void show_row(int r, int n, int *first)
+static void show_row(int r, int n, int vis, int *first)
 {
     if (r < *first)
         *first = r;
-    if (r >= *first + ROWS)
-        *first = r - ROWS + 1;
-    if (*first > n - ROWS)
-        *first = n > ROWS ? n - ROWS : 0;
+    if (r >= *first + vis)
+        *first = r - vis + 1;
+    if (*first > n - vis)
+        *first = n > vis ? n - vis : 0;
 }
 
 static void ask(const ml_act_t *a, int with, int val)
@@ -204,7 +205,7 @@ static void control_key(action_t a)
     adjusting = 0;
     if (a == ACT_NEXT || a == ACT_PREV) {
         row = (row + (a == ACT_NEXT ? 1 : n - 1)) % n;
-        show_row(row, n, &top);
+        show_row(row, n, ROWS, &top);
     } else if (a == ACT_BACK) {
         at = AT_FILE;
     } else if (a == ACT_PLAYPAUSE && !act) {
@@ -222,7 +223,7 @@ static void control_key(action_t a)
             at = AT_PICK;
             pick = act->val >= 0 && act->val < act->nopt ? act->val : 0;
             pick_top = 0;
-            show_row(pick, act->nopt, &pick_top);
+            show_row(pick, act->nopt, PICKS, &pick_top);
         } else if (act->kind == ML_TAP) {
             ask(act, 0, 0);
         }
@@ -236,7 +237,7 @@ static void pick_key(action_t a)
         at = AT_CONTROL;                         /* the list is another one now */
     } else if (a == ACT_NEXT || a == ACT_PREV) {
         pick = (pick + (a == ACT_NEXT ? 1 : act->nopt - 1)) % act->nopt;
-        show_row(pick, act->nopt, &pick_top);
+        show_row(pick, act->nopt, PICKS, &pick_top);
     } else if (a == ACT_PLAYPAUSE) {
         ask(act, 1, pick);
         at = AT_CONTROL;
@@ -429,7 +430,7 @@ int macui_tick(long now_ms)
         if (at == AT_PICK)
             at = AT_CONTROL;
     }
-    show_row(row, n_rows(), &top);
+    show_row(row, n_rows(), ROWS, &top);
     if (m->gate == ML_WAIT) {                    /* counts down */
         static long sec;
         changed |= sec != (m->gate_until - now) / 1000;
@@ -650,6 +651,8 @@ static const char *second_line(const ml_act_t *a, uint32_t *c)
     if (a->kind == ML_PICK) {
         if (a->val >= 0 && a->val < a->nopt)
             return a->opt[a->val];
+        if (!a->nopt)
+            return "Nothing to choose now";
         snprintf(s, sizeof s, a->nopt == 1 ? "%d choice" : "%d choices", a->nopt);
         return s;
     }
@@ -678,10 +681,10 @@ static void draw_control(void)
         s[0] = '\0';
         if (a->kind == ML_LEVEL && a->val >= 0)
             snprintf(s, sizeof s, "%d%%", a->val);
-        else if (a->kind == ML_FLIP && a->val >= 0)
-            snprintf(s, sizeof s, a->val ? "ON" : "OFF");
         /* The bar of a level is its second line. */
-        draw_row2(y, sel, a->title, a->kind == ML_LEVEL && !l2[0] ? " " : l2, c, s, a->kind == ML_FLIP && a->val == 1 ? C_GOLD : C_FG);
+        draw_row2(y, sel, a->title, a->kind == ML_LEVEL && !l2[0] ? " " : l2, c, s, C_FG);
+        if (a->kind == ML_FLIP && a->val >= 0)
+            draw_switch(228, y, PART_ROW2 - 1, a->val, sel);
         if (a->kind == ML_LEVEL && !l2[0])
             for (int b = 0; b < 36; b++)
                 gfx_rect(12 + b * 6, y + 24, 4, 7, b * 100 < a->val * 36 ? (sel ? adjusting ? C_ON_ACC : C_ON : C_FG) :
@@ -700,11 +703,11 @@ static void draw_pick(void)
     draw_header("CHOOSE");
     snprintf(s, sizeof s, "%d / %d", pick + 1, a->nopt);
     draw_info(a->title, C_MUTED, s, C_DIM);
-    for (int k = 0; k < ROWS && pick_top + k < a->nopt; k++) {
+    for (int k = 0; k < PICKS && pick_top + k < a->nopt; k++) {
         int i = pick_top + k;
-        draw_row2(PART_TOP + k * PART_ROW2, i == pick, a->opt[i], i == a->val ? "This one now" : "", C_MUTED, "", C_GOLD);
+        draw_row1(PART_TOP + k * PART_ROW1, i == pick, a->opt[i], i == a->val ? "Now" : "", 1);
     }
-    draw_scroll(PART_TOP, PART_END - PART_TOP, pick_top, ROWS, a->nopt);
+    draw_scroll(PART_TOP, PICKS * PART_ROW1, pick_top, PICKS, a->nopt);
     draw_help("PLAY: THIS ONE");
 }
 

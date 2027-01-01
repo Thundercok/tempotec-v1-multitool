@@ -64,6 +64,7 @@ int cast_listening(void);
 
 /* Engine thread: the samples just written to the DAC. */
 void cast_feed(const int16_t *buf, unsigned frames, unsigned rate);
+void cast_rate(unsigned rate);     /* instead, while nobody listens: what a stream would begin with */
 
 /* "http://192.168.1.5:8080/?k=KEY" for the address of CAST_IFACE; returns 0, or -1
  * when the interface has no IPv4 address. */
